@@ -5,7 +5,7 @@ import type { SessionAuth } from '../auth/router';
 import { currentUserId, getTenant, tenantGuard } from '../../shared/http/tenant-context';
 import { centsToNumber, parseAmountCents } from '../../shared/utils/money';
 import { parseUuid } from '../../shared/validation/ids';
-import { type NewManualPayment, recordManualPayment } from './payments.service';
+import { type NewManualPayment, recordManualPayment, reverseManualPayment } from './payments.service';
 
 const MANUAL_METHODS = ['CASH', 'TRANSFER', 'OTHER'] as const;
 // Fecha y hora ISO 8601 con zona explícita (Z u offset), para no adivinar el día.
@@ -84,6 +84,29 @@ export function createPaymentsRouter(auth?: SessionAuth): Router {
           amountCents: centsToNumber(a.amountCents),
         })),
       });
+    }),
+  );
+
+  router.post(
+    '/accounts/:accountId/payments/:paymentId/reversal',
+    requireTenant,
+    asyncHandler(async (req: Request, res: Response) => {
+      const { organizationId, authUserId, run } = getTenant(req);
+      const accountId = parseUuid(req.params.accountId, 'accountId');
+      const paymentId = parseUuid(req.params.paymentId, 'paymentId');
+      const reason = optionalText(req.body?.reason, 'reason', 1000);
+      if (!reason) throw badRequest('Se requiere un motivo de reversión');
+      const reversal = await run(async (tx) =>
+        reverseManualPayment(
+          tx,
+          organizationId,
+          accountId,
+          paymentId,
+          await currentUserId(tx, authUserId),
+          reason,
+        ),
+      );
+      res.json(reversal);
     }),
   );
 
