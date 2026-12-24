@@ -1,4 +1,4 @@
-﻿/** Phase one of IA-2. Inputs come from the calling club's authorized account projection. */
+/** Phase one of IA-2. Inputs come from the calling club's authorized account projection. */
 export interface CandidateAccount {
   clubId: string;
   accountId: string;

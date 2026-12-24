@@ -1,0 +1,66 @@
+import express, { Router } from 'express';
+import { z } from 'zod';
+import type { Services } from '../../config/services';
+import { badRequest, HttpError } from '../../shared/errors/http-error';
+import { tenantRoute } from '../../shared/http/routes';
+import { parseWith } from '../../shared/validation/body';
+import { parseUuid } from '../../shared/validation/ids';
+import type { SessionAuth } from '../auth/router';
+import { MAX_FILE_BYTES, readSpreadsheet } from './file';
+import { confirmBatch, correctPlan, createBatch, findBatch, previewBatch } from './imports.service';
+import { planSchema } from './plan';
+
+const rowList = z.array(z.number().int().min(0)).max(5000).default([]);
+const confirmation = z.object({
+  excludedRows: rowList, splitGroups: rowList, expectedPeople: z.number('es obligatorio').int().min(1),
+});
+
+/** Importador de padrón (IA-1): archivo → plan → previsualización → confirmación. */
+export function createImportsRouter(services: Services | undefined, auth?: SessionAuth): Router {
+  const router = Router();
+  const [guard, upload] = tenantRoute(
+    auth,
+    async ({ req, organizationId, run, userId }) => {
+      if (!services) throw new HttpError(503, 'Servicio no configurado');
+      if (!Buffer.isBuffer(req.body) || req.body.length === 0) throw badRequest('Falta el archivo');
+      let fileName = 'padrón';
+      try {
+        fileName = decodeURIComponent(req.get('X-File-Name') ?? '').slice(0, 200) || fileName;
+      } catch {
+        // Un nombre mal codificado no impide importar.
+      }
+      const sheets = await readSpreadsheet(req.body);
+      const batch = await run(async (tx) => createBatch(tx, services, organizationId, { fileName, sheets }, await userId(tx)));
+      services.wakeWorker();
+      return { id: batch.id, status: batch.status };
+    },
+    { status: 201 },
+  );
+  // La sesión se valida antes de recibir el archivo.
+  router.post('/imports', guard!, express.raw({ type: () => true, limit: MAX_FILE_BYTES }), upload!);
+
+  router.get(
+    '/imports/:id',
+    tenantRoute(auth, ({ req, organizationId, run }) => {
+      const id = parseUuid(req.params.id, 'id');
+      return run(async (tx) => previewBatch(tx, organizationId, await findBatch(tx, organizationId, id)));
+    }),
+  );
+  router.put(
+    '/imports/:id/plan',
+    tenantRoute(auth, ({ req, organizationId, run }) => {
+      const id = parseUuid(req.params.id, 'id');
+      const plan = parseWith(planSchema, req.body);
+      return run(async (tx) => previewBatch(tx, organizationId, await correctPlan(tx, organizationId, id, plan)));
+    }),
+  );
+  router.post(
+    '/imports/:id/confirm',
+    tenantRoute(auth, ({ req, organizationId, run, userId }) => {
+      const id = parseUuid(req.params.id, 'id');
+      const input = parseWith(confirmation, req.body);
+      return run(async (tx) => confirmBatch(tx, organizationId, id, input, await userId(tx)));
+    }),
+  );
+  return router;
+}

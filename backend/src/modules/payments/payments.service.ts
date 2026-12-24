@@ -2,7 +2,8 @@ import type { Payment, PaymentMethod } from '@prisma/client';
 import type { TenantTransaction } from '../../infrastructure/database/tenant';
 import { conflict, isUniqueViolation, notFound } from '../../shared/errors/http-error';
 import type { Allocation } from '../finance/allocation';
-import { allocateOpenBalance, lockAccount } from '../finance/ledger.service';
+import { requireAccount } from '../people/people.service';
+import { allocateOpenBalance, allocateToCharges, lockAccount } from '../finance/ledger.service';
 
 export interface NewManualPayment {
   requestId?: string;
@@ -12,6 +13,8 @@ export interface NewManualPayment {
   paidAt: Date;
   externalReference: string | null;
   notes: string | null;
+  /** Cargo a cancelar primero. Lo que sobre se aplica del más viejo al más nuevo. */
+  chargeId?: string;
 }
 
 export interface RecordedPayment {
@@ -47,6 +50,7 @@ export async function recordManualPayment(
   input: NewManualPayment,
   recordedByUserId: string | null,
 ): Promise<RecordedPayment> {
+  await requireAccount(tx, organizationId, input.accountId);
   await lockAccount(tx, input.accountId);
 
   // El lock de la cuenta serializa los reintentos concurrentes: el segundo ve
@@ -60,7 +64,7 @@ export async function recordManualPayment(
     if (existing) {
       const { allocations, ...payment } = existing;
       if (!samePayment(payment, input)) {
-        throw conflict('Esta clave de operacion ya se uso para un pago distinto');
+        throw conflict('Esta clave de operación ya se usó para un pago distinto');
       }
       return {
         payment,
@@ -74,19 +78,25 @@ export async function recordManualPayment(
     }
   }
 
+  const { chargeId, ...data } = input;
+  if (chargeId && !(await tx.charge.findFirst({ where: { organizationId, accountId: input.accountId, id: chargeId } }))) {
+    throw notFound('Cargo inexistente en esta cuenta');
+  }
   let payment: Payment;
   try {
     payment = await tx.payment.create({
-      data: { organizationId, ...input, recordedByUserId },
+      data: { organizationId, ...data, recordedByUserId },
     });
   } catch (err) {
     if (isUniqueViolation(err)) {
-      throw conflict('Ya se registro un pago con esta clave de operacion o referencia');
+      throw conflict('Ya se registró un pago con esta clave de operación o referencia');
     }
     throw err;
   }
 
-  const allocations = await allocateOpenBalance(tx, organizationId, input.accountId);
+  const allocations = await allocateToCharges(
+    tx, organizationId, input.accountId, payment.id, chargeId ? [chargeId] : [],
+  );
   return { payment, allocations, replayed: false };
 }
 
