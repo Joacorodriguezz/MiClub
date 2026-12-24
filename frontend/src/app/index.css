@@ -12,28 +12,29 @@
 }
 
 :root {
-  /* El color del club reemplaza estas (shared/utils/theme.ts). */
-  --cancha: #0d4a34;
-  --sobre: #fff;
-  --boton: #0f6b48;
-  --boton-oscuro: #0a5237;
+  /* Marca MiClub: neutra a propósito, para no llevar el color del rival de nadie. El color
+     del club la reemplaza (shared/utils/theme.ts). */
+  --cancha: #24282d;
+  --sobre: #ffffff;
+  --boton: #24282d;
+  --boton-oscuro: #4b4f53;
   --boton-borde: transparent;
-  --accion: #0f6b48;
-  --tinte: #dcf0e2;
-  --suave: #e1e9e3;
-  --cal: #eef3ee;
+  --accion: #24282d;
+  --tinte: #e5e5e6;
+  --suave: #e6e7e8;
+  --cal: #f0f0f0;
   --hoja: #fff;
-  --tinta: #13231b;
-  --gris: #4d5e55;
-  --linea: #d3ddd5;
-  --borde: #728379;
+  --tinta: #1c1d1f;
+  --gris: #54575b;
+  --linea: #dcdddf;
+  --borde: #7b7f84;
   --verde: #dcf0e2;
   --verde-tinta: #0b5536;
   --rosa: #fbdfe2;
   --rosa-tinta: #9c1430;
   --amarillo: #ffefb8;
   --amarillo-tinta: #654700;
-  --banderin: #ffc93d;
+  --banderin: #b2b4b6;
 
   --e1: 0.25rem;
   --e2: 0.5rem;

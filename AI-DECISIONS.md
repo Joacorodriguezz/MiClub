@@ -978,6 +978,7 @@ alcanza para rechazar el producto.
   links y fondos. Un test recorre 729 colores y exige contraste AA en los pares principales.
 - Se elige al crear el club, no solo después, para que nadie vea primero el color equivocado.
 - Los estados conservan verde, rosa y amarillo en todos los clubes: significan pagado, vencido y por hacer.
+- La marca MiClub (ingreso y clubes sin color) pasó de verde a un gris neutro, por el mismo motivo.
 - **Descartado:** oscurecer los colores claros para usar siempre texto blanco. Un amarillo oscurecido es
   marrón y deja de ser el color del club.
 

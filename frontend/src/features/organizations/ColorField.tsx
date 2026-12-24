@@ -24,7 +24,7 @@ export function ColorField({ name, value, onChange, disabled }: {
           </label>
         ))}
         <label className={custom ? 'on' : undefined}>
-          <input type="color" value={value ?? '#0d4a34'} onChange={(e) => onChange(e.target.value)} />
+          <input type="color" value={value ?? '#24282d'} onChange={(e) => onChange(e.target.value)} />
           <i style={custom ? { background: value } : undefined} className={custom ? undefined : 'any'} />Otro
         </label>
       </div>
