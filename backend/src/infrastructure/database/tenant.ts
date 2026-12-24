@@ -6,6 +6,12 @@ const RUNTIME_ROLE = 'miclub_app';
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+/**
+ * El límite por defecto de Prisma (5 s) no alcanza para emitir un período o confirmar
+ * una importación de un club grande contra una base remota.
+ */
+const TRANSACTION_OPTIONS = { maxWait: 10_000, timeout: 60_000 };
+
 export type TenantTransaction = Prisma.TransactionClient;
 
 /**
@@ -36,5 +42,5 @@ export async function withTenant<T>(
     await tx.$executeRawUnsafe(`SET LOCAL ROLE ${RUNTIME_ROLE}`);
     await tx.$queryRaw`SELECT set_config('app.organization_id', ${organizationId}, true)`;
     return fn(tx);
-  });
+  }, TRANSACTION_OPTIONS);
 }

@@ -14,17 +14,22 @@
     "prisma:generate": "prisma generate",
     "prisma:migrate:deploy": "prisma migrate deploy",
     "test": "vitest run",
-    "test:integration": "vitest run --config vitest.integration.config.ts"
+    "test:integration": "vitest run --config vitest.integration.config.ts",
+    "jobs": "node dist/jobs.js"
   },
   "engines": {
     "node": ">=18.18"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.25.0",
     "@prisma/client": "^6.19.3",
     "@sentry/node": "^11.10.0",
     "cors": "^2.8.5",
     "express": "^4.21.2",
-    "jose": "^5.10.0"
+    "express-rate-limit": "^8.7.6",
+    "jose": "^5.10.0",
+    "read-excel-file": "^9.3.32",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/cors": "^2.8.17",

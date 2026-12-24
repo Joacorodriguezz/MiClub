@@ -1,0 +1,82 @@
+import { randomUUID } from 'node:crypto';
+import { PrismaClient } from '@prisma/client';
+import type { Express } from 'express';
+import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from 'jose';
+import request from 'supertest';
+
+/** Utilidades de los tests de integración. No entran en el build. */
+
+const SUPABASE_URL = 'http://127.0.0.1:54321';
+
+function url(name: 'DATABASE_URL' | 'RUNTIME_DATABASE_URL'): string {
+  const value = process.env[name];
+  if (!value) throw new Error(`Falta ${name}`);
+  return value;
+}
+
+/** Rol de migraciones: solo siembra y limpia. */
+export const adminClient = () => new PrismaClient({ datasourceUrl: url('DATABASE_URL') });
+/** Rol de la API, sin BYPASSRLS. */
+export const runtimeClient = () => new PrismaClient({ datasourceUrl: url('RUNTIME_DATABASE_URL') });
+
+/**
+ * Borra todo lo de esos clubes. El ledger no se puede borrar ni como dueño: hay que
+ * desactivar los triggers en la transacción de limpieza.
+ */
+export async function deleteOrganizations(db: PrismaClient, ids: string[]): Promise<void> {
+  await db.$transaction(async (tx) => {
+    await tx.$executeRawUnsafe('SET LOCAL session_replication_role = replica');
+    const tables = await tx.$queryRaw<{ table_name: string }[]>`
+      SELECT table_name FROM information_schema.columns
+      WHERE table_schema = 'public' AND column_name = 'organization_id'`;
+    for (const { table_name } of tables) {
+      await tx.$executeRawUnsafe(`DELETE FROM "${table_name}" WHERE organization_id = ANY($1::uuid[])`, ids);
+    }
+    await tx.organization.deleteMany({ where: { id: { in: ids } } });
+  });
+}
+
+/** Firma tokens como los de Supabase Auth, con una clave local. */
+export async function createTokens() {
+  process.env.SUPABASE_URL = SUPABASE_URL;
+  const pair = await generateKeyPair('ES256');
+  const keys = createLocalJWKSet({ keys: [{ ...(await exportJWK(pair.publicKey)), kid: 'test', alg: 'ES256' }] });
+  return {
+    keys,
+    sign: (sub: string, email?: string) =>
+      new SignJWT({ sub, role: 'authenticated', ...(email ? { email } : {}) })
+        .setProtectedHeader({ alg: 'ES256', kid: 'test' })
+        .setIssuer(`${SUPABASE_URL}/auth/v1`)
+        .setAudience('authenticated')
+        .setExpirationTime('1h')
+        .sign(pair.privateKey),
+  };
+}
+
+export interface TestUser {
+  authUserId: string;
+  email: string;
+  token: string;
+}
+
+export async function createUser(tokens: Awaited<ReturnType<typeof createTokens>>, name: string): Promise<TestUser> {
+  const authUserId = randomUUID();
+  const email = `${name}-${authUserId.slice(0, 8)}@test.local`;
+  return { authUserId, email, token: await tokens.sign(authUserId, email) };
+}
+
+/** Cliente HTTP de una persona en un club. */
+export function apiAs(app: Express, user: TestUser, organizationId?: string) {
+  const send = (method: 'get' | 'post' | 'patch' | 'put' | 'delete', path: string) => {
+    const req = request(app)[method](`/api/v1${path}`).set('Authorization', `Bearer ${user.token}`);
+    return organizationId ? req.set('X-Organization-Id', organizationId) : req;
+  };
+  return {
+    get: (path: string) => send('get', path),
+    post: (path: string, body?: object) => send('post', path).send(body ?? {}),
+    patch: (path: string, body: object) => send('patch', path).send(body),
+    put: (path: string, body: object) => send('put', path).send(body),
+    delete: (path: string) => send('delete', path),
+    raw: (path: string) => send('post', path),
+  };
+}
