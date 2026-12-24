@@ -193,7 +193,10 @@ describe('importación, padrón y emisión', () => {
 
   it('no emite si falta un precio, y muestra el resumen antes', async () => {
     periodId = (await ok(club.post('/billing-periods', { year: 2026, month: 8, dueDate: '2026-08-10' }), 201)).id;
-    // Los socios importados ingresaron hoy: para agosto se adelanta su ingreso.
+    // Los socios importados ingresaron hoy: para agosto quedan afuera, y el resumen lo dice.
+    const early = await ok(club.get(`/billing-periods/${periodId}/preview`));
+    expect(early.items).toHaveLength(0);
+    expect(early.joinedLaterCount).toBeGreaterThan(500);
     await db.person.updateMany({ where: { organizationId: orgA }, data: { joinedOn: new Date('2026-01-01') } });
     const preview = await ok(club.get(`/billing-periods/${periodId}/preview`));
     expect(preview.categoriesWithoutPrice).toEqual(['Activo', 'Cadete']);

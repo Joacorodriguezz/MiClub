@@ -25,7 +25,7 @@ const unauthorized = () =>
 export function tenantGuard(auth: SessionAuth | undefined): RequestHandler {
   if (!auth) {
     return (_req, res) => {
-      res.status(503).json({ error: 'Auth no configurada' });
+      res.status(503).json({ error: 'El servicio no está disponible. Probá de nuevo en un minuto' });
     };
   }
   return requireSession(auth.runtimeClient, auth.keys);

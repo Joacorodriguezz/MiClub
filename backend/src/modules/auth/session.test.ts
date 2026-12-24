@@ -45,7 +45,7 @@ describe('GET /session sin base', () => {
     const health = await request(app).get('/health');
 
     expect(session.status).toBe(503);
-    expect(session.body).toEqual({ error: 'Auth no configurada' });
+    expect(session.body).toEqual({ error: 'El servicio no está disponible. Probá de nuevo en un minuto' });
     expect(health.status).toBe(200);
   });
 

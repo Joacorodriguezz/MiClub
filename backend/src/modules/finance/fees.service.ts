@@ -14,6 +14,8 @@ export interface FeePreview {
   alreadyIssuedCount: number;
   /** Cuentas cuya cuota da 0 (categorías exentas). */
   exemptCount: number;
+  /** Socios activos que ingresaron después de ese mes: no se les cobra. */
+  joinedLaterCount: number;
   /** Categorías con socios activos y sin precio: bloquean la emisión. */
   categoriesWithoutPrice: string[];
 }
@@ -35,7 +37,7 @@ export async function previewFees(
   const dueDate = formatDateOnly(period.dueDate);
   const lastDay = new Date(Date.UTC(period.year, period.month, 0));
 
-  const [people, prices, issued] = await Promise.all([
+  const [people, prices, issued, joinedLaterCount] = await Promise.all([
     tx.person.findMany({
       where: { organizationId, status: 'ACTIVE', joinedOn: { lte: lastDay }, account: { deletedAt: null } },
       orderBy: [{ lastName: 'asc' }, { firstName: 'asc' }],
@@ -53,6 +55,9 @@ export async function previewFees(
     tx.charge.findMany({
       where: { organizationId, billingPeriodId: periodId, type: 'FEE' },
       select: { accountId: true },
+    }),
+    tx.person.count({
+      where: { organizationId, status: 'ACTIVE', joinedOn: { gt: lastDay }, account: { deletedAt: null } },
     }),
   ]);
 
@@ -88,6 +93,7 @@ export async function previewFees(
     totalCents: items.reduce((acc, item) => acc + item.amountCents, 0n),
     alreadyIssuedCount: alreadyIssued.size,
     exemptCount,
+    joinedLaterCount,
     categoriesWithoutPrice: [...missing].sort(),
   };
 }
