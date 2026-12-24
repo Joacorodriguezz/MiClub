@@ -26,6 +26,8 @@ Un reintento de reversión devuelve el asiento original. La cuenta corriente con
 
 - El club conecta su cuenta por OAuth; los tokens se guardan cifrados.
 - El link `/pagar/:token` es público, va firmado y no lleva datos personales.
+- La vuelta de Mercado Pago trae el id del pago (`?volver=`). `GET /public/pay/:token?pago=<id>`
+  informa si se acreditó, aunque queden otras cuotas. Solo responde por pagos de esa cuenta.
 - El webhook valida la firma, guarda el aviso y encola. El pago se lee de la API de MP: el
   contenido del aviso no se usa. Repetirlo no duplica.
 - La reconciliación compara los últimos tres días, registra lo que falte e informa diferencias.

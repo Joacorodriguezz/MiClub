@@ -24,7 +24,7 @@ const WEBHOOK_SECRET = 'secreto-webhook';
 
 // --- Dobles ---
 const remote = new Map<string, ProviderPayment>();
-const provider = { user: `mp-${randomUUID()}`, revoked: false, checkouts: [] as string[] };
+const provider = { user: `mp-${randomUUID()}`, revoked: false, checkouts: [] as string[], returnUrl: '' };
 const payments: PaymentProvider = {
   authorizationUrl: (state) => `https://mp.test/auth?state=${encodeURIComponent(state)}`,
   exchangeCode: async () => ({
@@ -33,9 +33,10 @@ const payments: PaymentProvider = {
   refresh: async () => {
     throw new ProviderAuthError('revocado');
   },
-  createCheckout: async (token, { intentId }) => {
+  createCheckout: async (token, { intentId, returnUrl }) => {
     expect(token).toBe('ACCESS');
     provider.checkouts.push(intentId);
+    provider.returnUrl = returnUrl;
     return { id: `pref-${intentId}`, url: `https://mp.test/pay/${intentId}` };
   },
   getPayment: async (_token, id) => {
@@ -335,7 +336,18 @@ describe('Mercado Pago', () => {
     await ok(notify('1001', { secret: 'otro' }), 401);
     for (let i = 0; i < 5; i += 1) await ok(notify('1001'));
     await ok(notify('1001', { id: 'otra-notificación' }));
+    expect(new URL(provider.returnUrl).searchParams.get('volver')).toBe(intentId);
+    const status = async (id: string) => (await ok(request(app).get(`/api/v1/public/pay/${token}`).query({ pago: id }))).paymentStatus;
+    expect(await status(intentId)).toBe('PENDING');
     await runJobs();
+    // Se acreditó aunque quede deuda. Un pago ajeno a esta cuenta no se informa.
+    expect(await status(intentId)).toBe('PAID');
+    const stranger = await db.account.findFirstOrThrow({ where: { organizationId: orgA, id: { not: accountId } } });
+    const foreign = await db.paymentIntent.create({
+      data: { organizationId: orgA, accountId: stranger.id, chargeIds: [], amountCents: 100n, expiresAt: new Date(Date.now() + 3600_000) },
+    });
+    expect(await status(foreign.id)).toBeNull();
+    expect(await status('1')).toBeNull();
     expect(await db.payment.count({ where: { organizationId: orgA, externalReference: 'mp:1001' } })).toBe(1);
     expect(await debt()).toMatchObject({ debtCents: 600_000, creditCents: 0 });
   });

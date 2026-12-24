@@ -200,8 +200,12 @@ async function resolveLink(services: Services, token: string) {
   return { organizationId: link.organization_id, accountId: link.account_id };
 }
 
-/** Lo que ve quien abre el link: qué debe y por qué. Sin DNI, teléfono ni email. */
-export async function publicStatement(services: Services, token: string) {
+/**
+ * Lo que ve quien abre el link: qué debe y por qué. Sin DNI, teléfono ni email.
+ * Con `intentId` (la vuelta de Mercado Pago) informa además si ese pago ya se registró:
+ * la deuda sola no alcanza, porque se puede pagar una parte de las cuotas.
+ */
+export async function publicStatement(services: Services, token: string, intentId?: string) {
   const { organizationId, accountId } = await resolveLink(services, token);
   return withTenant(organizationId, async (tx) => {
     const [organization, account, integration, statement] = [
@@ -210,7 +214,12 @@ export async function publicStatement(services: Services, token: string) {
       await tx.paymentIntegration.findFirst({ where: { organizationId, status: 'CONNECTED' }, select: { status: true } }),
       await getAccountStatement(tx, organizationId, accountId),
     ];
+    // Solo pagos de la cuenta de este link.
+    const intent = intentId && UUID.test(intentId)
+      ? await tx.paymentIntent.findFirst({ where: { organizationId, accountId, id: intentId }, select: { status: true } })
+      : null;
     return {
+      paymentStatus: intent ? (intent.status === 'PAID' ? 'PAID' as const : 'PENDING' as const) : null,
       organizationName: organization.name,
       accountName: account.name,
       canPayOnline: Boolean(services.payments && integration),
@@ -256,7 +265,7 @@ export async function startCheckout(services: Services, token: string, chosen: s
   const checkout = await withAccessToken(online, organizationId, (accessToken) =>
     payments.createCheckout(accessToken, {
       intentId: intent.id, title: intent.title, amountCents: intent.amountCents, expiresAt: intent.expiresAt,
-      returnUrl: `${frontendUrl}/pagar/${token}?volver=1`,
+      returnUrl: `${frontendUrl}/pagar/${token}?volver=${intent.id}`,
     }),
   ).catch(() => {
     throw new HttpError(502, 'Mercado Pago no respondió. Probá de nuevo en unos minutos');

@@ -131,7 +131,7 @@ export function createPublicRouter(services: Services | undefined): Router {
     '/public/pay/:token',
     limit(60),
     asyncHandler(async (req, res) => {
-      res.json(serialize(await publicStatement(services, req.params.token ?? '')));
+      res.json(serialize(await publicStatement(services, req.params.token ?? '', typeof req.query.pago === 'string' ? req.query.pago : undefined)));
     }),
   );
   router.post(

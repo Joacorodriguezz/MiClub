@@ -76,6 +76,8 @@ export interface MercadoPago {
 }
 export interface PublicStatement {
   organizationName: string; accountName: string; canPayOnline: boolean; debtCents: number;
+  /** Estado del pago con el que se vuelve de Mercado Pago. Null si no se preguntó por uno. */
+  paymentStatus: 'PAID' | 'PENDING' | null;
   charges: { id: string; concept: string; dueDate: string; overdue: boolean; outstandingCents: number }[];
 }
 export interface Receipt {

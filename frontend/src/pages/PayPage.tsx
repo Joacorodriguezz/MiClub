@@ -11,11 +11,15 @@ export function PayPage() {
   const { token = '' } = useParams();
   const [params] = useSearchParams();
   const path = `/public/pay/${encodeURIComponent(token)}`;
-  const query = useQuery(path, async (signal) => (await (await request(path, { signal })).json()) as PublicStatement);
+  const returning = params.get('volver');
+  const statementPath = returning ? `${path}?pago=${encodeURIComponent(returning)}` : path;
+  const query = useQuery(statementPath, async (signal) => (await (await request(statementPath, { signal })).json()) as PublicStatement);
   const [skipped, setSkipped] = useState<ReadonlySet<string>>(new Set());
   const { run, busy, error } = useAction();
   // Recién vuelto de Mercado Pago, el pago puede tardar en acreditarse: se espera sin ofrecer pagar de nuevo.
-  const [waiting, setWaiting] = useState(params.has('volver'));
+  const [gaveUp, setGaveUp] = useState(false);
+  const paid = query.data?.paymentStatus === 'PAID';
+  const waiting = returning !== null && !gaveUp && !paid;
   const { reload } = query;
   useEffect(() => {
     if (!waiting) return;
@@ -48,13 +52,14 @@ export function PayPage() {
                 <h1>Estamos confirmando tu pago</h1>
                 <Notice kind="info">Mercado Pago nos avisa cuando se acredita. Esta página se actualiza sola; también podés cerrarla.</Notice>
                 <p>Pendiente por ahora: <Money cents={s.debtCents} strong /></p>
-                <div className="row"><button type="button" className="secondary" onClick={() => setWaiting(false)}>No llegué a pagar</button></div>
+                <div className="row"><button type="button" className="secondary" onClick={() => setGaveUp(true)}>No llegué a pagar</button></div>
               </>
             );
           }
           return (
             <>
               <h1>{s.accountName}</h1>
+              {paid && <div className="pay-done" role="status"><span className="stamp">Pagado</span><p><strong>Recibimos tu pago. ¡Gracias!</strong> Abajo está lo que todavía queda pendiente.</p></div>}
               <p className="muted">{!s.canPayOnline || s.charges.length === 1 ? 'Esto es lo que tenés pendiente.' : 'Elegí qué cuotas querés pagar ahora.'}</p>
               <ul className="coupons">
                 {s.charges.map((c) => {
