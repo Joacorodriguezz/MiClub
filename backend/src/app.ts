@@ -1,10 +1,17 @@
 import cors from 'cors';
+import { rateLimit } from 'express-rate-limit';
 import express, { type Express, type Request, type Response } from 'express';
 import { buildCorsOptions } from './config/cors';
 import { log } from './infrastructure/logging/logger';
 import { requestLogger } from './infrastructure/logging/requestLog';
 import { captureError } from './infrastructure/observability/sentry';
 import { createSessionRouter, type SessionAuth } from './modules/auth/router';
+import type { Services } from './config/services';
+import { createImportsRouter } from './modules/imports/imports.routes';
+import { createOrganizationsRouter } from './modules/organizations/organizations.routes';
+import { createCollectionRouter, createPublicRouter } from './modules/payments/online.routes';
+import { createTransfersRouter } from './modules/payments/transfers.routes';
+import { createPeopleRouter } from './modules/people/people.routes';
 import { createFinanceRouter } from './modules/finance/finance.routes';
 import { createPaymentsRouter } from './modules/payments/payments.routes';
 import { errorHandler } from './shared/http/error-handler';
@@ -38,7 +45,7 @@ async function defaultReadinessProbe(): Promise<void> {
 }
 
 /**
- * Construye la aplicación Express (sin rutas de negocio todavía).
+ * Construye la aplicación Express.
  *
  * Cada módulo de `src/modules/*` expone su router y se monta acá; los de
  * negocio, bajo `/api/v1` y detrás del middleware de auth.
@@ -47,15 +54,43 @@ async function defaultReadinessProbe(): Promise<void> {
 export function createApp(options?: {
   readinessProbe?: ReadinessProbe;
   auth?: SessionAuth;
+  /** Mercado Pago, IA y cifrado. Sin esto, esas funciones responden 503. */
+  services?: Services;
 }): Express {
   const readinessProbe = options?.readinessProbe ?? defaultReadinessProbe;
   let lastReadiness: { ok: boolean; at: number } | null = null;
   const app = express();
+  app.disable('x-powered-by');
+  // Detrás del proxy del hosting, la IP real viene en X-Forwarded-For. La usa el límite de pedidos.
+  if (process.env.NODE_ENV === 'production') app.set('trust proxy', 1);
 
   // CORS antes del body parser: JSON inválido sigue respondiendo con headers CORS.
   app.use(cors(buildCorsOptions()));
   app.use(requestLogger);
-  app.use(express.json());
+  app.use((_req, res, next) => {
+    res.set({
+      'X-Content-Type-Options': 'nosniff',
+      'Referrer-Policy': 'no-referrer',
+      'Cache-Control': 'no-store',
+      'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'",
+      'Strict-Transport-Security': 'max-age=31536000',
+    });
+    next();
+  });
+  app.use(
+    '/api/v1',
+    rateLimit({
+      windowMs: 60_000, limit: 600, standardHeaders: true, legacyHeaders: false,
+      // Los avisos de Mercado Pago comparten IP entre todos los clubes.
+      skip: (req) => req.path.startsWith('/webhooks/'),
+      message: { error: 'Demasiados pedidos. Esperá un minuto' },
+    }),
+  );
+  // El archivo del importador se recibe crudo en su ruta, después de validar la sesión.
+  const parseJson = express.json();
+  app.use((req, res, next) =>
+    req.method === 'POST' && req.path === '/api/v1/imports' ? next() : parseJson(req, res, next),
+  );
 
   app.get('/health', (_req: Request, res: Response) => {
     res.status(200).json({
@@ -97,8 +132,18 @@ export function createApp(options?: {
   });
 
   app.use(createSessionRouter(options?.auth));
-  app.use('/api/v1', createFinanceRouter(options?.auth));
-  app.use('/api/v1', createPaymentsRouter(options?.auth));
+  const { auth, services } = options ?? {};
+  app.use(
+    '/api/v1',
+    createPublicRouter(services),
+    createOrganizationsRouter(auth),
+    createPeopleRouter(auth),
+    createFinanceRouter(auth),
+    createPaymentsRouter(auth),
+    createCollectionRouter(services, auth),
+    createTransfersRouter(services, auth),
+    createImportsRouter(services, auth),
+  );
 
   app.use((_req: Request, res: Response) => {
     res.status(404).json({ error: 'Not Found' });

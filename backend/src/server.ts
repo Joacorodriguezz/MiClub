@@ -1,6 +1,9 @@
 import { createApp } from './app';
 import { buildCorsOptions, validateProductionEnv } from './config/cors';
 import { checkRuntimeDatabase } from './infrastructure/database/readiness';
+import { createServices } from './config/services';
+import { startWorker } from './infrastructure/jobs/queue';
+import { createJobHandlers } from './jobs';
 import { createRuntimeClient } from './infrastructure/database/runtimeClient';
 import { log } from './infrastructure/logging/logger';
 import { initSentry } from './infrastructure/observability/sentry';
@@ -38,9 +41,27 @@ if (!auth && process.env.NODE_ENV === 'production') {
   process.exit(1);
 }
 
+const services = createConfiguredServices();
+const worker = services ? startWorker(services.client, createJobHandlers(services)) : null;
+if (services && worker) services.wakeWorker = worker.wake;
+
+function createConfiguredServices() {
+  if (!auth) return undefined;
+  try {
+    const created = createServices(auth.runtimeClient);
+    if (!created.payments) log({ level: 'warn', msg: 'Cobro online desactivado: faltan credenciales de Mercado Pago' });
+    if (!created.ai) log({ level: 'warn', msg: 'IA desactivada: falta ANTHROPIC_API_KEY' });
+    return created;
+  } catch (error) {
+    log({ level: 'error', msg: error instanceof Error ? error.message : 'Error de configuración' });
+    process.exit(1);
+  }
+}
+
 // Con auth, /ready prueba el rol de runtime: es la conexión de todo el tráfico autenticado.
 const app = createApp({
   auth,
+  services,
   readinessProbe: auth ? () => checkRuntimeDatabase(auth.runtimeClient) : undefined,
 });
 
@@ -56,6 +77,14 @@ function createAuth(): { runtimeClient: ReturnType<typeof createRuntimeClient> }
   return { runtimeClient: createRuntimeClient(databaseUrl) };
 }
 
-app.listen(PORT, '0.0.0.0', () => {
+const server = app.listen(PORT, '0.0.0.0', () => {
   log({ level: 'info', msg: 'escuchando' });
+});
+
+// El hosting avisa antes de reemplazar la instancia: se termina lo que está en curso.
+process.once('SIGTERM', () => {
+  server.close();
+  void Promise.resolve(worker?.stop())
+    .then(() => auth?.runtimeClient.$disconnect())
+    .finally(() => process.exit(0));
 });

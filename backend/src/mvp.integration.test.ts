@@ -1,0 +1,451 @@
+import { createHmac, randomBytes, randomUUID } from 'node:crypto';
+import type { Express } from 'express';
+import request from 'supertest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { createApp } from './app';
+import type { Services } from './config/services';
+import { createCrypto } from './infrastructure/crypto/crypto';
+import { withTenant } from './infrastructure/database/tenant';
+import { drainJobs } from './infrastructure/jobs/queue';
+import { verifySignature } from './infrastructure/payments/mercadopago';
+import { type PaymentProvider, ProviderAuthError, type ProviderPayment } from './infrastructure/payments/provider';
+import { createJobHandlers } from './jobs';
+import type { AiProvider } from './modules/ai/provider';
+import { reconcile } from './modules/payments/online.service';
+import { adminClient, apiAs, createTokens, createUser, deleteOrganizations, runtimeClient, type TestUser } from './testing/helpers';
+
+/**
+ * El recorrido del MVP (docs/03) por HTTP contra un Postgres real, con Mercado Pago y la
+ * IA simulados. Los `it` corren en orden y comparten el estado del club A.
+ */
+const db = adminClient();
+const client = runtimeClient();
+const WEBHOOK_SECRET = 'secreto-webhook';
+
+// --- Dobles ---
+const remote = new Map<string, ProviderPayment>();
+const provider = { user: `mp-${randomUUID()}`, revoked: false, checkouts: [] as string[] };
+const payments: PaymentProvider = {
+  authorizationUrl: (state) => `https://mp.test/auth?state=${encodeURIComponent(state)}`,
+  exchangeCode: async () => ({
+    providerUserId: provider.user, accessToken: 'ACCESS', refreshToken: 'REFRESH', expiresAt: new Date(Date.now() + 180 * 86400_000),
+  }),
+  refresh: async () => {
+    throw new ProviderAuthError('revocado');
+  },
+  createCheckout: async (token, { intentId }) => {
+    expect(token).toBe('ACCESS');
+    provider.checkouts.push(intentId);
+    return { id: `pref-${intentId}`, url: `https://mp.test/pay/${intentId}` };
+  },
+  getPayment: async (_token, id) => {
+    if (provider.revoked) throw new ProviderAuthError('revocado');
+    return remote.get(id) ?? null;
+  },
+  listPayments: async () => [...remote.values()],
+  verifyNotification: (input) => verifySignature(WEBHOOK_SECRET, input),
+};
+const aiInputs: string[] = [];
+let aiValue: unknown = null;
+const ai: AiProvider = {
+  model: 'falso',
+  generate: async ({ input, schema }) => {
+    aiInputs.push(JSON.stringify(input));
+    const parsed = schema.safeParse(aiValue);
+    return { value: parsed.success ? parsed.data : null, inputTokens: 100, outputTokens: 10 } as never;
+  },
+};
+
+let services: Services;
+let app: Express;
+let owner: TestUser;
+let other: TestUser;
+let admin: TestUser;
+let orgA: string;
+let orgB: string;
+let club: ReturnType<typeof apiAs>;
+const runJobs = () => drainJobs(client, createJobHandlers(services));
+
+async function ok<T extends { status: number; body: any }>(pending: PromiseLike<T>, status = 200): Promise<any> {
+  const res = await pending;
+  expect(res.status, JSON.stringify(res.body)).toBe(status);
+  return res.body;
+}
+
+function notify(paymentId: string, overrides: { id?: string; secret?: string } = {}) {
+  const ts = '1700000000';
+  const v1 = createHmac('sha256', overrides.secret ?? WEBHOOK_SECRET).update(`id:${paymentId};request-id:req;ts:${ts};`).digest('hex');
+  return request(app)
+    .post(`/api/v1/webhooks/mercado-pago?data.id=${paymentId}&type=payment`)
+    .set('x-signature', `ts=${ts},v1=${v1}`)
+    .set('x-request-id', 'req')
+    .send({ id: overrides.id ?? `n-${paymentId}`, type: 'payment', action: 'payment.updated', user_id: provider.user, data: { id: paymentId } });
+}
+
+const remotePayment = (id: string, intentId: string | null, amountCents: bigint, status: ProviderPayment['status'] = 'APPROVED') =>
+  remote.set(id, { id, status, amountCents, refundedCents: 0n, currency: 'ARS', paidAt: new Date(), externalReference: intentId });
+
+beforeAll(async () => {
+  const tokens = await createTokens();
+  [owner, other, admin] = [await createUser(tokens, 'duena'), await createUser(tokens, 'ajeno'), await createUser(tokens, 'admin')];
+  services = {
+    client, crypto: createCrypto(randomBytes(32).toString('base64')), payments, ai, frontendUrl: 'https://miclub.test', wakeWorker: () => undefined,
+  };
+  app = createApp({ auth: { runtimeClient: client, keys: tokens.keys }, services });
+});
+
+afterAll(async () => {
+  await deleteOrganizations(db, [orgA, orgB].filter(Boolean));
+  await db.user.deleteMany({ where: { authUserId: { in: [owner, other, admin].map((u) => u.authUserId) } } });
+  await Promise.all([db.$disconnect(), client.$disconnect()]);
+});
+
+describe('club y permisos', () => {
+  it('una persona registrada crea su club y queda como dueña', async () => {
+    expect((await ok(apiAs(app, owner).get('/me/organizations'))).organizations).toEqual([]);
+    orgA = (await ok(apiAs(app, owner).post('/organizations', { name: 'Club Atlético Á' }), 201)).id;
+    orgB = (await ok(apiAs(app, other).post('/organizations', { name: 'Club B' }), 201)).id;
+    expect((await ok(apiAs(app, owner).get('/me/organizations'))).organizations).toEqual([{ id: orgA, name: 'Club Atlético Á', role: 'OWNER' }]);
+    club = apiAs(app, owner, orgA);
+  });
+
+  it('sin token no hay acceso y el club ajeno responde 403', async () => {
+    expect((await request(app).get('/api/v1/me/organizations')).status).toBe(401);
+    expect((await apiAs(app, other, orgA).get('/accounts')).status).toBe(403);
+  });
+
+  it('el dueño suma un administrador, que no puede tocar la configuración ni Mercado Pago', async () => {
+    await ok(club.post('/members', { email: admin.email }), 404);
+    await ok(apiAs(app, admin).get('/me/organizations'));
+    await ok(club.post('/members', { email: admin.email }), 201);
+    const asAdmin = apiAs(app, admin, orgA);
+    await ok(asAdmin.get('/accounts'));
+    await ok(asAdmin.patch('/organization', { dueDay: 5 }), 403);
+    await ok(asAdmin.post('/mercado-pago/connect'), 403);
+    await ok(asAdmin.post('/members', { email: other.email }), 403);
+    await ok(club.patch('/organization', { dueDay: 15 }));
+  });
+
+  it('volver a sumar a la dueña no la degrada, y el club no queda sin dueño', async () => {
+    await ok(club.post('/members', { email: owner.email, role: 'ADMIN' }), 201);
+    const { members } = await ok(club.get('/members'));
+    const self = members.find((m: { email: string }) => m.email === owner.email);
+    expect(self.role).toBe('OWNER');
+    await ok(club.delete(`/members/${self.id}`), 400);
+  });
+});
+
+describe('importación, padrón y emisión', () => {
+  let periodId: string;
+
+  it('importa 500 socios con datos sucios y un reporte de descartes', async () => {
+    const lines = ['Apellido y Nombre;DNI;Categoría;Teléfono;Email'];
+    for (let i = 0; i < 500; i += 1) {
+      const dni = i % 10 === 0 ? 'no tiene' : `30.${String(100 + Math.floor(i / 10))}.${String(100 + (i % 10))}`;
+      lines.push(`Apellido${String.fromCharCode(97 + (i % 26))}${String.fromCharCode(97 + Math.floor(i / 26))} Nombre;${dni};${i % 2 ? 'Activo' : ' ACTIVO'};;repetido@test.local`);
+    }
+    lines.push('Total;500;;;');
+    aiValue = null; // Respuesta inválida: tiene que quedar el plan por reglas.
+    const { id } = await ok(
+      club.raw('/imports').set('Content-Type', 'text/csv').set('X-File-Name', encodeURIComponent('padrón.csv')).send(lines.join('\n')), 201,
+    );
+    expect((await ok(club.get(`/imports/${id}`))).status).toBe('ANALYZING');
+    await runJobs();
+    const batch = await ok(club.get(`/imports/${id}`));
+    expect(batch).toMatchObject({ status: 'READY', planSource: 'rules', fileName: 'padrón.csv' });
+    expect(batch.notice).toMatch(/reglas/);
+    expect(batch.preview.people).toHaveLength(500);
+    expect(batch.preview.discarded).toHaveLength(1);
+
+    await ok(club.post(`/imports/${id}/confirm`, { expectedPeople: 499 }), 409);
+    const report = await ok(club.post(`/imports/${id}/confirm`, { expectedPeople: 500 }));
+    expect(report).toMatchObject({ people: 500, newCategories: ['Activo'] });
+    await ok(club.post(`/imports/${id}/confirm`, { expectedPeople: 500 }), 409);
+    const stored = await db.importBatch.findUniqueOrThrow({ where: { id } });
+    expect(stored.rows).toEqual([]);
+  });
+
+  it('usa el plan de la IA, sin mandarle documentos, y paga una sola vez por archivo', async () => {
+    aiValue = {
+      sheet: 0, headerRow: 0, nameOrder: 'LAST_FIRST', discardRows: [],
+      categories: [{ from: 'Cad.', to: 'Cadete' }],
+      columns: [
+        { index: 0, field: 'lastName', confidence: 'high' }, { index: 1, field: 'firstName', confidence: 'high' },
+        { index: 2, field: 'dni', confidence: 'medium' }, { index: 3, field: 'category', confidence: 'high' },
+        { index: 4, field: 'familyGroup', confidence: 'medium' }, { index: 5, field: 'phone', confidence: 'high' },
+      ],
+    };
+    const calls = aiInputs.length;
+    const file = 'Col1;Col2;Nº;Tipo X;Col5;Col6\nPérez;Marta;40111222;Cad.;7;221 555-1234\nGómez;Tomás;40111333;Cadete;7;\nRuiz;Eva;40111444;Cadete;;';
+    let batch;
+    for (let i = 0; i < 2; i += 1) {
+      const { id } = await ok(club.raw('/imports').set('Content-Type', 'text/csv').send(file), 201);
+      await runJobs();
+      batch = await ok(club.get(`/imports/${id}`));
+    }
+    expect(aiInputs.length - calls).toBe(1);
+    expect(aiInputs.at(-1)).not.toContain('40111222');
+    expect(batch).toMatchObject({ planSource: 'ai', status: 'READY' });
+    expect(batch.preview.categories).toEqual([{ name: 'Cadete', count: 3 }]);
+    expect(batch.preview.groups.map((g: { rows: number[] }) => g.rows.length)).toEqual([2, 1]);
+    await ok(club.post(`/imports/${batch.id}/confirm`, { expectedPeople: 3 }));
+  });
+
+  it('no emite si falta un precio, y muestra el resumen antes', async () => {
+    periodId = (await ok(club.post('/billing-periods', { year: 2026, month: 8, dueDate: '2026-08-10' }), 201)).id;
+    // Los socios importados ingresaron hoy: para agosto se adelanta su ingreso.
+    await db.person.updateMany({ where: { organizationId: orgA }, data: { joinedOn: new Date('2026-01-01') } });
+    const preview = await ok(club.get(`/billing-periods/${periodId}/preview`));
+    expect(preview.categoriesWithoutPrice).toEqual(['Activo', 'Cadete']);
+    await ok(club.post(`/billing-periods/${periodId}/issue`, { expectedTotalCents: 0 }), 409);
+
+    const { categories } = await ok(club.get('/categories'));
+    for (const c of categories) {
+      const price = c.name === 'Cadete' ? 800_000 : 1_500_000;
+      await ok(club.post(`/categories/${c.id}/prices`, { amountCents: price, validFrom: '2026-01-01' }), 201);
+      // Un aumento posterior al vencimiento no cambia agosto.
+      await ok(club.post(`/categories/${c.id}/prices`, { amountCents: price * 2, validFrom: '2026-09-01' }), 201);
+    }
+  });
+
+  it('emite desde el padrón: la familia paga una sola cuota sumada, y reemitir no duplica', async () => {
+    const preview = await ok(club.get(`/billing-periods/${periodId}/preview`));
+    expect(preview.items).toHaveLength(502);
+    expect(preview.totalCents).toBe(500 * 1_500_000 + 3 * 800_000);
+    await ok(club.post(`/billing-periods/${periodId}/issue`, { expectedTotalCents: 1 }), 409);
+    const [first, second] = await Promise.all([1, 2].map(() => club.post(`/billing-periods/${periodId}/issue`, { expectedTotalCents: preview.totalCents })));
+    expect([first!.status, second!.status]).toEqual([200, 200]);
+    expect([first!.body.createdCount, second!.body.createdCount].sort()).toEqual([0, 502]);
+    expect(await db.charge.count({ where: { organizationId: orgA } })).toBe(502);
+  });
+
+  it('busca sin acentos por socio, filtra morosos y exporta', async () => {
+    const found = await ok(club.get('/accounts?search=gomez%20tomas'));
+    expect(found).toMatchObject({ total: 1, accounts: [{ name: 'Familia Pérez', debtCents: 1_600_000, peopleCount: 2 }] });
+    expect((await ok(club.get('/accounts?status=IN_ARREARS&limit=5'))).total).toBe(502);
+    const csv = await club.get('/accounts/export.csv?search=perez%20marta');
+    expect(csv.text).toContain('Familia Pérez;221 555-1234;;2;16000,00');
+    const dashboard = await ok(club.get('/dashboard'));
+    expect(dashboard).toMatchObject({ activePeople: 503, accountsInArrears: 502, period: { month: 8, collectedCents: 0 } });
+  });
+
+  it('da de baja sin borrar, y deja quién y cuándo', async () => {
+    const { categories } = await ok(club.get('/categories'));
+    const account = await ok(club.post('/accounts', {
+      people: [{ firstName: 'Rita', lastName: 'Sosa', dni: '20.123.456', categoryId: categories[0].id }],
+    }), 201);
+    await ok(club.post('/accounts', { people: [{ firstName: 'Otra', lastName: 'Sosa', dni: '20123456', categoryId: categories[0].id }] }), 409);
+    const { people } = await ok(club.get(`/accounts/${account.id}`));
+    await ok(club.patch(`/people/${people[0].id}`, { status: 'INACTIVE' }));
+    await ok(club.patch(`/people/${people[0].id}`, { firstName: 'X' }), 409);
+    const after = await ok(club.get(`/accounts/${account.id}`));
+    expect(after.people[0]).toMatchObject({ status: 'INACTIVE', firstName: 'Rita' });
+    const { entries } = await ok(club.get('/audit-logs'));
+    expect(entries[0]).toMatchObject({ entity: 'person', action: 'update', by: owner.email, before: { status: 'ACTIVE' }, after: { status: 'INACTIVE' } });
+  });
+});
+
+describe('cuenta corriente', () => {
+  let accountId: string;
+  const statement = () => ok(club.get(`/accounts/${accountId}/statement`));
+
+  it('cargo suelto, bonificación y anulación sin tocar el cargo original', async () => {
+    accountId = (await ok(club.get('/accounts?search=ruiz'))).accounts[0].id;
+    const charge = await ok(club.post(`/accounts/${accountId}/charges`, {
+      type: 'REGISTRATION', concept: 'Matrícula', amountCents: 50_000, dueDate: '2026-08-20',
+    }), 201);
+    const url = `/charges/${charge.id}/adjustments`;
+    await ok(club.post(url, { type: 'DISCOUNT', amountCents: 60_000, reason: 'Beca' }), 400);
+    await ok(club.post(url, { type: 'DISCOUNT', amountCents: 20_000, reason: 'Beca' }), 201);
+    let s = await statement();
+    expect(s.charges[1]).toMatchObject({ amountCents: 50_000, adjustedCents: 20_000, outstandingCents: 30_000, status: 'PENDING', period: null });
+    await ok(club.post(url, { type: 'VOID', reason: 'Error de carga' }), 201);
+    await ok(club.post(url, { type: 'VOID', reason: 'De nuevo' }), 409);
+    s = await statement();
+    expect(s.charges[1]).toMatchObject({ outstandingCents: 0, status: 'VOIDED' });
+    expect(s.totals).toMatchObject({ debtCents: 800_000, adjustedCents: 50_000 });
+  });
+
+  it('un pago puede elegir qué cargo cancela, y tiene constancia', async () => {
+    const extra = await ok(club.post(`/accounts/${accountId}/charges`, {
+      type: 'EXTRAORDINARY', concept: 'Rifa', amountCents: 10_000, dueDate: '2026-12-31',
+    }), 201);
+    const { payment } = await ok(club.post(`/accounts/${accountId}/payments`, { amountCents: 15_000, method: 'CASH', chargeId: extra.id }).set('Idempotency-Key', randomUUID()), 201);
+    const receipt = await ok(club.get(`/payments/${payment.id}/receipt`));
+    expect(receipt.applied.map((a: { concept: string; amountCents: number }) => [a.concept, a.amountCents]).sort()).toEqual([['Cuota 08/2026', 5_000], ['Rifa', 10_000]]);
+    const reversed = await ok(club.post(`/accounts/${accountId}/payments/${payment.id}/reversal`, { reason: 'No existió' }));
+    expect(reversed.reason).toBe('No existió');
+    expect((await statement()).totals.debtCents).toBe(810_000);
+  });
+
+  it('la base rechaza ajustar o cobrar de más aunque el código se equivoque', async () => {
+    const [charge] = (await statement()).charges;
+    const user = await db.user.findFirstOrThrow({ where: { authUserId: owner.authUserId } });
+    await expect(withTenant(orgA, (tx) => tx.chargeAdjustment.create({
+      data: { organizationId: orgA, chargeId: charge.id, type: 'DISCOUNT', amountCents: 900_000n, reason: 'x', userId: user.id },
+    }), client)).rejects.toThrow(/supera lo que falta/);
+    await expect(db.chargeAdjustment.updateMany({ where: { organizationId: orgA }, data: { amountCents: 1n } })).rejects.toThrow(/inmutables/);
+  });
+});
+
+describe('Mercado Pago', () => {
+  let token: string;
+  let accountId: string;
+  const debt = async () => (await ok(club.get(`/accounts/${accountId}/statement`))).totals;
+  const pay = async () => {
+    const { url } = await ok(request(app).post(`/api/v1/public/pay/${token}/checkout`).send({}));
+    return url.split('/').at(-1) as string;
+  };
+
+  it('conecta la cuenta del club con los tokens cifrados', async () => {
+    const { url } = await ok(club.post('/mercado-pago/connect'));
+    const state = new URL(url).searchParams.get('state')!;
+    // El state de un club no sirve para otro.
+    await ok(apiAs(app, other, orgB).post('/mercado-pago/callback', { code: 'c', state }), 400);
+    await ok(club.post('/mercado-pago/callback', { code: 'c', state }));
+    const row = await db.paymentIntegration.findUniqueOrThrow({ where: { organizationId: orgA } });
+    expect(JSON.stringify(row)).not.toMatch(/ACCESS|REFRESH/);
+    // La misma cuenta no puede cobrar para dos clubes.
+    const second = await ok(apiAs(app, other, orgB).post('/mercado-pago/connect'));
+    await ok(apiAs(app, other, orgB).post('/mercado-pago/callback', { code: 'c', state: new URL(second.url).searchParams.get('state')! }), 409);
+    expect((await ok(club.get('/mercado-pago'))).status).toBe('CONNECTED');
+  });
+
+  it('el link muestra la deuda sin datos personales y arma el mensaje de WhatsApp', async () => {
+    accountId = (await ok(club.get('/accounts?search=marta'))).accounts[0].id;
+    const { messages } = await ok(club.post('/collection-messages', { accountIds: [accountId] }));
+    expect(messages[0].whatsappUrl).toMatch(/^https:\/\/wa\.me\/5492215551234\?text=/);
+    token = messages[0].link.split('/').at(-1);
+    const again = await ok(club.post('/collection-messages', { accountIds: [accountId] }));
+    expect(again.messages[0].link).toBe(messages[0].link);
+    const page = await ok(request(app).get(`/api/v1/public/pay/${token}`));
+    expect(page).toMatchObject({ organizationName: 'Club Atlético Á', debtCents: 1_600_000, canPayOnline: true });
+    expect(JSON.stringify(page)).not.toMatch(/40111222|555-1234/);
+    await ok(request(app).get(`/api/v1/public/pay/${token.slice(0, -2)}xx`), 404);
+  });
+
+  it('el mismo webhook cinco veces produce un solo pago', async () => {
+    const intentId = await pay();
+    expect(await pay()).toBe(intentId);
+    expect(provider.checkouts.filter((id) => id === intentId)).toHaveLength(1);
+    remotePayment('1001', intentId, 1_000_000n);
+    await ok(notify('1001', { secret: 'otro' }), 401);
+    for (let i = 0; i < 5; i += 1) await ok(notify('1001'));
+    await ok(notify('1001', { id: 'otra-notificación' }));
+    await runJobs();
+    expect(await db.payment.count({ where: { organizationId: orgA, externalReference: 'mp:1001' } })).toBe(1);
+    expect(await debt()).toMatchObject({ debtCents: 600_000, creditCents: 0 });
+  });
+
+  it('un pago mayor a la deuda deja saldo a favor, aunque el webhook nunca llegue', async () => {
+    const intentId = await pay();
+    remotePayment('1002', intentId, 700_000n);
+    remotePayment('1003', null, 5n); // Una venta del club ajena a MiClub.
+    remotePayment('1004', randomUUID(), 5n); // Referencia desconocida: a revisión.
+    await reconcile(services, orgA);
+    expect(await debt()).toMatchObject({ debtCents: 0, creditCents: 100_000 });
+    const { lastReconciliation } = await ok(club.get('/mercado-pago'));
+    expect(lastReconciliation).toMatchObject({ createdCount: 1, checkedCount: 4 });
+    expect(lastReconciliation.discrepancies.map((d: { reference: string }) => d.reference)).toEqual(['1004']);
+    await reconcile(services, orgA);
+    expect(await db.payment.count({ where: { organizationId: orgA, method: 'MERCADO_PAGO' } })).toBe(2);
+  });
+
+  it('una devolución informada por Mercado Pago reabre la deuda', async () => {
+    const original = remote.get('1001')!;
+    remote.set('1001', { ...original, status: 'REVERSED', refundedCents: original.amountCents });
+    await ok(notify('1001', { id: 'devolución' }));
+    await runJobs();
+    expect(await debt()).toMatchObject({ debtCents: 900_000, paidCents: 700_000, creditCents: 0 });
+  });
+
+  it('si el club revoca el acceso, lo marca y sigue funcionando a mano', async () => {
+    provider.revoked = true;
+    await ok(notify('1002', { id: 'revocado' }));
+    await runJobs();
+    expect((await ok(club.get('/mercado-pago'))).status).toBe('REVOKED');
+    expect((await ok(request(app).get(`/api/v1/public/pay/${token}`))).canPayOnline).toBe(false);
+    await ok(request(app).post(`/api/v1/public/pay/${token}/checkout`).send({}), 409);
+  });
+});
+
+describe('conciliación de transferencias', () => {
+  const add = async (description: string, externalReference: string) => {
+    await ok(club.post('/transfers', { transfers: [{ description, amountCents: 100_000, occurredOn: '2026-12-01', externalReference }] }), 201);
+    await runJobs();
+    const { transfers } = await ok(club.get('/transfers'));
+    return transfers.find((t: { description: string }) => t.description === description);
+  };
+
+  it('la IA sugiere, una persona confirma y la próxima vez no hace falta la IA', async () => {
+    aiValue = { candidate: 0, confidence: 'high', reason: 'Coincide el apellido.' };
+    const transfer = await add('TRANSF DE EVA RUIZ', 'T1');
+    expect(transfer.suggestion).toMatchObject({ source: 'ai', confidence: 'high' });
+    const { accountId } = transfer.suggestion;
+    // Sugerir no mueve plata.
+    expect(await db.payment.count({ where: { organizationId: orgA, method: 'TRANSFER' } })).toBe(0);
+    await ok(club.post(`/transfers/${transfer.id}/confirm`, { accountId }));
+    await ok(club.post(`/transfers/${transfer.id}/confirm`, { accountId }), 409);
+    expect((await ok(club.get(`/accounts/${accountId}/statement`))).totals.debtCents).toBe(710_000);
+
+    const calls = aiInputs.length;
+    const next = await add('Transf. de Eva Ruíz', 'T2');
+    expect(next.suggestion).toMatchObject({ source: 'alias', accountId });
+    expect(aiInputs.length).toBe(calls);
+    await ok(club.post(`/transfers/${next.id}/discard`));
+  });
+
+  it('con baja confianza no sugiere, y repetir la referencia no duplica', async () => {
+    aiValue = { candidate: 0, confidence: 'low', reason: 'Dudoso.' };
+    const transfer = await add('PAGO TOMAS', 'T3');
+    expect(transfer.suggestion).toMatchObject({ source: 'rules', accountId: null });
+    const repeated = await ok(club.post('/transfers', { transfers: [{ description: 'x', amountCents: 1, occurredOn: '2026-12-01', externalReference: 'T3' }] }), 201);
+    expect(repeated).toEqual({ createdCount: 0, skippedCount: 1 });
+    const metrics = await ok(club.get('/ai/metrics'));
+    expect(metrics.transfers).toMatchObject({ accepted: 1, corrected: 0 });
+    expect(metrics.tokensThisMonth).toBeGreaterThan(0);
+  });
+
+  it('sin presupuesto de IA, todo sigue con reglas', async () => {
+    process.env.AI_MONTHLY_TOKEN_BUDGET = '0';
+    try {
+      const calls = aiInputs.length;
+      const transfer = await add('DEPOSITO TOMAS GOMEZ', 'T4');
+      expect(transfer.suggestion.source).toBe('rules');
+      expect(aiInputs.length).toBe(calls);
+    } finally {
+      delete process.env.AI_MONTHLY_TOKEN_BUDGET;
+    }
+  });
+});
+
+describe('aislamiento de todas las tablas', () => {
+  it('cada tabla con organization_id tiene RLS forzado, datos de prueba y cero filas para otro club', async () => {
+    const tables = await db.$queryRaw<{ name: string; forced: boolean }[]>`
+      SELECT c.relname AS name, (c.relrowsecurity AND c.relforcerowsecurity) AS forced
+      FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid AND a.attname = 'organization_id'
+      WHERE c.relnamespace = 'public'::regnamespace AND c.relkind = 'r'`;
+    expect(tables.length).toBeGreaterThanOrEqual(22);
+    for (const { name, forced } of tables) {
+      expect(forced, name).toBe(true);
+      const count = (org: string) => withTenant(org, async (tx) => {
+        const [row] = await tx.$queryRawUnsafe<{ n: number }[]>(`SELECT count(*)::int AS n FROM "${name}" WHERE organization_id = $1::uuid`, orgA);
+        return row!.n;
+      }, client);
+      // Sin filas propias, el cero del otro club no probaría nada.
+      expect(await count(orgA), name).toBeGreaterThan(0);
+      expect(await count(orgB), name).toBe(0);
+    }
+  });
+
+  it('por la API, el club B no encuentra nada del club A', async () => {
+    const accountA = (await ok(club.get('/accounts?search=ruiz'))).accounts[0].id;
+    const b = apiAs(app, other, orgB);
+    expect((await ok(b.get('/accounts'))).total).toBe(0);
+    await ok(b.get(`/accounts/${accountA}`), 404);
+    await ok(b.patch(`/accounts/${accountA}`, { name: 'x' }), 404);
+    await ok(b.post(`/accounts/${accountA}/payments`, { amountCents: 1, method: 'CASH' }).set('Idempotency-Key', randomUUID()), 404);
+    await ok(b.post(`/accounts/${accountA}/charges`, { type: 'EXTRAORDINARY', concept: 'x', amountCents: 1, dueDate: '2026-12-31' }), 404);
+    expect((await ok(b.post('/collection-messages', { accountIds: [accountA] }))).messages).toEqual([]);
+  });
+});
