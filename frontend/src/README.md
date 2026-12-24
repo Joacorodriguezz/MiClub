@@ -19,6 +19,9 @@ Carpetas:
 - `shared/` — components, hooks, api, utils, types realmente transversales.
 - `assets/` — estáticos.
 
-La raíz (`/`) consulta `GET /health` y `GET /ready` usando `VITE_API_URL`.
-`/ingresar` inicia sesión con Supabase Auth y manda el access token a `GET /session`.
-Si `VITE_SUPABASE_URL` o `VITE_SUPABASE_ANON_KEY` están vacías o en el placeholder, no llama a Supabase.
+Hoy existen el panel del club (`app/AdminApp.tsx`) y la página pública `/pagar/:token`, que se
+descarga sin el código de administración. `/estado` muestra `/health` y `/ready`.
+
+- Los pedidos pasan por `useClub()` (con token y club) o por `request()` (públicos).
+- Los importes viajan en centavos enteros. `pesos()` y `parsePesos()` son la única conversión.
+- Sin `VITE_SUPABASE_URL` y `VITE_SUPABASE_ANON_KEY`, el ingreso avisa que falta configurarlo.

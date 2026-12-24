@@ -37,11 +37,11 @@ export function StatusPage() {
   }, [load]);
 
   return (
-    <main className="page">
+    <main className="narrow">
       <h1>MiClub</h1>
-      <p className="lead">Estado de la API. Esta pantalla no pide datos de socios.</p>
+      <p className="muted">Estado de la API. Esta pantalla no pide datos de socios.</p>
       <p className="nav">
-        <Link to="/ingresar">Entrar</Link>
+        <Link to="/">Ir a MiClub</Link>
       </p>
 
       {apiUrl ? (
@@ -58,7 +58,7 @@ export function StatusPage() {
           </section>
         </>
       ) : (
-        <p className="banner" role="alert">
+        <p className="notice bad" role="alert">
           Falta <code>VITE_API_URL</code> o no es una URL http(s). Copiá{' '}
           <code>.env.example</code> a <code>.env.local</code> y completá la URL de la API.
         </p>
@@ -88,7 +88,7 @@ function CheckCard({ title, state }: { title: string; state: CheckState }) {
     return (
       <article className="card">
         <h2>{title}</h2>
-        <p className="pill bad">{state.message}</p>
+        <p className="tag bad">{state.message}</p>
       </article>
     );
   }

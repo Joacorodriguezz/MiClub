@@ -1,29 +1,19 @@
-import { BrowserRouter, Link, Route, Routes } from 'react-router-dom';
-import { LoginPage } from '../pages/LoginPage';
-import { StatusPage } from '../pages/StatusPage';
+import { lazy, Suspense } from 'react';
+import { BrowserRouter, Route, Routes } from 'react-router-dom';
+import { PayPage } from '../pages/PayPage';
+
+// La administración se descarga aparte: quien paga desde el celular no la necesita.
+const AdminApp = lazy(() => import('./AdminApp'));
 
 export function App() {
   return (
     <BrowserRouter>
-      <Routes>
-        <Route path="/" element={<StatusPage />} />
-        <Route path="/ingresar" element={<LoginPage />} />
-        <Route path="*" element={<NotFound />} />
-      </Routes>
+      <Suspense fallback={<main className="narrow"><p role="status">Cargando…</p></main>}>
+        <Routes>
+          <Route path="/pagar/:token" element={<PayPage />} />
+          <Route path="*" element={<AdminApp />} />
+        </Routes>
+      </Suspense>
     </BrowserRouter>
-  );
-}
-
-function NotFound() {
-  return (
-    <main className="page">
-      <h1>MiClub</h1>
-      <p className="banner" role="alert">
-        Esta ruta no existe.
-      </p>
-      <p>
-        <Link to="/">Volver al estado de la API</Link>
-      </p>
-    </main>
   );
 }

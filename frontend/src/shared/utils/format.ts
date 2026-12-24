@@ -1,0 +1,63 @@
+/** Montos: la API los manda como enteros de centavos. */
+export function pesos(cents: number): string {
+  const value = BigInt(Math.abs(cents));
+  const text = `$ ${(value / 100n).toLocaleString('es-AR')},${String(value % 100n).padStart(2, '0')}`;
+  return cents < 0 ? `-${text}` : text;
+}
+
+/**
+ * Lee un monto escrito a mano ("15.000", "15000,50", "$ 1.234,5") y lo pasa a centavos
+ * sin usar decimales. Null si es ambiguo o inválido.
+ */
+export function parsePesos(input: string): number | null {
+  const text = input.replace(/[\s$]/g, '');
+  const match = /^(\d{1,3}(?:\.\d{3})+|\d+)(?:,(\d{1,2}))?$/.exec(text);
+  if (!match) return null;
+  const cents = Number(match[1]!.replace(/\./g, '')) * 100 + Number((match[2] ?? '').padEnd(2, '0'));
+  return Number.isSafeInteger(cents) ? cents : null;
+}
+
+/** `YYYY-MM-DD` → `DD/MM/YYYY`, sin pasar por `Date` para no correr el día. */
+export const day = (date: string) => date.slice(0, 10).split('-').reverse().join('/');
+
+const inArgentina = new Intl.DateTimeFormat('es-AR', {
+  timeZone: 'America/Argentina/Buenos_Aires', dateStyle: 'short', timeStyle: 'short', hour12: false,
+});
+export const moment = (iso: string) => inArgentina.format(new Date(iso));
+
+/** Hoy en Argentina, `YYYY-MM-DD`. */
+export const today = (now = new Date()) =>
+  new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Argentina/Buenos_Aires' }).format(now);
+
+const MONTHS = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+export const periodName = (p: { year: number; month: number }) => `${MONTHS[p.month - 1]} ${p.year}`;
+
+export const METHODS = { CASH: 'Efectivo', TRANSFER: 'Transferencia', MERCADO_PAGO: 'Mercado Pago', OTHER: 'Otro' } as const;
+
+export interface PastedTransfer {
+  occurredOn: string;
+  description: string;
+  amountCents: number;
+  externalReference?: string;
+}
+
+/** Movimientos pegados del home banking: fecha, descripción, monto y referencia opcional. */
+export function parseTransfers(text: string): { transfers: PastedTransfer[]; invalidLines: number[] } {
+  const transfers: PastedTransfer[] = [];
+  const invalidLines: number[] = [];
+  text.split(/\r?\n/).forEach((line, index) => {
+    if (!line.trim()) return;
+    const [date = '', description = '', amount = '', reference = ''] = line.split(/\t|;/).map((cell) => cell.trim());
+    const match = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(date);
+    const cents = parsePesos(amount);
+    if (!match || !description || !cents) {
+      invalidLines.push(index + 1);
+      return;
+    }
+    transfers.push({
+      occurredOn: `${match[3]}-${match[2]!.padStart(2, '0')}-${match[1]!.padStart(2, '0')}`,
+      description, amountCents: cents, ...(reference ? { externalReference: reference } : {}),
+    });
+  });
+  return { transfers, invalidLines };
+}

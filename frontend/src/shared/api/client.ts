@@ -9,62 +9,68 @@ export type ApiCheck = {
  */
 export function readApiUrl(): string | null {
   const raw = import.meta.env.VITE_API_URL;
-  if (typeof raw !== 'string') {
-    return null;
-  }
+  if (typeof raw !== 'string') return null;
   const url = raw.trim().replace(/\/$/, '');
-  if (!url || !/^https?:\/\//.test(url)) {
-    return null;
+  return url && /^https?:\/\//.test(url) ? url : null;
+}
+
+/** Error con un mensaje listo para mostrar. */
+export class ApiError extends Error {
+  readonly status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
   }
-  return url;
 }
 
-const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-export function isOrganizationId(value: string): boolean {
-  return UUID_PATTERN.test(value.trim());
+export interface RequestOptions {
+  method?: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
+  /** Objeto (va como JSON) o archivo (va tal cual). */
+  body?: unknown;
+  headers?: Record<string, string>;
+  signal?: AbortSignal;
 }
 
-/**
- * Pide `GET /session` con el access token de Supabase y el club elegido.
- * No loguea el token ni el email.
- */
-export async function getSession(accessToken: string, organizationId: string): Promise<ApiCheck> {
+/** Llama a `/api/v1`. Sin `credentials` es una ruta pública. */
+export async function request(
+  path: string,
+  { method = 'GET', body, headers, signal }: RequestOptions = {},
+  credentials?: { token: string; clubId: string | null },
+): Promise<Response> {
   const base = readApiUrl();
-  if (!base) {
-    throw new Error('Falta VITE_API_URL');
+  if (!base) throw new ApiError(0, 'Falta configurar la dirección de la API (VITE_API_URL).');
+  const isFile = body instanceof Blob;
+  let response: Response;
+  try {
+    response = await fetch(`${base}/api/v1${path}`, {
+      method,
+      signal,
+      cache: 'no-store',
+      headers: {
+        Accept: 'application/json',
+        ...(credentials ? { Authorization: `Bearer ${credentials.token}` } : {}),
+        ...(credentials?.clubId ? { 'X-Organization-Id': credentials.clubId } : {}),
+        ...(body === undefined ? {} : { 'Content-Type': isFile ? 'application/octet-stream' : 'application/json' }),
+        ...headers,
+      },
+      body: body === undefined ? undefined : isFile ? body : JSON.stringify(body),
+    });
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    throw new ApiError(0, 'No hay conexión con el servidor. Probá de nuevo en un minuto.');
   }
-  const response = await fetch(`${base}/session`, {
-    headers: {
-      Accept: 'application/json',
-      Authorization: `Bearer ${accessToken}`,
-      'X-Organization-Id': organizationId.trim(),
-    },
-  });
-  return readJsonBody(response);
+  if (response.ok) return response;
+  const detail = (await response.json().catch(() => null)) as { error?: unknown } | null;
+  const known = response.status < 500 || response.status === 502 || response.status === 503;
+  throw new ApiError(
+    response.status,
+    known && typeof detail?.error === 'string' ? detail.error : 'El servidor tuvo un problema. Probá de nuevo.',
+  );
 }
 
 export async function getApiCheck(path: '/health' | '/ready'): Promise<ApiCheck> {
   const base = readApiUrl();
-  if (!base) {
-    throw new Error('Falta VITE_API_URL');
-  }
-
-  const response = await fetch(`${base}${path}`, {
-    headers: { Accept: 'application/json' },
-  });
-  return readJsonBody(response);
-}
-
-async function readJsonBody(response: Response): Promise<ApiCheck> {
-  const text = await response.text();
-  let body: unknown = null;
-  if (text) {
-    try {
-      body = JSON.parse(text) as unknown;
-    } catch {
-      body = null;
-    }
-  }
-  return { httpStatus: response.status, body };
+  if (!base) throw new Error('Falta VITE_API_URL');
+  const response = await fetch(`${base}${path}`, { headers: { Accept: 'application/json' } });
+  return { httpStatus: response.status, body: await response.json().catch(() => null) };
 }

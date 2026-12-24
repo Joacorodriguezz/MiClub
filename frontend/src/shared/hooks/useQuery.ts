@@ -1,0 +1,52 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+
+const text = (error: unknown) => (error instanceof Error ? error.message : 'Algo salió mal. Probá de nuevo.');
+
+/**
+ * Carga datos y los vuelve a pedir cuando cambia `key`. Con `key` null no pide nada.
+ * Una respuesta vieja nunca pisa a una nueva.
+ */
+export function useQuery<T>(key: string | null, load: (signal: AbortSignal) => Promise<T>) {
+  const [state, setState] = useState<{ key: string | null; data: T | null; error: string }>({ key: null, data: null, error: '' });
+  const [version, setVersion] = useState(0);
+  const loader = useRef(load);
+  loader.current = load;
+
+  useEffect(() => {
+    if (key === null) return;
+    const controller = new AbortController();
+    loader.current(controller.signal).then(
+      (data) => !controller.signal.aborted && setState({ key, data, error: '' }),
+      (error: unknown) => !controller.signal.aborted && setState((s) => ({ key, data: s.key === key ? s.data : null, error: text(error) })),
+    );
+    return () => controller.abort();
+  }, [key, version]);
+
+  const reload = useCallback(() => setVersion((v) => v + 1), []);
+  const current = state.key === key;
+  return { data: current ? state.data : null, error: current ? state.error : '', loading: key !== null && !current, reload };
+}
+
+/** Acción de escritura: evita el doble envío y guarda el error para mostrarlo. */
+export function useAction() {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const running = useRef(false);
+  const run = useCallback(async (action: () => Promise<unknown>): Promise<boolean> => {
+    if (running.current) return false;
+    running.current = true;
+    setBusy(true);
+    setError('');
+    try {
+      await action();
+      return true;
+    } catch (e) {
+      setError(text(e));
+      return false;
+    } finally {
+      running.current = false;
+      setBusy(false);
+    }
+  }, []);
+  return { run, busy, error, setError };
+}

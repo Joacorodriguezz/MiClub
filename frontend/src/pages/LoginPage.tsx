@@ -1,191 +1,98 @@
-import { AccountStatement } from '../features/finance/AccountStatement';
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import { Link } from 'react-router-dom';
-import { getSession, isOrganizationId, readApiUrl } from '../shared/api/client';
-import { createSupabase, readSupabaseConfig } from '../features/auth/supabase';
+import { useState, type FormEvent } from 'react';
+import { Navigate } from 'react-router-dom';
+import { useAuth } from '../features/auth/AuthContext';
+import { Field, Notice } from '../shared/components/ui';
+import { useAction } from '../shared/hooks/useQuery';
 
-type SessionView =
-  | { kind: 'idle' }
-  | { kind: 'loading' }
-  | { kind: 'in'; userId: string; organizationId: string; role: string }
-  | { kind: 'rejected'; message: string };
+type Mode = 'login' | 'register' | 'recover';
+const TITLES = { login: 'Ingresar', register: 'Crear cuenta', recover: 'Recuperar contraseña' };
 
 export function LoginPage() {
-  const apiUrl = useMemo(() => readApiUrl(), []);
-  const supabaseConfig = useMemo(() => readSupabaseConfig(), []);
-  const supabase = useMemo(
-    () => (supabaseConfig ? createSupabase(supabaseConfig) : null),
-    [supabaseConfig],
-  );
+  const { supabase, session, recovering, finishRecovery } = useAuth();
+  const [mode, setMode] = useState<Mode>('login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [organizationId, setOrganizationId] = useState('');
-  const [session, setSession] = useState<SessionView>({ kind: 'idle' });
+  const [sent, setSent] = useState('');
+  const { run, busy, error, setError } = useAction();
 
-  useEffect(() => {
-    const subscription = supabase?.auth.onAuthStateChange((_event, current) => {
-      setSession(previous => previous.kind === 'in' && previous.userId !== current?.user.id
-        ? { kind: 'idle' } : previous);
-    }).data.subscription;
-    return () => subscription?.unsubscribe();
-  }, [supabase]);
-
-  async function onSubmit(event: FormEvent) {
-    event.preventDefault();
-    if (!supabase) {
-      return;
-    }
-    const clubId = organizationId.trim();
-    if (!isOrganizationId(clubId)) {
-      setSession({ kind: 'rejected', message: 'El id del club tiene que ser un UUID.' });
-      return;
-    }
-    setSession({ kind: 'loading' });
-    setPassword('');
-
-    const { data, error } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
-    if (error || !data.session?.access_token) {
-      setSession({
-        kind: 'rejected',
-        message: error ? 'No se pudo iniciar sesión.' : 'Supabase no devolvió un token.',
-      });
-      return;
-    }
-
-    try {
-      const result = await getSession(data.session.access_token, clubId);
-      const body = result.body;
-      if (result.httpStatus === 200 && isSessionBody(body)) {
-        setSession({ kind: 'in', userId: data.session.user.id, organizationId: body.organizationId, role: body.role });
-        return;
-      }
-      const message =
-        typeof body === 'object' && body !== null && 'error' in body && typeof body.error === 'string'
-          ? body.error
-          : `HTTP ${result.httpStatus}`;
-      setSession({ kind: 'rejected', message });
-    } catch {
-      setSession({ kind: 'rejected', message: 'No se pudo contactar /session.' });
-    }
-  }
-
-  async function signOut() {
-    await supabase?.auth.signOut();
-    setSession({ kind: 'idle' });
-  }
-
-  const missing = missingEnv(Boolean(apiUrl), Boolean(supabaseConfig));
-
-  return (
-    <main className="page">
-      <h1>MiClub</h1>
-      <p className="lead">Entrada de administradores. El socio no inicia sesión.</p>
-      <p className="nav">
-        <Link to="/">Estado de la API</Link>
-      </p>
-
-      {missing.length > 0 ? (
-        <p className="banner" role="alert">
-          Faltan variables de entorno: {missing.join(', ')}. Copiá <code>.env.example</code> a{' '}
-          <code>.env.local</code> y completalas. Con los placeholders del ejemplo esta pantalla no llama a
-          ningún servicio.
-        </p>
-      ) : (
-        <form className="form" onSubmit={(event) => void onSubmit(event)}>
-          <label>
-            Email
-            <input
-              type="email"
-              autoComplete="username"
-              value={email}
-              onChange={(event) => setEmail(event.target.value)}
-              required
-            />
-          </label>
-          <label>
-            Contraseña
-            <input
-              type="password"
-              autoComplete="current-password"
-              value={password}
-              onChange={(event) => setPassword(event.target.value)}
-              required
-            />
-          </label>
-          <label>
-            Id del club
-            <input
-              type="text"
-              autoComplete="off"
-              spellCheck={false}
-              value={organizationId}
-              onChange={(event) => setOrganizationId(event.target.value)}
-              required
-            />
-          </label>
-          <p className="hint">
-            La API acepta el club solo si el usuario del token es miembro. El token viaja en{' '}
-            <code>Authorization</code> y el id en <code>X-Organization-Id</code>.
-          </p>
-          <button type="submit" disabled={session.kind === 'loading'}>
-            Entrar
-          </button>
-          {session.kind === 'in' ? (
-            <button type="button" className="secondary" onClick={() => void signOut()}>
-              Salir
-            </button>
-          ) : null}
-          <SessionResult session={session} />
-        </form>
-      )}
-      {session.kind === 'in' && supabase && (
-        <AccountStatement key={session.organizationId + session.userId}
-          club={session.organizationId} userId={session.userId} auth={supabase} />
-      )}
-    </main>
-  );
-}
-
-function missingEnv(hasApi: boolean, hasSupabase: boolean): string[] {
-  const missing: string[] = [];
-  if (!hasApi) {
-    missing.push('VITE_API_URL');
-  }
-  if (!hasSupabase) {
-    missing.push('VITE_SUPABASE_URL');
-    missing.push('VITE_SUPABASE_ANON_KEY');
-  }
-  return missing;
-}
-
-function isSessionBody(body: unknown): body is { organizationId: string; role: string } {
-  return (
-    typeof body === 'object' &&
-    body !== null &&
-    'organizationId' in body &&
-    typeof body.organizationId === 'string' &&
-    'role' in body &&
-    typeof body.role === 'string'
-  );
-}
-
-function SessionResult({ session }: { session: SessionView }) {
-  if (session.kind === 'idle') {
-    return null;
-  }
-  if (session.kind === 'loading') {
-    return <p>Entrando…</p>;
-  }
-  if (session.kind === 'rejected') {
+  if (!supabase) {
     return (
-      <p className="banner" role="alert">
-        {session.message}
-      </p>
+      <main className="narrow">
+        <h1>MiClub</h1>
+        <Notice>
+          El ingreso no está configurado en este ambiente: faltan VITE_SUPABASE_URL y VITE_SUPABASE_ANON_KEY.
+        </Notice>
+      </main>
     );
   }
+  if (session && !recovering) return <Navigate to="/" replace />;
+
+  const go = (next: Mode) => {
+    setMode(next);
+    setError('');
+    setSent('');
+  };
+
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    void run(async () => {
+      const auth = supabase!.auth;
+      const address = email.trim();
+      if (recovering) {
+        const { error: failed } = await auth.updateUser({ password });
+        if (failed) throw new Error('No se pudo cambiar la contraseña. Pedí un link nuevo o elegí otra.');
+        finishRecovery();
+      } else if (mode === 'login') {
+        const { error: failed } = await auth.signInWithPassword({ email: address, password });
+        if (failed) {
+          throw new Error(failed.code === 'email_not_confirmed'
+            ? 'Falta confirmar tu email. Revisá tu casilla.'
+            : failed.status === 400 ? 'El email o la contraseña no coinciden.' : 'No se pudo ingresar. Probá de nuevo.');
+        }
+      } else if (mode === 'register') {
+        const { data, error: failed } = await auth.signUp({
+          email: address, password, options: { emailRedirectTo: window.location.origin },
+        });
+        if (failed) throw new Error(failed.code === 'weak_password' ? 'Elegí una contraseña más larga.' : 'No se pudo crear la cuenta. Probá de nuevo.');
+        if (!data.session) setSent('Te mandamos un email para confirmar la cuenta. Abrilo y volvé a ingresar.');
+      } else {
+        // El mensaje es el mismo exista o no la cuenta: no se revela quién está registrado.
+        await auth.resetPasswordForEmail(address, { redirectTo: `${window.location.origin}/ingresar` });
+        setSent('Si hay una cuenta con ese email, te llega un link para elegir otra contraseña.');
+      }
+    });
+  }
+
+  const title = recovering ? 'Elegí una contraseña nueva' : TITLES[mode];
   return (
-    <p className="pill ok" role="status">
-      Club {session.organizationId} · {session.role}
-    </p>
+    <main className="narrow">
+      <h1>MiClub</h1>
+      <p className="muted">El padrón y las cuotas de tu club, en un solo lugar.</p>
+      <form className="card form" onSubmit={submit}>
+        <h2>{title}</h2>
+        {!recovering && (
+          <Field label="Email">
+            <input type="email" autoComplete="username" required value={email} onChange={(e) => setEmail(e.target.value)} />
+          </Field>
+        )}
+        {(recovering || mode !== 'recover') && (
+          <Field label="Contraseña" hint={recovering || mode === 'register' ? 'Al menos 8 caracteres.' : undefined}>
+            <input type="password" required minLength={recovering || mode === 'register' ? 8 : undefined}
+              autoComplete={recovering || mode === 'register' ? 'new-password' : 'current-password'}
+              value={password} onChange={(e) => setPassword(e.target.value)} />
+          </Field>
+        )}
+        <Notice>{error}</Notice>
+        <Notice kind="ok">{sent}</Notice>
+        <button disabled={busy}>{recovering ? 'Guardar contraseña' : mode === 'recover' ? 'Enviar link' : title}</button>
+      </form>
+      {!recovering && (
+        <p className="row">
+          {mode !== 'login' && <button type="button" className="link" onClick={() => go('login')}>Ya tengo cuenta</button>}
+          {mode !== 'register' && <button type="button" className="link" onClick={() => go('register')}>Crear una cuenta</button>}
+          {mode !== 'recover' && <button type="button" className="link" onClick={() => go('recover')}>Olvidé mi contraseña</button>}
+        </p>
+      )}
+    </main>
   );
 }
