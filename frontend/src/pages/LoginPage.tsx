@@ -1,7 +1,7 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { Navigate } from 'react-router-dom';
 import { useAuth } from '../features/auth/AuthContext';
-import { Field, Notice } from '../shared/components/ui';
+import { Crest, Field, Notice, Stub } from '../shared/components/ui';
 import { useAction } from '../shared/hooks/useQuery';
 
 type Mode = 'login' | 'register' | 'recover';
@@ -14,15 +14,17 @@ export function LoginPage() {
   const [password, setPassword] = useState('');
   const [sent, setSent] = useState('');
   const { run, busy, error, setError } = useAction();
+  const title = recovering ? 'Elegí una contraseña nueva' : TITLES[mode];
+  useEffect(() => { document.title = `${title} | MiClub`; }, [title]);
 
   if (!supabase) {
     return (
-      <main className="narrow">
-        <h1>MiClub</h1>
+      <Gate>
+        <h1>Ingresar</h1>
         <Notice>
           El ingreso no está configurado en este ambiente: faltan VITE_SUPABASE_URL y VITE_SUPABASE_ANON_KEY.
         </Notice>
-      </main>
+      </Gate>
     );
   }
   if (session && !recovering) return <Navigate to="/" replace />;
@@ -63,15 +65,12 @@ export function LoginPage() {
     });
   }
 
-  const title = recovering ? 'Elegí una contraseña nueva' : TITLES[mode];
   return (
-    <main className="narrow">
-      <h1>MiClub</h1>
-      <p className="muted">El padrón y las cuotas de tu club, en un solo lugar.</p>
-      <form className="card form" onSubmit={submit}>
-        <h2>{title}</h2>
+    <Gate>
+      <h1>{title}</h1>
+      <form className="form" onSubmit={submit}>
         {!recovering && (
-          <Field label="Email">
+          <Field label="Email" hint={mode === 'recover' ? 'Te mandamos un link para elegir otra contraseña.' : undefined}>
             <input type="email" autoComplete="username" required value={email} onChange={(e) => setEmail(e.target.value)} />
           </Field>
         )}
@@ -84,15 +83,43 @@ export function LoginPage() {
         )}
         <Notice>{error}</Notice>
         <Notice kind="ok">{sent}</Notice>
-        <button disabled={busy}>{recovering ? 'Guardar contraseña' : mode === 'recover' ? 'Enviar link' : title}</button>
+        <button className="wide" disabled={busy}>
+          {busy ? 'Un momento…' : recovering ? 'Guardar contraseña' : mode === 'recover' ? 'Enviar link' : title}
+        </button>
       </form>
       {!recovering && (
-        <p className="row">
+        <nav aria-label="Otras opciones de ingreso">
           {mode !== 'login' && <button type="button" className="link" onClick={() => go('login')}>Ya tengo cuenta</button>}
-          {mode !== 'register' && <button type="button" className="link" onClick={() => go('register')}>Crear una cuenta</button>}
-          {mode !== 'recover' && <button type="button" className="link" onClick={() => go('recover')}>Olvidé mi contraseña</button>}
-        </p>
+          {mode === 'login' && <button type="button" className="link" onClick={() => go('recover')}>Olvidé mi contraseña</button>}
+          {mode !== 'register' && <button type="button" className="link" onClick={() => go('register')}>Crear una cuenta para mi club</button>}
+        </nav>
       )}
-    </main>
+    </Gate>
+  );
+}
+
+/** Portada: la cancha vista desde arriba y un cupón cobrado, que es de lo que se trata. */
+function Gate({ children }: { children: ReactNode }) {
+  return (
+    <div className="gate">
+      <header className="pitch">
+        <svg className="lines" viewBox="0 0 600 800" preserveAspectRatio="xMidYMid slice" fill="none" stroke="#fff" strokeOpacity="0.13" strokeWidth="5" aria-hidden="true">
+          <path d="M-10 560h620M175 -10v150h250V-10M250 -10v60h100v-60M235 140a75 75 0 0 0 130 0" />
+          <circle cx="300" cy="560" r="130" /><circle cx="300" cy="560" r="5" />
+        </svg>
+        <div className="brand"><Crest name="Mi Club" size={40} />MiClub</div>
+        <div>
+          <p className="claim">El padrón y las cuotas de tu club, sin planillas perdidas.</p>
+          <div className="ticket" aria-hidden="true">
+            <Stub year={2026} month={8} tone="ok" />
+            <div className="ticket-body">
+              <p><strong>Sosa, Marta</strong><small>Cuota de agosto</small><span className="money strong">$ 15.000,00</span></p>
+              <span className="stamp">Pagado</span>
+            </div>
+          </div>
+        </div>
+      </header>
+      <main className="door">{children}</main>
+    </div>
   );
 }

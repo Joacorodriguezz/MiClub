@@ -50,3 +50,11 @@ export function useAction() {
   }, []);
   return { run, busy, error, setError };
 }
+
+/** Mientras llega la consulta nueva sigue mostrando la anterior: al filtrar, la lista no parpadea. */
+export function useKept<T>(query: { data: T | null; error: string; loading: boolean; reload: () => void }) {
+  const last = useRef<T | null>(null);
+  if (query.data !== null) last.current = query.data;
+  const stale = query.data === null && !query.error && last.current !== null;
+  return { ...query, data: stale ? last.current : query.data, stale };
+}

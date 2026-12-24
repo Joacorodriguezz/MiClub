@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useClub } from '../features/auth/AuthContext';
-import { Notice } from '../shared/components/ui';
+import { PageHeader } from '../shared/components/layout';
+import { Loading, Notice } from '../shared/components/ui';
 
 /** Vuelta de Mercado Pago después de autorizar. */
 export function ConnectPage() {
@@ -25,9 +26,9 @@ export function ConnectPage() {
   }, [api, code, state]);
   return (
     <>
-      <h1>Mercado Pago</h1>
-      {result ? <Notice kind={result.ok ? 'ok' : 'bad'}>{result.text}</Notice> : <p role="status">Conectando la cuenta…</p>}
-      <p><Link to="/club">Ir a la configuración del club</Link></p>
+      <PageHeader title="Conectar Mercado Pago" />
+      {result ? <Notice kind={result.ok ? 'ok' : 'bad'}>{result.text}</Notice> : <><p>Conectando la cuenta…</p><Loading label="Conectando la cuenta…" /></>}
+      {result && <div className="row"><Link className="button" to="/">Ir al inicio</Link><Link className="button secondary" to="/club">Ver la configuración</Link></div>}
     </>
   );
 }

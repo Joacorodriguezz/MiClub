@@ -38,30 +38,28 @@ export function StatusPage() {
 
   return (
     <main className="narrow">
-      <h1>MiClub</h1>
-      <p className="muted">Estado de la API. Esta pantalla no pide datos de socios.</p>
-      <p className="nav">
-        <Link to="/">Ir a MiClub</Link>
-      </p>
-
+      <h1>Estado del servicio</h1>
+      <p className="muted"> Esta pantalla no pide datos de socios.</p>
+      
       {apiUrl ? (
         <>
-          <p className="api-url">
+          <p>
             API: <code>{apiUrl}</code>
           </p>
-          <button type="button" onClick={() => void load()} disabled={health.kind === 'loading'}>
-            Consultar de nuevo
-          </button>
+          <div className="row">
+            <button type="button" onClick={() => void load()} disabled={health.kind === 'loading'}>Consultar de nuevo</button>
+            <Link className="button secondary" to="/">Ir a MiClub</Link>
+          </div>
           <section className="checks" aria-live="polite">
-            <CheckCard title="/health" state={health} />
-            <CheckCard title="/ready" state={ready} />
+            <CheckCard title="La API responde (/health)" state={health} />
+            <CheckCard title="La base de datos responde (/ready)" state={ready} />
           </section>
         </>
       ) : (
-        <p className="notice bad" role="alert">
+        <div className="notice bad" role="alert"><div>
           Falta <code>VITE_API_URL</code> o no es una URL http(s). Copiá{' '}
           <code>.env.example</code> a <code>.env.local</code> y completá la URL de la API.
-        </p>
+        </div></div>
       )}
     </main>
   );
@@ -77,7 +75,7 @@ function toCheckState(result: PromiseSettledResult<ApiCheck>, path: string): Che
 function CheckCard({ title, state }: { title: string; state: CheckState }) {
   if (state.kind === 'loading') {
     return (
-      <article className="card">
+      <article className="sheet">
         <h2>{title}</h2>
         <p>Consultando…</p>
       </article>
@@ -86,9 +84,9 @@ function CheckCard({ title, state }: { title: string; state: CheckState }) {
 
   if (state.kind === 'error') {
     return (
-      <article className="card">
+      <article className="sheet">
         <h2>{title}</h2>
-        <p className="tag bad">{state.message}</p>
+        <p><span className="tag bad">{state.message}</span></p>
       </article>
     );
   }
@@ -98,12 +96,9 @@ function CheckCard({ title, state }: { title: string; state: CheckState }) {
   const healthy = httpStatus >= 200 && httpStatus < 300;
 
   return (
-    <article className="card">
+    <article className="sheet">
       <h2>{title}</h2>
-      <p className={healthy ? 'pill ok' : 'pill bad'}>
-        HTTP {httpStatus}
-        {apiStatus ? ` · ${apiStatus}` : ''}
-      </p>
+      <p><span className={healthy ? 'tag ok' : 'tag bad'}>{healthy ? 'Funciona' : 'Con problemas'}</span> HTTP {httpStatus}{apiStatus && `, ${apiStatus}`}</p>
       <Detail body={body} />
     </article>
   );
@@ -130,16 +125,16 @@ function Detail({ body }: { body: unknown }) {
   }
 
   return (
-    <dl>
+    <dl className="data">
       {uptime !== null ? (
         <>
-          <dt>uptime</dt>
+          <dt>Encendida hace</dt>
           <dd>{uptime.toFixed(1)} s</dd>
         </>
       ) : null}
       {timestamp !== null ? (
         <>
-          <dt>timestamp</dt>
+          <dt>Hora del servidor</dt>
           <dd>{timestamp}</dd>
         </>
       ) : null}

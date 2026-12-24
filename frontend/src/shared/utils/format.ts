@@ -32,6 +32,23 @@ export const today = (now = new Date()) =>
 const MONTHS = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
 export const periodName = (p: { year: number; month: number }) => `${MONTHS[p.month - 1]} ${p.year}`;
 
+export const shortMonth = (month: number) => MONTHS[month - 1]!.slice(0, 3);
+
+/** Iniciales para el escudo: saltea las palabras que comparten casi todos los clubes. */
+export function initials(name: string): string {
+  const words = name.split(/\s+/).filter((w) => /^\p{L}/u.test(w) && !/^(de|del|la|las|el|los|y|e)$/i.test(w));
+  const own = words.filter((w) => !/^(club|social|deportivo|deportiva|atl[eé]tico|atl[eé]tica|cultural|biblioteca|asociaci[oó]n|sociedad|fomento|centro)$/i.test(w));
+  return (own.length > 0 ? own : words).slice(0, 2).map((w) => w[0]!.toUpperCase()).join('') || 'MC';
+}
+
+/** Cómo queda la cuenta después de un pago. Es una vista previa: el saldo real lo devuelve la API. */
+export function afterPayment(debtCents: number, creditCents: number, amountCents: number) {
+  return {
+    debtCents: Math.max(debtCents - amountCents, 0),
+    creditCents: creditCents + Math.max(amountCents - debtCents, 0),
+  };
+}
+
 export const METHODS = { CASH: 'Efectivo', TRANSFER: 'Transferencia', MERCADO_PAGO: 'Mercado Pago', OTHER: 'Otro' } as const;
 
 export interface PastedTransfer {

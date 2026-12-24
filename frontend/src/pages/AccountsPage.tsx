@@ -1,21 +1,26 @@
 import { useDeferredValue, useState, type FormEvent } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useClub, useClubQuery } from '../features/auth/AuthContext';
 import { PersonFields, readPerson } from '../features/people/PersonFields';
-import { Field, Loaded, Money, Notice, Section, Table } from '../shared/components/ui';
-import { useAction } from '../shared/hooks/useQuery';
+import { Dialog } from '../shared/components/Dialog';
+import { Empty, PageHeader } from '../shared/components/layout';
+import { Field, Loaded, Loading, Money, Notice, Table } from '../shared/components/ui';
+import { useAction, useKept } from '../shared/hooks/useQuery';
 import type { AccountRow, Category } from '../shared/types/api';
 import { saveFile } from '../shared/utils/download';
 
 const PAGE = 50;
+const STATUSES = [['', 'Todos'], ['IN_ARREARS', 'En mora'], ['WITH_DEBT', 'Con deuda'], ['UP_TO_DATE', 'Al día']] as const;
 
 export function AccountsPage() {
   const { raw } = useClub();
   const categories = useClubQuery<{ categories: Category[] }>('/categories');
-  const [search, setSearch] = useState('');
-  const [status, setStatus] = useState('');
-  const [categoryId, setCategoryId] = useState('');
-  const [offset, setOffset] = useState(0);
+  // Los filtros viven en la dirección: al volver de una cuenta, la lista está como la dejaste.
+  const [params, setParams] = useSearchParams();
+  const [search, setSearch] = useState(params.get('buscar') ?? '');
+  const status = params.get('estado') ?? '';
+  const categoryId = params.get('categoria') ?? '';
+  const offset = Math.max(Number(params.get('desde')) || 0, 0);
   const [adding, setAdding] = useState(false);
   const { run, busy, error } = useAction();
   const filters = new URLSearchParams();
@@ -23,66 +28,86 @@ export function AccountsPage() {
   if (status) filters.set('status', status);
   if (categoryId) filters.set('categoryId', categoryId);
   const path = useDeferredValue(`/accounts?${filters}&limit=${PAGE}&offset=${offset}`);
-  const query = useClubQuery<{ total: number; accounts: AccountRow[] }>(path);
-  const filter = (set: (value: string) => void) => (e: { target: { value: string } }) => {
-    set(e.target.value);
-    setOffset(0);
-  };
+  const query = useKept(useClubQuery<{ total: number; accounts: AccountRow[] }>(path));
+  const set = (name: string, value: string) => setParams((current) => {
+    const next = new URLSearchParams(current);
+    if (value) next.set(name, value); else next.delete(name);
+    if (name !== 'desde') next.delete('desde');
+    return next;
+  }, { replace: true });
+  const filtered = filters.size > 0;
 
   return (
     <>
-      <header className="title">
-        <h1>Socios</h1>
-        <div className="row">
-          <button type="button" onClick={() => setAdding(!adding)} aria-expanded={adding}>Agregar cuenta</button>
-          <Link className="button secondary" to="/importar">Importar planilla</Link>
-        </div>
-      </header>
-      {adding && categories.data && <NewAccount categories={categories.data.categories} />}
-      <div className="filters">
-        <Field label="Buscar"><input type="search" placeholder="Nombre, apellido o DNI" value={search} onChange={filter(setSearch)} /></Field>
-        <Field label="Estado">
-          <select value={status} onChange={filter(setStatus)}>
-            <option value="">Todos</option><option value="IN_ARREARS">En mora</option>
-            <option value="WITH_DEBT">Con deuda</option><option value="UP_TO_DATE">Al día</option>
-          </select>
-        </Field>
+      <PageHeader title="Socios" actions={<>
+        <button type="button" onClick={() => setAdding(true)}>Agregar cuenta</button>
+        <Link className="button secondary" to="/importar">Importar planilla</Link>
+      </>}>
+        <p>Cada cuenta es un socio o un grupo familiar que paga junto.</p>
+      </PageHeader>
+      {adding && (
+        <Dialog title="Cuenta nueva" onClose={() => setAdding(false)}>
+          {categories.data ? <NewAccount categories={categories.data.categories} /> : categories.error ? <Notice>{categories.error}</Notice> : <Loading />}
+        </Dialog>
+      )}
+      {(filtered || query.data?.total !== 0) && <div className="filters">
+        <Field label="Buscar"><input type="search" placeholder="Nombre, apellido o DNI" value={search} onChange={(e) => { setSearch(e.target.value); set('buscar', e.target.value); }} /></Field>
         <Field label="Categoría">
-          <select value={categoryId} onChange={filter(setCategoryId)}>
+          <select value={categoryId} onChange={(e) => set('categoria', e.target.value)}>
             <option value="">Todas</option>
             {categories.data?.categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
           </select>
         </Field>
-      </div>
+        <fieldset>
+          <legend className="sr">Estado</legend>
+          <div className="segments">
+            {STATUSES.map(([value, label]) => (
+              <label key={value}><input type="radio" name="status" checked={status === value} onChange={() => set('estado', value)} />{label}</label>
+            ))}
+          </div>
+        </fieldset>
+      </div>}
       <Notice>{error}</Notice>
       <Loaded query={query}>
-        {({ total, accounts }) => total === 0 ? <p className="empty">No hay cuentas con esos filtros.</p> : (
-          <>
-            <p className="row between">
-              <span className="muted">{total} cuentas</span>
+        {({ total, accounts }) => total === 0 ? filtered ? (
+          <Empty title="Ninguna cuenta coincide" actions={<button type="button" className="secondary" onClick={() => { setSearch(''); setParams({}, { replace: true }); }}>Quitar filtros</button>}>
+            Probá con otra parte del nombre o con el DNI sin puntos.
+          </Empty>
+        ) : (
+          <Empty title="Todavía no hay socios" actions={<>
+            <Link className="button" to="/importar">Importar planilla</Link>
+            <button type="button" className="secondary" onClick={() => setAdding(true)}>Agregar uno a mano</button>
+          </>}>Si ya tienen un Excel, subilo como está.</Empty>
+        ) : (
+          <div className={query.stale ? 'stale' : undefined} aria-busy={query.stale}>
+            <div className="toolbar">
+              <p className="muted" role="status">{total} {total === 1 ? 'cuenta' : 'cuentas'}</p>
               <button type="button" className="link" disabled={busy}
                 onClick={() => void run(async () => saveFile(await (await raw(`/accounts/export.csv?${filters}`)).blob(), 'cuentas.csv'))}>
                 Exportar a Excel (CSV)
               </button>
-            </p>
-            <Table caption="Cuentas" head={['Cuenta', 'Socios', 'Estado', { label: 'Deuda', money: true }]}>
+            </div>
+            <Table caption="Cuentas" clickable head={['Cuenta', { label: 'Socios', wideOnly: true }, { label: 'Estado', wideOnly: true }, { label: 'Deuda', money: true }]}>
               {accounts.map((a) => (
                 <tr key={a.id}>
-                  <th scope="row"><Link to={`/cuentas/${a.id}`}>{a.name}</Link></th>
-                  <td>{a.peopleCount}</td>
-                  <td><AccountStatus account={a} /></td>
-                  <td className="num"><Money cents={a.debtCents} /></td>
+                  <th scope="row">
+                    <Link to={`/cuentas/${a.id}`}>{a.name}</Link>
+                    <span className="narrow-only"><AccountStatus account={a} />{a.peopleCount > 1 && <small>{a.peopleCount} socios</small>}</span>
+                  </th>
+                  <td className="wide-only">{a.peopleCount}</td>
+                  <td className="wide-only"><AccountStatus account={a} /></td>
+                  <td className="num">{a.debtCents > 0 ? <Money cents={a.debtCents} strong /> : <span className="muted">Sin deuda</span>}</td>
                 </tr>
               ))}
             </Table>
             {total > PAGE && (
-              <p className="row">
-                <button type="button" className="secondary" disabled={offset === 0} onClick={() => setOffset(offset - PAGE)}>Anteriores</button>
+              <div className="pager">
+                <button type="button" className="secondary" disabled={offset === 0} onClick={() => set('desde', String(Math.max(offset - PAGE, 0) || ''))}>Anteriores</button>
                 <span className="muted">{offset + 1} a {Math.min(offset + PAGE, total)}</span>
-                <button type="button" className="secondary" disabled={offset + PAGE >= total} onClick={() => setOffset(offset + PAGE)}>Siguientes</button>
-              </p>
+                <button type="button" className="secondary" disabled={offset + PAGE >= total} onClick={() => set('desde', String(offset + PAGE))}>Siguientes</button>
+              </div>
             )}
-          </>
+          </div>
         )}
       </Loaded>
     </>
@@ -99,7 +124,14 @@ function NewAccount({ categories }: { categories: Category[] }) {
   const { api } = useClub();
   const navigate = useNavigate();
   const { run, busy, error } = useAction();
-  if (categories.length === 0) return <Notice kind="info">Primero <Link to="/categorias">creá una categoría</Link> con su precio.</Notice>;
+  if (categories.length === 0) {
+    return (
+      <>
+        <p>Cada socio pertenece a una categoría, que define cuánto paga. Primero creá al menos una.</p>
+        <Link className="button" to="/categorias">Crear categoría</Link>
+      </>
+    );
+  }
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
@@ -111,17 +143,15 @@ function NewAccount({ categories }: { categories: Category[] }) {
     });
   }
   return (
-    <Section title="Cuenta nueva">
-      <form className="card form" onSubmit={submit}>
-        <p className="muted">Cargá el titular. Si es un grupo familiar, después sumás al resto en la misma cuenta.</p>
-        <PersonFields categories={categories} />
-        <div className="grid">
-          <Field label="Teléfono"><input name="phone" type="tel" maxLength={50} /></Field>
-          <Field label="Email"><input name="email" type="email" maxLength={200} /></Field>
-        </div>
-        <Notice>{error}</Notice>
-        <button disabled={busy}>Guardar cuenta</button>
-      </form>
-    </Section>
+    <form className="form" onSubmit={submit}>
+      <p className="muted">Cargá el titular. Si es un grupo familiar, después sumás al resto en la misma cuenta.</p>
+      <PersonFields categories={categories} />
+      <div className="grid">
+        <Field label="Teléfono" hint="Con código de área, para WhatsApp."><input name="phone" type="tel" maxLength={50} /></Field>
+        <Field label="Email (opcional)"><input name="email" type="email" maxLength={200} /></Field>
+      </div>
+      <Notice>{error}</Notice>
+      <div className="dialog-actions"><button disabled={busy}>{busy ? 'Guardando…' : 'Guardar cuenta'}</button></div>
+    </form>
   );
 }

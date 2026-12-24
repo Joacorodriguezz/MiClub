@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useClub, useClubQuery } from '../features/auth/AuthContext';
-import { Field, Loaded, Notice, Section, Table } from '../shared/components/ui';
+import { FileIcon } from '../shared/components/icons';
+import { PageHeader } from '../shared/components/layout';
+import { Field, Loaded, Loading, Notice, Section, Table } from '../shared/components/ui';
 import { useAction } from '../shared/hooks/useQuery';
 import type { ImportBatch, ImportPlan } from '../shared/types/api';
 import { day } from '../shared/utils/format';
@@ -10,6 +12,18 @@ const FIELDS: Record<string, string> = {
   ignore: 'No importar', fullName: 'Apellido y nombre', lastName: 'Apellido', firstName: 'Nombre', dni: 'DNI', category: 'Categoría',
   phone: 'Teléfono', email: 'Email', birthDate: 'Nacimiento', joinedOn: 'Fecha de ingreso', status: 'Estado', familyGroup: 'Grupo familiar',
 };
+
+const STEPS = ['Subir la planilla', 'Revisar', 'Listo'];
+
+function Steps({ current }: { current: number }) {
+  return (
+    <ol className="steps">
+      {STEPS.map((label, i) => (
+        <li key={label} className={i < current ? 'done' : undefined} aria-current={i === current ? 'step' : undefined}><b>{i + 1}</b>{label}</li>
+      ))}
+    </ol>
+  );
+}
 
 export function ImportPage() {
   const { id } = useParams();
@@ -20,13 +34,15 @@ function Upload() {
   const { api } = useClub();
   const navigate = useNavigate();
   const [file, setFile] = useState<File | null>(null);
+  const [over, setOver] = useState(false);
   const { run, busy, error } = useAction();
   return (
     <>
-      <p><Link to="/cuentas">← Socios</Link></p>
-      <h1>Importar el padrón</h1>
-      <p className="muted">Subí la planilla como la tenés, sin acomodarla. Antes de guardar vas a ver qué entendimos y qué quedó afuera.</p>
-      <form className="card form" onSubmit={(event) => {
+      <PageHeader title="Importar el padrón" back={{ to: '/cuentas', label: 'Socios' }}>
+        <p>Subí la planilla como la tenés, sin acomodarla. Antes de guardar vas a ver qué entendimos y qué quedó afuera.</p>
+      </PageHeader>
+      <Steps current={0} />
+      <form className="sheet form" onSubmit={(event) => {
         event.preventDefault();
         if (!file) return;
         void run(async () => {
@@ -36,12 +52,16 @@ function Upload() {
           navigate(`/importar/${id}`);
         });
       }}>
-        <Field label="Planilla" hint="Excel (.xlsx) o CSV, hasta 2 MB.">
+        {/* El campo ocupa todo el recuadro: soltar un archivo encima funciona sin código extra. */}
+        <label className={`drop${file ? ' full' : ''}${over ? ' over' : ''}`} onDragEnter={() => setOver(true)} onDragLeave={() => setOver(false)} onDrop={() => setOver(false)}>
+          <FileIcon size={40} />
+          <strong>{file ? file.name : 'Elegí la planilla o arrastrala acá'}</strong>
+          <small>{file ? 'Tocá para cambiarla' : 'Excel (.xlsx) o CSV, hasta 2 MB'}</small>
           <input type="file" required accept=".xlsx,.csv,.txt" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
-        </Field>
-        <p className="muted">Si la lectura con IA está activa, le mandamos una muestra de la planilla: van los nombres, con los DNI, teléfonos y emails ocultos.</p>
+        </label>
         <Notice>{error}</Notice>
         <button disabled={busy || !file}>{busy ? 'Subiendo…' : 'Leer planilla'}</button>
+        <small>Si la lectura con IA está activa, le mandamos una muestra de la planilla: van los nombres, con los DNI, teléfonos y emails ocultos.</small>
       </form>
     </>
   );
@@ -50,6 +70,7 @@ function Upload() {
 function Review({ id }: { id: string }) {
   const query = useClubQuery<ImportBatch>(`/imports/${id}`);
   const analyzing = query.data?.status === 'ANALYZING';
+  const confirmed = query.data?.status === 'CONFIRMED';
   const { reload } = query;
   useEffect(() => {
     if (!analyzing) return;
@@ -58,19 +79,32 @@ function Review({ id }: { id: string }) {
   }, [analyzing, reload]);
   return (
     <>
-      <p><Link to="/importar">← Subir otra planilla</Link></p>
-      <h1>Revisar importación</h1>
+      <PageHeader title={confirmed ? 'Padrón importado' : 'Revisar la planilla'} back={{ to: '/importar', label: 'Subir otra planilla' }}>
+        {!confirmed && <p>Todavía no se guardó nada. Mirá que esté bien y confirmá al final.</p>}
+      </PageHeader>
+      <Steps current={confirmed ? 2 : 1} />
       <Loaded query={query}>
         {(batch) => batch.status === 'CONFIRMED' ? <Report batch={batch} /> : (
           <>
-            {analyzing && <Notice kind="info">Estamos interpretando «{batch.fileName}». Puede tardar un minuto; si preferís, ya podés acomodar las columnas a mano.</Notice>}
+            {analyzing && <><Notice kind="info">Estamos leyendo «{batch.fileName}». Puede tardar un minuto; si preferís, ya podés acomodar las columnas a mano.</Notice><Loading label="Leyendo la planilla…" /></>}
             {batch.notice && <Notice kind="info">{batch.notice}</Notice>}
+            {!analyzing && !batch.problem && batch.preview && <Findings preview={batch.preview} />}
             <PlanEditor key={`${batch.planSource}:${batch.status}`} batch={batch} saved={reload} />
             {batch.problem ? <Notice>{batch.problem}</Notice> : !analyzing && batch.preview && <Preview batch={batch} preview={batch.preview} saved={reload} />}
           </>
         )}
       </Loaded>
     </>
+  );
+}
+
+function Findings({ preview }: { preview: NonNullable<ImportBatch['preview']> }) {
+  return (
+    <dl className="figures sheet" style={{ marginBlock: 'var(--e4)' }}>
+      <div><dt>Socios encontrados</dt><dd>{preview.people.length}</dd></div>
+      <div><dt>Con avisos para mirar</dt><dd>{preview.people.filter((p) => p.warnings.length > 0).length}</dd></div>
+      <div><dt>Filas que quedan afuera</dt><dd>{preview.discarded.length}</dd></div>
+    </dl>
   );
 }
 
@@ -93,8 +127,9 @@ function PlanEditor({ batch, saved }: { batch: ImportBatch; saved: () => void })
   const doubtful = plan.columns.some((c) => c.field !== 'ignore' && c.confidence !== 'high');
   const changed = JSON.stringify(plan) !== JSON.stringify(batch.plan);
   return (
-    <details className="card" open={Boolean(batch.problem) || batch.planSource === 'rules' || doubtful}>
+    <details className="sheet" open={Boolean(batch.problem) || batch.planSource === 'rules' || doubtful}>
       <summary>Cómo leímos las columnas {batch.planSource === 'ai' && '(con IA)'}</summary>
+      <p className="muted">Arriba de cada columna está el dato que tomamos. Cambialo si no corresponde.</p>
       <div className="grid">
         {batch.sheets.length > 1 && (
           <Field label="Hoja">
@@ -124,7 +159,7 @@ function PlanEditor({ batch, saved }: { batch: ImportBatch; saved: () => void })
               <select aria-label={`Columna ${i + 1}`} value={fieldOf(i)} onChange={(e) => setField(i, e.target.value)}>
                 {Object.entries(FIELDS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
               </select>
-              {plan.columns.find((c) => c.index === i && c.field !== 'ignore' && c.confidence !== 'high') && <small>Revisar</small>}
+              {plan.columns.find((c) => c.index === i && c.field !== 'ignore' && c.confidence !== 'high') && <span className="tag wait">Revisar</span>}
             </th>
           ))}</tr></thead>
           <tbody>{sheet.head.map((row, i) => <tr key={i} className={i === plan.headerRow ? 'header-row' : undefined}>{Array.from({ length: width }, (_, c) => <td key={c}>{row[c]}</td>)}</tr>)}</tbody>
@@ -157,30 +192,16 @@ function Preview({ batch, preview, saved }: { batch: ImportBatch; preview: NonNu
   const warnings = preview.people.filter((p) => p.warnings.length > 0).length;
   return (
     <>
-      <section className="card lead-stat">
-        <h2>{included.length} socios para importar</h2>
-        <p>{preview.categories.map((c) => `${c.name} (${c.count})`).join(', ')}</p>
-        <p className="muted">Grupos familiares: {families.length}. Filas descartadas: {preview.discarded.length}. Socios con avisos: {warnings}.</p>
-        <Notice>{error}</Notice>
-        <div className="row">
-          <button type="button" disabled={busy || included.length === 0} onClick={() => void run(async () => {
-            await api(`/imports/${batch.id}/confirm`, {
-              method: 'POST', body: { excludedRows: [...excluded], splitGroups: [...split], expectedPeople: included.length },
-            });
-            saved();
-          })}>{busy ? 'Importando…' : `Importar ${included.length} socios`}</button>
-          {error && <button type="button" className="secondary" onClick={saved}>Actualizar</button>}
-        </div>
-      </section>
+      <p>Por categoría: {preview.categories.map((c) => `${c.name} (${c.count})`).join(', ')}.</p>
       {families.length > 0 && (
         <Section title="Grupos familiares">
           <p className="muted">Cada grupo comparte una cuenta y recibe una sola cuota. Desmarcá los que no son familia.</p>
-          <ul className="list">
+          <ul className="rows">
             {families.map((g) => (
               <li key={g.index}>
                 <label className="choice">
                   <input type="checkbox" checked={!split.has(g.index)} onChange={() => setSplit(toggle(split, g.index))} />
-                  <span><strong>{g.name}</strong><small>{g.rows.map((r) => byRow.get(r)?.firstName).join(', ')} · {g.reason}</small></span>
+                  <span><strong>{g.name}</strong><small>{g.rows.map((r) => byRow.get(r)?.firstName).join(', ')}{g.reason && `. ${g.reason}`}</small></span>
                 </label>
               </li>
             ))}
@@ -199,15 +220,30 @@ function Preview({ batch, preview, saved }: { batch: ImportBatch; preview: NonNu
       )}>
         <Table caption="Socios a importar" head={['Importar', 'Apellido y nombre', 'DNI', 'Categoría', 'Nacimiento', 'Avisos']}>
           {shown.slice(0, 500).map((p) => (
-            <tr key={p.row} className={excluded.has(p.row) ? 'reversed' : undefined}>
+            <tr key={p.row} className={excluded.has(p.row) ? 'voided' : undefined}>
               <td><input type="checkbox" aria-label={`Importar a ${p.lastName}, ${p.firstName}`} checked={!excluded.has(p.row)} onChange={() => setExcluded(toggle(excluded, p.row))} /></td>
               <th scope="row">{p.lastName}, {p.firstName}</th><td>{p.dni}</td><td>{p.category}</td>
-              <td>{p.birthDate && day(p.birthDate)}</td><td>{p.warnings.join('. ')}</td>
+              <td>{p.birthDate && day(p.birthDate)}</td><td>{p.warnings.length > 0 && <span className="warning">{p.warnings.join('. ')}</span>}</td>
             </tr>
           ))}
         </Table>
         {shown.length > 500 && <p className="muted">Se muestran los primeros 500 de {shown.length}. Se importan todos.</p>}
       </Section>
+      <div className="confirm-bar">
+        <div className="line">
+          <p><strong>{included.length} socios</strong>{excluded.size > 0 && `, sacaste ${excluded.size}`}{families.length > split.size && `, ${families.length - split.size} ${families.length - split.size === 1 ? 'grupo familiar' : 'grupos familiares'}`}</p>
+          <div className="row">
+            {error && <button type="button" onClick={saved}>Actualizar</button>}
+            <button type="button" disabled={busy || included.length === 0} onClick={() => void run(async () => {
+              await api(`/imports/${batch.id}/confirm`, {
+                method: 'POST', body: { excludedRows: [...excluded], splitGroups: [...split], expectedPeople: included.length },
+              });
+              saved();
+            })}>{busy ? 'Importando…' : `Importar ${included.length} socios`}</button>
+          </div>
+        </div>
+        <Notice>{error}</Notice>
+      </div>
     </>
   );
 }
@@ -218,7 +254,20 @@ function Report({ batch }: { batch: ImportBatch }) {
   return (
     <>
       <Notice kind="ok">Se importaron {r.people} socios en {r.accounts} cuentas.</Notice>
-      {r.newCategories.length > 0 && <p>Se crearon las categorías {r.newCategories.join(', ')}. <Link to="/categorias">Poné sus precios</Link> para poder emitir.</p>}
+      <section className="sheet">
+        <h2>Qué sigue</h2>
+        {r.newCategories.length > 0 ? (
+          <>
+            <p>Se crearon las categorías {r.newCategories.join(', ')}. Poneles precio para poder emitir la cuota.</p>
+            <div className="row"><Link className="button" to="/categorias">Cargar precios</Link><Link className="button secondary" to="/cuentas">Ver socios</Link></div>
+          </>
+        ) : (
+          <>
+            <p>El padrón ya está cargado. Podés revisarlo o emitir la cuota del mes.</p>
+            <div className="row"><Link className="button" to="/cuotas">Emitir cuota</Link><Link className="button secondary" to="/cuentas">Ver socios</Link></div>
+          </>
+        )}
+      </section>
       {r.discarded.length > 0 && (
         <Section title={`Filas que no entraron: ${r.discarded.length}`}>
           <Table caption="Filas descartadas" head={['Fila', 'Motivo']}>{r.discarded.slice(0, 500).map((d) => <tr key={d.row}><td>{d.row}</td><td>{d.reason}</td></tr>)}</Table>

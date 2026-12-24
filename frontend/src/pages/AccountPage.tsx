@@ -1,73 +1,92 @@
-import { useRef, useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useClub, useClubQuery } from '../features/auth/AuthContext';
 import { PersonFields, readPerson } from '../features/people/PersonFields';
-import { Field, Loaded, Money, Notice, Section, Table } from '../shared/components/ui';
+import { Confirm, Dialog } from '../shared/components/Dialog';
+import { Done, Empty, PageHeader } from '../shared/components/layout';
+import { Field, Loaded, Loading, Money, Notice, Section, Stub, type Tone } from '../shared/components/ui';
 import { useAction } from '../shared/hooks/useQuery';
 import type { Account, Category, CollectionMessage, Person, Statement } from '../shared/types/api';
-import { day, METHODS, moment, parsePesos, pesos, today } from '../shared/utils/format';
+import { afterPayment, day, METHODS, moment, parsePesos, pesos, today } from '../shared/utils/format';
 
-const CHARGE_STATUS = { PENDING: 'Pendiente', PARTIAL: 'Parcial', PAID: 'Pagado', VOIDED: 'Anulado', WAIVED: 'Bonificado' };
+const CHARGE_STATUS = { PENDING: 'Pendiente', PARTIAL: 'Pagado en parte', PAID: 'Pagado', VOIDED: 'Anulado', WAIVED: 'Bonificado' };
 const PERSON_STATUS = { ACTIVE: 'Activo', SUSPENDED: 'Suspendido', INACTIVE: 'Baja' };
+const AMOUNT_HELP = 'Escribí el importe así: 15.000 o 15000,50';
+const RECENT = 12;
 
 export function AccountPage() {
   const { id = '' } = useParams();
   const account = useClubQuery<Account>(`/accounts/${id}`);
   const statement = useClubQuery<Statement>(`/accounts/${id}/statement`);
   const [panel, setPanel] = useState<'pay' | 'charge' | 'edit' | null>(null);
-  const toggle = (name: typeof panel) => () => setPanel(panel === name ? null : name);
-  const saved = () => {
+  const [done, setDone] = useState<ReactNode>(null);
+  const open = (name: typeof panel) => () => { setDone(null); setPanel(name); };
+  const close = () => setPanel(null);
+  const saved = (message: ReactNode = null) => {
     setPanel(null);
+    setDone(message);
     account.reload();
     statement.reload();
   };
   return (
-    <>
-      <p><Link to="/cuentas">← Socios</Link></p>
-      <Loaded query={account}>
-        {(a) => (
-          <>
-            <header className="title">
-              <div><h1>{a.name}</h1><p className="muted">{[a.phone, a.email].filter(Boolean).join(' · ') || 'Sin datos de contacto'}</p></div>
-              <div className="row">
-                <button type="button" onClick={toggle('pay')} aria-expanded={panel === 'pay'}>Registrar pago</button>
-                <button type="button" className="secondary" onClick={toggle('charge')} aria-expanded={panel === 'charge'}>Agregar cargo</button>
-                <button type="button" className="secondary" onClick={toggle('edit')} aria-expanded={panel === 'edit'}>Editar contacto</button>
-              </div>
-            </header>
-            {panel === 'pay' && <PaymentForm accountId={id} statement={statement.data} saved={saved} />}
-            {panel === 'charge' && <ChargeForm accountId={id} saved={saved} />}
-            {panel === 'edit' && <ContactForm account={a} saved={saved} />}
-            <Loaded query={statement}>{(s) => <StatementView accountId={id} statement={s} saved={saved} />}</Loaded>
-            <People account={a} saved={saved} />
-          </>
-        )}
-      </Loaded>
-    </>
+    <Loaded query={account}>
+      {(a) => (
+        <>
+          <PageHeader title={a.name} back={{ to: '/cuentas', label: 'Socios' }} actions={<>
+            <button type="button" onClick={open('pay')}>Registrar pago</button>
+            <button type="button" className="secondary" onClick={open('charge')}>Agregar cargo</button>
+            <button type="button" className="secondary" onClick={open('edit')}>Editar contacto</button>
+          </>}>
+            <p>{[a.phone, a.email].filter(Boolean).join(', ') || 'Sin datos de contacto'}</p>
+          </PageHeader>
+          <Done>{done}</Done>
+          {panel === 'pay' && (
+            <Dialog title="Registrar pago" onClose={close}>
+              {statement.data ? <PaymentForm account={a} statement={statement.data} saved={saved} /> : statement.error ? <Notice>{statement.error}</Notice> : <Loading />}
+            </Dialog>
+          )}
+          {panel === 'charge' && <Dialog title="Agregar cargo" onClose={close}><ChargeForm accountId={id} saved={saved} /></Dialog>}
+          {panel === 'edit' && <Dialog title="Editar contacto" onClose={close}><ContactForm account={a} saved={saved} /></Dialog>}
+          <Loaded query={statement}>{(s) => <StatementView accountId={id} statement={s} saved={saved} />}</Loaded>
+          <People account={a} saved={saved} />
+        </>
+      )}
+    </Loaded>
   );
 }
 
-function StatementView({ accountId, statement: s, saved }: { accountId: string; statement: Statement; saved: () => void }) {
+function StatementView({ accountId, statement: s, saved }: { accountId: string; statement: Statement; saved: (message?: ReactNode) => void }) {
+  const [all, setAll] = useState(false);
+  const { debtCents, overdueCents, creditCents } = s.totals;
+  const [label, tone]: [string, Tone] = overdueCents > 0 ? ['En mora', 'bad'] : debtCents > 0 ? ['Por vencer', 'wait'] : ['Al día', 'ok'];
+  const charges = [...s.charges].reverse();
   return (
     <>
-      <section className="card lead-stat">
-        <h2>{s.totals.overdueCents > 0 ? 'En mora' : s.totals.debtCents > 0 ? 'Con cuotas por vencer' : 'Al día'}</h2>
-        <p><Money cents={s.totals.debtCents} strong /> de deuda{s.totals.overdueCents > 0 && <>, <Money cents={s.totals.overdueCents} /> vencidos</>}</p>
-        {s.totals.creditCents > 0 && <p>Saldo a favor: <Money cents={s.totals.creditCents} /></p>}
-        {s.totals.debtCents > 0 && <ShareLink accountId={accountId} />}
+      <section className="ticket balance" aria-label="Estado de la cuenta">
+        <span className={`stub ${tone}`}><b>{label}</b></span>
+        <div className="ticket-body">
+          <div>
+            <p className="muted">{debtCents > 0 ? 'Debe' : creditCents > 0 ? 'Tiene a favor' : 'No debe nada'}</p>
+            <p><Money cents={debtCents > 0 ? debtCents : creditCents} big /></p>
+            {overdueCents > 0 && overdueCents < debtCents && <p><Money cents={overdueCents} strong /> ya vencidos</p>}
+            {debtCents > 0 && creditCents > 0 && <p>Además tiene <Money cents={creditCents} /> a favor</p>}
+          </div>
+          {debtCents > 0 && <ShareLink accountId={accountId} />}
+        </div>
       </section>
       <Section title="Cargos">
-        {s.charges.length === 0 ? <p className="empty">Sin cargos.</p> : (
-          <Table caption="Cargos" head={['Concepto', 'Vence', 'Estado', { label: 'Importe', money: true }, { label: 'Falta pagar', money: true }, '']}>
-            {[...s.charges].reverse().map((c) => <ChargeRow key={c.id} charge={c} saved={saved} />)}
-          </Table>
+        {charges.length === 0 ? <Empty title="Sin cargos">Las cuotas aparecen acá cuando emitís el período.</Empty> : (
+          <>
+            <ul className="tickets">{(all ? charges : charges.slice(0, RECENT)).map((c) => <ChargeRow key={c.id} charge={c} saved={saved} />)}</ul>
+            {!all && charges.length > RECENT && <button type="button" className="link" onClick={() => setAll(true)}>Ver los {charges.length - RECENT} anteriores</button>}
+          </>
         )}
       </Section>
       <Section title="Pagos">
-        {s.payments.length === 0 ? <p className="empty">Sin pagos.</p> : (
-          <Table caption="Pagos" head={['Fecha', 'Medio', { label: 'Importe', money: true }, 'Detalle', '']}>
+        {s.payments.length === 0 ? <Empty title="Sin pagos">Cuando registres uno o paguen por link, queda acá con su constancia.</Empty> : (
+          <ul className="rows">
             {[...s.payments].reverse().map((p) => <PaymentRow key={p.id} accountId={accountId} payment={p} saved={saved} />)}
-          </Table>
+          </ul>
         )}
       </Section>
     </>
@@ -79,131 +98,155 @@ function ShareLink({ accountId }: { accountId: string }) {
   const { run, busy, error } = useAction();
   const [message, setMessage] = useState<CollectionMessage | null>(null);
   const [copied, setCopied] = useState(false);
-  if (message) {
-    return (
-      <p className="row">
-        {message.whatsappUrl ? <a className="button" href={message.whatsappUrl} target="_blank" rel="noreferrer">Abrir WhatsApp</a>
-          : <span className="muted">Falta un teléfono con código de área para WhatsApp.</span>}
-        <button type="button" className="secondary" onClick={() => void navigator.clipboard.writeText(message.message).then(() => setCopied(true))}>
-          {copied ? 'Copiado' : 'Copiar mensaje'}
-        </button>
-        {!message.link && <span className="muted">El mensaje va sin link: el cobro online no está configurado.</span>}
-      </p>
-    );
-  }
   return (
-    <>
+    <div>
       <button type="button" className="secondary" disabled={busy} onClick={() => void run(async () => {
         const { messages } = await api<{ messages: CollectionMessage[] }>('/collection-messages', { method: 'POST', body: { accountIds: [accountId] } });
+        setCopied(false);
         setMessage(messages[0] ?? null);
-      })}>Preparar mensaje de cobro</button>
+      })}>{busy ? 'Preparando…' : 'Mandar recordatorio'}</button>
       <Notice>{error}</Notice>
-    </>
+      {message && (
+        <Dialog small title="Recordatorio de pago" onClose={() => setMessage(null)}>
+          <p className="muted">Así va a quedar el mensaje:</p>
+          <p className="quote">{message.message}</p>
+          {!message.whatsappUrl && <Notice kind="info">Falta un teléfono con código de área. Copiá el mensaje y mandalo por donde quieras.</Notice>}
+          {!message.link && <Notice kind="info">El mensaje va sin link: el cobro online no está configurado.</Notice>}
+          <div className="dialog-actions">
+            <button type="button" className="secondary" onClick={() => void navigator.clipboard.writeText(message.message).then(() => setCopied(true))}>
+              {copied ? 'Copiado' : 'Copiar mensaje'}
+            </button>
+            {message.whatsappUrl && <a className="button" href={message.whatsappUrl} target="_blank" rel="noreferrer">Abrir WhatsApp</a>}
+          </div>
+        </Dialog>
+      )}
+    </div>
   );
 }
 
-function ChargeRow({ charge: c, saved }: { charge: Statement['charges'][number]; saved: () => void }) {
-  const { api } = useClub();
+function ChargeRow({ charge: c, saved }: { charge: Statement['charges'][number]; saved: (message?: ReactNode) => void }) {
   const [open, setOpen] = useState(false);
+  const [year, month] = c.dueDate.split('-').map(Number) as [number, number];
+  const tone: Tone = c.overdue ? 'bad' : c.status === 'PAID' ? 'ok' : c.outstandingCents > 0 ? 'wait' : 'plain';
+  const partial = c.outstandingCents > 0 && c.outstandingCents < c.amountCents;
+  return (
+    <li className={c.status === 'VOIDED' ? 'ticket charge voided' : 'ticket charge'}>
+      <Stub year={year} month={month} tone={tone} />
+      <div className="ticket-body">
+        <div>
+          <strong>{c.concept}</strong>
+          <small>{c.dueDate < today() ? 'Venció' : 'Vence'} el {day(c.dueDate)}</small>
+          {c.adjustments.map((a, i) => (
+            <small key={i}>{a.type === 'VOID' ? 'Anulado' : 'Bonificación'} {pesos(a.amountCents)}: {a.reason}</small>
+          ))}
+        </div>
+        <div className="amounts">
+          <Money cents={c.outstandingCents > 0 ? c.outstandingCents : c.amountCents} strong />
+          {partial ? <small className="partial">Falta pagar, de {pesos(c.amountCents)}</small> : <small>{c.overdue ? 'Vencido' : CHARGE_STATUS[c.status]}</small>}
+        </div>
+        <div className="act">
+          {c.outstandingCents > 0 && <button type="button" className="link" onClick={() => setOpen(true)}>Bonificar o anular</button>}
+        </div>
+      </div>
+      {open && <Dialog small title={c.concept} onClose={() => setOpen(false)}><AdjustForm charge={c} saved={(message) => { setOpen(false); saved(message); }} /></Dialog>}
+    </li>
+  );
+}
+
+function AdjustForm({ charge: c, saved }: { charge: Statement['charges'][number]; saved: (message: string) => void }) {
+  const { api } = useClub();
   const [type, setType] = useState<'DISCOUNT' | 'VOID'>('DISCOUNT');
   const { run, busy, error, setError } = useAction();
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     const amountCents = type === 'VOID' ? undefined : parsePesos(String(form.get('amount')));
-    if (amountCents === null) return setError('Escribí el importe así: 15.000 o 15000,50');
+    if (amountCents === null) return setError(AMOUNT_HELP);
     void run(async () => {
       await api(`/charges/${c.id}/adjustments`, { method: 'POST', body: { type, amountCents, reason: form.get('reason') } });
-      setOpen(false);
-      saved();
+      saved(type === 'VOID' ? `Se anuló lo que faltaba pagar de ${c.concept}.` : `Se bonificaron ${pesos(amountCents!)} de ${c.concept}.`);
     });
   }
   return (
-    <>
-      <tr>
-        <th scope="row">
-          {c.concept}
-          {c.adjustments.map((a, i) => (
-            <small key={i}>{a.type === 'VOID' ? 'Anulado' : 'Bonificación'} {pesos(a.amountCents)}: {a.reason}</small>
-          ))}
-        </th>
-        <td>{day(c.dueDate)}</td>
-        <td><span className={`tag ${c.overdue ? 'bad' : c.status === 'PAID' ? 'ok' : ''}`}>{c.overdue ? 'Vencido' : CHARGE_STATUS[c.status]}</span></td>
-        <td className="num"><Money cents={c.amountCents} /></td>
-        <td className="num"><Money cents={c.outstandingCents} /></td>
-        <td>{c.outstandingCents > 0 && <button type="button" className="link" aria-expanded={open} onClick={() => setOpen(!open)}>Bonificar o anular</button>}</td>
-      </tr>
-      {open && (
-        <tr><td colSpan={6}>
-          <form className="inline" onSubmit={submit}>
-            <Field label="Qué hacer">
-              <select value={type} onChange={(e) => setType(e.target.value as typeof type)}>
-                <option value="DISCOUNT">Bonificar una parte o todo</option><option value="VOID">Anular lo que falta pagar</option>
-              </select>
-            </Field>
-            {type === 'DISCOUNT' && <Field label="Importe"><input name="amount" required inputMode="decimal" /></Field>}
-            <Field label="Motivo"><input name="reason" required maxLength={1000} /></Field>
-            <button disabled={busy}>{type === 'VOID' ? 'Anular cargo' : 'Bonificar'}</button>
-            <Notice>{error}</Notice>
-          </form>
-        </td></tr>
-      )}
-    </>
+    <form className="form" onSubmit={submit}>
+      <p>Faltan pagar <Money cents={c.outstandingCents} strong />.</p>
+      <fieldset>
+        <legend>Qué querés hacer</legend>
+        <div className="segments">
+          <label><input type="radio" name="type" checked={type === 'DISCOUNT'} onChange={() => setType('DISCOUNT')} />Bonificar</label>
+          <label><input type="radio" name="type" checked={type === 'VOID'} onChange={() => setType('VOID')} />Anular lo que falta</label>
+        </div>
+      </fieldset>
+      {type === 'DISCOUNT' && <Field label="Importe a bonificar" hint="Puede ser una parte o todo lo que falta."><input name="amount" required inputMode="decimal" /></Field>}
+      <Field label="Motivo" hint="Queda escrito en la cuenta."><input name="reason" required maxLength={1000} /></Field>
+      <Notice>{error}</Notice>
+      <div className="dialog-actions">
+        <button className={type === 'VOID' ? 'danger' : undefined} disabled={busy}>{type === 'VOID' ? `Anular ${pesos(c.outstandingCents)}` : 'Bonificar'}</button>
+      </div>
+    </form>
   );
 }
 
-function PaymentRow({ accountId, payment: p, saved }: { accountId: string; payment: Statement['payments'][number]; saved: () => void }) {
+function PaymentRow({ accountId, payment: p, saved }: { accountId: string; payment: Statement['payments'][number]; saved: (message?: ReactNode) => void }) {
   const { api } = useClub();
   const [open, setOpen] = useState(false);
   const { run, busy, error } = useAction();
+  const detail = p.reversal ? `Revertido: ${p.reversal.reason}` : p.amountCents > p.appliedCents ? `${pesos(p.amountCents - p.appliedCents)} a favor` : 'Aplicado a cuotas';
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const reason = new FormData(event.currentTarget).get('reason');
     void run(async () => {
       await api(`/accounts/${accountId}/payments/${p.id}/reversal`, { method: 'POST', body: { reason } });
       setOpen(false);
-      saved();
+      saved(`Se revirtió el pago de ${pesos(p.amountCents)}. La deuda se volvió a abrir.`);
     });
   }
   return (
-    <>
-      <tr className={p.reversal ? 'reversed' : undefined}>
-        <td>{moment(p.paidAt)}</td>
-        <td>{METHODS[p.method]}</td>
-        <td className="num"><Money cents={p.amountCents} /></td>
-        <td>{p.reversal ? <>Revertido: {p.reversal.reason}</> : p.amountCents > p.appliedCents ? <>{pesos(p.amountCents - p.appliedCents)} a favor</> : 'Aplicado'}</td>
-        <td className="row">
+    <li className={p.reversal ? 'debtor payment voided' : 'debtor payment'}>
+      <div><strong>{METHODS[p.method]}</strong><small>{moment(p.paidAt)}. {detail}</small></div>
+      <Money cents={p.amountCents} strong />
+      <div>
+        <div className="row">
           <Link to={`/pagos/${p.id}/constancia`}>Constancia</Link>
-          {!p.reversal && p.method !== 'MERCADO_PAGO' && <button type="button" className="link" aria-expanded={open} onClick={() => setOpen(!open)}>Revertir</button>}
-        </td>
-      </tr>
-      {open && (
-        <tr><td colSpan={5}>
-          <form className="inline" onSubmit={submit}>
-            <Field label="Por qué se revierte" hint="El pago queda en la historia y la deuda se reabre."><input name="reason" required maxLength={1000} /></Field>
-            <button disabled={busy}>Revertir pago</button>
-            <Notice>{error}</Notice>
-          </form>
-        </td></tr>
-      )}
-    </>
+          {!p.reversal && p.method !== 'MERCADO_PAGO' && <button type="button" className="link" onClick={() => setOpen(true)}>Revertir</button>}
+        </div>
+        {open && (
+          <Dialog small title="Revertir pago" onClose={() => setOpen(false)}>
+            <form className="form" onSubmit={submit}>
+              <p>Vas a revertir el pago de <Money cents={p.amountCents} strong /> del {moment(p.paidAt)}. El pago queda en la historia y la deuda se vuelve a abrir.</p>
+              <Field label="Por qué se revierte"><input name="reason" required maxLength={1000} /></Field>
+              <Notice>{error}</Notice>
+              <div className="dialog-actions">
+                <button type="button" className="secondary" onClick={() => setOpen(false)}>Cancelar</button>
+                <button className="danger" disabled={busy}>{busy ? 'Revirtiendo…' : `Revertir ${pesos(p.amountCents)}`}</button>
+              </div>
+            </form>
+          </Dialog>
+        )}
+      </div>
+    </li>
   );
 }
 
-function PaymentForm({ accountId, statement, saved }: { accountId: string; statement: Statement | null; saved: () => void }) {
+function PaymentForm({ account, statement: s, saved }: { account: Account; statement: Statement; saved: (message: ReactNode) => void }) {
   const { api } = useClub();
   const { run, busy, error, setError } = useAction();
   // Una clave por formulario: reintentar tras un corte no registra el pago dos veces.
   const key = useRef(crypto.randomUUID());
-  const open = statement?.charges.filter((c) => c.outstandingCents > 0) ?? [];
+  const open = s.charges.filter((c) => c.outstandingCents > 0);
+  const { debtCents, creditCents } = s.totals;
+  const written = (cents: number) => pesos(cents).slice(2);
+  const [amount, setAmount] = useState(debtCents > 0 ? written(debtCents) : '');
+  const amountCents = parsePesos(amount);
+  const after = amountCents ? afterPayment(debtCents, creditCents, amountCents) : null;
+  const oldest = open[0];
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
-    const amountCents = parsePesos(String(form.get('amount')));
-    if (!amountCents) return setError('Escribí el importe así: 15.000 o 15000,50');
+    if (!amountCents) return setError(AMOUNT_HELP);
     const date = String(form.get('paidOn'));
     void run(async () => {
-      await api(`/accounts/${accountId}/payments`, {
+      const { payment } = await api<{ payment: { id: string } }>(`/accounts/${account.id}/payments`, {
         method: 'POST', headers: { 'Idempotency-Key': key.current },
         body: {
           amountCents, method: form.get('method'), externalReference: form.get('reference'), notes: form.get('notes'),
@@ -211,59 +254,88 @@ function PaymentForm({ accountId, statement, saved }: { accountId: string; state
           paidAt: date === today() ? undefined : `${date}T12:00:00-03:00`,
         },
       });
-      saved();
+      saved(<>Se registró el pago de {pesos(amountCents)} de {account.name}. <Link to={`/pagos/${payment.id}/constancia`}>Ver constancia</Link></>);
     });
   }
   return (
-    <form className="card form" onSubmit={submit}>
-      <h2>Registrar pago</h2>
-      <div className="grid">
-        <Field label="Importe"><input name="amount" required inputMode="decimal" autoFocus defaultValue={statement && statement.totals.debtCents > 0 ? pesos(statement.totals.debtCents).slice(2) : ''} /></Field>
-        <Field label="Medio"><select name="method"><option value="CASH">Efectivo</option><option value="TRANSFER">Transferencia</option><option value="OTHER">Otro</option></select></Field>
-        <Field label="Fecha"><input name="paidOn" type="date" required max={today()} defaultValue={today()} /></Field>
-        <Field label="Aplicar a">
-          <select name="chargeId"><option value="">Lo más viejo primero</option>{open.map((c) => <option key={c.id} value={c.id}>{c.concept}</option>)}</select>
-        </Field>
-        <Field label="Comprobante (opcional)"><input name="reference" maxLength={200} /></Field>
-        <Field label="Nota (opcional)"><input name="notes" maxLength={1000} /></Field>
+    <form className="form" onSubmit={submit}>
+      <div>
+        <Field label="Importe que recibiste"><input className="amount" required inputMode="decimal" autoComplete="off" value={amount} onChange={(e) => { setAmount(e.target.value); setError(''); }} /></Field>
+        {open.length > 1 && oldest && (
+          <div className="results">
+            <button type="button" className="secondary" onClick={() => setAmount(written(debtCents))}>Toda la deuda</button>
+            <button type="button" className="secondary" onClick={() => setAmount(written(oldest.outstandingCents))}>Solo {oldest.concept}</button>
+          </div>
+        )}
       </div>
+      <fieldset>
+        <legend>Cómo pagó</legend>
+        <div className="segments">
+          <label><input type="radio" name="method" value="CASH" defaultChecked />Efectivo</label>
+          <label><input type="radio" name="method" value="TRANSFER" />Transferencia</label>
+          <label><input type="radio" name="method" value="OTHER" />Otro</label>
+        </div>
+      </fieldset>
+      <Field label="Fecha"><input name="paidOn" type="date" required max={today()} defaultValue={today()} /></Field>
+      <details>
+        <summary>Más datos (opcional)</summary>
+        <div className="grid">
+          <Field label="Aplicar a">
+            <select name="chargeId"><option value="">Lo más viejo primero</option>{open.map((c) => <option key={c.id} value={c.id}>{c.concept}</option>)}</select>
+          </Field>
+          <Field label="Número de comprobante"><input name="reference" maxLength={200} /></Field>
+          <Field label="Nota"><input name="notes" maxLength={1000} /></Field>
+        </div>
+      </details>
+      {after && amountCents && (
+        <dl className="sum">
+          <div><dt>Debe hoy</dt><dd><Money cents={debtCents} /></dd></div>
+          <div><dt>Este pago</dt><dd><Money cents={amountCents} /></dd></div>
+          <div>
+            <dt>{after.debtCents > 0 ? 'Va a quedar debiendo' : after.creditCents > 0 ? 'Va a quedar a favor' : 'La cuenta queda'}</dt>
+            <dd>{after.debtCents > 0 ? <Money cents={after.debtCents} /> : after.creditCents > 0 ? <Money cents={after.creditCents} /> : 'sin deuda'}</dd>
+          </div>
+        </dl>
+      )}
       <Notice>{error}</Notice>
-      <button disabled={busy}>Registrar pago</button>
+      <div className="dialog-actions">
+        <button disabled={busy}>{busy ? 'Registrando…' : amountCents ? `Registrar ${pesos(amountCents)}` : 'Registrar pago'}</button>
+      </div>
     </form>
   );
 }
 
-function ChargeForm({ accountId, saved }: { accountId: string; saved: () => void }) {
+function ChargeForm({ accountId, saved }: { accountId: string; saved: (message: string) => void }) {
   const { api } = useClub();
   const { run, busy, error, setError } = useAction();
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     const amountCents = parsePesos(String(form.get('amount')));
-    if (!amountCents) return setError('Escribí el importe así: 15.000 o 15000,50');
+    if (!amountCents) return setError(AMOUNT_HELP);
     void run(async () => {
       await api(`/accounts/${accountId}/charges`, {
         method: 'POST', body: { type: form.get('type'), concept: form.get('concept'), amountCents, dueDate: form.get('dueDate') },
       });
-      saved();
+      saved(`Se agregó el cargo de ${pesos(amountCents)}.`);
     });
   }
   return (
-    <form className="card form" onSubmit={submit}>
-      <h2>Agregar cargo</h2>
+    <form className="form" onSubmit={submit}>
+      <p className="muted">Para algo que se cobra aparte de la cuota del mes.</p>
       <div className="grid">
+        <Field label="Concepto"><input name="concept" required maxLength={200} placeholder="Ej.: Matrícula 2027" /></Field>
         <Field label="Tipo"><select name="type"><option value="EXTRAORDINARY">Cuota extraordinaria</option><option value="REGISTRATION">Matrícula</option></select></Field>
-        <Field label="Concepto"><input name="concept" required maxLength={200} /></Field>
         <Field label="Importe"><input name="amount" required inputMode="decimal" /></Field>
         <Field label="Vence"><input name="dueDate" type="date" required defaultValue={today()} /></Field>
       </div>
       <Notice>{error}</Notice>
-      <button disabled={busy}>Agregar cargo</button>
+      <div className="dialog-actions"><button disabled={busy}>Agregar cargo</button></div>
     </form>
   );
 }
 
-function ContactForm({ account, saved }: { account: Account; saved: () => void }) {
+function ContactForm({ account, saved }: { account: Account; saved: (message: string) => void }) {
   const { api } = useClub();
   const { run, busy, error } = useAction();
   function submit(event: FormEvent<HTMLFormElement>) {
@@ -271,86 +343,73 @@ function ContactForm({ account, saved }: { account: Account; saved: () => void }
     const body = Object.fromEntries(new FormData(event.currentTarget));
     void run(async () => {
       await api(`/accounts/${account.id}`, { method: 'PATCH', body });
-      saved();
+      saved('Contacto guardado.');
     });
   }
   return (
-    <form className="card form" onSubmit={submit}>
-      <h2>Editar contacto</h2>
+    <form className="form" onSubmit={submit}>
+      <Field label="Nombre de la cuenta"><input name="name" required maxLength={200} defaultValue={account.name} /></Field>
       <div className="grid">
-        <Field label="Nombre de la cuenta"><input name="name" required maxLength={200} defaultValue={account.name} /></Field>
-        <Field label="Teléfono"><input name="phone" type="tel" maxLength={50} defaultValue={account.phone ?? ''} /></Field>
+        <Field label="Teléfono" hint="Con código de área, para WhatsApp."><input name="phone" type="tel" maxLength={50} defaultValue={account.phone ?? ''} /></Field>
         <Field label="Email"><input name="email" type="email" maxLength={200} defaultValue={account.email ?? ''} /></Field>
       </div>
       <Notice>{error}</Notice>
-      <button disabled={busy}>Guardar contacto</button>
+      <div className="dialog-actions"><button disabled={busy}>Guardar contacto</button></div>
     </form>
   );
 }
 
-function People({ account, saved }: { account: Account; saved: () => void }) {
+function People({ account, saved }: { account: Account; saved: (message?: ReactNode) => void }) {
   const { api } = useClub();
   const categories = useClubQuery<{ categories: Category[] }>('/categories');
-  const [editing, setEditing] = useState<string | null>(null);
-  const { run, busy, error } = useAction();
+  const [editing, setEditing] = useState<Person | 'new' | null>(null);
+  const { run, busy, error, setError } = useAction();
+  const edit = (target: typeof editing) => { setError(''); setEditing(target); };
   const send = (path: string, method: 'POST' | 'PATCH', body: unknown) => run(async () => {
     await api(path, { method, body });
     setEditing(null);
     saved();
   });
-  const form = (person?: Person) => (
-    <form className="form" onSubmit={(event) => {
-      event.preventDefault();
-      const body = readPerson(new FormData(event.currentTarget));
-      void (person ? send(`/people/${person.id}`, 'PATCH', body) : send(`/accounts/${account.id}/people`, 'POST', body));
-    }}>
-      <PersonFields categories={categories.data?.categories ?? []} person={person} />
-      <Notice>{error}</Notice>
-      <button disabled={busy || !categories.data}>Guardar socio</button>
-    </form>
-  );
+  const person = editing === 'new' || editing === null ? undefined : editing;
   return (
-    <Section title="Socios de la cuenta" actions={
-      <button type="button" className="secondary" aria-expanded={editing === 'new'} onClick={() => setEditing(editing === 'new' ? null : 'new')}>Sumar socio</button>
-    }>
-      {editing === 'new' && <div className="card">{form()}</div>}
-      <ul className="list">
+    <Section title="Socios de la cuenta" actions={<button type="button" className="secondary" onClick={() => edit('new')}>Sumar socio</button>}>
+      <ul className="rows">
         {account.people.map((p) => (
-          <li key={p.id}>
-            <div className="row between">
-              <div>
-                <strong>{p.lastName}, {p.firstName}</strong> <span className={`tag ${p.status === 'ACTIVE' ? 'ok' : ''}`}>{PERSON_STATUS[p.status]}</span>
-                <small>{p.categoryName} · {p.dni ? `DNI ${p.dni}` : 'Sin DNI'} · desde {day(p.joinedOn)}{p.leftOn && ` hasta ${day(p.leftOn)}`}</small>
-              </div>
-              {p.status !== 'INACTIVE' && (
-                <div className="row">
-                  <button type="button" className="link" aria-expanded={editing === p.id} onClick={() => setEditing(editing === p.id ? null : p.id)}>Editar</button>
-                  <button type="button" className="link" disabled={busy}
-                    onClick={() => void send(`/people/${p.id}`, 'PATCH', { status: p.status === 'ACTIVE' ? 'SUSPENDED' : 'ACTIVE' })}>
-                    {p.status === 'ACTIVE' ? 'Suspender' : 'Reactivar'}
-                  </button>
-                  <Confirm label="Dar de baja" question="La baja es definitiva y conserva la historia." disabled={busy}
-                    onConfirm={() => void send(`/people/${p.id}`, 'PATCH', { status: 'INACTIVE' })} />
-                </div>
-              )}
+          <li key={p.id} className="line">
+            <div>
+              <strong>{p.lastName}, {p.firstName}</strong> <span className={`tag ${p.status === 'ACTIVE' ? 'ok' : p.status === 'SUSPENDED' ? 'wait' : ''}`}>{PERSON_STATUS[p.status]}</span>
+              <small>{p.categoryName}, {p.dni ? `DNI ${p.dni}` : 'sin DNI'}, desde el {day(p.joinedOn)}{p.leftOn && ` hasta el ${day(p.leftOn)}`}</small>
             </div>
-            {editing === p.id && form(p)}
+            {p.status !== 'INACTIVE' && (
+              <div className="row">
+                <button type="button" className="link" onClick={() => edit(p)}>Editar</button>
+                <button type="button" className="link" disabled={busy}
+                  onClick={() => void send(`/people/${p.id}`, 'PATCH', { status: p.status === 'ACTIVE' ? 'SUSPENDED' : 'ACTIVE' })}>
+                  {p.status === 'ACTIVE' ? 'Suspender' : 'Reactivar'}
+                </button>
+                <Confirm label="Dar de baja" title={`Dar de baja a ${p.firstName} ${p.lastName}`} question="La baja es definitiva. Su historia y sus deudas se conservan." disabled={busy}
+                  onConfirm={() => void send(`/people/${p.id}`, 'PATCH', { status: 'INACTIVE' })} />
+              </div>
+            )}
           </li>
         ))}
       </ul>
       {editing === null && <Notice>{error}</Notice>}
+      {editing !== null && (
+        <Dialog title={person ? 'Editar socio' : 'Sumar socio a la cuenta'} onClose={() => setEditing(null)}>
+          {!categories.data ? categories.error ? <Notice>{categories.error}</Notice> : <Loading /> : (
+            <form className="form" onSubmit={(event) => {
+              event.preventDefault();
+              const body = readPerson(new FormData(event.currentTarget));
+              void (person ? send(`/people/${person.id}`, 'PATCH', body) : send(`/accounts/${account.id}/people`, 'POST', body));
+            }}>
+              <PersonFields categories={categories.data.categories} person={person} />
+              <Notice>{error}</Notice>
+              <div className="dialog-actions"><button disabled={busy}>Guardar socio</button></div>
+            </form>
+          )}
+        </Dialog>
+      )}
     </Section>
-  );
-}
-
-export function Confirm({ label, question, disabled, onConfirm }: { label: string; question: string; disabled?: boolean; onConfirm: () => void }) {
-  const [asking, setAsking] = useState(false);
-  if (!asking) return <button type="button" className="link" disabled={disabled} onClick={() => setAsking(true)}>{label}</button>;
-  return (
-    <span className="row">
-      <small>{question}</small>
-      <button type="button" disabled={disabled} onClick={() => { setAsking(false); onConfirm(); }}>{label}</button>
-      <button type="button" className="link" onClick={() => setAsking(false)}>Cancelar</button>
-    </span>
   );
 }

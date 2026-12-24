@@ -22,6 +22,11 @@ Carpetas:
 Hoy existen el panel del club (`app/AdminApp.tsx`) y la página pública `/pagar/:token`, que se
 descarga sin el código de administración. `/estado` muestra `/health` y `/ready`.
 
+- `app/index.css` tiene los tokens y lo que usa la página de pago; `app/admin.css`, lo del panel. Los
+  colores siguen las copias del talonario: verde cobrado, rosa vencido, amarillo por hacer.
+- La tipografía es Archivo (Omnibus-Type, licencia OFL), servida desde `assets/fonts/` y recortada al
+  español. Quien paga solo descarga la de titulares (9 kB).
+- Las acciones abren un `Dialog` (`shared/components/`) y las definitivas pasan por `Confirm`.
 - Los pedidos pasan por `useClub()` (con token y club) o por `request()` (públicos).
 - Los importes viajan en centavos enteros. `pesos()` y `parsePesos()` son la única conversión.
 - Sin `VITE_SUPABASE_URL` y `VITE_SUPABASE_ANON_KEY`, el ingreso avisa que falta configurarlo.

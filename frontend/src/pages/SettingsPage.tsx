@@ -1,11 +1,12 @@
 import { useState } from 'react';
 import { useClub, useClubQuery } from '../features/auth/AuthContext';
 import { NewClub } from '../layouts/OrganizationLayout/OrganizationLayout';
+import { Confirm, Dialog } from '../shared/components/Dialog';
+import { PageHeader } from '../shared/components/layout';
 import { Field, Loaded, Money, Notice, Section, Table } from '../shared/components/ui';
 import { useAction } from '../shared/hooks/useQuery';
 import type { MercadoPago, Role } from '../shared/types/api';
 import { moment } from '../shared/utils/format';
-import { Confirm } from './AccountPage';
 
 const ROLES = { OWNER: 'Dueño', ADMIN: 'Administrador' };
 
@@ -13,17 +14,22 @@ export function SettingsPage() {
   const { club, selectClub, reloadClubs } = useClub();
   const [adding, setAdding] = useState(false);
   const owner = club.role === 'OWNER';
-  if (adding) return <NewClub created={(id) => { selectClub(id); reloadClubs(); }} />;
   return (
     <>
-      <h1>Club</h1>
+      <PageHeader title="Configuración del club" />
       {!owner && <Notice kind="info">Solo el dueño del club puede cambiar esta configuración.</Notice>}
       <MercadoPagoSection owner={owner} />
       <General owner={owner} />
       <Members owner={owner} />
       <AiUsage />
       <Activity />
-      <p><button type="button" className="link" onClick={() => setAdding(true)}>Crear otro club</button></p>
+      <Section title="Otro club">
+        <div className="sheet line">
+          <p>¿Administrás más de un club? Cada uno tiene su padrón y su cuenta de Mercado Pago por separado.</p>
+          <button type="button" className="secondary" onClick={() => setAdding(true)}>Crear otro club</button>
+        </div>
+      </Section>
+      {adding && <Dialog small title="Club nuevo" onClose={() => setAdding(false)}><NewClub created={(id) => { setAdding(false); selectClub(id); reloadClubs(); }} /></Dialog>}
     </>
   );
 }
@@ -40,17 +46,18 @@ function MercadoPagoSection({ owner }: { owner: boolean }) {
     <Section title="Mercado Pago">
       <Loaded query={query}>
         {(mp) => (
-          <div className="card">
+          <div className="sheet">
             {!mp.available ? <p>El cobro online no está configurado en este ambiente.</p> : mp.status === 'CONNECTED' ? (
               <>
-                <p><span className="tag ok">Conectado</span> Cuenta {mp.providerUserId}. La plata va directo a esa cuenta.</p>
+                <p><span className="tag ok">Conectado</span></p>
+                <p>Cuenta {mp.providerUserId}. La plata va directo a esa cuenta.</p>
                 <div className="row">
                   <button type="button" className="secondary" disabled={busy} onClick={() => void run(async () => {
                     await api('/mercado-pago/reconcile', { method: 'POST', body: {} });
                     setChecking(true);
                     setTimeout(query.reload, 5000);
                   })}>Controlar pagos ahora</button>
-                  {owner && <Confirm label="Desconectar" question="Los links dejan de cobrar hasta volver a conectar." disabled={busy}
+                  {owner && <Confirm label="Desconectar" title="Desconectar Mercado Pago" question="Los socios no van a poder pagar por link hasta que vuelvas a conectar la cuenta." disabled={busy}
                     onConfirm={() => void run(async () => { await api('/mercado-pago', { method: 'DELETE' }); query.reload(); })} />}
                 </div>
               </>
@@ -88,7 +95,7 @@ function General({ owner }: { owner: boolean }) {
     <Section title="Datos del club">
       <Loaded query={query}>
         {(o) => (
-          <form className="inline" onSubmit={(event) => {
+          <form className="sheet inline" onSubmit={(event) => {
             event.preventDefault();
             const form = new FormData(event.currentTarget);
             setSaved(false);
@@ -99,8 +106,8 @@ function General({ owner }: { owner: boolean }) {
             });
           }}>
             <Field label="Nombre"><input name="name" required maxLength={120} defaultValue={o.name} disabled={!owner} /></Field>
-            <Field label="Día de vencimiento"><input name="dueDay" type="number" required min={1} max={28} defaultValue={o.dueDay} disabled={!owner} /></Field>
-            {owner && <button disabled={busy}>Guardar datos</button>}
+            <Field label="Día de vencimiento" hint="Del 1 al 28 de cada mes."><input name="dueDay" type="number" required min={1} max={28} defaultValue={o.dueDay} disabled={!owner} /></Field>
+            {owner && <button className="secondary" disabled={busy}>Guardar datos</button>}
             <Notice>{error}</Notice>
             {saved && <Notice kind="ok">Datos guardados.</Notice>}
           </form>
@@ -118,11 +125,11 @@ function Members({ owner }: { owner: boolean }) {
     <Section title="Quiénes administran">
       <Loaded query={query}>
         {({ members }) => (
-          <ul className="list">
+          <ul className="rows">
             {members.map((m) => (
-              <li key={m.id} className="row between">
+              <li key={m.id} className="line">
                 <span>{m.email} <span className="tag">{ROLES[m.role]}</span></span>
-                {owner && <Confirm label="Quitar" question="Pierde el acceso en el momento." disabled={busy}
+                {owner && <Confirm label="Quitar" title={`Quitar a ${m.email}`} question="Pierde el acceso en el momento. Lo que hizo queda en la actividad." disabled={busy}
                   onConfirm={() => void run(async () => { await api(`/members/${m.id}`, { method: 'DELETE' }); query.reload(); })} />}
               </li>
             ))}
@@ -130,7 +137,7 @@ function Members({ owner }: { owner: boolean }) {
         )}
       </Loaded>
       {owner && (
-        <form className="inline" onSubmit={(event) => {
+        <form className="sheet inline" style={{ marginTop: 'var(--e4)' }} onSubmit={(event) => {
           event.preventDefault();
           const element = event.currentTarget;
           const body = Object.fromEntries(new FormData(element));
@@ -142,7 +149,7 @@ function Members({ owner }: { owner: boolean }) {
         }}>
           <Field label="Email" hint="Tiene que haber creado su cuenta antes."><input name="email" type="email" required /></Field>
           <Field label="Rol"><select name="role"><option value="ADMIN">Administrador</option><option value="OWNER">Dueño</option></select></Field>
-          <button disabled={busy}>Sumar persona</button>
+          <button className="secondary" disabled={busy}>Sumar persona</button>
         </form>
       )}
       <Notice>{error}</Notice>
@@ -165,8 +172,9 @@ function AiUsage() {
   const { tokensThisMonth, monthlyBudget, tasks, transfers } = query.data;
   return (
     <Section title="Uso de la IA">
-      <p>Este mes se usó el {Math.round((tokensThisMonth / monthlyBudget) * 100)} % del presupuesto. Al llegar al 100 %, todo sigue a mano.</p>
-      <p>Sugerencias de transferencias: {transfers.accepted} aceptadas, {transfers.corrected} corregidas, {transfers.discarded} descartadas.</p>
+      <div className="sheet"><p>Este mes se usó el {Math.round((tokensThisMonth / monthlyBudget) * 100)} % del presupuesto. Al llegar al 100 %, todo sigue a mano.</p>
+      <p>Sugerencias de transferencias: {transfers.accepted} aceptadas, {transfers.corrected} corregidas, {transfers.discarded} descartadas.</p></div>
+      <div style={{ height: 'var(--e4)' }} />
       <Table caption="Uso de la IA" head={['Tarea', { label: 'Consultas', money: true }, { label: 'Fallidas', money: true }, { label: 'Demora (p95)', money: true }]}>
         {tasks.map((t) => (
           <tr key={t.task}><td>{TASKS[t.task] ?? t.task}</td><td className="num">{t.calls}</td><td className="num">{t.invalid + t.errors}</td><td className="num">{(t.p95_ms / 1000).toFixed(1).replace('.', ',')} s</td></tr>
@@ -192,8 +200,8 @@ function Activity() {
     <Section title="Actividad reciente">
       <Loaded query={query}>
         {({ entries }) => (
-          <Table caption="Actividad" head={['Cuándo', 'Quién', 'Qué']}>
-            {entries.map((e) => <tr key={e.id}><td>{moment(e.at)}</td><td>{e.by ?? 'Sistema'}</td><td>{ENTITIES[e.entity] ?? e.entity}: {ACTIONS[e.action] ?? e.action}</td></tr>)}
+          <Table caption="Actividad" head={['Cuándo', { label: 'Quién', wideOnly: true }, 'Qué']}>
+            {entries.map((e) => <tr key={e.id}><td>{moment(e.at)}</td><td className="wide-only">{e.by ?? 'Sistema'}</td><td>{ENTITIES[e.entity] ?? e.entity}: {ACTIONS[e.action] ?? e.action}<small className="narrow-only">{e.by ?? 'Sistema'}</small></td></tr>)}
           </Table>
         )}
       </Loaded>

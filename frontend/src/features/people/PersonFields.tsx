@@ -13,7 +13,7 @@ export function PersonFields({ categories, person }: { categories: Category[]; p
       </Field>
       <Field label="DNI (opcional)"><input name="dni" inputMode="numeric" maxLength={15} defaultValue={person?.dni ?? ''} /></Field>
       <Field label="Nacimiento (opcional)"><input name="birthDate" type="date" defaultValue={person?.birthDate ?? ''} /></Field>
-      <Field label="Ingreso al club"><input name="joinedOn" type="date" defaultValue={person?.joinedOn ?? ''} /></Field>
+      <Field label="Ingreso al club" hint="Vacío: desde hoy. No se le cobran meses anteriores."><input name="joinedOn" type="date" defaultValue={person?.joinedOn ?? ''} /></Field>
     </div>
   );
 }

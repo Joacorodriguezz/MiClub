@@ -14,6 +14,7 @@ import { ReceiptPage } from '../pages/ReceiptPage';
 import { SettingsPage } from '../pages/SettingsPage';
 import { StatusPage } from '../pages/StatusPage';
 import { TransfersPage } from '../pages/TransfersPage';
+import './admin.css';
 
 export default function AdminApp() {
   return (
@@ -34,7 +35,13 @@ export default function AdminApp() {
           <Route path="mercado-pago/conectar" element={<ConnectPage />} />
           <Route path="pagos/:id/constancia" element={<ReceiptPage />} />
         </Route>
-        <Route path="*" element={<main className="narrow"><h1>Esta página no existe</h1><p><Link to="/">Ir al inicio</Link></p></main>} />
+        <Route path="*" element={
+          <main className="narrow">
+            <h1>Esta página no existe</h1>
+            <p>Puede que el link esté incompleto o que la pantalla haya cambiado de lugar.</p>
+            <p><Link className="button" to="/">Ir al inicio</Link></p>
+          </main>
+        } />
       </Routes>
     </AuthProvider>
   );

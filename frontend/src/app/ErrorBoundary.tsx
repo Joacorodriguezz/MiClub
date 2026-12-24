@@ -19,8 +19,8 @@ export class ErrorBoundary extends Component<
     if (!this.state.failed) return this.props.children;
     return (
       <main className="narrow">
-        <p className="notice bad" role="alert">No se pudo mostrar la pantalla.</p>
-        <p><button type="button" onClick={() => window.location.reload()}>Volver a cargar</button></p>
+        <div className="notice bad" role="alert">No se pudo mostrar la pantalla. Lo que ya habías guardado no se perdió.</div>
+        <button type="button" onClick={() => window.location.reload()}>Volver a cargar</button>
       </main>
     );
   }
