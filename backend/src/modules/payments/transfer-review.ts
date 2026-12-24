@@ -50,9 +50,11 @@ export function prepareTransferReview(transfer: Transfer, accounts: readonly Can
   const compareEvidence = (a: Candidate, b: Candidate) =>
     b.nameMatches - a.nameMatches || Number(b.exactDebt) - Number(a.exactDebt);
   candidates.sort((a, b) => compareEvidence(a, b) || (a.accountId < b.accountId ? -1 : 1));
-  // Truncating a tie at the boundary would conceal equally plausible accounts.
-  if (!candidates.length || (candidates.length > 5 && compareEvidence(candidates[4], candidates[5]) === 0)) {
-    return { kind: "manual" };
-  }
-  return { kind: "shortlist", candidates: candidates.slice(0, 5) };
+  // Truncating a tie at the boundary would conceal equally plausible accounts: drop the
+  // whole tied group and keep only those with strictly better evidence.
+  const boundary = candidates.length > 5 ? candidates[5] : undefined;
+  const shortlist = boundary
+    ? candidates.slice(0, 5).filter(candidate => compareEvidence(candidate, boundary) < 0)
+    : candidates;
+  return shortlist.length ? { kind: "shortlist", candidates: shortlist } : { kind: "manual" };
 }
