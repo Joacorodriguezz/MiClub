@@ -32,6 +32,23 @@ services:
       # Errores de la API. Vacío: el proceso arranca igual y no llama a Sentry.
       - key: SENTRY_DSN
         sync: false
+      # Links de pago y vuelta de Mercado Pago.
+      - key: FRONTEND_URL
+        sync: false
+      # 32 bytes en base64. Cifra los tokens de MP. No rotarla sin leer infra/README.md.
+      - key: APP_ENCRYPTION_KEY
+        sync: false
+      - key: MP_CLIENT_ID
+        sync: false
+      - key: MP_CLIENT_SECRET
+        sync: false
+      - key: MP_WEBHOOK_SECRET
+        sync: false
+      - key: PUBLIC_API_URL
+        sync: false
+      # Sin clave, la IA queda apagada y sigue el flujo manual.
+      - key: ANTHROPIC_API_KEY
+        sync: false
       - key: CORS_ORIGIN
         sync: false
       # Previews de Vercel de este proyecto: un hostname distinto por PR. No es un secreto.

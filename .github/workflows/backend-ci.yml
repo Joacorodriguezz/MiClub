@@ -98,12 +98,20 @@ jobs:
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 \
             -c "CREATE ROLE miclub_runtime LOGIN NOSUPERUSER NOBYPASSRLS IN ROLE miclub_app"
 
-      - name: Test de aislamiento multi-tenant
+      - name: Tests de integración (aislamiento, ledger y recorrido del MVP)
         run: npm run test:integration
+
+  image:
+    name: Imagen Docker
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build --tag miclub-api backend
 
   deploy-api:
     name: Migrar y desplegar la API
-    needs: backend
+    needs: [backend, image]
     if: github.event_name == 'push' && github.ref == 'refs/heads/development'
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -131,14 +139,15 @@ jobs:
         run: |
           set -euo pipefail
           if [ -z "${MIGRATION_DATABASE_URL}" ] || [ -z "${RENDER_DEPLOY_HOOK_URL}" ]; then
-            echo "::warning::No se migró ni se desplegó. Faltan MIGRATION_DATABASE_URL o RENDER_DEPLOY_HOOK_URL."
+            echo "::error::No se migró ni se desplegó. Faltan MIGRATION_DATABASE_URL o RENDER_DEPLOY_HOOK_URL."
             {
               echo "### API sin desplegar"
               echo "Los tests de este workflow pasaron. Faltan \`MIGRATION_DATABASE_URL\` o \`RENDER_DEPLOY_HOOK_URL\`."
               echo "No se aplicó ninguna migración fuera de la base efímera del job de tests, y no se llamó a Render."
               echo "Los pasos para cargarlos están en \`infra/README.md\`."
             } >> "$GITHUB_STEP_SUMMARY"
-            exit 0
+            # En rojo a propósito: un verde acá escondió que la API publicada quedó vieja.
+            exit 1
           fi
 
           echo "Aplicando migraciones con el rol de migración. La URL no se imprime."
