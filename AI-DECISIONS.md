@@ -915,6 +915,35 @@ Dockerfile, que CI construye, para no depender del runtime de un proveedor (doc 
 
 ---
 
+## AID-027 · Rediseño de la interfaz
+
+**Fecha:** 2026-12-24 · **Responsable:** pendiente de revisión por el equipo
+
+**Problema abordado.** La interfaz funcionaba pero se veía básica: tablas que se cortaban en el
+celular, formularios que empujaban la pantalla y un club nuevo sin un próximo paso claro.
+
+**Prompt / Herramienta.** Claude Code, con la instrucción de mejorar solo la UI y la UX del frontend,
+sin tocar la API ni las reglas de negocio.
+
+**Salida de la IA.**
+- Dirección visual basada en el talonario del club: cada cuota es un cupón y el color indica su
+  estado. Tokens en `index.css` y estilos del panel aparte, para no cargar la página de pago.
+- Tipografía Archivo recortada y servida por la app. Sin dependencias nuevas.
+- Navegación lateral en escritorio e inferior en el celular. Inicio con pendientes concretos o, en un
+  club nuevo, los pasos en orden.
+- Registrar un pago muestra cómo queda la cuenta antes de confirmar, y el botón lleva el importe. Es una
+  vista previa: el saldo sigue viniendo de la API.
+
+**Correcciones durante la prueba en el navegador.**
+- El panel no abría en Chrome reciente: `window.scrollTo` devuelve un valor y React lo tomaba como
+  función de limpieza del efecto.
+- Los filtros de socios pasaron a la dirección, así que cambiar de club ahora vuelve al inicio para no
+  arrastrar una categoría del club anterior.
+
+**Validación y corrección humana.** Pendiente.
+
+---
+
 ## Plantilla para nuevas entradas
 
 ```markdown
