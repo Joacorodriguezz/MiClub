@@ -8,8 +8,10 @@ Es además el **Trabajo Práctico Integrador** de *Ingeniería de Software en la
 cronograma están en el [doc 10](docs/10-entrega-academica.md); no son opcionales y
 condicionan el alcance.
 
-**Estado: Fase 1 — MVP en construcción.** Hay backend base (Express + Prisma), schema
-multi-tenant con RLS y CI. El resto del dominio todavía no está implementado.
+**Estado: Fase 1 — MVP implementado, sin validar con un club.** El recorrido del
+[doc 03](docs/03-mvp.md) funciona de punta a punta en local y en los tests. Falta probarlo
+contra Mercado Pago y Claude reales, desplegarlo y usarlo con un padrón real. El detalle de
+qué está cumplido y qué no está en los criterios de aceptación del doc 03.
 
 Decidido hasta ahora:
 
@@ -37,6 +39,7 @@ Decidido hasta ahora:
 | [docs/08-descubrimiento-club.md](docs/08-descubrimiento-club.md) | Guion de entrevista para hablar con clubes candidatos |
 | [docs/09-ia-en-el-producto.md](docs/09-ia-en-el-producto.md) | La IA **dentro del producto**: qué hace, cómo se integra, cómo degrada |
 | [docs/10-entrega-academica.md](docs/10-entrega-academica.md) | Requisitos del TPI: hitos, Git, PRs, kanban, CI/CD, defensa |
+| [docs/11-migracion-cloud.md](docs/11-migracion-cloud.md) | Qué implica pasar a Google Cloud o Azure desde el estado actual |
 | [ONE-PAGER.md](ONE-PAGER.md) | Entregable de la Clase 1 |
 | [docs/architecture/01-cloud-checkpoint-01.md](docs/architecture/01-cloud-checkpoint-01.md) | Propuesta cloud del checkpoint 01, estado real y requisitos de entrega |
 | [AI-DECISIONS.md](AI-DECISIONS.md) | Log de auditoría del uso de IA **para desarrollar**. Obligatorio |

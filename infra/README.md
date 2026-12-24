@@ -59,8 +59,8 @@ Referencia: [Vite on Vercel](https://vercel.com/docs/frameworks/frontend/vite).
 
 ## 4. Pipeline (GitHub Actions)
 
-Los workflows no tienen URLs ni connection strings. Si falta un secret, el job
-avisa y no llama al proveedor. Eso no es un deploy.
+Los workflows no tienen URLs ni connection strings. Si falta un secret, el job de la API
+**falla**: un verde sin despliegue ya escondió una API vieja (AID-026).
 
 Orden, cuando alguien tenga las cuentas:
 
@@ -135,10 +135,32 @@ No hay un DSN en el repo. Con la variable vacía el SDK no arranca.
 3. En Vercel, cargar `VITE_SENTRY_DSN` en Preview y Production. Vite lo incrusta en el build; por eso va en el proyecto de Vercel, no en un secret de Actions.
 4. El backend manda el error con el tag `module` (`platform`, `auth`, o el primer segmento del path) y `club_id` si el header es un UUID. No manda usuario, headers, body ni variables locales.
 
+## 7. Mercado Pago, IA y trabajos
+
+Variables de `miclub-api` en Render, todas en [`backend/.env.example`](../backend/.env.example).
+Si falta alguna de las primeras, el cobro online queda apagado y el resto anda.
+
+1. `APP_ENCRYPTION_KEY`: 32 bytes en base64. Cifra los tokens de MP y firma los links de pago.
+   Guardarla fuera de Render: si se pierde o se cambia, los clubes tienen que reconectar y los
+   links ya enviados dejan de funcionar.
+2. `FRONTEND_URL` y `PUBLIC_API_URL`, sin barra final.
+3. En la aplicación de Mercado Pago:
+   - Redirect URL: `FRONTEND_URL` + `/mercado-pago/conectar`, con PKCE activado.
+   - Webhook de **pagos**: `PUBLIC_API_URL` + `/api/v1/webhooks/mercado-pago`. Su clave
+     secreta es `MP_WEBHOOK_SECRET`.
+   - `MP_CLIENT_ID` y `MP_CLIENT_SECRET`.
+4. `ANTHROPIC_API_KEY`: opcional. Sin ella, el importador usa reglas y las transferencias se
+   asignan a mano.
+5. En Supabase → Authentication: Site URL y Redirect URLs con el dominio del frontend, y la
+   **confirmación de email activada**. Sumar administradores por email depende de eso.
+
+Los trabajos corren dentro del proceso de la API. En el plan gratuito de Render el proceso se
+duerme: un webhook lo despierta, pero la reconciliación periódica espera a la próxima visita.
+Con un cron externo o un plan pago, correr `npm run jobs`.
+
 ## Fuera de alcance
 
-- Worker, Cron, Mercado Pago e integración de IA
-- Métricas (latencia, cobranza, IA)
+- Alertas y métricas técnicas centralizadas
 - Un segundo ambiente para `main`. Hasta que exista, el pipeline no despliega esa rama.
 
-Worker, Cron y métricas corresponden a checkpoints posteriores según [docs/10-entrega-academica.md](../docs/10-entrega-academica.md).
+Lo que falta para cada hito está en [docs/10-entrega-academica.md](../docs/10-entrega-academica.md).

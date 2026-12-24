@@ -79,20 +79,24 @@ Si cualquiera de esos nueve pasos requiere intervención nuestra, el MVP no est�
 
 ## Criterios de aceptación
 
-Cada uno es verificable, no opinable:
+Cada uno es verificable, no opinable. Marcado = lo prueba un test automatizado
+(`backend/src/mvp.integration.test.ts` y `ledger.integration.test.ts`). Al 2026-12-24:
 
-- [ ] Importar un CSV de 500 socios con datos sucios (DNI faltante, mails repetidos,
+- [x] Importar un CSV de 500 socios con datos sucios (DNI faltante, mails repetidos,
       nombres en una sola columna) termina con un padrón usable y un reporte claro de descartes.
-- [ ] Emitir el mismo período dos veces **no** duplica cargos.
-- [ ] Un pago aprobado en Mercado Pago se refleja en el sistema en < 60 s sin acción manual.
-- [ ] Recibir el mismo webhook cinco veces produce un solo pago.
-- [ ] Si el webhook nunca llega, el job de reconciliación detecta y aplica el pago.
-- [ ] Un pago parcial deja el cargo en `parcial` con el saldo correcto.
-- [ ] Un pago mayor al total deja saldo a favor, no un cargo negativo.
-- [ ] Un admin del club A no puede leer ni escribir un solo registro del club B
+- [x] Emitir el mismo período dos veces **no** duplica cargos.
+- [ ] Un pago aprobado en Mercado Pago se refleja en el sistema en < 60 s sin acción manual. *Hecho con un
+      proveedor simulado; falta medirlo en el sandbox de MP.*
+- [x] Recibir el mismo webhook cinco veces produce un solo pago.
+- [x] Si el webhook nunca llega, el job de reconciliación detecta y aplica el pago.
+- [x] Un pago parcial deja el cargo en `parcial` con el saldo correcto.
+- [x] Un pago mayor al total deja saldo a favor, no un cargo negativo.
+- [x] Un admin del club A no puede leer ni escribir un solo registro del club B
       (verificado con test automatizado, no por revisión de código).
-- [ ] El link de pago funciona en un celular de gama baja con 3G, sin instalar nada.
-- [ ] La suma de todos los pagos aplicados coincide con lo liquidado en Mercado Pago.
+- [ ] El link de pago funciona en un celular de gama baja con 3G, sin instalar nada. *La página pesa
+      unos 90 kB comprimidos y entra en 360 px; falta probarla en un teléfono real.*
+- [ ] La suma de todos los pagos aplicados coincide con lo liquidado en Mercado Pago. *La reconciliación
+      informa las diferencias; falta contrastarla con una liquidación real.*
 
 ## Anti-objetivos del MVP
 

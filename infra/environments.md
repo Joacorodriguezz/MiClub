@@ -119,5 +119,9 @@ ambiente separado de producción ni planes pagos.
 | Cold start | Render free se duerme por inactividad: despertar con `GET /health` antes de una demo |
 | Pausa de Supabase | El plan free pausa el proyecto tras 7 días sin actividad: verificarlo antes de cada entrega |
 
+**Al 2026-12-24 la API publicada sigue siendo la del Checkpoint 1:** `/health` responde, pero
+`/ready`, `/session` y `/api/v1/*` dan 404. Falta el secret `MIGRATION_DATABASE_URL`, así que
+el pipeline nunca migró ni desplegó. La base tiene aplicada solo `init_tenancy`.
+
 Pendiente: `CORS_ORIGIN` apunta a `http://localhost:5173` hasta que exista el frontend
 en Vercel.

@@ -735,7 +735,7 @@ DSN desde el entorno. Sin inventar un DSN ni un proyecto.
 
 ---
 
-## AID-019 · El access token exige el claim exp
+## AID-019 bis · El access token exige el claim exp
 
 **Fecha:** 2026-11-26 · **Responsable:** Luca Giordani · **Herramienta:** Cursor Grok 4.7
 
@@ -862,6 +862,56 @@ Pendiente. Las pruebas automatizadas en PostgreSQL 16 cubren la reversión concu
 **Salida de la IA.** Tras el ingreso en `/ingresar`, la pantalla consulta por UUID de cuenta. Cada consulta usa el token de la sesión y el club validado por `/session` (`Authorization` + `X-Organization-Id`). El cliente valida la forma de la respuesta del servidor y muestra los importes en centavos enteros, sin float. Los totales, cargos y pagos provienen del ledger. La pantalla no establece el vínculo de la cuenta con socios o familias.
 
 **Validación y corrección humana.** Pendiente. Verificar con tesorería una cuenta con pagos parciales, una sin movimientos y el rechazo de acceso entre clubes.
+
+---
+
+## AID-025 · Cierre del MVP: padrón, cobro online, importador e interfaz
+
+**Fecha:** 2026-12-24 · **Responsable:** pendiente de revisión por el equipo
+
+**Problema abordado.** Faltaba casi todo el recorrido del doc 03: padrón, precios, emisión
+desde el padrón, Mercado Pago, importador, conciliación, panel y todas las pantallas.
+
+**Prompt / Herramienta.** Claude Code, con la instrucción de revisar el repositorio y sus ramas
+y completar lo que faltara del plan.
+
+**Salida de la IA.**
+- Migración `20261224000000_mvp`: RLS forzada en todas las tablas nuevas, importes y asientos
+  inmutables por trigger, y funciones `SECURITY DEFINER` acotadas para lo que ocurre antes de
+  tener club (alta, link público, webhook, cola).
+- Emisión con el precio vigente al vencimiento. Quien emite confirma el total que vio; si el
+  padrón cambió en el medio, se rechaza.
+- Webhook que solo encola: el pago se lee de la API de MP. Reconciliación cada tanto y a pedido.
+- IA-1 devuelve un plan de lectura, nunca datos; IA-2 ordena hasta cinco candidatos. Con la IA
+  apagada, sin presupuesto o con respuesta inválida sigue el flujo manual.
+- Frontend completo. La página de pago se descarga sin Supabase ni Sentry.
+
+**Correcciones durante la prueba en el navegador.**
+- Al volver de MP el botón de pagar seguía visible antes de acreditarse: invitaba a pagar dos veces.
+- Emitir un mes anterior al ingreso de los socios daba "0 cuotas" sin explicación.
+- Con la base caída, el mensaje era "Auth no configurada".
+- AID-021 descartaba a un candidato claro si había empate en el quinto lugar. Ahora descarta
+  solo el grupo empatado.
+
+**Validación y corrección humana.** Pendiente. Nadie del equipo lo revisó, y no se probó contra
+Mercado Pago ni Claude reales. Para la defensa, cada módulo necesita que su dueño lo lea y lo
+pueda explicar.
+
+---
+
+## AID-026 · El pipeline falla si no puede desplegar
+
+**Fecha:** 2026-12-24 · **Responsable:** pendiente de revisión por el equipo
+
+**Problema abordado.** Sin `MIGRATION_DATABASE_URL` el job avisaba y terminaba en verde. La API
+publicada quedó en la versión del Checkpoint 1 y nadie lo notó.
+
+**Prompt / Herramienta.** Claude Code, misma sesión que AID-025.
+
+**Salida de la IA.** El job `deploy-api` termina en rojo si falta un secret. Se agregó un
+Dockerfile, que CI construye, para no depender del runtime de un proveedor (doc 11).
+
+**Validación y corrección humana.** Pendiente.
 
 ---
 

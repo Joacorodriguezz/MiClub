@@ -33,6 +33,12 @@ del uso de IA.
 | Checkpoint 2 | 09/11/2026 | Demo funcional desplegada, backend operativo, pruebas de integración | ⬜ |
 | Defensa final | 30/11/2026 | MVP en producción, presentación en vivo | ⬜ |
 
+**Estado del código al 2026-12-24.** Las casillas de abajo son de entrega: las marca el equipo
+cuando lo verificó desplegado. En el repositorio están implementados el padrón, el importador,
+la emisión, el ledger, OAuth, checkout, webhooks, reconciliación, IA-1, IA-2, panel, límite de
+pedidos y presupuesto de IA. **No** están hechos: la prueba en el sandbox de MP, el importador
+sobre un Excel real, las alertas, el despliegue de esta versión y el ensayo de defensa.
+
 **Presupuesto real: 14 semanas.** Con equipo part-time, es el dato que manda sobre el
 alcance. Ver el recorte asumido al final del [doc 03](03-mvp.md).
 

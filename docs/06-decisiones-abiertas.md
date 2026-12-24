@@ -6,6 +6,13 @@ Ordenadas por **costo de equivocarse**, no por urgencia.
 **En curso:** D3 (club de diseño).
 **Abiertas:** D2, D4, D5, D7 a D11.
 
+> **Lo que el código ya asume (2026-12-24)**, siguiendo la recomendación de cada punto. Es
+> para que el equipo lo confirme o lo cambie, no una decisión cerrada:
+> D4 cuenta corriente por grupo familiar · D7 DNI opcional y único por club · D8 `wa.me` ·
+> D10 `owner` y `admin` · D11 una sola URL, sin subdominios.
+> Del doc 02: sin prorrateo por alta a mitad de mes, sin recargo automático por mora, y la
+> cuota familiar es la suma de sus socios.
+
 ---
 
 ## D1 — ¿Dónde cae la plata? 🔴 bloqueante

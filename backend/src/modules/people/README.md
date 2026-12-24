@@ -1,13 +1,10 @@
 # Módulo: people
 
-Personas pertenecientes a una organización. Entidad principal: **Person**.
+Padrón. **Account** es la unidad de cobro (una persona o un grupo familiar), **Person** es cada
+socio y **Category** define cuánto paga.
 
-El dominio NO se ata a términos de presentación (deportista, jugador, socio,
-alumno): esos son etiquetas de UI. El modelo base es Person.
+- Un cambio de precio es una fila nueva con su vigencia (`category_prices`): no toca lo emitido.
+- El DNI es opcional y único por club entre quienes no están de baja.
+- La baja de un socio es lógica y definitiva. Si vuelve, se da de alta de nuevo.
 
-Responsabilidad (a implementar más adelante):
-- Person
-- relaciones familiares y responsables
-- datos personales
-
-No implementado todavía.
+Rutas en `people.routes.ts`: `/accounts`, `/people`, `/categories` y `/accounts/export.csv`.
