@@ -29,7 +29,7 @@ export function OrganizationLayout() {
       empty={(created) => <main className="narrow"><NewClub created={created} /></main>}
       fallback={({ error, reload }) => (
         <main className="narrow">
-          {error ? <><h1>No pudimos abrir tu club</h1><Notice>{error}</Notice><button type="button" onClick={reload}>Reintentar</button></> : <Loading label="Cargando tus clubes…" />}
+          {error ? <><h1>No pudimos abrir tu club</h1><Notice>{error}</Notice><button type="button" onClick={reload}>Reintentar</button><p><SignOut /></p></> : <Loading label="Cargando tus clubes…" />}
         </main>
       )}
     >

@@ -60,6 +60,7 @@ export async function request(
     throw new ApiError(0, 'No hay conexión con el servidor. Probá de nuevo en un minuto.');
   }
   if (response.ok) return response;
+  if (credentials && response.status === 401) throw new ApiError(401, 'Tu sesión venció. Salí y volvé a ingresar.');
   const detail = (await response.json().catch(() => null)) as { error?: unknown } | null;
   const known = response.status < 500 || response.status === 502 || response.status === 503;
   throw new ApiError(
