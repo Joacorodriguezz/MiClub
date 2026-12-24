@@ -104,9 +104,9 @@ afterAll(async () => {
 describe('club y permisos', () => {
   it('una persona registrada crea su club y queda como dueña', async () => {
     expect((await ok(apiAs(app, owner).get('/me/organizations'))).organizations).toEqual([]);
-    orgA = (await ok(apiAs(app, owner).post('/organizations', { name: 'Club Atlético Á' }), 201)).id;
+    orgA = (await ok(apiAs(app, owner).post('/organizations', { name: 'Club Atlético Á', color: '#123f8c' }), 201)).id;
     orgB = (await ok(apiAs(app, other).post('/organizations', { name: 'Club B' }), 201)).id;
-    expect((await ok(apiAs(app, owner).get('/me/organizations'))).organizations).toEqual([{ id: orgA, name: 'Club Atlético Á', role: 'OWNER' }]);
+    expect((await ok(apiAs(app, owner).get('/me/organizations'))).organizations).toEqual([{ id: orgA, name: 'Club Atlético Á', role: 'OWNER', color: '#123f8c' }]);
     club = apiAs(app, owner, orgA);
   });
 
@@ -125,6 +125,12 @@ describe('club y permisos', () => {
     await ok(asAdmin.post('/mercado-pago/connect'), 403);
     await ok(asAdmin.post('/members', { email: other.email }), 403);
     await ok(club.patch('/organization', { dueDay: 15 }));
+    await ok(asAdmin.patch('/organization', { color: '#c8102e' }), 403);
+    await ok(club.patch('/organization', { color: 'red' }), 400);
+    expect(await ok(club.patch('/organization', { color: '#C8102E' }))).toMatchObject({ color: '#c8102e', dueDay: 15 });
+    const mine = (await ok(club.get('/me/organizations'))).organizations;
+    expect(mine.find((o: { id: string }) => o.id === orgA).color).toBe('#c8102e');
+    expect((await db.organization.findUniqueOrThrow({ where: { id: orgB } })).color).toBeNull();
   });
 
   it('volver a sumar a la dueña no la degrada, y el club no queda sin dueño', async () => {
@@ -323,7 +329,7 @@ describe('Mercado Pago', () => {
     const again = await ok(club.post('/collection-messages', { accountIds: [accountId] }));
     expect(again.messages[0].link).toBe(messages[0].link);
     const page = await ok(request(app).get(`/api/v1/public/pay/${token}`));
-    expect(page).toMatchObject({ organizationName: 'Club Atlético Á', debtCents: 1_600_000, canPayOnline: true });
+    expect(page).toMatchObject({ organizationName: 'Club Atlético Á', organizationColor: '#c8102e', debtCents: 1_600_000, canPayOnline: true });
     expect(JSON.stringify(page)).not.toMatch(/40111222|555-1234/);
     await ok(request(app).get(`/api/v1/public/pay/${token.slice(0, -2)}xx`), 404);
   });

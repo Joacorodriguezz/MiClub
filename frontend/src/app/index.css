@@ -3,7 +3,7 @@
 
    La idea visual es el talonario del club: cada cuota es un cupón con su talón. Los colores
    son los de las copias: blanco el original, verde lo cobrado, rosa lo vencido, amarillo lo
-   que está por hacer. El verde oscuro es la cancha y marca las acciones. */
+   que está por hacer. El color del club tiñe el menú, las acciones y el escudo. */
 @font-face {
   font-family: 'Archivo Titulares';
   src: url('../assets/fonts/archivo-titulares.woff2') format('woff2');
@@ -12,10 +12,15 @@
 }
 
 :root {
+  /* El color del club reemplaza estas (shared/utils/theme.ts). */
   --cancha: #0d4a34;
-  --cancha-oscuro: #083525;
+  --sobre: #fff;
+  --boton: #0f6b48;
+  --boton-oscuro: #0a5237;
+  --boton-borde: transparent;
   --accion: #0f6b48;
-  --accion-oscuro: #0a5237;
+  --tinte: #dcf0e2;
+  --suave: #e1e9e3;
   --cal: #eef3ee;
   --hoja: #fff;
   --tinta: #13231b;
@@ -79,16 +84,16 @@ svg { display: block; flex: none; }
 /* Botones */
 button, .button {
   display: inline-flex; align-items: center; justify-content: center; gap: var(--e2);
-  min-height: 2.75rem; padding: 0.5rem 1.1rem; border: 1px solid transparent; border-radius: var(--r-control);
-  background: var(--accion); color: #fff; font: inherit; font-weight: 600; line-height: 1.25; text-align: center; text-decoration: none; cursor: pointer;
+  min-height: 2.75rem; padding: 0.5rem 1.1rem; border: 1px solid var(--boton-borde); border-radius: var(--r-control);
+  background: var(--boton); color: var(--sobre); font: inherit; font-weight: 600; line-height: 1.25; text-align: center; text-decoration: none; cursor: pointer;
 }
-button:hover:not(:disabled), .button:hover { background: var(--accion-oscuro); }
-button:disabled { background: #dbe3dd; color: #5b6a62; cursor: not-allowed; }
+button:hover:not(:disabled), .button:hover { background: var(--boton-oscuro); }
+button:disabled { border-color: transparent; background: var(--suave); color: var(--gris); cursor: not-allowed; }
 button.secondary, .button.secondary { background: var(--hoja); border-color: var(--borde); color: var(--tinta); }
-button.secondary:hover:not(:disabled), .button.secondary:hover { background: var(--verde); border-color: var(--accion); }
-button.danger { background: var(--rosa-tinta); }
+button.secondary:hover:not(:disabled), .button.secondary:hover { background: var(--tinte); border-color: var(--accion); }
+button.danger { border-color: transparent; background: var(--rosa-tinta); color: #fff; }
 button.danger:hover:not(:disabled) { background: #7c0d24; }
-button.link { min-height: 2.75rem; padding: 0; background: none; color: var(--accion); text-decoration: underline; text-underline-offset: 0.2em; }
+button.link { min-height: 2.75rem; padding: 0; border-color: transparent; background: none; color: var(--accion); text-decoration: underline; text-underline-offset: 0.2em; }
 button.link:hover:not(:disabled) { background: none; text-decoration-thickness: 2px; }
 button.link:disabled { background: none; color: var(--gris); }
 button.wide, .button.wide { width: 100%; min-height: 3.5rem; font-size: 1.1rem; }
@@ -102,14 +107,14 @@ button.wide, .button.wide { width: 100%; min-height: 3.5rem; font-size: 1.1rem; 
 .notice a, .notice button.link { min-height: 0; padding: 0; color: inherit; font-weight: 600; }
 
 /* Etiquetas de estado */
-.tag { display: inline-block; padding: 0.1rem 0.55rem; border-radius: 0.3rem; background: #e3eae5; color: var(--tinta); font-size: 0.875rem; font-weight: 600; line-height: 1.5; white-space: nowrap; }
+.tag { display: inline-block; padding: 0.1rem 0.55rem; border-radius: 0.3rem; background: var(--suave); color: var(--tinta); font-size: 0.875rem; font-weight: 600; line-height: 1.5; white-space: nowrap; }
 .tag.ok { background: var(--verde); color: var(--verde-tinta); }
 .tag.bad { background: var(--rosa); color: var(--rosa-tinta); }
 .tag.wait { background: var(--amarillo); color: var(--amarillo-tinta); }
 
 /* Cupón: talón a la izquierda, troquel y cuerpo */
 .ticket { --talon: 6.25rem; display: grid; grid-template-columns: var(--talon) minmax(0, 1fr); overflow: hidden; border-radius: var(--r-hoja); background: var(--hoja); box-shadow: inset 0 0 0 1px var(--linea); }
-.stub { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: var(--e3) var(--e2); border-right: 2px dashed #fff; background: #e3eae5; color: var(--tinta); text-align: center; line-height: 1.15; }
+.stub { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: var(--e3) var(--e2); border-right: 2px dashed #fff; background: var(--suave); color: var(--tinta); text-align: center; line-height: 1.15; }
 .stub::before, .stub::after { content: ''; position: absolute; right: -0.55rem; width: 1rem; height: 1rem; border: 1px solid var(--linea); border-radius: 50%; background: var(--fondo-cupon, var(--cal)); }
 .stub::before { top: -0.55rem; }
 .stub::after { bottom: -0.55rem; }
@@ -118,11 +123,11 @@ button.wide, .button.wide { width: 100%; min-height: 3.5rem; font-size: 1.1rem; 
 .stub.ok { background: var(--verde); color: var(--verde-tinta); }
 .stub.bad { background: var(--rosa); color: var(--rosa-tinta); }
 .stub.wait { background: var(--amarillo); color: var(--amarillo-tinta); }
-.stub.solid { background: var(--cancha); color: #fff; }
+.stub.solid { background: var(--cancha); color: var(--sobre); }
 .ticket-body { min-width: 0; padding: var(--e4) var(--e5); }
 
 /* Sello de goma */
-.stamp { display: inline-block; padding: 0.15rem 0.8rem; border: 3px solid currentcolor; border-radius: 0.4rem; color: var(--accion); font-family: var(--titulares); font-size: 1.35rem; line-height: 1.3; transform: rotate(-5deg); }
+.stamp { display: inline-block; padding: 0.15rem 0.8rem; border: 3px solid currentcolor; border-radius: 0.4rem; color: var(--verde-tinta); font-family: var(--titulares); font-size: 1.35rem; line-height: 1.3; transform: rotate(-5deg); }
 .stamp.bad { color: var(--rosa-tinta); }
 
 /* Escudo del club */
@@ -133,13 +138,13 @@ input[type='checkbox'], input[type='radio'] { width: 1.35rem; height: 1.35rem; m
 
 /* Espera */
 .skeleton { display: grid; gap: var(--e3); margin: var(--e5) 0; }
-.skeleton i { height: 3.75rem; border-radius: var(--r-hoja); background: #dfe8e1; animation: pulso 1.4s ease-in-out infinite alternate; }
+.skeleton i { height: 3.75rem; border-radius: var(--r-hoja); background: var(--suave); animation: pulso 1.4s ease-in-out infinite alternate; }
 .skeleton i:first-child { height: 7rem; }
 @keyframes pulso { to { opacity: 0.45; } }
 
 /* Página de pago */
 .pay { max-width: 31rem; min-height: 100vh; min-height: 100dvh; margin: 0 auto; padding: 0 var(--e4) var(--e5); display: flex; flex-direction: column; }
-.pay-club { display: flex; align-items: center; gap: var(--e3); margin: 0 calc(-1 * var(--e4)) var(--e5); padding: var(--e4); background: var(--cancha); color: #fff; font-weight: 600; line-height: 1.3; }
+.pay-club { display: flex; align-items: center; gap: var(--e3); margin: 0 calc(-1 * var(--e4)) var(--e5); padding: var(--e4); background: var(--cancha); color: var(--sobre); font-weight: 600; line-height: 1.3; }
 .pay-club p { margin: 0; }
 .pay .ticket { --talon: 3.6rem; }
 .pay .stub { gap: var(--e1); font-weight: 600; }

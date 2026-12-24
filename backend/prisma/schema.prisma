@@ -33,6 +33,8 @@ model Organization {
   slug      String    @unique
   /// Día del mes en que vencen las cuotas (1 a 28), por defecto del período.
   dueDay    Int       @default(10) @map("due_day")
+  /// Color del club, `#rrggbb` en minúsculas. Null = el de MiClub.
+  color     String?
   createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
   deletedAt DateTime? @map("deleted_at") @db.Timestamptz(6)

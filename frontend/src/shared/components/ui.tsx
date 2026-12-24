@@ -88,9 +88,9 @@ export function Stub({ year, month, tone = 'plain' }: { year: number; month: num
 export function Crest({ name, size = 44 }: { name: string; size?: number }) {
   return (
     <svg className="crest" width={size} height={(size * 46) / 40} viewBox="0 0 40 46" aria-hidden="true">
-      <path fill="#fff" d="M2 2h36v22c0 11-7.5 17-18 21C9.5 41 2 35 2 24z" />
-      <path fill="#ffc93d" d="M2 2h36v8H2z" />
-      <text x="20" y="28" textAnchor="middle" fill="#0d4a34">{initials(name)}</text>
+      <path style={{ fill: 'var(--sobre)' }} d="M2 2h36v22c0 11-7.5 17-18 21C9.5 41 2 35 2 24z" />
+      <path style={{ fill: 'var(--banderin)' }} d="M2 2h36v8H2z" />
+      <text x="20" y="28" textAnchor="middle" style={{ fill: 'var(--cancha)' }}>{initials(name)}</text>
     </svg>
   );
 }

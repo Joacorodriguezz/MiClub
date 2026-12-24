@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useClub, useClubQuery } from '../features/auth/AuthContext';
+import { ColorField } from '../features/organizations/ColorField';
 import { NewClub } from '../layouts/OrganizationLayout/OrganizationLayout';
 import { Confirm, Dialog } from '../shared/components/Dialog';
 import { PageHeader } from '../shared/components/layout';
@@ -20,6 +21,7 @@ export function SettingsPage() {
       {!owner && <Notice kind="info">Solo el dueño del club puede cambiar esta configuración.</Notice>}
       <MercadoPagoSection owner={owner} />
       <General owner={owner} />
+      <ClubColor owner={owner} />
       <Members owner={owner} />
       <AiUsage />
       <Activity />
@@ -113,6 +115,30 @@ function General({ owner }: { owner: boolean }) {
           </form>
         )}
       </Loaded>
+    </Section>
+  );
+}
+
+function ClubColor({ owner }: { owner: boolean }) {
+  const { club, api, reloadClubs } = useClub();
+  const [color, setColor] = useState(club.color);
+  const { run, busy, error } = useAction();
+  const [saved, setSaved] = useState(false);
+  return (
+    <Section title="Identidad">
+      <form className="sheet form" onSubmit={(event) => {
+        event.preventDefault();
+        void run(async () => {
+          await api('/organization', { method: 'PATCH', body: { color } });
+          setSaved(true);
+          reloadClubs();
+        });
+      }}>
+        <ColorField name={club.name} value={color} disabled={!owner || busy} onChange={(next) => { setColor(next); setSaved(false); }} />
+        {owner && <button className="secondary" disabled={busy || !color || color === club.color}>Guardar color</button>}
+        <Notice>{error}</Notice>
+        {saved && <Notice kind="ok">Color guardado.</Notice>}
+      </form>
     </Section>
   );
 }

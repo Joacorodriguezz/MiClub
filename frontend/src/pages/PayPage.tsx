@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
 import { request } from '../shared/api/client';
 import { Crest, Loaded, Money, Notice } from '../shared/components/ui';
+import { useClubColor } from '../shared/hooks/useClubColor';
 import { useAction, useQuery } from '../shared/hooks/useQuery';
 import type { PublicStatement } from '../shared/types/api';
 import { day, shortMonth } from '../shared/utils/format';
@@ -27,6 +28,7 @@ export function PayPage() {
     return () => clearInterval(timer);
   }, [waiting, reload]);
   const club = query.data?.organizationName;
+  useClubColor(query.data?.organizationColor);
   useEffect(() => { if (club) document.title = `Pagar a ${club}`; }, [club]);
   return (
     <main className="pay">

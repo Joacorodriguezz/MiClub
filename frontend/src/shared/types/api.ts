@@ -1,6 +1,6 @@
 /** Formas que devuelve la API. Los montos son enteros de centavos. */
 export type Role = 'OWNER' | 'ADMIN';
-export interface Club { id: string; name: string; role: Role }
+export interface Club { id: string; name: string; role: Role; color: string | null }
 
 export interface AccountRow {
   id: string; name: string; phone: string | null; debtCents: number; overdueCents: number; creditCents: number;
@@ -75,7 +75,7 @@ export interface MercadoPago {
   } | null;
 }
 export interface PublicStatement {
-  organizationName: string; accountName: string; canPayOnline: boolean; debtCents: number;
+  organizationName: string; organizationColor: string | null; accountName: string; canPayOnline: boolean; debtCents: number;
   /** Estado del pago con el que se vuelve de Mercado Pago. Null si no se preguntó por uno. */
   paymentStatus: 'PAID' | 'PENDING' | null;
   charges: { id: string; concept: string; dueDate: string; overdue: boolean; outstandingCents: number }[];

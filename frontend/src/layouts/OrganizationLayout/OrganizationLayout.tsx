@@ -1,11 +1,13 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { NavLink, Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { ClubProvider, useAuth, useClub, useRequest } from '../../features/auth/AuthContext';
+import { ColorField } from '../../features/organizations/ColorField';
 import { Dialog } from '../../shared/components/Dialog';
 import {
   ChatIcon, ClubIcon, ExitIcon, HomeIcon, MoreIcon, PeopleIcon, TagIcon, TicketIcon, TransferIcon,
 } from '../../shared/components/icons';
 import { Crest, Field, Loading, Notice } from '../../shared/components/ui';
+import { useClubColor } from '../../shared/hooks/useClubColor';
 import { useAction } from '../../shared/hooks/useQuery';
 
 const DAILY = [
@@ -40,6 +42,7 @@ export function OrganizationLayout() {
 
 function Shell() {
   const { club } = useClub();
+  useClubColor(club.color);
   const { pathname } = useLocation();
   // Al cambiar de pantalla se arranca desde arriba.
   useEffect(() => { window.scrollTo(0, 0); }, [pathname]);
@@ -124,11 +127,12 @@ function Tabs() {
 export function NewClub({ created }: { created: (id: string) => void }) {
   const request = useRequest(null);
   const [name, setName] = useState('');
+  const [color, setColor] = useState<string | null>(null);
   const { run, busy, error } = useAction();
   function submit(event: FormEvent) {
     event.preventDefault();
     void run(async () => {
-      const response = await request('/organizations', { method: 'POST', body: { name } });
+      const response = await request('/organizations', { method: 'POST', body: { name, color: color ?? undefined } });
       created(((await response.json()) as { id: string }).id);
     });
   }
@@ -140,6 +144,7 @@ export function NewClub({ created }: { created: (id: string) => void }) {
         <Field label="Nombre del club" hint="Es el nombre que van a ver los socios cuando paguen.">
           <input required maxLength={120} value={name} onChange={(e) => setName(e.target.value)} />
         </Field>
+        <ColorField name={name} value={color} onChange={setColor} />
         <Notice>{error}</Notice>
         <button disabled={busy}>{busy ? 'Creando…' : 'Crear club'}</button>
       </form>

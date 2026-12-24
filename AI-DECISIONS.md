@@ -964,6 +964,27 @@ panel no ofrecía volver a ingresar, y `npm audit` marcaba avisos críticos en h
 
 ---
 
+## AID-029 · Color propio por club
+
+**Fecha:** 2026-12-24 · **Responsable:** pendiente de revisión por el equipo
+
+**Problema abordado.** Toda la interfaz era verde. Para un club cuyo rival histórico es verde, eso
+alcanza para rechazar el producto.
+
+**Prompt / Herramienta.** Claude Code, con el pedido de que cada club elija su color en la configuración.
+
+**Salida de la IA.**
+- El club guarda un solo color. El frontend calcula el resto: texto oscuro o claro encima, tono de los
+  links y fondos. Un test recorre 729 colores y exige contraste AA en los pares principales.
+- Se elige al crear el club, no solo después, para que nadie vea primero el color equivocado.
+- Los estados conservan verde, rosa y amarillo en todos los clubes: significan pagado, vencido y por hacer.
+- **Descartado:** oscurecer los colores claros para usar siempre texto blanco. Un amarillo oscurecido es
+  marrón y deja de ser el color del club.
+
+**Validación y corrección humana.** Pendiente.
+
+---
+
 ## Plantilla para nuevas entradas
 
 ```markdown

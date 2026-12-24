@@ -209,7 +209,7 @@ export async function publicStatement(services: Services, token: string, intentI
   const { organizationId, accountId } = await resolveLink(services, token);
   return withTenant(organizationId, async (tx) => {
     const [organization, account, integration, statement] = [
-      await tx.organization.findFirstOrThrow({ where: { id: organizationId }, select: { name: true } }),
+      await tx.organization.findFirstOrThrow({ where: { id: organizationId }, select: { name: true, color: true } }),
       await tx.account.findFirstOrThrow({ where: { organizationId, id: accountId }, select: { name: true } }),
       await tx.paymentIntegration.findFirst({ where: { organizationId, status: 'CONNECTED' }, select: { status: true } }),
       await getAccountStatement(tx, organizationId, accountId),
@@ -221,6 +221,7 @@ export async function publicStatement(services: Services, token: string, intentI
     return {
       paymentStatus: intent ? (intent.status === 'PAID' ? 'PAID' as const : 'PENDING' as const) : null,
       organizationName: organization.name,
+      organizationColor: organization.color,
       accountName: account.name,
       canPayOnline: Boolean(services.payments && integration),
       debtCents: statement.totals.debtCents,
