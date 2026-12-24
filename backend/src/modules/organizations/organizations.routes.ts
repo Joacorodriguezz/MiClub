@@ -1,0 +1,162 @@
+import { randomBytes } from 'node:crypto';
+import { Router } from 'express';
+import { z } from 'zod';
+import { badRequest, notFound } from '../../shared/errors/http-error';
+import { asyncHandler } from '../../shared/http/async-handler';
+import { tenantRoute } from '../../shared/http/routes';
+import { normalizeText } from '../../shared/utils/text';
+import { parseWith, text } from '../../shared/validation/body';
+import { parseUuid } from '../../shared/validation/ids';
+import { audit } from '../audit/audit.service';
+import { getUser, requireUser } from '../auth/requireUser';
+import type { SessionAuth } from '../auth/router';
+
+const newOrganization = z.object({ name: text(120) });
+const settings = z.object({ name: text(120).optional(), dueDay: z.number().int().min(1).max(28).optional() });
+const newMember = z.object({ email: text(200), role: z.enum(['OWNER', 'ADMIN']).default('ADMIN') });
+
+const slugOf = (name: string) =>
+  `${normalizeText(name).replace(/ /g, '-').slice(0, 40) || 'club'}-${randomBytes(3).toString('hex')}`;
+
+export function createOrganizationsRouter(auth?: SessionAuth): Router {
+  const router = Router();
+
+  router.get(
+    '/me/organizations',
+    requireUser(auth),
+    asyncHandler(async (req, res) => {
+      const { authUserId, email } = getUser(req);
+      const client = auth!.runtimeClient;
+      // Deja al usuario registrado: así un dueño puede sumarlo por email a su club.
+      await client.$queryRaw`SELECT app_ensure_user(${authUserId}::uuid, ${email}) AS id`;
+      const organizations = await client.$queryRaw`SELECT id, name, role FROM app_my_organizations(${authUserId}::uuid)`;
+      res.json({ organizations });
+    }),
+  );
+
+  router.post(
+    '/organizations',
+    requireUser(auth),
+    asyncHandler(async (req, res) => {
+      const { authUserId, email } = getUser(req);
+      const { name } = parseWith(newOrganization, req.body);
+      const rows = await auth!.runtimeClient.$queryRaw<{ id: string }[]>`
+        SELECT app_create_organization(${authUserId}::uuid, ${email}, ${name}, ${slugOf(name)}) AS id`;
+      res.status(201).json({ id: rows[0]?.id, name, role: 'OWNER' });
+    }),
+  );
+
+  router.get(
+    '/organization',
+    tenantRoute(auth, ({ organizationId, run }) =>
+      run((tx) =>
+        tx.organization.findFirstOrThrow({
+          where: { id: organizationId },
+          select: { id: true, name: true, dueDay: true },
+        }),
+      ),
+    ),
+  );
+
+  router.patch(
+    '/organization',
+    tenantRoute(
+      auth,
+      ({ req, organizationId, run, userId }) => {
+        const data = parseWith(settings, req.body);
+        return run(async (tx) => {
+          const select = { id: true, name: true, dueDay: true };
+          const before = await tx.organization.findFirstOrThrow({ where: { id: organizationId }, select });
+          const after = await tx.organization.update({ where: { id: organizationId }, data, select });
+          await audit(tx, organizationId, {
+            userId: await userId(tx), entity: 'organization', entityId: organizationId, action: 'update', before, after,
+          });
+          return after;
+        });
+      },
+      { owner: true },
+    ),
+  );
+
+  router.get(
+    '/members',
+    tenantRoute(auth, async ({ organizationId, run }) => ({
+      members: await run(async (tx) => {
+        const rows = await tx.organizationMembership.findMany({
+          where: { organizationId, deletedAt: null },
+          orderBy: { createdAt: 'asc' },
+          select: { id: true, role: true, user: { select: { email: true } } },
+        });
+        return rows.map((m) => ({ id: m.id, role: m.role, email: m.user.email }));
+      }),
+    })),
+  );
+
+  router.post(
+    '/members',
+    tenantRoute(
+      auth,
+      async ({ req, organizationId, authUserId, run, userId }) => {
+        const { email, role } = parseWith(newMember, req.body);
+        await run(async (tx) => {
+          const [row] = await tx.$queryRaw<{ added: boolean }[]>`
+            SELECT app_add_member(${authUserId}::uuid, ${organizationId}::uuid, ${email}, ${role}) AS added`;
+          if (!row?.added) {
+            throw notFound('No hay una cuenta con ese email. Pedile que se registre e ingrese una vez, y volvé a intentar');
+          }
+          const member = await tx.organizationMembership.findFirstOrThrow({
+            where: { organizationId, user: { email: email.toLowerCase() } },
+          });
+          await audit(tx, organizationId, {
+            userId: await userId(tx), entity: 'membership', entityId: member.id, action: 'add', after: { role: member.role },
+          });
+        });
+      },
+      { owner: true, status: 201 },
+    ),
+  );
+
+  router.delete(
+    '/members/:id',
+    tenantRoute(
+      auth,
+      ({ req, organizationId, run, userId }) => {
+        const id = parseUuid(req.params.id, 'id');
+        return run(async (tx) => {
+          // Bloquea las membresías: dos bajas simultáneas no pueden dejar al club sin dueño.
+          await tx.$queryRaw`SELECT id FROM organization_memberships WHERE organization_id = ${organizationId}::uuid FOR UPDATE`;
+          const member = await tx.organizationMembership.findFirst({ where: { organizationId, id, deletedAt: null } });
+          if (!member) throw notFound('Miembro inexistente');
+          if (member.role === 'OWNER') {
+            const owners = await tx.organizationMembership.count({ where: { organizationId, role: 'OWNER', deletedAt: null } });
+            if (owners < 2) throw badRequest('El club no puede quedarse sin dueño');
+          }
+          await tx.organizationMembership.update({ where: { id, organizationId }, data: { deletedAt: new Date() } });
+          await audit(tx, organizationId, { userId: await userId(tx), entity: 'membership', entityId: id, action: 'remove' });
+        });
+      },
+      { owner: true },
+    ),
+  );
+
+  router.get(
+    '/audit-logs',
+    tenantRoute(auth, async ({ organizationId, run }) => ({
+      entries: await run(async (tx) => {
+        const rows = await tx.auditLog.findMany({
+          where: { organizationId },
+          orderBy: { createdAt: 'desc' },
+          take: 100,
+          include: { user: { select: { email: true } } },
+        });
+        return rows.map((r) => ({
+          id: r.id, at: r.createdAt, by: r.user?.email ?? null, entity: r.entity, entityId: r.entityId,
+          action: r.action, before: r.before, after: r.after,
+        }));
+      }),
+    })),
+  );
+
+  return router;
+}
+

@@ -88,7 +88,7 @@ async function attachTenant(
   };
 }
 
-function readBearerToken(header: string | undefined): string | null {
+export function readBearerToken(header: string | undefined): string | null {
   if (!header?.startsWith('Bearer ')) {
     return null;
   }

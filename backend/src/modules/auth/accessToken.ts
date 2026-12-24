@@ -56,6 +56,18 @@ export async function verifyAccessToken(
   token: string,
   config: AccessTokenConfig,
 ): Promise<{ authUserId: string }> {
+  const { authUserId } = await verifyIdentity(token, config);
+  return { authUserId };
+}
+
+/**
+ * Igual que `verifyAccessToken`, con el email. Solo lo usa el alta de usuario y de
+ * club, que necesitan guardarlo; el resto de la API no lo recibe.
+ */
+export async function verifyIdentity(
+  token: string,
+  config: AccessTokenConfig,
+): Promise<{ authUserId: string; email: string | null }> {
   let payload;
   try {
     ({ payload } = await jwtVerify(token, config.keys, {
@@ -80,5 +92,8 @@ export async function verifyAccessToken(
     throw new UnauthorizedError();
   }
 
-  return { authUserId: payload.sub };
+  return {
+    authUserId: payload.sub,
+    email: typeof payload.email === 'string' && payload.email ? payload.email.toLowerCase() : null,
+  };
 }
