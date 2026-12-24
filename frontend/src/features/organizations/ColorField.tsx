@@ -19,7 +19,7 @@ export function ColorField({ name, value, onChange, disabled }: {
       <div className="swatches">
         {COLORS.map(([label, color]) => (
           <label key={color}>
-            <input type="radio" name="club-color" required checked={value === color} onChange={() => onChange(color)} />
+            <input type="radio" name="club-color" required={value === null} checked={value === color} onChange={() => onChange(color)} />
             <i style={{ background: color }} />{label}
           </label>
         ))}
