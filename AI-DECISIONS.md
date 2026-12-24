@@ -944,6 +944,26 @@ sin tocar la API ni las reglas de negocio.
 
 ---
 
+## AID-028 · Confirmación de un pago parcial y dependencias
+
+**Fecha:** 2026-12-24 · **Responsable:** pendiente de revisión por el equipo
+
+**Problema abordado.** Quien pagaba solo algunas cuotas seguía viendo "Estamos confirmando tu pago"
+después de acreditarse: la página pública solo conocía la deuda. Además, con una sesión inválida el
+panel no ofrecía volver a ingresar, y `npm audit` marcaba avisos críticos en herramientas de test.
+
+**Prompt / Herramienta.** Claude Code, con la instrucción de seguir con las correcciones.
+
+**Salida de la IA.**
+- La dirección de vuelta lleva el id del intento de pago y la API pública informa su estado, solo si
+  es de la cuenta del link.
+- Sentry y Vitest actualizados. Quedan cuatro avisos, todos de la herramienta de línea de comandos de
+  Prisma 6: resolverlos exige pasar a Prisma 8, y se dejó para un cambio aparte.
+
+**Validación y corrección humana.** Pendiente.
+
+---
+
 ## Plantilla para nuevas entradas
 
 ```markdown

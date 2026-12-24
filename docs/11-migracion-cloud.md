@@ -53,7 +53,11 @@ No se desplegó nada en Google Cloud ni en Azure.
 Migrar en dos pasos y **dejar Supabase Auth** en el primero: API, base y frontend. El login se
 cambia solo si hay un motivo concreto (exigencia de la cátedra, costo o contrato).
 
-Entre las dos, **Google Cloud** queda más cerca de lo que hay: Cloud Run corre este contenedor
-tal cual y Firebase Hosting resuelve el frontend. Azure es equivalente y conviene si el equipo
-tiene créditos de estudiante o ya la conoce. Las dos tienen región en San Pablo; hoy la API
-está en Oregón y la base en San Pablo, así que juntarlas además baja la latencia.
+Entre las dos, **Azure**, porque el equipo tiene créditos de estudiantes. Técnicamente son
+equivalentes para este proyecto. Antes de empezar:
+
+- El [plan de estudiantes](https://azure.microsoft.com/en-us/free/students) da USD 100 por 12
+  meses. Cuando se acaba, Azure desactiva la suscripción: sirve para el TPI, no para un club real.
+- Esa suscripción solo deja desplegar en algunas regiones. Se ven en Policy → Assignments →
+  "Allowed resource deployment regions". Conviene poner la API y la base en la misma.
+- Falta calcular cuánto crédito consume la API siempre activa.
