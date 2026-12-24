@@ -1,4 +1,4 @@
-import type { PaymentMethod } from '@prisma/client';
+import type { ChargeAdjustmentType, PaymentMethod } from '@prisma/client';
 import type { TenantTransaction } from '../../infrastructure/database/tenant';
 import { formatDateOnly, todayInArgentina } from '../../shared/utils/dates';
 import { CURRENCY } from '../../shared/utils/money';
@@ -33,16 +33,41 @@ export async function allocateOpenBalance(
   organizationId: string,
   accountId: string,
 ): Promise<Allocation[]> {
+  return allocate(tx, organizationId, accountId);
+}
+
+/**
+ * Aplica un pago primero a los cargos elegidos, en ese orden, y lo que sobre por FIFO.
+ */
+export async function allocateToCharges(
+  tx: TenantTransaction,
+  organizationId: string,
+  accountId: string,
+  paymentId: string,
+  chargeIds: string[],
+): Promise<Allocation[]> {
+  const chosen = await allocate(tx, organizationId, accountId, { paymentId, chargeIds });
+  return [...chosen, ...(await allocate(tx, organizationId, accountId))];
+}
+
+async function allocate(
+  tx: TenantTransaction,
+  organizationId: string,
+  accountId: string,
+  only?: { paymentId: string; chargeIds: string[] },
+): Promise<Allocation[]> {
   await lockAccount(tx, accountId);
 
   const [charges, payments] = await Promise.all([
     tx.charge.findMany({
-      where: { organizationId, accountId },
+      where: { organizationId, accountId, ...(only ? { id: { in: only.chargeIds } } : {}) },
       orderBy: [{ dueDate: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
-      select: { id: true, amountCents: true, allocations: effectiveAllocations },
+      select: {
+        id: true, amountCents: true, allocations: effectiveAllocations, adjustments: { select: { amountCents: true } },
+      },
     }),
     tx.payment.findMany({
-      where: { organizationId, accountId, reversal: null },
+      where: { organizationId, accountId, reversal: null, ...(only ? { id: only.paymentId } : {}) },
       orderBy: [{ paidAt: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
       select: { id: true, amountCents: true, allocations: effectiveAllocations },
     }),
@@ -55,7 +80,8 @@ export async function allocateOpenBalance(
     })),
     charges.map((c) => ({
       id: c.id,
-      outstandingCents: c.amountCents - sum(c.allocations.map((a) => a.amountCents)),
+      outstandingCents:
+        c.amountCents - sum(c.adjustments.map((a) => a.amountCents)) - sum(c.allocations.map((a) => a.amountCents)),
     })),
   );
 
@@ -72,14 +98,19 @@ export type AccountStatus = 'UP_TO_DATE' | 'IN_ARREARS';
 
 export interface StatementCharge {
   id: string;
-  period: { year: number; month: number };
+  /** Null en los cargos sueltos (matrícula, extraordinarias). */
+  period: { year: number; month: number } | null;
   type: string;
   concept: string;
   amountCents: bigint;
+  /** Bonificado o anulado. */
+  adjustedCents: bigint;
+  adjustments: { type: ChargeAdjustmentType; amountCents: bigint; reason: string; createdAt: Date }[];
   paidCents: bigint;
   outstandingCents: bigint;
   dueDate: string;
-  status: ChargeStatus;
+  /** VOIDED: anulado. WAIVED: bonificado por completo. */
+  status: ChargeStatus | 'VOIDED' | 'WAIVED';
   overdue: boolean;
 }
 
@@ -90,7 +121,7 @@ export interface StatementPayment {
   method: PaymentMethod;
   paidAt: Date;
   externalReference: string | null;
-  reversal: { userId: string; reason: string; createdAt: Date } | null;
+  reversal: { userId: string | null; reason: string; createdAt: Date } | null;
 }
 
 export interface AccountStatement {
@@ -102,7 +133,8 @@ export interface AccountStatement {
     chargedCents: bigint;
     paidCents: bigint;
     appliedCents: bigint;
-    /** Deuda = cargos − aplicaciones de pago (regla 1). */
+    adjustedCents: bigint;
+    /** Deuda = cargos − ajustes − aplicaciones de pago (regla 1). */
     debtCents: bigint;
     /** Saldo a favor: dinero recibido que todavía no cancela ningún cargo. */
     creditCents: bigint;
@@ -129,6 +161,10 @@ export async function getAccountStatement(
       include: {
         billingPeriod: { select: { year: true, month: true } },
         allocations: effectiveAllocations,
+        adjustments: {
+          orderBy: { createdAt: 'asc' },
+          select: { type: true, amountCents: true, reason: true, createdAt: true },
+        },
       },
     }),
     tx.payment.findMany({
@@ -140,7 +176,9 @@ export async function getAccountStatement(
 
   const statementCharges: StatementCharge[] = charges.map((c) => {
     const paidCents = sum(c.allocations.map((a) => a.amountCents));
-    const outstandingCents = c.amountCents - paidCents;
+    const adjustedCents = sum(c.adjustments.map((a) => a.amountCents));
+    const netCents = c.amountCents - adjustedCents;
+    const outstandingCents = netCents - paidCents;
     const dueDate = formatDateOnly(c.dueDate);
     return {
       id: c.id,
@@ -148,10 +186,15 @@ export async function getAccountStatement(
       type: c.type,
       concept: c.concept,
       amountCents: c.amountCents,
+      adjustedCents,
+      adjustments: c.adjustments,
       paidCents,
       outstandingCents,
       dueDate,
-      status: chargeStatus(c.amountCents, paidCents),
+      status:
+        netCents > 0n
+          ? chargeStatus(netCents, paidCents)
+          : c.adjustments.some((a) => a.type === 'VOID') ? 'VOIDED' : 'WAIVED',
       overdue: outstandingCents > 0n && dueDate < today,
     };
   });
@@ -169,7 +212,8 @@ export async function getAccountStatement(
   const chargedCents = sum(statementCharges.map((c) => c.amountCents));
   const appliedCents = sum(statementCharges.map((c) => c.paidCents));
   const paidCents = sum(statementPayments.filter((p) => !p.reversal).map((p) => p.amountCents));
-  const debtCents = chargedCents - appliedCents;
+  const adjustedCents = sum(statementCharges.map((c) => c.adjustedCents));
+  const debtCents = chargedCents - adjustedCents - appliedCents;
   const creditCents = paidCents - appliedCents;
   const overdueCents = sum(
     statementCharges.filter((c) => c.overdue).map((c) => c.outstandingCents),
@@ -181,6 +225,7 @@ export async function getAccountStatement(
     status: overdueCents > 0n ? 'IN_ARREARS' : 'UP_TO_DATE',
     totals: {
       chargedCents,
+      adjustedCents,
       paidCents,
       appliedCents,
       debtCents,

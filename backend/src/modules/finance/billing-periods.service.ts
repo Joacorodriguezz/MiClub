@@ -1,6 +1,7 @@
 import type { BillingPeriod } from '@prisma/client';
 import type { TenantTransaction } from '../../infrastructure/database/tenant';
 import { conflict, isUniqueViolation, notFound } from '../../shared/errors/http-error';
+import { accountsWithCredit } from './balances.service';
 import { allocateOpenBalance } from './ledger.service';
 
 export interface NewBillingPeriod {
@@ -53,8 +54,8 @@ export interface IssueResult {
  * tipo (índice único). Reintentar no duplica: los existentes se saltean, y se
  * puede volver a llamar para sumar cuentas que faltaron.
  *
- * El monto de cada cuota lo decide quien llama. Cuando exista el módulo de
- * padrón, va a salir de la categoría y el precio vigente de cada cuenta.
+ * El monto de cada cuota lo decide quien llama: la API lo calcula desde el padrón
+ * con `previewFees`.
  *
  * Al terminar, aplica el saldo a favor que tuvieran las cuentas.
  */
@@ -98,14 +99,9 @@ export async function issueBillingPeriod(
         })
       : period;
 
-  const accountsWithPayments = await tx.payment.findMany({
-    where: { organizationId, accountId: { in: accountIds } },
-    select: { accountId: true },
-    distinct: ['accountId'],
-  });
 
   let allocatedCount = 0;
-  for (const { accountId } of accountsWithPayments) {
+  for (const accountId of await accountsWithCredit(tx, organizationId, accountIds)) {
     const allocations = await allocateOpenBalance(tx, organizationId, accountId);
     allocatedCount += allocations.length;
   }
