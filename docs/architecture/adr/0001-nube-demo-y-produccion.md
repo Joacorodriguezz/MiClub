@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Estado** | **Propuesto** (no vigente hasta pasar a Aceptado) |
+| **Estado** | **Demo: Aceptado por el dueño, 2026-12-26.** **Producción: Propuesto** (no vigente hasta pasar a Aceptado) |
 | **Fecha** | 2026-12-26 |
 | **Reemplaza parcialmente** | D6 ([doc 05](../../05-arquitectura.md), [doc 06](../../06-decisiones-abiertas.md)), solo en hosting de cómputo e IA |
 | **Relacionado** | [Arquitectura cloud checkpoint 01](../01-cloud-checkpoint-01.md), [doc 09](../../09-ia-en-el-producto.md) |
@@ -21,7 +21,23 @@ costo. Producción maneja datos personales de socios (incluidos menores) y diner
 clubes (reglas 1–4 de [CLAUDE.md](../../../CLAUDE.md)), y necesita un responsable
 contractual claro.
 
-## Decisión propuesta
+## Decisión
+
+**Se descartan Render, Supabase y Vercel. Todo va a Azure** (decisión del dueño, 2026-12-26):
+
+| Pieza | Servicio Azure |
+|---|---|
+| API y worker | Azure Container Apps |
+| Base de datos | Azure Database for PostgreSQL |
+| Frontend | Azure Static Web Apps |
+
+Reemplazo de Supabase Auth: **se decide en un ADR 0002 aparte**. Hasta entonces la
+identidad sigue sin cambios.
+
+**Plan de corte:** primero Azure andando y verificado (API, base, frontend, login);
+recién después se apagan los servicios viejos. Nunca se apaga uno antes de verificar su reemplazo.
+
+Detalle de la demo y de producción:
 
 1. **Demo educativa en Azure**, con créditos de estudiante, para cómputo de la API y
    el worker. **La demo se muda a Azure antes de la muestra de febrero de 2027.** Es un
@@ -70,29 +86,28 @@ que se haya evaluado.
 - **Costo de implementación:** medio. Un SDK/endpoint más en `ia/`; el resto de Azure ya se asume.
 - **Riesgo:** **no verificado** si una suscripción de estudiante puede desplegar y consumir Claude en Foundry; si no, la ventaja desaparece. Además, mismo posible desfase de funciones. Costo: verificar en calculadora oficial.
 
-### D. (Referencia) Mantener Vercel + Render + Supabase para todo
+### D. Mantener Vercel + Render + Supabase para todo — **descartada por el dueño (2026-12-26)**
 
 - **Ventaja:** ya está definido y versionado en `infra/`; cero trabajo nuevo.
-- **Riesgo:** tres consolas y costos base ya reconocidos en el checkpoint 01; no aprovecha créditos de estudiante. Es el valor por defecto si este ADR se rechaza.
+- **Por qué se descartó:** tres consolas y costos base ya reconocidos en el checkpoint 01; no aprovecha créditos de estudiante. Ya no es el valor por defecto: si falla algo de Azure se corrige en Azure.
 
 ## Qué queda igual
 
-Hasta que este ADR pase a Aceptado **no cambia nada**:
-
-- **Supabase Auth y Postgres** (con RLS por `club_id`) siguen siendo la identidad y la base de datos.
+- **RLS por `club_id`** en Postgres, ahora sobre Azure Database for PostgreSQL. La identidad queda a cargo del ADR 0002.
 - La separación `frontend/` + `backend/`, el módulo `ia/` con interfaz propia y las reglas no negociables de [CLAUDE.md](../../../CLAUDE.md).
 - La IA propone y el humano confirma; si falla, el flujo manual sigue ([doc 09](../../09-ia-en-el-producto.md)).
 
-## Qué cambia si se acepta
+## Qué cambia
 
-- El cómputo de la API y el worker de la demo pasa a Azure (servicio concreto a definir en el despliegue; no se elige acá).
+- API y worker en Azure Container Apps, base en Azure Database for PostgreSQL y frontend en Azure Static Web Apps.
+- Se apagan Render, Supabase y Vercel **después** de verificar Azure.
 - `infra/` y `infra/environments.md` suman el entorno Azure; se actualiza el diagrama del checkpoint 01.
 - Se crea la suscripción paga de producción a nombre del responsable, con un plan de migración demo → producción (datos de demo no se migran).
 - `ia/` expone una interfaz única con **proveedor elegible por configuración** (DeepSeek primero, Claude por la API de Anthropic como reemplazo), con una clave por proveedor y entorno, guardada como secreto.
 - Se arma un conjunto de casos inventados para IA-1 e IA-2 y se compara acierto y costo de ambos modelos.
 - El asistente de consultas no entra en esta decisión: queda para el futuro.
 - Se anota el cambio en D6 (doc 05 y doc 06) y en [AI-DECISIONS.md](../../../AI-DECISIONS.md).
-- Qué hacer con Supabase en producción (seguir o migrar) **no se decide acá**; requiere un ADR aparte.
+- El reemplazo de Supabase Auth **no se decide acá**: va en el ADR 0002.
 
 ## Riesgos y supuestos verificables
 
@@ -108,12 +123,12 @@ Hasta que este ADR pase a Aceptado **no cambia nada**:
 
 ## Condiciones de aceptación
 
-El ADR sigue en **Propuesto**. Se separa lo que habilita la demo de lo que habilita producción.
+La demo está aceptada por el dueño; producción sigue en **Propuesto**. Se separa lo que habilita la demo de lo que habilita producción.
 
-### Para aceptar la demo en Azure (antes de la muestra de febrero de 2027)
+### Demo en Azure (aceptada por el dueño el 2026-12-26; esto es lo que falta verificar antes de la muestra de febrero de 2027)
 
 1. Monto, vigencia y servicios elegibles de los créditos de Azure, confirmados en el portal del dueño, con captura o enlace (R1). Debe alcanzar hasta la muestra.
-2. Acuerdo del equipo sobre el servicio de cómputo en Azure para la demo y fecha de migración desde Render, anterior a la muestra.
+2. Azure andando y verificado (Container Apps, PostgreSQL, Static Web Apps) antes de la muestra y antes de apagar Render, Supabase y Vercel. Los servicios ya los fijó el dueño.
 3. Conjunto de casos inventados y comparación de acierto y costo entre DeepSeek y el modelo mejor (R7), para decidir con cuál queda la demo.
 4. Confirmación de que la demo usa solo datos inventados. Con eso la revisión legal (R3) **no** la bloquea.
 5. Si se quiere considerar la alternativa C: confirmar que Foundry para Claude está disponible en la suscripción de estudiante (R2). Si no, se descarta explícitamente.
@@ -123,6 +138,6 @@ El ADR sigue en **Propuesto**. Se separa lo que habilita la demo de lo que habil
 1. Dictamen legal sobre R3 (Ley 25.326 art. 12) y cláusula resultante para los términos con los clubes; si el proveedor es DeepSeek, incluye dónde procesa los datos (R6).
 2. Nombre del responsable titular de la suscripción paga de producción y acuerdo de las personas del equipo (R4).
 3. Estimación de costo de producción con calculadora oficial para el volumen esperado (R5).
-4. Decisión sobre Supabase en producción, en un ADR aparte.
+4. ADR 0002 con el reemplazo de Supabase Auth.
 
-Si falla el punto 1 de demo, se sigue en la alternativa D. Si falla el dictamen legal, la IA no se activa con datos reales, pero la demo con datos inventados no se ve afectada.
+Si falla el punto 1 de demo, se ajusta el plan dentro de Azure (la alternativa D está descartada). Si falla el dictamen legal, la IA no se activa con datos reales, pero la demo con datos inventados no se ve afectada.
