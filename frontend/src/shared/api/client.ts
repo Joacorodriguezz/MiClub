@@ -3,17 +3,6 @@ export type ApiCheck = {
   body: unknown;
 };
 
-/**
- * URL pública de la API. Viene de `VITE_API_URL` (Vite la incrusta en el bundle).
- * Devuelve null si falta o no es http(s): la pantalla lo muestra, no revienta.
- */
-export function readApiUrl(): string | null {
-  const raw = import.meta.env.VITE_API_URL;
-  if (typeof raw !== 'string') return null;
-  const url = raw.trim().replace(/\/$/, '');
-  return url && /^https?:\/\//.test(url) ? url : null;
-}
-
 /** Error con un mensaje listo para mostrar. */
 export class ApiError extends Error {
   readonly status: number;
@@ -37,15 +26,15 @@ export async function request(
   { method = 'GET', body, headers, signal }: RequestOptions = {},
   credentials?: { token: string; clubId: string | null },
 ): Promise<Response> {
-  const base = readApiUrl();
-  if (!base) throw new ApiError(0, 'Falta configurar la dirección de la API (VITE_API_URL).');
   const isFile = body instanceof Blob;
   let response: Response;
   try {
-    response = await fetch(`${base}/api/v1${path}`, {
+    // La API está en el mismo origen que la página (proxy `/api`). Va con el JWT en `Authorization`, nunca con la cookie.
+    response = await fetch(`/api/v1${path}`, {
       method,
       signal,
       cache: 'no-store',
+      credentials: 'omit',
       headers: {
         Accept: 'application/json',
         ...(credentials ? { Authorization: `Bearer ${credentials.token}` } : {}),
@@ -70,8 +59,6 @@ export async function request(
 }
 
 export async function getApiCheck(path: '/health' | '/ready'): Promise<ApiCheck> {
-  const base = readApiUrl();
-  if (!base) throw new Error('Falta VITE_API_URL');
-  const response = await fetch(`${base}${path}`, { headers: { Accept: 'application/json' } });
+  const response = await fetch(`/api${path}`, { headers: { Accept: 'application/json' }, credentials: 'omit' });
   return { httpStatus: response.status, body: await response.json().catch(() => null) };
 }

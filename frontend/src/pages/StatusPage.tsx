@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { getApiCheck, readApiUrl, type ApiCheck } from '../shared/api/client';
+import { getApiCheck, type ApiCheck } from '../shared/api/client';
 
 type CheckState =
   | { kind: 'loading' }
@@ -13,14 +13,10 @@ const initialChecks = {
 };
 
 export function StatusPage() {
-  const apiUrl = readApiUrl();
   const [health, setHealth] = useState<CheckState>(initialChecks.health);
   const [ready, setReady] = useState<CheckState>(initialChecks.ready);
 
   const load = useCallback(async () => {
-    if (!apiUrl) {
-      return;
-    }
     setHealth({ kind: 'loading' });
     setReady({ kind: 'loading' });
 
@@ -30,7 +26,7 @@ export function StatusPage() {
     ]);
     setHealth(toCheckState(healthResult, '/health'));
     setReady(toCheckState(readyResult, '/ready'));
-  }, [apiUrl]);
+  }, []);
 
   useEffect(() => {
     void load();
@@ -41,26 +37,17 @@ export function StatusPage() {
       <h1>Estado del servicio</h1>
       <p className="muted"> Esta pantalla no pide datos de socios.</p>
       
-      {apiUrl ? (
-        <>
-          <p>
-            API: <code>{apiUrl}</code>
-          </p>
-          <div className="row">
-            <button type="button" onClick={() => void load()} disabled={health.kind === 'loading'}>Consultar de nuevo</button>
-            <Link className="button secondary" to="/">Ir a MiClub</Link>
-          </div>
-          <section className="checks" aria-live="polite">
-            <CheckCard title="La API responde (/health)" state={health} />
-            <CheckCard title="La base de datos responde (/ready)" state={ready} />
-          </section>
-        </>
-      ) : (
-        <div className="notice bad" role="alert"><div>
-          Falta <code>VITE_API_URL</code> o no es una URL http(s). Copiá{' '}
-          <code>.env.example</code> a <code>.env.local</code> y completá la URL de la API.
-        </div></div>
-      )}
+      <p>
+        API: <code>/api</code> (el mismo sitio)
+      </p>
+      <div className="row">
+        <button type="button" onClick={() => void load()} disabled={health.kind === 'loading'}>Consultar de nuevo</button>
+        <Link className="button secondary" to="/">Ir a MiClub</Link>
+      </div>
+      <section className="checks" aria-live="polite">
+        <CheckCard title="La API responde (/health)" state={health} />
+        <CheckCard title="La base de datos responde (/ready)" state={ready} />
+      </section>
     </main>
   );
 }

@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import type { PrismaClient } from '@prisma/client';
 import { readAuthEnv } from '../config/auth';
+import { isProductionLike } from '../config/environment';
 import { createCrypto } from '../infrastructure/crypto/crypto';
 import { createRuntimeClient } from '../infrastructure/database/runtimeClient';
 import { withTenant } from '../infrastructure/database/tenant';
@@ -59,8 +60,8 @@ const FAMILY_PATTERN = 200;
 const day = (year: number, month: number, date: number) => new Date(Date.UTC(year, month - 1, date));
 
 export function assertNotProduction(env: NodeJS.ProcessEnv = process.env): void {
-  if (env.NODE_ENV === 'production') {
-    throw new Error('El seed de demostración no corre con NODE_ENV=production: la demo no se carga en producción.');
+  if (isProductionLike(env)) {
+    throw new Error('El seed de demostración solo corre con NODE_ENV=development o test: la demo no se carga en producción (ni sin NODE_ENV).');
   }
 }
 

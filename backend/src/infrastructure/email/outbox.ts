@@ -4,6 +4,7 @@ import type { Mailer } from './mailer';
 /** Guarda el mail en `auth.email_outbox`. No sale ningún mail. */
 export function createOutboxMailer(pool: Pick<Pool, 'query'>): Mailer {
   return {
+    available: true,
     exposesLinks: true,
     async send(m) {
       await pool.query(

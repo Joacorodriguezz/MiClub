@@ -78,7 +78,7 @@ roles de la API (**sin `BYPASSRLS`**), carga datos de demostración inventados y
 | Qué | Dirección |
 |---|---|
 | App (frontend) | http://localhost:5180 |
-| API | http://localhost:3100 (`/health`) |
+| API | http://localhost:3100 (`/health`). La web la llama por su mismo origen (`/api`, nginx reenvía): la sesión es una cookie `HttpOnly` y solo anda entrando por la app |
 | Postgres | `localhost:55432` (usuario `postgres`, contraseña `POSTGRES_PASSWORD` de tu `.env`) |
 
 Si alguno de esos puertos está ocupado, se cambia sin tocar el compose: `WEB_PORT=5181 API_PORT=3101 DB_PORT=55433 docker compose up --build`
@@ -102,7 +102,8 @@ Los links de invitación y de recuperación de contraseña no se mandan por mail
 
 Sin compose, a mano (Node 22 y un PostgreSQL 16 en UTC): crear un dueño con `CREATEROLE`, correr `npx prisma migrate deploy` en `backend/`,
 después `backend/scripts/db-roles.sql` con `psql -v runtime_password=… -v auth_password=…`, y completar el `.env` desde `backend/.env.example`
-(`npm run dev`; el seed es `npm run build && npm run seed`).
+(`npm run dev`; el seed es `npm run build && npm run seed`). Exportá `NODE_ENV=development` y `MAIL_TRANSPORT=outbox`: sin `NODE_ENV` la API se comporta
+como producción (y se niega a arrancar con el secreto de desarrollo), y sin `MAIL_TRANSPORT=outbox` explícito no sale ningún mail ni link de invitación.
 
 Sin credenciales de Mercado Pago o de Claude, esas funciones quedan apagadas y el resto anda.
 

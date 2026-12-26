@@ -224,7 +224,13 @@ export async function getAccountStatement(
     tx.payment.findMany({
       where: { organizationId, accountId },
       orderBy: [{ paidAt: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
-      include: { allocations: effectiveAllocations, reversal: { select: { userId: true, reason: true, createdAt: true } } },
+      // Solo las columnas del estado de cuenta: el socio lee esto como `miclub_member`, que no ve `notes`,
+      // `recorded_by_user_id` ni `request_id` (permisos por columna, migración member_payments_column_grants).
+      select: {
+        id: true, amountCents: true, method: true, paidAt: true, externalReference: true,
+        allocations: effectiveAllocations,
+        reversal: { select: { userId: true, reason: true, createdAt: true } },
+      },
     }),
   ]);
 

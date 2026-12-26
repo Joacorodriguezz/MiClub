@@ -9,5 +9,9 @@ export default defineConfig({
     environment: 'node',
     include: ['src/**/*.integration.test.ts'],
     cache: false,
+    // Comparten una sola base (y la tabla de claves JWKS, que la prueba de rotación vacía): de a un archivo.
+    fileParallelism: false,
+    // El outbox de mails solo existe con MAIL_TRANSPORT=outbox explícito: los tests lo piden a propósito.
+    env: { MAIL_TRANSPORT: 'outbox' },
   },
 });

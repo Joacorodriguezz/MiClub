@@ -1,0 +1,12 @@
+# Se carga (`.`) al arrancar el contenedor, antes de armar la plantilla de nginx.
+# Si la imagen se construyó con un DSN de Sentry y nadie definió CSP_CONNECT_EXTRA, el navegador
+# puede hablarle solo a ese host (`https://<host del DSN>`); sin DSN, `connect-src` queda en 'self'.
+if [ -z "${CSP_CONNECT_EXTRA:-}" ] && [ -n "${SENTRY_DSN:-}" ]; then
+  host="${SENTRY_DSN#*://}"
+  host="${host#*@}"
+  host="${host%%/*}"
+  case "$host" in
+    '' | *[!A-Za-z0-9.:-]*) ;;
+    *) export CSP_CONNECT_EXTRA="https://$host" ;;
+  esac
+fi
