@@ -25,7 +25,7 @@ const HEADERS: [Field, RegExp][] = [
   ['fullName', /^(apellidos? y nombres?|nombres? y apellidos?|apellido nombre|nombre completo|socio|titular|nombre del socio)$/],
   ['lastName', /^apellidos?( del socio)?$/],
   ['firstName', /^nombres?( de pila)?$/],
-  ['dni', /^(d n i|dni|documento|nro (de )?documento|n documento|doc|dni nro)$/],
+  ['dni', /^(d n i|dni|documento|(nro|numero|n) (de )?(doc|documento|dni)|doc|dni (nro|numero))$/],
   ['birthDate', /(nacimiento|^f nac|^fec(ha)? nac|^nac$|cumple)/],
   ['joinedOn', /(ingreso|alta|antiguedad|socio desde)/],
   ['category', /^(cat|categ|categoria|tipo( de socio)?|clase)/],
@@ -235,6 +235,11 @@ export function applyPlan(sheets: Sheet[], plan: Plan, existingDnis: ReadonlySet
     const planned = discardReason.get(index);
     if (planned) return void discard(planned);
     if (row.some((cell) => /^(sub)?\s?total(es)?\b/i.test(cell))) return void discard('Fila de totales');
+    // Una sola celda con una frase ("Observaciones: revisar bajas") es una nota, no un socio.
+    const filled = row.filter(Boolean);
+    if (filled.length === 1 && row.length > 1 && (filled[0]!.includes(':') || filled[0]!.split(/\s+/).length > 5)) {
+      return void discard('Parece una nota, no un socio');
+    }
 
     let [last, first] = columnOf.has('fullName')
       ? splitName(get(row, 'fullName'), plan.nameOrder)

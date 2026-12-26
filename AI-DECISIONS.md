@@ -1128,6 +1128,40 @@ base, `docker compose` con seed, y recorrido en el navegador a 390 px.
 
 ---
 
+## AID-036 · Proveedor de IA intercambiable (DeepSeek / Claude) y evaluación comparativa
+
+**Fecha:** 2026-12-26 · **Responsable:** pendiente de revisión por el equipo
+
+**Problema abordado.** El dueño quiere probar primero un modelo barato (DeepSeek) y pasar a Claude solo si
+rinde mal (ADR 0001, R7). El módulo `ai` solo hablaba con Claude y no había forma de medir el acierto ni el costo.
+
+**Prompt / Herramienta.** Claude Code. Pedido: interfaz mínima con dos implementaciones elegibles por
+entorno, robustez igual para las dos, datos mínimos, y un conjunto de casos inventados con un comando que
+compare reglas, DeepSeek y Claude. Sin llamar a ninguna API paga y sin inventar resultados.
+
+**Salida de la IA.**
+- `provider.ts` pasa a `complete(pedido) → texto y tokens`; el reintento con la salida inválida, la validación
+  del esquema, el costo y el presupuesto salen de las implementaciones y quedan en un solo lugar (`generate.ts`,
+  `ai.service.ts`), para que la comparación sea justa.
+- Nombres de modelo, JSON, errores y precios tomados de la documentación oficial (URLs en el doc 09 y en
+  `pricing.ts`), no de memoria. `ai_calls` suma proveedor, costo en millonésimas de dólar (entero) e intentos.
+- DeepSeek queda apagado con `NODE_ENV=production` salvo `AI_ALLOW_DEEPSEEK_IN_PRODUCTION=true`.
+- 12 planillas y 60 transferencias inventadas (`eval/dataset`), con ambiguos y con instrucciones maliciosas.
+- Se extrajo `suggestFor` de `transfers.service.ts` para evaluar la conciliación con el mismo código de producción.
+
+**Validación y corrección humana.** Pendiente: nadie corrió la evaluación con claves, así que **no hay números
+de DeepSeek ni de Claude**; solo el piso de las reglas. Puntos a revisar:
+- Los datos de la evaluación los escribió la IA: la "respuesta correcta" de los casos ambiguos es criterio
+  suyo y conviene que la revise una persona del club antes de decidir con esos números.
+- La defensa contra instrucciones en la descripción (`looksLikeInstruction`) es tosca a propósito; la defensa
+  de fondo es validar la salida, elegir solo entre candidatas y exigir confirmación humana.
+- Según las tablas oficiales, `claude-haiku-5-5` cuesta menos que `deepseek-flash`: vale incluirlo en la corrida.
+- Los apellidos y nombres de la planilla viajan al proveedor (solo se ofuscan números y mails). Con DeepSeek,
+  únicamente datos inventados; usarlo con datos reales requiere antes la revisión legal (ADR 0001, R3 y R6).
+- La respuesta de `transfer-ranking` ya no se guarda como caché: puede nombrar a un socio.
+
+---
+
 ## Plantilla para nuevas entradas
 
 ```markdown

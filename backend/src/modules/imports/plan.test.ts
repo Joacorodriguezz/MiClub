@@ -70,4 +70,18 @@ describe('importador de padrón', () => {
     expect(planProblem({ ...plan, sheet: 3 }, sheets)).toMatch(/hoja/);
     expect(planProblem({ ...plan, columns: [] }, sheets)).toMatch(/nombre/);
   });
+
+  it('reconoce "Nro Doc" como DNI y no confunde otras columnas numéricas', () => {
+    const rows = [['Nº', 'Apellido', 'Nombre', 'Nro Doc', 'Dato'], ['1', 'Luna', 'Leandro', '90111011', '7']];
+    const plan = rulesPlan([{ name: 'S', rows }]);
+    expect(plan.columns.map((c) => c.field)).toEqual(['ignore', 'lastName', 'firstName', 'dni', 'ignore']);
+  });
+
+  it('una celda suelta con una nota no se importa como socio, pero una persona sin más datos sí', () => {
+    const rows = [['Apellido', 'Nombre', 'DNI'], ['Luna', 'Leandro', '90111011'], ['Observaciones: revisar bajas de marzo', '', ''], ['Maidana', '', '']];
+    const sheets = [{ name: 'S', rows }];
+    const preview = applyPlan(sheets, rulesPlan(sheets), new Set(), TODAY);
+    expect(preview.people.map((p) => p.lastName)).toEqual(['Luna', 'Maidana']);
+    expect(preview.discarded).toMatchObject([{ row: 2, reason: 'Parece una nota, no un socio' }]);
+  });
 });
