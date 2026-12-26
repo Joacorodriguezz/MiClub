@@ -3,6 +3,13 @@ import type { TenantTransaction } from '../../infrastructure/database/tenant';
 import { conflict, isUniqueViolation, notFound } from '../../shared/errors/http-error';
 import { allocateOpenBalances } from './ledger.service';
 
+/**
+ * Rango de años de un período. Tiene que coincidir con el CHECK
+ * `billing_periods_year_check` de la migración `finance_ledger`.
+ */
+export const PERIOD_YEAR_MIN = 2000;
+export const PERIOD_YEAR_MAX = 2100;
+
 export interface NewBillingPeriod {
   year: number;
   month: number;
@@ -22,6 +29,23 @@ export async function createBillingPeriod(
     }
     throw err;
   }
+}
+
+/** Año y mes de un período del club, o `null` si no existe (o es de otro club). */
+export function findBillingPeriodSummary(
+  tx: TenantTransaction,
+  organizationId: string,
+  periodId: string,
+): Promise<{ year: number; month: number } | null> {
+  return tx.billingPeriod.findFirst({
+    where: { id: periodId, organizationId },
+    select: { year: true, month: true },
+  });
+}
+
+/** Concepto por defecto de una cuota: "Cuota MM/YYYY" (sin período, "Cuota"). */
+export function defaultChargeConcept(period: { year: number; month: number } | null): string {
+  return `Cuota ${period ? `${String(period.month).padStart(2, '0')}/${period.year}` : ''}`.trim();
 }
 
 export function listBillingPeriods(
