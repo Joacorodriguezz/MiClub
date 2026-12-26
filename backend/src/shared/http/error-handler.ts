@@ -3,8 +3,19 @@ import { clubIdFromHeader } from '../../infrastructure/logging/logger';
 import { captureError, moduleFromPath } from '../../infrastructure/observability/sentry';
 import { isUniqueViolation } from '../errors/http-error';
 
+/**
+ * La base frenó una acción de dinero por falta de permiso (trigger con 42501): al dueño le sacaron el
+ * permiso a esta persona justo mientras operaba. Es un 403, no un error del servidor.
+ */
+export function isPermissionDenied(err: unknown): boolean {
+  const meta = (err as { meta?: { driverAdapterError?: { cause?: { originalCode?: string; originalMessage?: string } } } } | null)?.meta;
+  const cause = meta?.driverAdapterError?.cause;
+  return cause?.originalCode === '42501' && /^Falta el permiso/.test(cause.originalMessage ?? '');
+}
+
 function statusOf(err: unknown): number {
   if (typeof err !== 'object' || err === null) return 500;
+  if (isPermissionDenied(err)) return 403;
   if ('type' in err && err.type === 'entity.parse.failed') return 400;
   if (isUniqueViolation(err)) return 409;
   if ('status' in err && typeof err.status === 'number') return err.status;
@@ -25,6 +36,8 @@ export const errorHandler: ErrorRequestHandler = (
   let message = 'Internal Server Error';
   if (status === 409 && isUniqueViolation(err)) {
     message = 'Ya existe un registro con esos datos';
+  } else if (isPermissionDenied(err)) {
+    message = `${(err as { meta: { driverAdapterError: { cause: { originalMessage: string } } } }).meta.driverAdapterError.cause.originalMessage}. Pedíselo al dueño del club.`;
   } else if (
     status < 500 &&
     typeof err === 'object' &&

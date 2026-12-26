@@ -306,6 +306,9 @@ function AiUsage() {
 const ENTITIES: Record<string, string> = {
   organization: 'Club', membership: 'Acceso', person: 'Socio', account: 'Cuenta', category: 'Categoría', charge: 'Cargo', payment: 'Pago',
   billing_period: 'Período', payment_integration: 'Mercado Pago', import: 'Importación', transfer: 'Transferencia',
+  membership_permissions: 'Permisos del equipo', membership_invitation: 'Invitación al equipo', person_invitation: 'Invitación de socio',
+  person_user_link: 'Acceso del socio', scholarship: 'Beca', enrollment: 'Inscripción', discipline: 'Disciplina', league: 'Liga', season: 'Temporada',
+  discount_rule: 'Regla de descuento', billing_settings: 'Descuentos', category_equivalence: 'Equivalencia de categoría',
 };
 const ACTIONS: Record<string, string> = {
   create: 'alta', update: 'cambio', delete: 'baja', add: 'alta', remove: 'baja', 'set-price': 'precio nuevo', void: 'anulación',

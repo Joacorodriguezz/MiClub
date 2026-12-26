@@ -399,3 +399,25 @@ describe('control de las acciones de dinero en la base', () => {
     await expect(tenant((tx) => tx.paymentReversal.create({ data: { organizationId: orgs.a, paymentId: paid.id, userId: rows.admin!.userId, reason: 'x' } }))).resolves.toBeTruthy();
   });
 });
+
+describe('auditoría: lo que ve quien no administra el club', () => {
+  it('«Ver deudas y pagos» muestra la actividad, pero no los registros del equipo ni el antes y el después', async () => {
+    const app = newApp();
+    await setPermissions('admin', ['members.view', 'finance.view']);
+    // Un cambio de permisos deja su registro en la auditoría.
+    expect((await as(app, 'ownerA').put(`/members/${rows.other!.membershipId}/permissions`, { permissions: ['members.view'] })).status).toBe(200);
+
+    const full = (await as(app, 'ownerA').get('/audit-logs')).body.entries as { entity: string; before?: unknown }[];
+    expect(full.some((e) => e.entity === 'membership_permissions')).toBe(true);
+
+    const limited = await as(app, 'admin').get('/audit-logs');
+    expect(limited.status).toBe(200);
+    const seen = limited.body.entries as Record<string, unknown>[];
+    expect(seen.map((e) => e.entity)).not.toContain('membership_permissions');
+    expect(seen.every((e) => !('before' in e) && !('after' in e))).toBe(true);
+
+    // Con «Configuración del club» sí.
+    await setPermissions('admin', ['club.settings']);
+    expect(((await as(app, 'admin').get('/audit-logs')).body.entries as { entity: string }[]).some((e) => e.entity === 'membership_permissions')).toBe(true);
+  });
+});

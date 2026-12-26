@@ -47,7 +47,7 @@ const debtors = z.object({
 export function createDisciplineBillingRouter(auth?: SessionAuth): Router {
   const router = Router();
 
-  router.get('/disciplines/:id/prices', tenantRoute(auth, 'finance.view', async ({ req, organizationId, run }) => {
+  router.get('/disciplines/:id/prices', tenantRoute(auth, ['finance.view', 'pricing.manage'], async ({ req, organizationId, run }) => {
     const id = parseUuid(req.params.id, 'id');
     return { categories: await run((tx) => listDisciplinePrices(tx, organizationId, id)) };
   }));
@@ -62,7 +62,7 @@ export function createDisciplineBillingRouter(auth?: SessionAuth): Router {
     });
   }, { status: 201 }));
 
-  router.get('/discounts', tenantRoute(auth, 'finance.view', ({ organizationId, run }) => run((tx) => getDiscountConfig(tx, organizationId))));
+  router.get('/discounts', tenantRoute(auth, ['finance.view', 'pricing.manage'], ({ organizationId, run }) => run((tx) => getDiscountConfig(tx, organizationId))));
 
   router.put('/discounts/rules/:kind', tenantRoute(auth, 'pricing.manage', ({ req, organizationId, run, userId }) => {
     const { kind } = parseWith(

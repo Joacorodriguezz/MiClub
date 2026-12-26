@@ -13,6 +13,9 @@ import { getUser, requireUser } from '../auth/requireUser';
 import type { SessionAuth } from '../../shared/types/session-auth';
 import { PERMISSION_KEYS } from '../memberships/permissions';
 
+/** Registros del equipo y de la configuración: solo los ve quien tiene «Configuración del club». */
+const STAFF_AUDIT_ENTITIES = ['membership', 'membership_permissions', 'membership_invitation', 'organization', 'payment_integration'] as const;
+
 const color = z.string().trim().toLowerCase().regex(/^#[0-9a-f]{6}$/, 'El color no es válido');
 const newOrganization = z.object({ name: text(120), color: color.optional() });
 const settings = z.object({ name: text(120).optional(), dueDay: z.number().int().min(1).max(28).optional(), color: color.optional() });
@@ -150,20 +153,25 @@ export function createOrganizationsRouter(auth?: SessionAuth): Router {
 
   router.get(
     '/audit-logs',
-    tenantRoute(auth, ['club.settings', 'finance.view'], async ({ organizationId, run }) => ({
+    tenantRoute(auth, ['club.settings', 'finance.view'], async ({ organizationId, run, can }) => {
+      // «Ver deudas y pagos» alcanza para la actividad, no para el detalle del equipo ni de los permisos:
+      // sin «Configuración del club» no se listan esos registros ni los datos de antes y después.
+      const full = await can('club.settings');
+      return {
       entries: await run(async (tx) => {
         const rows = await tx.auditLog.findMany({
-          where: { organizationId },
+          where: { organizationId, ...(full ? {} : { entity: { notIn: [...STAFF_AUDIT_ENTITIES] } }) },
           orderBy: { createdAt: 'desc' },
           take: 100,
           include: { user: { select: { email: true } } },
         });
         return rows.map((r) => ({
           id: r.id, at: r.createdAt, by: r.user?.email ?? null, entity: r.entity, entityId: r.entityId,
-          action: r.action, before: r.before, after: r.after,
+          action: r.action, ...(full ? { before: r.before, after: r.after } : {}),
         }));
       }),
-    })),
+      };
+    }),
   );
 
   return router;
