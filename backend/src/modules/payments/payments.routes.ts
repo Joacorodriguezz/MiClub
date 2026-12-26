@@ -2,6 +2,7 @@ import { type Request, type Response, Router } from 'express';
 import { badRequest } from '../../shared/errors/http-error';
 import { asyncHandler } from '../../shared/http/async-handler';
 import type { SessionAuth } from '../auth/router';
+import { requireRole } from '../auth/requireRole';
 import { currentUserId, getTenant, tenantGuard } from '../../shared/http/tenant-context';
 import { centsToNumber, parseAmountCents } from '../../shared/utils/money';
 import { parseUuid } from '../../shared/validation/ids';
@@ -49,10 +50,14 @@ function parseManualPayment(accountId: string, raw: Record<string, unknown>): Ne
 export function createPaymentsRouter(auth?: SessionAuth): Router {
   const router = Router();
   const requireTenant = tenantGuard(auth);
+  // Punto de extensión: hoy OWNER y ADMIN pasan. OWNER asigna permisos a roles
+  // administrativos (tesorero, cobrador); el modelo granular va en un PR aparte.
+  const requireCobranza = requireRole('OWNER', 'ADMIN');
 
   router.post(
     '/accounts/:accountId/payments',
     requireTenant,
+    requireCobranza,
     asyncHandler(async (req: Request, res: Response) => {
       const { organizationId, authUserId, run } = getTenant(req);
       const accountId = parseUuid(req.params.accountId, 'accountId');

@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto';
-import { PrismaClient } from '@prisma/client';
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT, type JWTVerifyGetKey, type KeyLike } from 'jose';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../../app';
+import { createPrismaClient } from '../../infrastructure/database/prismaClient';
 
 /**
  * Auth contra Postgres real, con el mismo par de conexiones que CI:
@@ -23,8 +23,8 @@ function requiredUrl(name: string): string {
   return value;
 }
 
-const admin = new PrismaClient({ datasourceUrl: requiredUrl('DATABASE_URL') });
-const runtime = new PrismaClient({ datasourceUrl: requiredUrl('RUNTIME_DATABASE_URL') });
+const admin = createPrismaClient(requiredUrl('DATABASE_URL'));
+const runtime = createPrismaClient(requiredUrl('RUNTIME_DATABASE_URL'));
 
 const suffix = randomUUID().slice(0, 8);
 let orgA: string;
