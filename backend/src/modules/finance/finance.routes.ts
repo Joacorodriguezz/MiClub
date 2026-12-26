@@ -3,6 +3,7 @@ import type { BillingPeriod } from '@prisma/client';
 import { badRequest } from '../../shared/errors/http-error';
 import { asyncHandler } from '../../shared/http/async-handler';
 import type { SessionAuth } from '../auth/router';
+import { requireRole } from '../auth/requireRole';
 import { currentUserId, getTenant, tenantGuard } from '../../shared/http/tenant-context';
 import { formatDateOnly, parseDateOnly } from '../../shared/utils/dates';
 import { centsToNumber, parseAmountCents } from '../../shared/utils/money';
@@ -97,10 +98,14 @@ export function serializeStatement(s: AccountStatement) {
 export function createFinanceRouter(auth?: SessionAuth): Router {
   const router = Router();
   const requireTenant = tenantGuard(auth);
+  // Punto de extensión: hoy OWNER y ADMIN pasan. OWNER asigna permisos a roles
+  // administrativos (tesorero, cobrador); el modelo granular va en un PR aparte.
+  const requireCobranza = requireRole('OWNER', 'ADMIN');
 
   router.get(
     '/billing-periods',
     requireTenant,
+    requireCobranza,
     asyncHandler(async (req: Request, res: Response) => {
       const { organizationId, run } = getTenant(req);
       const periods = await run((tx) => listBillingPeriods(tx, organizationId));
@@ -111,6 +116,7 @@ export function createFinanceRouter(auth?: SessionAuth): Router {
   router.post(
     '/billing-periods',
     requireTenant,
+    requireCobranza,
     asyncHandler(async (req: Request, res: Response) => {
       const { organizationId, run } = getTenant(req);
       const input = parsePeriodInput(body(req));
@@ -124,6 +130,7 @@ export function createFinanceRouter(auth?: SessionAuth): Router {
   router.post(
     '/billing-periods/:periodId/issue',
     requireTenant,
+    requireCobranza,
     asyncHandler(async (req: Request, res: Response) => {
       const { organizationId, authUserId, run } = getTenant(req);
       const periodId = parseUuid(req.params.periodId, 'periodId');
@@ -148,6 +155,7 @@ export function createFinanceRouter(auth?: SessionAuth): Router {
   router.get(
     '/accounts/:accountId/statement',
     requireTenant,
+    requireCobranza,
     asyncHandler(async (req: Request, res: Response) => {
       const { organizationId, run } = getTenant(req);
       const accountId = parseUuid(req.params.accountId, 'accountId');
