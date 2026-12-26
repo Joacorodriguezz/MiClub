@@ -10,6 +10,7 @@ import { passwordProblem } from '../modules/auth/password';
 import { createBillingPeriod, issueBillingPeriod } from '../modules/finance/billing-periods.service';
 import { previewFees } from '../modules/finance/fees.service';
 import { hashInvitationToken } from '../modules/memberships/invitation-tokens';
+import { PERMISSION_TEMPLATES, type Permission } from '../modules/memberships/permissions';
 import { recordManualPayment } from '../modules/payments/payments.service';
 import { createAccount, createCategory } from '../modules/people/people.service';
 import { todayInArgentina } from '../shared/utils/dates';
@@ -41,6 +42,7 @@ const mail = (name: string) => `${name}@${DOMAIN}`;
 export const DEMO_USERS = {
   ownerAlerces: { email: mail('dueno.alerces'), name: 'Rosa Quiroga' },
   adminAlerces: { email: mail('tesoreria.alerces'), name: 'Martín Paz' },
+  collectorAlerces: { email: mail('cobrador.alerces'), name: 'Lucía Ferro' },
   ownerLago: { email: mail('dueno.lagoazul'), name: 'Julián Berti' },
   family: { email: mail('familia.ibarra'), name: 'Marcela Ibarra' },
   both: { email: mail('socio.doble'), name: 'Diego Funes' },
@@ -92,8 +94,24 @@ async function ensureClub(deps: Deps, owner: { authUserId: string; email: string
   return id;
 }
 
-async function ensureStaff(deps: Deps, ownerAuthUserId: string, organizationId: string, email: string): Promise<void> {
+const templatePermissions = (id: string): Permission[] => [...PERMISSION_TEMPLATES.find((t) => t.id === id)!.permissions];
+
+/**
+ * Suma a una persona del equipo y, la primera vez, le da los permisos de una plantilla (lo hace el dueño,
+ * por la función de la base). Si ya tiene permisos no los toca: el dueño pudo haberlos cambiado.
+ */
+async function ensureStaff(
+  deps: Deps, ownerAuthUserId: string, organizationId: string, email: string, permissions: readonly Permission[],
+): Promise<void> {
   await deps.runtime.$queryRaw`SELECT app_add_member(${ownerAuthUserId}::uuid, ${organizationId}::uuid, ${email}, 'ADMIN')`;
+  const membership = await withTenant(organizationId, (tx) => tx.organizationMembership.findFirstOrThrow({
+    where: { organizationId, deletedAt: null, user: { email } },
+    select: { id: true, permissions: { where: { revokedAt: null }, select: { id: true } } },
+  }), deps.runtime);
+  if (membership.permissions.length > 0) return;
+  const [row] = await withTenant(organizationId, (tx) => tx.$queryRaw<{ result: string }[]>`
+    SELECT app_set_member_permissions(${ownerAuthUserId}::uuid, ${organizationId}::uuid, ${membership.id}::uuid, ${[...permissions]}::text[]) AS result`, deps.runtime);
+  if (row?.result !== 'ok') throw new Error(`No se pudieron asignar los permisos de ${email}: ${row?.result}`);
 }
 
 /** Vincula una cuenta con una persona por el camino real: invitación + aceptación. Idempotente. */
@@ -242,6 +260,7 @@ export async function seedDemo(deps: Deps): Promise<void> {
   const ownerA = await ensureAccount(deps, DEMO_USERS.ownerAlerces);
   const ownerL = await ensureAccount(deps, DEMO_USERS.ownerLago);
   const admin = await ensureAccount(deps, DEMO_USERS.adminAlerces);
+  await ensureAccount(deps, DEMO_USERS.collectorAlerces);
   const family = await ensureAccount(deps, DEMO_USERS.family);
   const both = await ensureAccount(deps, DEMO_USERS.both);
 
@@ -260,7 +279,9 @@ export async function seedDemo(deps: Deps): Promise<void> {
     named: [{ label: 'doble-lago', first: 'Diego', last: 'Funes', email: DEMO_USERS.both.email, pays: true }],
   });
 
-  await ensureStaff(deps, ownerA.authUserId, alercesId, DEMO_USERS.adminAlerces.email);
+  // Un tesorero (maneja la plata) y un cobrador (cobra y avisa): permisos distintos, para ver qué cambia en la pantalla.
+  await ensureStaff(deps, ownerA.authUserId, alercesId, DEMO_USERS.adminAlerces.email, templatePermissions('treasurer'));
+  await ensureStaff(deps, ownerA.authUserId, alercesId, DEMO_USERS.collectorAlerces.email, templatePermissions('collector'));
 
   const inAlerces = { id: alercesId, actorAuthUserId: ownerA.authUserId };
   const inLago = { id: lagoId, actorAuthUserId: ownerL.authUserId };

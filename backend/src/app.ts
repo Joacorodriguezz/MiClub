@@ -9,6 +9,7 @@ import { createSessionRouter, type SessionAuth } from './modules/auth/router';
 import { readTrustProxy } from './modules/auth/clientIp';
 import { createInvitationsRouter, createPublicInvitationsRouter } from './modules/memberships/invitations.routes';
 import { createMemberRouter } from './modules/memberships/member.routes';
+import { createPermissionsRouter } from './modules/memberships/permissions.routes';
 import type { Services } from './config/services';
 import { createImportsRouter } from './modules/imports/imports.routes';
 import { createOrganizationsRouter } from './modules/organizations/organizations.routes';
@@ -20,6 +21,7 @@ import { createDisciplineBillingRouter } from './modules/finance/disciplines.rou
 import { createSportsRouter } from './modules/sports/sports.routes';
 import { createPaymentsRouter } from './modules/payments/payments.routes';
 import { errorHandler } from './shared/http/error-handler';
+import { assertRoutesDeclareAccess } from './shared/http/route-access';
 import { AUTH_BASE_PATH } from './modules/auth/identityConstants';
 
 /**
@@ -149,6 +151,7 @@ export function createApp(options?: {
     createPublicRouter(services),
     createPublicInvitationsRouter(auth),
     createOrganizationsRouter(auth),
+    createPermissionsRouter(auth),
     createInvitationsRouter(services, auth),
     createMemberRouter(services, auth),
     createPeopleRouter(auth),
@@ -166,6 +169,9 @@ export function createApp(options?: {
   });
 
   app.use(errorHandler);
+
+  // Una ruta del equipo del club sin permiso declarado no deja arrancar.
+  assertRoutesDeclareAccess(app);
 
   return app;
 }

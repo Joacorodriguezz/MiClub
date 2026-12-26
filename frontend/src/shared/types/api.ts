@@ -100,5 +100,5 @@ export interface MemberPayment {
   id: string; amountCents: number; appliedCents: number; method: 'CASH' | 'TRANSFER' | 'MERCADO_PAGO' | 'OTHER';
   paidAt: string; externalReference: string | null; reversal: { reason: string } | null;
 }
-export interface Invitation { id: string; email: string; expiresAt: string; role?: Role; relation?: string }
+export interface Invitation { id: string; email: string; expiresAt: string; role?: Role; relation?: string; permissions?: string[] }
 export interface InvitationCreated { id: string; email: string; expiresAt: string; link: string | null }

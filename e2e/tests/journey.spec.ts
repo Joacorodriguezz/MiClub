@@ -101,3 +101,64 @@ test('el dueño invita a un socio, que acepta y ve solo lo suyo', async ({ page,
     await context.close();
   }
 });
+
+test('cada persona del equipo ve solo lo que el dueño le dio, y el cambio rige al instante', async ({ page, browser }) => {
+  const COLLECTOR = 'cobrador.alerces@demo.miclub.test';
+  const TREASURER = 'tesoreria.alerces@demo.miclub.test';
+  const menu = (p: Page) => p.getByRole('navigation', { name: 'Principal' });
+
+  // El cobrador cobra y avisa a deudores; no emite cuotas ni concilia transferencias.
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: 'es-AR' });
+  try {
+    const collector = await context.newPage();
+    await login(collector, COLLECTOR);
+    await expect(menu(collector).getByRole('link', { name: 'Socios' })).toBeVisible();
+    await expect(menu(collector).getByRole('link', { name: 'Cobranza' })).toBeVisible();
+    await expect(menu(collector).getByRole('link', { name: 'Cuotas' })).toHaveCount(0);
+    await collector.goto('/cuotas');
+    await expect(collector.getByText('No tenés acceso a esta pantalla')).toBeVisible();
+    await expect(collector.getByText(/Te falta el permiso «Emitir cuotas»/)).toBeVisible();
+    await expectNoHorizontalScroll(collector);
+    await collector.screenshot({ path: 'test-results/cobrador-sin-cuotas-390.png', fullPage: true });
+
+    // El tesorero sí ve las cuotas.
+    const treasurerContext = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: 'es-AR' });
+    try {
+      const treasurer = await treasurerContext.newPage();
+      await login(treasurer, TREASURER);
+      await expect(treasurer).toHaveURL(/\/entrar$/);
+      await treasurer.goto('/'); // además es socio: el ingreso le pregunta por dónde entrar
+      await expect(menu(treasurer).getByRole('link', { name: 'Cuotas' })).toBeVisible();
+    } finally {
+      await treasurerContext.close();
+    }
+
+    // El dueño le saca «Avisar deudores» al cobrador, con su sesión abierta.
+    await login(page, OWNER);
+    await expect(page).toHaveURL(/\/$/);
+    await page.goto('/club');
+    const row = page.getByRole('listitem').filter({ hasText: COLLECTOR });
+    await row.getByRole('button', { name: 'Permisos' }).click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog.getByRole('checkbox', { name: /Avisar deudores/ })).toBeChecked();
+    await dialog.getByRole('checkbox', { name: /Avisar deudores/ }).uncheck();
+    await expectNoHorizontalScroll(page);
+    await page.screenshot({ path: 'test-results/permisos-dueno-390.png' });
+    await dialog.getByRole('button', { name: 'Guardar permisos' }).click();
+    await expect(page.getByText(/Rigen desde ahora/)).toBeVisible();
+
+    // Sin cerrar sesión, el cobrador pierde Cobranza al cambiar de pantalla.
+    await collector.goto('/cuentas');
+    await expect(menu(collector).getByRole('link', { name: 'Cobranza' })).toHaveCount(0);
+    await collector.goto('/cobranza');
+    await expect(collector.getByText(/Te falta el permiso «Avisar deudores»/)).toBeVisible();
+
+    // Se lo devuelve, para dejar la demo como estaba.
+    await row.getByRole('button', { name: 'Permisos' }).click();
+    await page.getByRole('dialog').getByRole('checkbox', { name: /Avisar deudores/ }).check();
+    await page.getByRole('dialog').getByRole('button', { name: 'Guardar permisos' }).click();
+    await expect(page.getByText(/Rigen desde ahora/)).toBeVisible();
+  } finally {
+    await context.close();
+  }
+});

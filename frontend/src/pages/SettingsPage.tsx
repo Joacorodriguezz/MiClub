@@ -2,6 +2,9 @@ import { useState } from 'react';
 import { useClub, useClubQuery } from '../features/auth/AuthContext';
 import { InviteLink } from '../features/invitations/InviteLink';
 import { LinkOf } from '../features/invitations/PersonAccess';
+import { useAccess } from '../features/permissions/AccessContext';
+import { CatalogLoaded, PermissionPicker, useCatalog } from '../features/permissions/PermissionPicker';
+import { sameSet } from '../features/permissions/permissions';
 import { ColorField } from '../features/organizations/ColorField';
 import { NewClub } from '../layouts/OrganizationLayout/OrganizationLayout';
 import { roleLabel } from '../features/organizations/roles';
@@ -14,19 +17,21 @@ import { day, moment } from '../shared/utils/format';
 
 
 export function SettingsPage() {
-  const { club, selectClub, reloadClubs } = useClub();
+  const { selectClub, reloadClubs } = useClub();
+  const { role, can, label, permissions } = useAccess();
   const [adding, setAdding] = useState(false);
-  const owner = club.role === 'OWNER';
+  const owner = role === 'OWNER';
+  const settings = can('club.settings');
   return (
     <>
       <PageHeader title="Configuración del club" />
-      {!owner && <Notice kind="info">Solo el dueño del club puede cambiar esta configuración.</Notice>}
-      <MercadoPagoSection owner={owner} />
-      <General owner={owner} />
-      <ClubColor owner={owner} />
-      <Members owner={owner} />
-      <AiUsage />
-      <Activity />
+      {!settings && <Notice kind="info">Para cambiar los datos del club te falta el permiso «{label('club.settings')}». Pedíselo al dueño del club.</Notice>}
+      {can('finance.view') && <MercadoPagoSection owner={owner} />}
+      <General owner={settings} />
+      <ClubColor owner={settings} />
+      {owner ? <Members /> : <MyPermissions permissions={permissions} />}
+      {settings && <AiUsage />}
+      {can(['club.settings', 'finance.view']) && <Activity />}
       <Section title="Otro club">
         <div className="sheet line">
           <p>¿Administrás más de un club? Cada uno tiene su padrón y su cuenta de Mercado Pago por separado.</p>
@@ -40,6 +45,7 @@ export function SettingsPage() {
 
 function MercadoPagoSection({ owner }: { owner: boolean }) {
   const { api } = useClub();
+  const { can } = useAccess();
   const query = useClubQuery<MercadoPago>('/mercado-pago');
   const { run, busy, error } = useAction();
   const [checking, setChecking] = useState(false);
@@ -56,11 +62,11 @@ function MercadoPagoSection({ owner }: { owner: boolean }) {
                 <p><span className="tag ok">Conectado</span></p>
                 <p>Cuenta {mp.providerUserId}. La plata va directo a esa cuenta.</p>
                 <div className="row">
-                  <button type="button" className="secondary" disabled={busy} onClick={() => void run(async () => {
+                  {can('transfers.reconcile') && <button type="button" className="secondary" disabled={busy} onClick={() => void run(async () => {
                     await api('/mercado-pago/reconcile', { method: 'POST', body: {} });
                     setChecking(true);
                     setTimeout(query.reload, 5000);
-                  })}>Controlar pagos ahora</button>
+                  })}>Controlar pagos ahora</button>}
                   {owner && <Confirm label="Desconectar" title="Desconectar Mercado Pago" question="Los socios no van a poder pagar por link hasta que vuelvas a conectar la cuenta." disabled={busy}
                     onConfirm={() => void run(async () => { await api('/mercado-pago', { method: 'DELETE' }); query.reload(); })} />}
                 </div>
@@ -145,9 +151,10 @@ function ClubColor({ owner }: { owner: boolean }) {
   );
 }
 
-function StaffInvitations() {
+function StaffInvitations({ catalog }: { catalog: ReturnType<typeof useCatalog> }) {
   const { api } = useClub();
   const query = useClubQuery<{ invitations: Invitation[] }>('/members/invitations');
+  const [permissions, setPermissions] = useState<string[]>([]);
   const { run, busy, error } = useAction();
   const [created, setCreated] = useState<InvitationCreated | null>(null);
   const [shown, setShown] = useState<string | null>(null);
@@ -156,14 +163,17 @@ function StaffInvitations() {
       <form className="sheet inline" onSubmit={(event) => {
         event.preventDefault();
         const element = event.currentTarget;
-        const body = Object.fromEntries(new FormData(element));
+        const email = String(new FormData(element).get('email'));
         void run(async () => {
-          setCreated(await api<InvitationCreated>('/members/invitations', { method: 'POST', body }));
+          setCreated(await api<InvitationCreated>('/members/invitations', { method: 'POST', body: { email, permissions } }));
           element.reset();
+          setPermissions([]);
           query.reload();
         });
       }}>
-        <Field label="Invitar al equipo" hint="Recibe un link para crear su contraseña. Va a poder administrar cobranza y padrón."><input name="email" type="email" required /></Field>
+        <Field label="Invitar al equipo" hint="Recibe un link para crear su contraseña. Entra con lo que tildes abajo."><input name="email" type="email" required /></Field>
+        <CatalogLoaded query={catalog}>{(c) => <PermissionPicker name="invite-permissions" catalog={c} value={permissions} onChange={setPermissions} disabled={busy} />}</CatalogLoaded>
+        {permissions.length === 0 && <Notice kind="info">Sin permisos, la persona entra pero no puede hacer nada hasta que se los des.</Notice>}
         <button className="secondary" disabled={busy}>Invitar</button>
       </form>
       <Notice>{error}</Notice>
@@ -174,7 +184,7 @@ function StaffInvitations() {
           <ul className="rows">
             {invitations.map((i) => (
               <li key={i.id} className="line">
-                <span>{i.email} <span className="tag wait">Invitación pendiente</span><small>Vence el {day(i.expiresAt)}</small></span>
+                <span>{i.email} <span className="tag wait">Invitación pendiente</span><small>Vence el {day(i.expiresAt)}. {i.permissions?.length ?? 0} {i.permissions?.length === 1 ? 'permiso' : 'permisos'}.</small></span>
                 <span className="row">
                   <button type="button" className="link" onClick={() => setShown(shown === i.id ? null : i.id)}>Ver link</button>
                   <button type="button" className="link" disabled={busy} onClick={() => void run(async () => { await api(`/members/invitations/${i.id}`, { method: 'DELETE' }); query.reload(); })}>Cancelar</button>
@@ -189,10 +199,15 @@ function StaffInvitations() {
   );
 }
 
-function Members({ owner }: { owner: boolean }) {
+interface TeamMember { id: string; email: string; role: Role; self: boolean; permissions: string[] }
+
+function Members() {
   const { api } = useClub();
-  const query = useClubQuery<{ members: { id: string; email: string; role: Role }[] }>('/members');
+  const query = useClubQuery<{ members: TeamMember[] }>('/members');
+  const catalog = useCatalog();
   const { run, busy, error } = useAction();
+  const [editing, setEditing] = useState<TeamMember | null>(null);
+  const [done, setDone] = useState('');
   return (
     <Section title="Quiénes administran">
       <Loaded query={query}>
@@ -200,16 +215,63 @@ function Members({ owner }: { owner: boolean }) {
           <ul className="rows">
             {members.map((m) => (
               <li key={m.id} className="line">
-                <span>{m.email} <span className="tag">{roleLabel(m.role)}</span></span>
-                {owner && <Confirm label="Quitar" title={`Quitar a ${m.email}`} question="Pierde el acceso en el momento. Lo que hizo queda en la actividad." disabled={busy}
-                  onConfirm={() => void run(async () => { await api(`/members/${m.id}`, { method: 'DELETE' }); query.reload(); })} />}
+                <span>
+                  {m.email} <span className="tag">{roleLabel(m.role)}</span>
+                  <small>{m.role === 'OWNER' ? 'Puede hacer todo.' : `${m.permissions.length} de ${catalog.data?.permissions.length ?? '…'} permisos`}</small>
+                </span>
+                {m.role !== 'OWNER' && (
+                  <span className="row">
+                    <button type="button" className="secondary" onClick={() => { setDone(''); setEditing(m); }}>Permisos</button>
+                    <Confirm label="Quitar" title={`Quitar a ${m.email}`} question="Pierde el acceso en el momento. Lo que hizo queda en la actividad." disabled={busy}
+                      onConfirm={() => void run(async () => { await api(`/members/${m.id}`, { method: 'DELETE' }); query.reload(); })} />
+                  </span>
+                )}
               </li>
             ))}
           </ul>
         )}
       </Loaded>
-      {owner && <StaffInvitations />}
+      <Notice kind="ok">{done}</Notice>
+      {editing && (
+        <Dialog title={`Permisos de ${editing.email}`} onClose={() => setEditing(null)}>
+          <CatalogLoaded query={catalog}>
+            {(c) => <EditPermissions member={editing} catalog={c} saved={() => { setEditing(null); setDone(`Se guardaron los permisos de ${editing.email}. Rigen desde ahora.`); query.reload(); }} />}
+          </CatalogLoaded>
+        </Dialog>
+      )}
+      <StaffInvitations catalog={catalog} />
       <Notice>{error}</Notice>
+    </Section>
+  );
+}
+
+function EditPermissions({ member, catalog, saved }: { member: TeamMember; catalog: NonNullable<ReturnType<typeof useCatalog>['data']>; saved: () => void }) {
+  const { api } = useClub();
+  const { run, busy, error } = useAction();
+  const [value, setValue] = useState(member.permissions);
+  return (
+    <form className="form" onSubmit={(event) => {
+      event.preventDefault();
+      void run(async () => { await api(`/members/${member.id}/permissions`, { method: 'PUT', body: { permissions: value } }); saved(); });
+    }}>
+      <PermissionPicker name="permissions" catalog={catalog} value={value} onChange={setValue} disabled={busy} />
+      <Notice>{error}</Notice>
+      <div className="dialog-actions"><button disabled={busy || sameSet(value, member.permissions)}>Guardar permisos</button></div>
+    </form>
+  );
+}
+
+/** Lo que ve alguien que no es el dueño: qué puede hacer y qué le falta. */
+function MyPermissions({ permissions }: { permissions: string[] }) {
+  const { label } = useAccess();
+  return (
+    <Section title="Tus permisos">
+      <div className="sheet">
+        {permissions.length === 0 ? <p>Todavía no tenés permisos. Pedíselos al dueño del club.</p> : (
+          <ul className="plain">{permissions.map((p) => <li key={p}>{label(p)}</li>)}</ul>
+        )}
+        <p className="muted">Los permisos los asigna el dueño del club.</p>
+      </div>
     </Section>
   );
 }
@@ -244,6 +306,9 @@ function AiUsage() {
 const ENTITIES: Record<string, string> = {
   organization: 'Club', membership: 'Acceso', person: 'Socio', account: 'Cuenta', category: 'Categoría', charge: 'Cargo', payment: 'Pago',
   billing_period: 'Período', payment_integration: 'Mercado Pago', import: 'Importación', transfer: 'Transferencia',
+  membership_permissions: 'Permisos del equipo', membership_invitation: 'Invitación al equipo', person_invitation: 'Invitación de socio',
+  person_user_link: 'Acceso del socio', scholarship: 'Beca', enrollment: 'Inscripción', discipline: 'Disciplina', league: 'Liga', season: 'Temporada',
+  discount_rule: 'Regla de descuento', billing_settings: 'Descuentos', category_equivalence: 'Equivalencia de categoría',
 };
 const ACTIONS: Record<string, string> = {
   create: 'alta', update: 'cambio', delete: 'baja', add: 'alta', remove: 'baja', 'set-price': 'precio nuevo', void: 'anulación',

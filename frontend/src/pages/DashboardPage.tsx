@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { useClub, useClubQuery } from '../features/auth/AuthContext';
+import { useAccess } from '../features/permissions/AccessContext';
 import { CheckIcon, ChevronIcon } from '../shared/components/icons';
 import { PageHeader } from '../shared/components/layout';
 import { Loaded, Loading, Money, Section, Stub } from '../shared/components/ui';
@@ -61,22 +62,24 @@ const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one :
 /** Pendientes concretos, armados con lo que ya informa la API. */
 function ToDo({ dashboard: d }: { dashboard: Dashboard }) {
   const { categories, periods, mercadoPago } = useSetupData();
-  const transfers = useClubQuery<{ transfers: Transfer[] }>('/transfers').data?.transfers;
+  const { can, role } = useAccess();
+  // Cada pendiente se muestra solo a quien puede hacerlo: nada que termine en «No tenés acceso».
+  const transfers = useClubQuery<{ transfers: Transfer[] }>(can('transfers.reconcile') ? '/transfers' : null).data?.transfers;
   const [year, month] = today().split('-').map(Number) as [number, number];
   const unpriced = categories?.filter((c) => c.peopleCount > 0 && c.currentPriceCents === null) ?? [];
   const pendingIssue = periods && !periods.some((p) => p.year === year && p.month === month && p.status !== 'OPEN');
   const tasks: { to: string; mark: ReactNode; bad?: boolean; title: string; detail: string }[] = [];
-  if (unpriced.length > 0) {
+  if (unpriced.length > 0 && can('pricing.manage')) {
     tasks.push({ to: '/categorias', mark: unpriced.length, title: `Falta el precio de ${unpriced.map((c) => c.name).join(', ')}`, detail: 'Sin precio no se puede emitir la cuota.' });
   }
-  if (pendingIssue) tasks.push({ to: '/cuotas', mark: '1', title: `Emitir la cuota de ${periodName({ year, month })}`, detail: 'Todavía no se generó. Antes de emitir vas a ver el total.' });
+  if (pendingIssue && can('billing.issue')) tasks.push({ to: '/cuotas', mark: '1', title: `Emitir la cuota de ${periodName({ year, month })}`, detail: 'Todavía no se generó. Antes de emitir vas a ver el total.' });
   if (transfers && transfers.length > 0) {
     tasks.push({ to: '/transferencias', mark: transfers.length, title: plural(transfers.length, 'transferencia por identificar', 'transferencias por identificar'), detail: 'Confirmá de quién es cada una para que baje la deuda.' });
   }
-  if (d.accountsInArrears > 0) {
+  if (d.accountsInArrears > 0 && can('debtors.notify')) {
     tasks.push({ to: '/cobranza', mark: d.accountsInArrears, bad: true, title: plural(d.accountsInArrears, 'cuenta en mora', 'cuentas en mora'), detail: 'Mandales un recordatorio por WhatsApp.' });
   }
-  if (mercadoPago?.available && mercadoPago.status !== 'CONNECTED') {
+  if (role === 'OWNER' && mercadoPago?.available && mercadoPago.status !== 'CONNECTED') {
     tasks.push({ to: '/club', mark: '!', title: 'Conectar Mercado Pago', detail: 'Hasta entonces los socios no pueden pagar por link.' });
   }
   return (
