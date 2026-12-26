@@ -6,6 +6,7 @@
 | **Fecha** | 2026-12-26 |
 | **Reemplaza** | Supabase Auth (identidad, alta, recuperación de contraseña) |
 | **Relacionado** | ADR 0001 (nube: todo a Azure; rama `docs/adr-nube`, pendiente de merge), [doc 05](../../05-arquitectura.md), [CLAUDE.md](../../../CLAUDE.md) |
+| **Actualización** | 2026-12-26: se agregan "Resultado de la prueba técnica" y "Cuenta propia del socio" (al final). Donde difieren del texto de arriba, mandan esas secciones |
 | **Base de código relevada** | `origin/feat/ui-redesign` (vigente) y `origin/development`, al 2026-12-26 |
 
 ## Contexto
@@ -296,7 +297,7 @@ Se agregan al paso que corresponda y corren en CI (`vitest`, más integración c
 
 | # | Riesgo | Estado | Cómo se verifica |
 |---|---|---|---|
-| R1 | Backend CommonJS vs. paquete ESM-only | **Abierto**, bloqueante del paso 0 | Spike (paso 0) |
+| R1 | Backend CommonJS vs. paquete ESM-only | **Cerrado**: `require(esm)` en Node ≥ 22.12 funciona sin cambios | Spike (ver "Resultado de la prueba técnica") |
 | R2 | Librería joven y de mantenimiento externo: vulnerabilidades o cambios incompatibles | Aceptado para demo; revisar para producción | Fijar versión, revisar avisos de seguridad antes de cada release |
 | R3 | Entra External ID podría servir para producción, pero no se confirmó con Azure for Students | **No verificado** | Intentar crear el tenant con la suscripción real; resultado se anota acá |
 | R4 | ACS Email se retira el 2028-09-30 | Confirmado (fuente oficial arriba) | La interfaz `Mailer` permite cambiar de proveedor sin tocar el flujo |
@@ -312,3 +313,92 @@ Se agregan al paso que corresponda y corren en CI (`vitest`, más integración c
 3. ¿Aceptás operar la demo con `outbox` (links copiados a mano) en vez de mail real?
 4. ¿Hay presupuesto para el plan Standard de Static Web Apps, para tener cookies del mismo origen?
 5. ¿Qué lista de permisos necesita un tesorero y un cobrador? (define el paso 8)
+
+## Resultado de la prueba técnica (spike, 2026-12-26)
+
+Rama `spike/better-auth` (sin PR), sobre `origin/development`, con **better-auth 1.7.32** (MIT, ESM-only), Node 24.2.0 y 22.12.0, Postgres 16.16 propio. Código, salida real y cómo repetirlo: `SPIKE-BETTER-AUTH.md` y `backend/scripts/spike-results.txt` en esa rama.
+
+**Veredicto: la opción B sirve, con los cambios de esta sección.** El paso 0 queda **cumplido** y el riesgo R1 **cerrado**.
+
+### Lo que el ADR suponía mal, corregido
+
+| El ADR decía | Lo comprobado | Cambio al plan |
+|---|---|---|
+| "Nosotros estamos en Prisma 6.19, no en 7" (opción B, fila Prisma) | `development` usa **Prisma 7.10.1** con `@prisma/adapter-pg` (`prismaClient.ts`). | Corregido. Ambas formas funcionan (ver siguiente fila). |
+| Tablas `auth_user`… con `@@map` en `schema.prisma` (paso 2) | Better Auth funciona con `prismaAdapter` (Prisma 7 + adapter-pg `{schema:'auth'}`), pero exige `multiSchema` y `@@schema("auth")`. Con conexión **`pg` directa** (`search_path=auth`) las tablas **no entran** en `schema.prisma`: `prisma migrate diff --from-migrations --to-schema --exit-code` da *No difference detected* con el esquema `auth` aplicado, y el rol de runtime recibe `permission denied for schema auth`. | **Conexión `pg` directa, esquema `auth`, migración SQL escrita a mano** (generada con `getMigrations(...).compileMigrations()`). Son **6 tablas**, no 5: `user`, `session`, `account`, `verification`, `jwks`, `rateLimit`, con columnas camelCase y FK `on delete cascade`. Sin `schema.prisma`, sin `@@map`. |
+| "Backend CommonJS vs. paquete ESM-only: riesgo real, bloqueante" (R1) | **No bloquea.** `tsc` con `module: commonjs` deja `require("better-auth")` y Node ≥ 22.12 hace `require(esm)`. Funciona con `tsc` + `node dist/server.js`, con `npm run dev` (ts-node-dev) y con Node 22.12.0. En 22.12 imprime un `ExperimentalWarning` (se va en versiones posteriores). Costo: ~0,5 s de arranque, +20 paquetes de producción (todos MIT), 6,9 MB. | **No** hace falta `import()` dinámico, `module: nodenext` ni pasar a ESM. Mantener `engines.node >= 22.12` y verificar la versión del `Dockerfile` (no lo había en `development`). |
+| "`disableSignUp` no verificado; bloquear `/sign-up/*` con middleware propio" (decisión 2) | `emailAndPassword.disableSignUp: true` **existe**: `POST /sign-up/email` → 400 `EMAIL_PASSWORD_SIGN_UP_DISABLED`, también al llamar `auth.api.signUpEmail` desde el servidor. Crear usuarios desde el servidor sí se puede: `auth.api.createUser` (plugin `admin`) **sin sesión ni headers**, y `internalAdapter.createUser` + `linkAccount`. | Usar la opción de la librería, sin middleware propio. Los comandos `auth:create-owner` y el seed usan `createUser`. Mantener un test de que el alta pública responde 400. |
+| UUID "no verificado" (decisión 1) | `advanced.database.generateId: 'uuid'` crea columnas `uuid` nativas; el `sub` del JWT es el UUID del usuario. | `user.id` = `users.auth_user_id` sin cambios, como se proponía. |
+| "Token opaco, no JWT: se evita correr JWKS propio" (decisión 5) | El plugin `jwt` (ES256, `jwksPath`, `issuer`, `audience`, `definePayload`) deja que **`accessToken.ts` valide los tokens sin tocar una línea**: con `basePath:'/auth/v1'`, `jwksPath:'/.well-known/jwks.json'`, `issuer=${AUTH_BASE_URL}/auth/v1`, `audience:'authenticated'` y `role:'authenticated'` en el payload. Probado: válido → aceptado; **vencido, firmado con otra clave (mismo y otro `kid`), audiencia incorrecta, emisor incorrecto, HS256 con el secret y `alg:none` → 401**. `/session` y `/session/organizaciones` responden 200 con la membresía real, también desde otra réplica. | Se puede **reusar `accessToken.ts`, `requireTenant` y los tests** cambiando solo configuración (la variable `SUPABASE_URL` pasa a llamarse `AUTH_ISSUER_URL`). Ver "Revocación" abajo antes de decidir. |
+| "Contadores en base; una IP falsificada en `X-Forwarded-For` no evade el límite" (tests de seguridad) | Con `rateLimit.storage:'database'` el contador **se comparte entre réplicas** (A,B,A,B,A → 401,401,401,**429**,**429**). Pero por defecto la librería confía en `x-forwarded-for`: **8 intentos con una IP falsificada distinta cada vez → ningún 429**. Con `advanced.ipAddress.ipAddressHeaders: ['x-real-ip']` (cabecera que pone solo el proxy) sí se aplica. Además la clave es **IP + ruta**: no existe límite por cuenta. | Paso 3: configurar `ipAddressHeaders` con la cabecera del ingress (R7 sigue abierto: hay que verificarla en Container Apps) y **agregar un límite propio por cuenta** (por mail) en `/sign-in/email` y `/request-password-reset`. El test "IP falsificada" del ADR es obligatorio. |
+| "El token de reset no aparece en logs" (tests de seguridad) | **Aparece**: `requestLogger` registra `req.path` y el link es `/auth/v1/reset-password/<token>`. También queda en la clave de `auth."rateLimit"`. | Paso nuevo: redactar `/auth/v1/reset-password/*` en `requestLog.ts` y en Sentry; usar `rateLimit` con ruta sin token (o limpiar esa tabla). |
+| "Se revoca al instante (reset de contraseña, baja de miembro)" | Con JWT **no**. Tras `sign-out`, `revoke-sessions` y reset de contraseña, la sesión se borra en base (el token de sesión y `/token` dejan de servir), **pero un JWT ya emitido sigue dando 200 en `/session` hasta su `exp` (15 min)**. La baja de un miembro sí corta de inmediato porque `requireTenant` consulta la membresía en cada request. | Ver "Revocación". |
+
+### Revocación (decisión que queda para el dueño)
+
+- **A (recomendada para la demo):** JWT de **5 minutos** + `accessToken.ts` sin cambios + membresía consultada en cada request. Ventana de revocación ≤ 5 min; cero código nuevo. El front renueva con `/token` usando el token de sesión.
+- **B (producción):** validar la sesión contra la base en cada request (`auth.api.getSession`), con `sid` en el JWT o sin JWT. Revocación inmediata a costa de una consulta por request y de reescribir `accessToken.ts` y 5 tests.
+
+### Otras comprobaciones
+
+- **Reset de contraseña con transporte que solo guarda el link** (`auth.email_outbox`): link de un solo uso (2.º uso → `INVALID_TOKEN`), contraseña < 10 caracteres rechazada, sesiones anteriores revocadas con `revokeSessionsOnPasswordReset: true`, clave vieja 401 y nueva 200. `request-password-reset` devuelve el mismo 200 y cuerpo exista o no el mail. La diferencia de **tiempos** no se midió con rigor (muestras de 1–2 requests: no concluyente).
+- **Almacenamiento:** la contraseña se guarda con scrypt (`salt:hash`); el token de sesión se guarda **en claro** en `auth.session` (el cliente recibe `token.firma`). Aceptable en la demo; si se filtra la base, las sesiones vivas se pueden usar.
+- **Rol aislado:** el rol `miclub_auth` (solo esquema `auth`) funcionó; `miclub_runtime` no ve `auth`. Las FK `on delete cascade` de `auth` chocan con la regla 6 ("nada se borra"): los usuarios se desactivan (`banned`), no se borran; el rol de identidad necesita `DELETE` solo sobre `session`, `verification` y `rateLimit`.
+- **Licencia y avisos:** MIT; versión fijada exacta (`1.7.32`); telemetría apagada por defecto (declararlo igual: `telemetry.enabled:false`). `npm audit`: **8 avisos antes y 8 después, ninguno nuevo ni de better-auth** (prisma/`@prisma/config`, `mysql2`, `effect`, `@sentry/*`, `glob`, `minimatch`, ya presentes en `development`).
+- **Base local sin Docker (se probó antes del cambio de decisión):** `embedded-postgres@16.16.0-beta.19` funciona en Windows: Postgres 16.16 real, datos persistentes (sobrevivió a un kill forzado y recuperó), migraciones aplicadas y el rol `miclub_runtime` sin `BYPASSRLS` con los 51 tests de integración de RLS en verde. Se descartó porque el dueño decidió Docker.
+- **Local con Docker Compose + seed:** el login completo corrió sin ningún servicio externo (Postgres + API; mails al `outbox`). Las cuentas locales se crean con `auth.api.createUser` desde el seed, usando el mismo UUID en `users.auth_user_id`. El `docker-compose.yml` en sí **no se probó**.
+- **No probado:** Container Apps y el número real de proxies, mails reales, cookies `HttpOnly` entre dominios, frontend, rotación de claves JWKS, rendimiento bajo carga, plugin `organization` (descartado por diseño), reescritura de los 5 archivos de test que firman JWT "como Supabase".
+
+## Cuenta propia del socio (decisión del dueño, 2026-12-26)
+
+Hasta acá el ADR cubría solo a quienes administran el club. **El socio también entra con su propia cuenta** (mail y contraseña). El link de pago sigue existiendo como atajo, pero deja de ser la única entrada del socio.
+
+### Modelo
+
+- **Una identidad, varios roles.** Una persona tiene **una** cuenta en `auth.user` (mail único). Esa cuenta puede ser a la vez **administrativa** (`organization_memberships`, con permisos) y **socio** (vínculos a personas del padrón), en uno o varios clubes. No se crean dos cuentas por persona.
+- **Vínculo usuario ↔ persona.** Tabla nueva `person_user_links(id, organization_id, person_id, user_id → users.id, relation TITULAR|FAMILIAR|TUTOR, invitation_id, created_by, created_at, revoked_at, revoked_by)`. Clave foránea compuesta `(organization_id, person_id)` (patrón del repo), único `(person_id, user_id)` entre vínculos vigentes, baja lógica y auditoría (regla 6). Un padre con dos hijos: un usuario con vínculos a su propia persona o a las tres; alguien socio de dos clubes: dos vínculos del mismo `user_id` en clubes distintos.
+- **Qué ve el socio.** Las **cuentas corrientes** (`accounts`) de las personas a las que está vinculado, y las personas de esas cuentas: es lo que el glosario llama grupo familiar. Estado, cargos, pagos, comprobantes y, para pagar, el link de su cuenta. **Solo lectura** sobre el ledger; lo único que puede iniciar es una intención de pago de su cuenta (por una función, no por escritura directa). Los datos personales de los demás miembros del grupo (DNI, fecha de nacimiento) se exponen por una vista que los omite salvo al titular: lista exacta pendiente del owner.
+- **Menores y personas sin mail:** no tienen login propio en el MVP; los ve el adulto vinculado.
+- **El alcance se elige por request, nunca se suma.** `X-Organization-Id` más rutas separadas: `/api/v1/...` (administración, `requireTenant`, exige membresía) y `/api/v1/me/...` (socio, exige vínculo). Un mismo usuario que es dueño en el club A y socio en el B usa cada ruta con el club que corresponde; en un mismo club, entrar como socio no concede nada de administración. Los vínculos **no** van en el JWT (cambian): se resuelven en la base en cada request, así que revocar un vínculo corta el acceso de inmediato aunque el JWT siga vigente.
+
+### Aislamiento en la base (RLS por club **y** por cuenta)
+
+El filtro por `club_id` no alcanza: dentro de un club, un socio no debe ver la cuenta del vecino. Se agregan tres capas, todas en Postgres:
+
+1. **Rol separado `miclub_member`** (`NOBYPASSRLS`, solo `SELECT`, sin privilegios de escritura), distinto de `miclub_app`. Un descuido en una ruta de socio no puede escribir en el ledger porque el rol no tiene el privilegio.
+2. **Dos variables por transacción**: `app.organization_id` (ya existe) y `app.user_id` (`users.id`), fijadas con `set_config(..., true)` desde `withMember(orgId, userId, fn)`, que hace `SET LOCAL ROLE miclub_member`.
+3. **Políticas `FOR SELECT TO miclub_member`** sobre `accounts`, `people`, `charges`, `payments`, `payment_allocations`, `charge_adjustments`, `payment_reversals`: `organization_id = app_current_organization_id() AND account_id IN (SELECT app_member_account_ids())`. `app_member_account_ids()` es `SECURITY DEFINER`, `STABLE`, con `search_path` fijo, y devuelve las cuentas de las personas con vínculo vigente del usuario **en el club actual**. `person_user_links`: el socio solo ve las filas con su `user_id`; `person_invitations` no es legible por el socio. `FORCE ROW LEVEL SECURITY` en todas. **Sin `app.user_id` o sin `app.organization_id` no devuelve filas** (falla cerrado).
+
+**Prototipo ejecutado** (`backend/scripts/proto-member-rls.cjs`, en la rama del spike, esquema `proto` en una transacción con `ROLLBACK`): padre con dos hijos en la misma cuenta ve 1 cuenta / 3 personas / 1 cargo y nada de las demás; el mismo usuario en un club donde no tiene vínculo ve 0; socio de dos clubes ve en cada uno solo lo suyo; sin `app.user_id` o sin `app.organization_id`, 0 filas; usuario sin vínculos, 0; `INSERT` en vínculos y `UPDATE` en cargos → `permission denied`; `person_invitations` ilegible para el socio; el mismo usuario como administrativo en el club A ve las 2 cuentas del club y como socio 1, sin ver el club B. Hallazgo del prototipo: **las funciones `SECURITY DEFINER` son ejecutables por `PUBLIC` por defecto**; hay que hacer `REVOKE EXECUTE ... FROM PUBLIC` (sin eso, el rol de socio podía llamar `accept_invitation`).
+
+### Cómo se crea el vínculo: solo por invitación del club
+
+- **Nunca** se vincula por saber un DNI o un mail. No existe ningún endpoint que reciba un DNI o un mail y devuelva una persona o cree un vínculo.
+- Un administrativo con el permiso `socios.invitar` crea una invitación **para una persona concreta del padrón** y un mail destino: `person_invitations(id, organization_id, person_id, invited_email, token_hash, expires_at, used_at, created_by)`. Token de 256 bits aleatorios, guardado como `sha256`, vence a los 7 días, **un solo uso**.
+- Para aceptar, la persona abre el link, inicia sesión o define su contraseña (abrir el link prueba control del mail) y la API llama a `accept_member_invitation(token, user_id, email_verificado)`. La función es `SECURITY DEFINER` y **solo la puede ejecutar el rol de la API de identidad**; crea el vínculo únicamente si el token existe, no se usó, no venció y el **mail verificado de la cuenta coincide con `invited_email`**. Los argumentos salen de la sesión en el servidor, nunca del cliente.
+- Probado en el prototipo: token equivocado → rechazado; token válido con otro mail verificado → rechazado; mail coincidente (sin importar mayúsculas) → vínculo creado; segundo uso → rechazado; vencido → rechazado; el rol de socio llamando a la función → `permission denied`.
+- Alta de usuario nuevo desde la invitación: la invitación puede crear la cuenta (la misma pantalla de "elegir contraseña"), porque el registro público sigue cerrado. En local las cuentas las crea el seed.
+- **Pendiente del owner:** si el socio usa otro mail que el del padrón, el club vuelve a invitar al mail correcto. Un "link entregado en mano" sin mail coincidente se podría permitir solo con una marca explícita del administrativo, de un solo uso y auditada; no se implementa sin su aprobación.
+- Crear, aceptar y revocar un vínculo escriben en `audit_logs` (quién, cuándo, qué). Revocar lo hace el administrativo con el permiso; efecto inmediato.
+
+### Tests de seguridad del socio (se suman a la tabla anterior)
+
+| Área | Casos |
+|---|---|
+| **Aislamiento** | Cada caso del prototipo repetido por la API y por SQL directo con `miclub_member`: cuenta ajena del mismo club → 404 (no 403: no se revela que existe); id de persona/cargo/pago ajeno por URL, por query (`?accountId=`) y por body → 404; `X-Organization-Id` de un club sin vínculo → mismo error que un id inexistente; sin `app.user_id` / `app.organization_id` → 0 filas |
+| **Alcance mixto** | Token de socio en `/api/v1/...` de administración → 403; usuario administrativo en A y socio en B: no ve administración en B ni datos de socio de A; vínculo revocado → 404 en el próximo request aunque el JWT siga vigente; baja de la membresía administrativa no afecta su vista de socio, y viceversa |
+| **Invitaciones** | Solo con el permiso `socios.invitar`; token inválido, vencido, usado o con mail distinto → respuesta genérica idéntica; límite de intentos por IP y por token; el token no aparece en logs, Sentry ni claves de rate limit; no se puede invitar a una persona de otro club; reinvitar no duplica vínculos; el administrativo no puede crear vínculo sin invitación |
+| **Escritura** | El rol de socio no tiene `INSERT/UPDATE/DELETE` en ninguna tabla de dinero ni en vínculos; la intención de pago solo se crea sobre una cuenta propia; el ledger sigue inmutable (regla 1) |
+| **Enumeración** | Ninguna respuesta distingue "la persona existe" de "no existe"; no hay búsqueda por DNI para el rol de socio; los datos de otros miembros del grupo omiten DNI y fecha de nacimiento salvo al titular |
+| **Privacidad** | Un socio no ve a otros socios del club ni sus morosidades; la vista del grupo familiar no incluye cuentas con la misma dirección o mail |
+| **Auditoría** | Cada alta, aceptación y revocación de vínculo deja una fila en `audit_logs` con actor y fecha |
+
+### Cambios al plan de implementación
+
+- Paso 3: `ipAddressHeaders`, límite por cuenta, `disableSignUp`, `telemetry.enabled:false`, JWT con `expirationTime` corto y los parámetros del bloque de resultado.
+- Paso 2: migración SQL del esquema `auth` y del rol `miclub_auth` (ya hay una versión en el spike).
+- Paso 4: más simple, porque `accessToken.ts` se conserva (decisión de revocación A) o se reemplaza (B).
+- Paso 7 se parte: **7a** invitaciones de administrativos, **7b** `person_user_links` + `person_invitations` + `accept_member_invitation`, **7c** rol `miclub_member`, `withMember` y políticas, **7d** rutas `/me/*` y pantallas del socio. 7b y 7c llevan los tests de arriba antes de exponer nada.
+- Paso 9: el seed local crea usuarios administrativos **y socios** (con vínculos) con `auth.api.createUser`.
+- Paso nuevo: redacción del token de reset en `requestLog.ts` y Sentry.
+- Pregunta 6 para el dueño: lista exacta de datos del grupo familiar que ve el socio, y si se permite el link entregado en mano.
