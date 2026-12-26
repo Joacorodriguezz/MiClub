@@ -27,7 +27,7 @@ function parseManualPayment(accountId: string, raw: Record<string, unknown>): Ne
     throw badRequest(`method tiene que ser uno de: ${MANUAL_METHODS.join(', ')}`);
   }
 
-  let paidAt = new Date();
+  let paidAt: Date | null = null;
   if (raw.paidAt !== undefined) {
     if (typeof raw.paidAt !== 'string' || !ISO_WITH_OFFSET.test(raw.paidAt)) {
       throw badRequest('paidAt tiene que ser una fecha y hora ISO 8601 con zona horaria');
