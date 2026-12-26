@@ -1126,7 +1126,7 @@ base, `docker compose` con seed, y recorrido en el navegador a 390 px.
 
 ---
 
-## AID-038 · Endurecimiento de la autenticación (revisión de seguridad)
+## AID-039 · Endurecimiento de la autenticación (revisión de seguridad)
 
 **Fecha:** 2026-12-26 · **Responsable:** Joaquín (revisión pendiente)
 
@@ -1160,7 +1160,7 @@ Claude Code (agente implementador, modelo Sonnet 5.5), con el encargo del coordi
   Las sesiones abiertas se cierran al rotar el secreto. El socio sigue leyendo otras columnas de `payment_reversals` (p. ej. el autor de una reversa): queda fuera de este PR.
 
 
-## AID-039 · Revisión de seguridad independiente del PR #37
+## AID-040 · Revisión de seguridad independiente del PR #37
 
 **Fecha:** 2026-12-26 · **Responsable:** Joaquín (revisión hecha por un asistente de IA distinto del que escribió el PR)
 
