@@ -142,7 +142,7 @@ type Payment = Statement['payments'][number];
 
 const chargeColumns: Column<Charge>[] = [
   { key: 'concepto', header: 'Concepto', render: c => c.concept },
-  { key: 'vencimiento', header: 'Vencimiento', render: c => <span className="amount">{dueDate(c.dueDate)}</span> },
+  { key: 'vencimiento', header: 'Vencimiento', render: c => <span className="tabular">{dueDate(c.dueDate)}</span> },
   { key: 'estado', header: 'Estado', render: c => (c.overdue ? <StatusBadge tone="bad">Vencido</StatusBadge> : null) },
   { key: 'importe', header: 'Importe', align: 'end', render: c => <span className="amount">{pesos(c.amountCents)}</span> },
   { key: 'pendiente', header: 'Pendiente', align: 'end', render: c => <span className="amount">{pesos(c.outstandingCents)}</span> },
@@ -150,7 +150,7 @@ const chargeColumns: Column<Charge>[] = [
 
 const paymentColumns: Column<Payment>[] = [
   { key: 'medio', header: 'Medio', render: p => methods[p.method] },
-  { key: 'fecha', header: 'Fecha', render: p => <span className="amount">{paymentDate.format(new Date(p.paidAt))}</span> },
+  { key: 'fecha', header: 'Fecha', render: p => <span className="tabular">{paymentDate.format(new Date(p.paidAt))}</span> },
   { key: 'recibido', header: 'Recibido', align: 'end', render: p => <span className="amount">{pesos(p.amountCents)}</span> },
   { key: 'aplicado', header: 'Aplicado', align: 'end', render: p => <span className="amount">{pesos(p.appliedCents)}</span> },
 ];

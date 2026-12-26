@@ -286,7 +286,9 @@
   white-space: nowrap;
 }
 
-.amount {
+/* .amount: importes de dinero. .tabular: otros números alineables (fechas). Mismo trazo. */
+.amount,
+.tabular {
   font-variant-numeric: tabular-nums lining-nums;
   white-space: nowrap;
 }
