@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { PrismaClient } from '@prisma/client';
 import type { Express } from 'express';
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from 'jose';
@@ -6,6 +6,12 @@ import request from 'supertest';
 import { createPrismaClient } from '../infrastructure/database/prismaClient';
 
 /** Utilidades de los tests de integración. No entran en el build. */
+
+/**
+ * Secreto de Better Auth de los tests: derivado (no es un literal) y el mismo en todos los
+ * archivos de test, porque comparten base y las claves JWKS se guardan cifradas con él.
+ */
+export const TEST_AUTH_SECRET = createHash('sha256').update('miclub-integration-tests').digest('hex');
 
 const AUTH_BASE_URL = 'http://127.0.0.1:3100';
 /** Contrato del token de la identidad propia (ver `modules/auth/identityConstants`). */

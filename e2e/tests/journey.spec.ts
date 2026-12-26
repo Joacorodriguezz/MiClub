@@ -1,7 +1,21 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 
-/** Credenciales de DEMOSTRACIÓN del seed (datos inventados, solo entorno local). */
-const PASSWORD = 'Demo-MiClub-2026!';
+/**
+ * Cuentas de DEMOSTRACIÓN del seed (datos inventados, solo entorno local). La contraseña no
+ * está en el repo: sale de `DEMO_PASSWORD` o del `.env` de la raíz (`npm run local:init`).
+ */
+function demoPassword(): string {
+  const fromEnv = process.env.DEMO_PASSWORD?.trim();
+  if (fromEnv) return fromEnv;
+  const file = join(__dirname, '..', '..', '.env');
+  const line = existsSync(file) ? readFileSync(file, 'utf8').split(/\r?\n/).find((l) => l.startsWith('DEMO_PASSWORD=')) : undefined;
+  const value = line?.slice('DEMO_PASSWORD='.length).trim();
+  if (!value) throw new Error('Falta DEMO_PASSWORD: definila o corré `npm run local:init` en la raíz del repo.');
+  return value;
+}
+const PASSWORD = demoPassword();
 const FAMILY = 'familia.ibarra@demo.miclub.test';
 const OWNER = 'dueno.alerces@demo.miclub.test';
 

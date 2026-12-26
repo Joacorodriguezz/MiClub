@@ -8,7 +8,7 @@ import { readAuthEnv } from '../../config/auth';
 import { createCrypto } from '../../infrastructure/crypto/crypto';
 import { withMember } from '../../infrastructure/database/member';
 import { createFakePayments } from '../../infrastructure/payments/fake';
-import { adminClient, deleteOrganizations, runtimeClient } from '../../testing/helpers';
+import { adminClient, deleteOrganizations, runtimeClient, TEST_AUTH_SECRET } from '../../testing/helpers';
 import { createIdentity, type Identity } from '../auth/identity';
 import { hashInvitationToken } from './invitation-tokens';
 
@@ -18,7 +18,7 @@ import { hashInvitationToken } from './invitation-tokens';
  */
 const db = adminClient();
 const runtime = runtimeClient();
-const PASSWORD = 'una-clave-larga-y-unica-77';
+const PASSWORD = `t-${randomBytes(12).toString('hex')}`;
 const ORIGIN = 'http://localhost:5173';
 const GENEROUS = { window: 60, max: 100000 };
 
@@ -114,8 +114,8 @@ let clubB: Club;
 
 beforeAll(async () => {
   process.env.AUTH_BASE_URL = 'http://127.0.0.1:3100';
-  process.env.AUTH_DATABASE_URL ??= 'postgresql://miclub_auth:ap@localhost:55460/miclub_test';
-  process.env.BETTER_AUTH_SECRET = 'secreto-de-test-con-mas-de-32-caracteres-xx';
+  process.env.AUTH_DATABASE_URL ??= 'postgresql://miclub_auth@localhost:55460/miclub_test';
+  process.env.BETTER_AUTH_SECRET = TEST_AUTH_SECRET;
   const env = readAuthEnv()!;
   identity = createIdentity({
     env, limits: { signInPerIp: GENEROUS, signInPerAccount: GENEROUS, resetPerAccount: GENEROUS, resetPerIp: GENEROUS },
@@ -192,6 +192,17 @@ describe('personal administrativo: lo invita el dueño', () => {
     const again = await accept(token, PASSWORD);
     expect(again.status).toBe(404);
     expect((await request(app).post('/api/v1/public/invitations/preview').send({ token })).status).toBe(404);
+  });
+
+  it('dos aceptaciones simultáneas: una sola crea la cuenta y la otra no es un error 500', async () => {
+    const to = email('admin-carrera');
+    const res = await as(ownerA, clubA.id).post('/members/invitations', { email: to });
+    const token = res.body.link.split('#')[1] as string;
+    const results = await Promise.all([accept(token, PASSWORD), accept(token, PASSWORD), accept(token, PASSWORD)]);
+    const statuses = results.map((r) => r.status).sort();
+    expect(statuses, JSON.stringify(results.map((r) => r.body))).toEqual([201, 404, 404]);
+    const memberships = await db.organizationMembership.count({ where: { organizationId: clubA.id, user: { email: to } } });
+    expect(memberships).toBe(1);
   });
 
   it('vencida, revocada o inventada responden lo mismo', async () => {

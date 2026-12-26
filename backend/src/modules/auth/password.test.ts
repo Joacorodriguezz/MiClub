@@ -1,9 +1,10 @@
+import { randomBytes } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { passwordProblem } from './password';
 
 describe('passwordProblem', () => {
   it('acepta una contraseña larga y común', () => {
-    expect(passwordProblem('una-clave-larga-y-unica-77')).toBeNull();
+    expect(passwordProblem(randomBytes(12).toString('hex'))).toBeNull();
   });
 
   it('rechaza lo corto, lo largo, lo trivial y el propio email', () => {

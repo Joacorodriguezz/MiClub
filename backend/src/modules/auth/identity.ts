@@ -126,9 +126,13 @@ export function createIdentity({ env, limits: overrides, mailer: makeMailer }: I
             if (!(await hit(`acct:${sha(`${ctx.path}|${email}`)}`, rule.window, rule.max))) throw tooMany();
           }
         }
-        if (ctx.path === '/reset-password') {
+        if (ctx.path === '/reset-password' || ctx.path === '/change-password') {
           const problem = passwordProblem(body.newPassword);
           if (problem) throw new APIError('BAD_REQUEST', { message: problem });
+        }
+        // Cambiar la contraseña corta las demás sesiones: quien dejó una abierta (o se la robaron) no sigue adentro.
+        if (ctx.path === '/change-password') {
+          return { context: { ...ctx, body: { ...body, revokeOtherSessions: true } } };
         }
       }),
     },

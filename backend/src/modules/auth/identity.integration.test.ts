@@ -1,11 +1,11 @@
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import type { Express } from 'express';
 import { exportJWK, generateKeyPair, SignJWT } from 'jose';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../../app';
 import { readAuthEnv } from '../../config/auth';
-import { adminClient, deleteOrganizations, runtimeClient } from '../../testing/helpers';
+import { adminClient, deleteOrganizations, runtimeClient, TEST_AUTH_SECRET } from '../../testing/helpers';
 import { createIdentity, type Identity } from './identity';
 
 /**
@@ -14,7 +14,8 @@ import { createIdentity, type Identity } from './identity';
  */
 const db = adminClient();
 const runtime = runtimeClient();
-const PASSWORD = 'una-clave-larga-y-unica-77';
+const NEW_PASSWORD = `t-${randomBytes(12).toString('hex')}`;
+const PASSWORD = `t-${randomBytes(12).toString('hex')}`;
 
 const GENEROUS = {
   signInPerIp: { window: 60, max: 1000 },
@@ -42,8 +43,8 @@ const newEmail = (name: string) => {
 
 beforeAll(async () => {
   process.env.AUTH_BASE_URL = 'http://127.0.0.1:3100';
-  process.env.AUTH_DATABASE_URL ??= 'postgresql://miclub_auth:ap@localhost:55460/miclub_test';
-  process.env.BETTER_AUTH_SECRET = 'secreto-de-test-con-mas-de-32-caracteres-xx';
+  process.env.AUTH_DATABASE_URL ??= 'postgresql://miclub_auth@localhost:55460/miclub_test';
+  process.env.BETTER_AUTH_SECRET = TEST_AUTH_SECRET;
   const env = readAuthEnv()!;
   identity = createIdentity({
     env,
@@ -184,14 +185,38 @@ describe('recuperar contraseña', () => {
 
     const weak = await request(app).post('/api/auth/reset-password').set('Origin', 'http://localhost:5173').send({ token, newPassword: 'corta' });
     expect(weak.status).toBe(400);
-    const done = await request(app).post('/api/auth/reset-password').set('Origin', 'http://localhost:5173').send({ token, newPassword: 'otra-clave-larga-y-nueva-55' });
+    const done = await request(app).post('/api/auth/reset-password').set('Origin', 'http://localhost:5173').send({ token, newPassword: NEW_PASSWORD });
     expect(done.status).toBe(200);
 
     expect((await call()).status).toBe(401);
     expect((await signIn(user.email)).status).toBe(401);
-    expect((await signIn(user.email, 'otra-clave-larga-y-nueva-55')).status).toBe(200);
-    const again = await request(app).post('/api/auth/reset-password').set('Origin', 'http://localhost:5173').send({ token, newPassword: 'una-tercera-clave-larga-99' });
+    expect((await signIn(user.email, NEW_PASSWORD)).status).toBe(200);
+    const again = await request(app).post('/api/auth/reset-password').set('Origin', 'http://localhost:5173').send({ token, newPassword: `t-${randomBytes(12).toString('hex')}` });
     expect(again.status).toBeGreaterThanOrEqual(400);
+  });
+});
+
+describe('cambio de contraseña desde la sesión', () => {
+  const change = (session: string, currentPassword: string, newPassword: string) =>
+    request(app).post('/api/auth/change-password').set('Origin', 'http://localhost:5173').set('Authorization', `Bearer ${session}`)
+      .send({ currentPassword, newPassword });
+
+  it('aplica la misma política que el reseteo y corta las otras sesiones', async () => {
+    const user = await newUser('cambio-sesion');
+    const here = await login(user.email);
+    const other = await login(user.email);
+    const otherCall = () => request(app).get('/api/v1/me/organizations').set('Authorization', `Bearer ${other.jwt}`);
+    expect((await otherCall()).status).toBe(200);
+
+    expect((await change(here.session, PASSWORD, 'password123')).status).toBe(400);
+    expect((await change(here.session, PASSWORD, 'corta')).status).toBe(400);
+    expect((await otherCall()).status).toBe(200);
+
+    const next = `t-${randomBytes(12).toString('hex')}`;
+    expect((await change(here.session, PASSWORD, next)).status).toBe(200);
+    // Quien robó o dejó abierta otra sesión no sigue adentro después del cambio.
+    expect((await otherCall()).status).toBe(401);
+    expect((await signIn(user.email, next)).status).toBe(200);
   });
 });
 
@@ -199,7 +224,7 @@ describe('límite de intentos', () => {
   let tight: Identity;
   let tightApp: Express;
   const attempt = (email: string, ip: string) =>
-    request(tightApp).post('/api/auth/sign-in/email').set('Origin', 'http://localhost:5173').set('X-Forwarded-For', ip).send({ email, password: 'mala-clave-larga-123' });
+    request(tightApp).post('/api/auth/sign-in/email').set('Origin', 'http://localhost:5173').set('X-Forwarded-For', ip).send({ email, password: `t-${randomBytes(12).toString('hex')}` });
 
   beforeAll(async () => {
     await identity.pool.query('DELETE FROM auth."rateLimit"');
