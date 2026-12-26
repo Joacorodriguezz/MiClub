@@ -44,6 +44,47 @@ export async function getSession(accessToken: string, organizationId: string): P
   return readJsonBody(response);
 }
 
+export type OrganizationSummary = {
+  id: string;
+  name: string;
+  role: string;
+};
+
+/**
+ * Pide `GET /session/organizaciones` con el access token. Devuelve solo los clubes
+ * del usuario del token: el cliente no filtra nada.
+ */
+export async function getOrganizations(accessToken: string): Promise<ApiCheck> {
+  const base = readApiUrl();
+  if (!base) {
+    throw new Error('Falta VITE_API_URL');
+  }
+  const response = await fetch(`${base}/session/organizaciones`, {
+    headers: {
+      Accept: 'application/json',
+      Authorization: `Bearer ${accessToken}`,
+    },
+  });
+  return readJsonBody(response);
+}
+
+export function isOrganizationList(body: unknown): body is { organizations: OrganizationSummary[] } {
+  return (
+    typeof body === 'object' &&
+    body !== null &&
+    'organizations' in body &&
+    Array.isArray(body.organizations) &&
+    body.organizations.every(
+      (item: unknown) =>
+        typeof item === 'object' &&
+        item !== null &&
+        'id' in item && typeof item.id === 'string' &&
+        'name' in item && typeof item.name === 'string' &&
+        'role' in item && typeof item.role === 'string',
+    )
+  );
+}
+
 export async function getApiCheck(path: '/health' | '/ready'): Promise<ApiCheck> {
   const base = readApiUrl();
   if (!base) {
