@@ -160,10 +160,14 @@ export function createMemberRouter(services: Services | undefined, auth?: Sessio
 type Statement = Awaited<ReturnType<typeof getAccountStatement>>;
 
 /** Solo lo que el socio necesita: sin ids internos de usuario ni notas del club. */
-const publicCharge = (c: Statement['charges'][number]) => ({
+export const publicCharge = (c: Statement['charges'][number]) => ({
   id: c.id, concept: c.concept, dueDate: c.dueDate, period: c.period, amountCents: c.amountCents, adjustedCents: c.adjustedCents,
   paidCents: c.paidCents, outstandingCents: c.outstandingCents, overdue: c.overdue, status: c.status,
-  adjustments: c.adjustments.map((a) => ({ type: a.type, amountCents: a.amountCents, reason: a.reason })),
+  // El motivo de una beca es una nota interna del club (p. ej. la situación familiar): el socio ve "Beca total" o
+  // "Beca parcial (50 %)", no el texto que sigue a los dos puntos.
+  adjustments: c.adjustments.map((a) => ({
+    type: a.type, amountCents: a.amountCents, reason: a.kind === 'SCHOLARSHIP' ? a.reason.split(': ')[0]! : a.reason,
+  })),
 });
 
 const publicPayment = (p: Statement['payments'][number]) => ({

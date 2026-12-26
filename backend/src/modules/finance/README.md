@@ -39,3 +39,19 @@ No confundir Charge con Payment (movimiento real de dinero, en el módulo paymen
 
 Montos en JSON: enteros en centavos (`amountCents: 1500000` = $15.000).
 
+## Disciplinas, descuentos y deudores
+
+Con al menos una disciplina activa, el club emite por inscripción (`discipline-billing.service.ts`): un cargo por
+socio y disciplina más la cuota social, idempotente (índices únicos parciales en `charges`), con descuentos como
+ajustes visibles (`discounts.ts`, función pura). Sin disciplinas rige la emisión por cuenta. Ver las decisiones en el doc 02.
+
+| Método | Ruta | Qué hace |
+|---|---|---|
+| GET/POST | `/disciplines/:id/prices` | Precio por tipo de socio y disciplina, con vigencia y `months` (1–12; nulo = todo el año) |
+| GET | `/discounts` | Reglas, becas y `stackDiscounts` |
+| PUT | `/discounts/rules/multi-discipline`, `/discounts/rules/sibling` | `{ valueType: PERCENT\|FIXED, percentBp, fixedCents, siblingScope }` |
+| PUT | `/discounts/settings` | `{ stackDiscounts }` |
+| POST | `/people/:id/scholarships`, `/scholarships/:id/revoke` | Becas |
+| GET | `/debtors` | Filtros `disciplineId, leagueId, category, birthYear, seasonId, minMonthsOwed, search`; `sort=debt\|months\|name\|oldest`; `cursor`, `limit` |
+| GET | `/disciplines-summary` | Deuda por disciplina, liga y categoría |
+

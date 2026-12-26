@@ -14,6 +14,7 @@ import { hashInvitationToken } from '../modules/memberships/invitation-tokens';
 import { recordManualPayment } from '../modules/payments/payments.service';
 import { createAccount, createCategory } from '../modules/people/people.service';
 import { todayInArgentina } from '../shared/utils/dates';
+import { seedLargeClub } from './large';
 
 /**
  * Datos de demostración para el entorno local (`docker compose up`). 100 % inventados:
@@ -273,6 +274,18 @@ export async function seedDemo(deps: Deps): Promise<void> {
   await ensureLink(deps, inAlerces, alerces.people['admin-alerces']!, { ...admin, email: DEMO_USERS.adminAlerces.email }, 'TITULAR');
 }
 
+/**
+ * Club grande para probar volumen (1.800 socios, 6 disciplinas, ~500 deudores). Solo con `SEED_LARGE=1`:
+ * no forma parte de la demo por defecto, que sigue siendo de los dos clubes chicos.
+ */
+export async function seedLargeDemo(deps: Deps): Promise<void> {
+  assertNotProduction();
+  const owner = await ensureAccount(deps, { email: mail('dueno.gransur'), name: 'Silvia Arrieta' });
+  const id = await ensureClub(deps, { ...owner, email: mail('dueno.gransur') }, { name: 'Club Deportivo Gran Sur', color: '#7a2e1d' });
+  const result = await seedLargeClub(deps.runtime, id, owner.userId);
+  log({ level: 'info', msg: result.skipped ? 'El club grande ya tenía datos' : `Club grande listo: ${result.members} socios, ${result.charges} cargos` });
+}
+
 async function main(): Promise<void> {
   assertNotProduction();
   const password = readDemoPassword();
@@ -285,6 +298,7 @@ async function main(): Promise<void> {
   const identity = createIdentity({ env: authEnv });
   try {
     await seedDemo({ runtime, identity, password, encryptionKey: process.env.APP_ENCRYPTION_KEY });
+    if (process.env.SEED_LARGE === '1') await seedLargeDemo({ runtime, identity, password, encryptionKey: process.env.APP_ENCRYPTION_KEY });
     log({ level: 'info', msg: 'Seed de demostración listo' });
   } finally {
     await runtime.$disconnect();

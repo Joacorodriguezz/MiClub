@@ -3,6 +3,7 @@ import type { TenantTransaction } from '../../infrastructure/database/tenant';
 import { badRequest, conflict, isUniqueViolation, notFound } from '../../shared/errors/http-error';
 import { formatDateOnly, parseDateOnly, todayInArgentina } from '../../shared/utils/dates';
 import { audit } from '../audit/audit.service';
+import { monthsOf, normalizeMonths } from '../finance/pricing.service';
 
 export interface NewPerson {
   firstName: string;
@@ -112,6 +113,11 @@ export async function updatePerson(
     throw conflict('El socio está dado de baja: conserva su historia y no se edita. Si vuelve, se da de alta de nuevo');
   }
   if (changes.categoryId) await requireCategory(tx, organizationId, changes.categoryId);
+  if (changes.birthDate === null) {
+    // De la fecha de nacimiento sale la categoría deportiva: sin ella no puede haber inscripciones vigentes.
+    const open = await tx.enrollment.count({ where: { organizationId, personId: id, endedOn: null } });
+    if (open > 0) throw conflict('El socio tiene inscripciones vigentes: no se le puede quitar la fecha de nacimiento');
+  }
   if (changes.accountId) await requireAccount(tx, organizationId, changes.accountId);
   const { joinedOn, ...rest } = changes;
   try {
@@ -149,7 +155,11 @@ export async function createCategory(
   return category;
 }
 
-/** Un cambio de precio es una fila nueva: los cargos ya emitidos no cambian. */
+/**
+ * Precio de la cuota social de una categoría de socio (sin disciplina). Un cambio de precio es
+ * una fila nueva: los cargos ya emitidos no cambian. `months` son los meses en que se cobra
+ * (por defecto, todo el año).
+ */
 export async function setPrice(
   tx: TenantTransaction,
   organizationId: string,
@@ -157,8 +167,10 @@ export async function setPrice(
   amountCents: bigint,
   validFrom: Date | null,
   userId: string,
+  months: number[] | null = null,
 ) {
   await requireCategory(tx, organizationId, categoryId);
+  const billingMonths = normalizeMonths(months);
   const price = await tx.categoryPrice.create({
     data: {
       organizationId,
@@ -166,6 +178,7 @@ export async function setPrice(
       amountCents,
       validFrom: validFrom ?? parseDateOnly(todayInArgentina(), 'validFrom'),
       createdByUserId: userId,
+      ...(billingMonths ? { billingMonths } : {}),
     },
   });
   await audit(tx, organizationId, { userId, entity: 'category', entityId: categoryId, action: 'set-price', after: price });
@@ -181,7 +194,7 @@ export async function pricesAt(
   const rows = await tx.$queryRaw<{ category_id: string; amount_cents: bigint }[]>`
     SELECT DISTINCT ON (category_id) category_id, amount_cents
     FROM category_prices
-    WHERE organization_id = ${organizationId}::uuid AND valid_from <= ${date}::date
+    WHERE organization_id = ${organizationId}::uuid AND valid_from <= ${date}::date AND discipline_id IS NULL
     ORDER BY category_id, valid_from DESC, created_at DESC`;
   return new Map(rows.map((row) => [row.category_id, row.amount_cents]));
 }
@@ -192,7 +205,7 @@ export async function listCategories(tx: TenantTransaction, organizationId: stri
       where: { organizationId, deletedAt: null },
       orderBy: { name: 'asc' },
       include: {
-        prices: { orderBy: [{ validFrom: 'desc' }, { createdAt: 'desc' }] },
+        prices: { where: { disciplineId: null }, orderBy: [{ validFrom: 'desc' }, { createdAt: 'desc' }] },
         _count: { select: { people: { where: { status: { not: 'INACTIVE' } } } } },
       },
     }),
@@ -203,7 +216,9 @@ export async function listCategories(tx: TenantTransaction, organizationId: stri
     name: c.name,
     peopleCount: c._count.people,
     currentPriceCents: current.get(c.id) ?? null,
-    prices: c.prices.map((p) => ({ id: p.id, amountCents: p.amountCents, validFrom: formatDateOnly(p.validFrom) })),
+    prices: c.prices.map((p) => ({
+      id: p.id, amountCents: p.amountCents, validFrom: formatDateOnly(p.validFrom), months: monthsOf(p.billingMonths),
+    })),
   }));
 }
 

@@ -246,20 +246,52 @@ empezar la temporada. Los cambios de fechas quedan auditados y no tocan cargos y
 
 ### Correspondencia con el código
 
-Modelos de `origin/feat/mvp-cierre` (`backend/prisma/schema.prisma`, PR #17, sin mergear).
-El código nombra en inglés; el dominio, en español (convención de CLAUDE.md).
+Implementado en `feat/disciplinas` (backend). El código nombra en inglés; el dominio, en español.
 
 | Doc | Código | Estado |
 |---|---|---|
 | `clubes` | `Organization` | Existe |
-| `socios` | `Person` (`birthDate` opcional, `categoryId`) | Existe; falta exigir fecha de nacimiento a quien se inscribe |
+| `socios` | `Person` (`birthDate` obligatorio para inscribirse: lo exige la API y un trigger) | Hecho |
 | `cuentas` | `Account` | Existe |
 | `categorias` (tipo de socio) | `Category` | Existe |
-| `precios_categoria` | `CategoryPrice` (sin `disciplina_id`) | Falta la disciplina en el precio |
-| `ajustes_cargo` | `ChargeAdjustment` (`VOID`, `DISCOUNT`; `amountCents`, `reason`, `userId`) | Existe lo básico; faltan los tipos hermano, beca y multidisciplina |
-| `cargos.tipo` | `ChargeType` (`FEE`, `LATE_FEE`, `REGISTRATION`, `EXTRAORDINARY`) | `Charge` no tiene `disciplina_id` |
-| `usuarios_club` | `OrganizationMembership` con `MembershipRole` (`OWNER`, `ADMIN`) | Falta el modelo de permisos asignables |
-| `disciplinas`, `ligas`, `equivalencias_categoria`, `inscripciones`, `permisos_usuario` | — | No existen |
+| `precios_categoria` | `CategoryPrice` con `disciplineId` (nulo = cuota social) y `billingMonths` | Hecho |
+| `ajustes_cargo` | `ChargeAdjustment` (`DISCOUNT` + `kind`: `MULTI_DISCIPLINE`, `SIBLING`, `SCHOLARSHIP`) | Hecho |
+| `cargos` | `Charge` con `personId`, `disciplineId`, `enrollmentId` | Hecho |
+| `disciplinas`, `ligas`, `temporadas`, `equivalencias_categoria`, `inscripciones` | `Discipline`, `League`, `Season`, `CategoryEquivalence`, `Enrollment` | Hecho |
+| reglas de descuento, becas, configuración | `DiscountRule`, `Scholarship`, `BillingSettings` | Hecho |
+| `usuarios_club` | `OrganizationMembership` con `MembershipRole` (`OWNER`, `ADMIN`) | Falta el modelo de permisos asignables: las rutas nuevas usan los mismos roles que el resto de la cobranza |
+
+### Decisiones de implementación que el doc no definía
+
+Elegidas por ser lo más simple y configurables después; el dueño puede cambiarlas.
+
+- **Modo de emisión.** Un club con al menos una disciplina activa emite por inscripción (un cargo por
+  socio y disciplina, más la cuota social de cada socio). Sin disciplinas, la emisión por cuenta de
+  siempre. Un mismo período no mezcla los dos modos (409).
+- **Cuota social** = precio por tipo de socio sin disciplina (`disciplineId` nulo). Una disciplina
+  gratuita es un precio en cero y **no genera cargo** (la base exige `amount_cents > 0`); se cuenta como
+  exenta. Un tipo de socio sin precio en una disciplina inscripta **bloquea** la emisión.
+- **Meses de cobro** por precio (`billingMonths`; nulo = todo el año). Enero y febrero: la cuota social
+  se cobra; las disciplinas, según sus meses (las de marzo a diciembre no).
+- **Sin prorrateo.** Una inscripción vigente algún día del mes cobra el mes completo (alta y baja a mitad de mes).
+- **Redondeo.** Porcentajes en puntos básicos (10 % = 1000). Descuento = `floor((base × bp + 5000) / 10000)`:
+  al centavo, mitades hacia arriba. Un monto fijo se topa en el precio base. El total nunca es negativo.
+- **Descuentos.** Una regla por tipo y club. *Multidisciplina*: la cuota de disciplina más cara se paga
+  completa y las demás llevan el descuento. *Hermano*: alcance `FAMILY` (la cuenta) o `SAME_DISCIPLINE`;
+  paga completo el de mayor total. *Beca*: por socio, de una disciplina o de todo (incluye la cuota social),
+  con vigencia y baja lógica. Sin acumular, gana el mayor (empate: beca > hermano > multidisciplina); acumulando,
+  se suman y se topan en el precio base. Los descuentos se calculan con todas las cuotas del período, pero solo se
+  asientan ajustes para los cargos nuevos: lo emitido no se toca.
+- **Temporada** por club y año (no por liga). Fechas por defecto 1-mar a 31-dic. Una excepción de categoría apunta
+  a una equivalencia confirmada de la misma liga y rige solo en esa temporada.
+- **Tabla de equivalencias.** Filas en borrador editables; se confirma la tabla entera (sin años que se pisen);
+  una confirmada es inmutable (trigger) salvo reabrirla, que queda auditado.
+- **Deudores.** Por socio (los cargos legacy por cuenta siguen en `/accounts`). Deudor = deuda vencida
+  (`due_date < hoy`); meses adeudados = períodos distintos vencidos con saldo.
+- **Desactivar** una disciplina o liga con inscripciones vigentes se rechaza; no se puede quitar la fecha de
+  nacimiento a quien tiene inscripciones vigentes.
+- **Socio (rol `miclub_member`)**: ve las inscripciones de las personas de sus cuentas vinculadas y los nombres de
+  disciplinas, ligas, temporadas y equivalencias confirmadas; no ve becas, reglas ni configuración.
 
 ## Reglas de negocio a confirmar con clubes reales
 
@@ -281,5 +313,5 @@ Cada una es configurable por club, pero necesitamos el **default correcto**:
 
 Queda una:
 
-- [ ] **Enero y febrero.** Como la temporada va de marzo a diciembre, ¿se cobra cuota en
-      enero y febrero? Condiciona la emisión y el prorrateo.
+- [x] **Enero y febrero.** Resuelto por defecto: la cuota social se cobra todo el año; cada precio
+      de disciplina trae sus meses de cobro (ver «Decisiones de implementación»). Falta confirmarlo con un club.

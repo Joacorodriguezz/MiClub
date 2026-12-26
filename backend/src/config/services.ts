@@ -3,7 +3,7 @@ import { createCrypto, type Crypto } from '../infrastructure/crypto/crypto';
 import { createFakePayments } from '../infrastructure/payments/fake';
 import { createMercadoPago } from '../infrastructure/payments/mercadopago';
 import type { PaymentProvider } from '../infrastructure/payments/provider';
-import { createClaudeProvider } from '../modules/ai/claude';
+import { createAiProvider } from '../modules/ai/config';
 import type { AiProvider } from '../modules/ai/provider';
 
 /** Dependencias externas. Cada una puede faltar: su función se apaga y el resto sigue. */
@@ -29,7 +29,7 @@ export function createServices(client: PrismaClient, env: NodeJS.ProcessEnv = pr
     payments: !crypto ? null : env.PAYMENTS_PROVIDER?.trim().toLowerCase() === 'fake'
       ? createFakePayments(frontendUrl)
       : createMercadoPago(env, `${frontendUrl}/mercado-pago/conectar`),
-    ai: createClaudeProvider(env),
+    ai: createAiProvider(env),
     frontendUrl,
     wakeWorker: () => undefined,
   };

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { ImportBatch } from '@prisma/client';
 import type { Services } from '../../config/services';
+import { analyzeAfterBulk } from '../../infrastructure/database/stats';
 import { type TenantTransaction, withTenant } from '../../infrastructure/database/tenant';
 import { enqueue } from '../../infrastructure/jobs/queue';
 import { badRequest, conflict, notFound } from '../../shared/errors/http-error';
@@ -155,6 +156,8 @@ export async function confirmBatch(
   });
   await tx.account.createMany({ data: [...accounts.values()] });
   await tx.person.createMany({ data: rows });
+  // Una importación masiva deja las tablas sin estadísticas hasta el próximo autovacuum.
+  await analyzeAfterBulk(tx, rows.length);
 
   const report = {
     correctedColumns: Number((batch.report as { correctedColumns?: number } | null)?.correctedColumns ?? 0),

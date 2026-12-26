@@ -1182,6 +1182,80 @@ Tres arreglos chicos con prueba: IPv6 contado por /64, permisos por columna en `
 
 ---
 
+## AID-036 · Proveedor de IA intercambiable (DeepSeek / Claude) y evaluación comparativa
+
+**Fecha:** 2026-12-26 · **Responsable:** pendiente de revisión por el equipo
+
+**Problema abordado.** El dueño quiere probar primero un modelo barato (DeepSeek) y pasar a Claude solo si
+rinde mal (ADR 0001, R7). El módulo `ai` solo hablaba con Claude y no había forma de medir el acierto ni el costo.
+
+**Prompt / Herramienta.** Claude Code. Pedido: interfaz mínima con dos implementaciones elegibles por
+entorno, robustez igual para las dos, datos mínimos, y un conjunto de casos inventados con un comando que
+compare reglas, DeepSeek y Claude. Sin llamar a ninguna API paga y sin inventar resultados.
+
+**Salida de la IA.**
+- `provider.ts` pasa a `complete(pedido) → texto y tokens`; el reintento con la salida inválida, la validación
+  del esquema, el costo y el presupuesto salen de las implementaciones y quedan en un solo lugar (`generate.ts`,
+  `ai.service.ts`), para que la comparación sea justa.
+- Nombres de modelo, JSON, errores y precios tomados de la documentación oficial (URLs en el doc 09 y en
+  `pricing.ts`), no de memoria. `ai_calls` suma proveedor, costo en millonésimas de dólar (entero) e intentos.
+- DeepSeek queda apagado con `NODE_ENV=production` salvo `AI_ALLOW_DEEPSEEK_IN_PRODUCTION=true`.
+- 12 planillas y 60 transferencias inventadas (`eval/dataset`), con ambiguos y con instrucciones maliciosas.
+- Se extrajo `suggestFor` de `transfers.service.ts` para evaluar la conciliación con el mismo código de producción.
+
+**Validación y corrección humana.** Pendiente: nadie corrió la evaluación con claves, así que **no hay números
+de DeepSeek ni de Claude**; solo el piso de las reglas. Puntos a revisar:
+- Los datos de la evaluación los escribió la IA: la "respuesta correcta" de los casos ambiguos es criterio
+  suyo y conviene que la revise una persona del club antes de decidir con esos números.
+- La defensa contra instrucciones en la descripción (`looksLikeInstruction`) es tosca a propósito; la defensa
+  de fondo es validar la salida, elegir solo entre candidatas y exigir confirmación humana.
+- Según las tablas oficiales, `claude-haiku-5-5` cuesta menos que `deepseek-flash`: vale incluirlo en la corrida.
+- Los apellidos y nombres de la planilla viajan al proveedor (solo se ofuscan números y mails). Con DeepSeek,
+  únicamente datos inventados; usarlo con datos reales requiere antes la revisión legal (ADR 0001, R3 y R6).
+- La respuesta de `transfer-ranking` ya no se guarda como caché: puede nombrar a un socio.
+
+## AID-037 · Disciplinas, categorías por liga, precios y descuentos
+
+**Fecha:** 2026-12-26 · **Responsable:** Joaquín (dueño del producto); implementación asistida por IA
+
+**Problema abordado**
+El club cobra por disciplina, la categoría deportiva cambia por liga y por año, y hay descuentos (multidisciplina, hermano, becas).
+Hacía falta un modelo que derive la categoría, emita un cargo por inscripción sin duplicar y registre los descuentos sin tocar el precio base.
+
+**Prompt / Herramienta**
+Claude Code (agente implementador) con el encargo del doc 02 y las reglas de CLAUDE.md: modelo, emisión idempotente, descuentos, consulta de deudores, seed de 1.800 socios y tests contra Postgres 16 real.
+
+**Salida de la IA**
+Migración aditiva con 8 tablas (RLS y política del socio), triggers de inmutabilidad de equivalencias confirmadas y de fecha de nacimiento obligatoria, índices únicos parciales de cargos,
+servicios de sports/pricing/emisión/deudores, funciones puras de categorías y descuentos con tests, rutas, seed reproducible y script de medición.
+
+**Validación y corrección humana**
+- **Aceptado:** las decisiones del doc 02 tal cual; las de implementación que el doc no definía (listadas en el doc 02 y en el PR) como valores por defecto configurables.
+- **Corregido:** pendiente de revisión humana del PR (la IA eligió modo de emisión, redondeo, no prorrateo y precio cero = sin cargo; el dueño debe confirmarlos).
+- **Descartado:** un campo de categoría en el socio o la inscripción (se deriva); prorratear altas y bajas; que el descuento cambie el monto del cargo.
+
+---
+
+## AID-038 · Revisión del PR #36 (disciplinas): doble cobro, rendimiento sin estadísticas y nota de beca
+
+**Fecha:** 2026-12-26 · **Responsable:** revisión del PR #36 (asistida por IA)
+
+**Problema abordado**
+Revisar `feat/disciplinas` contra Postgres 16 real: plata (emisión, descuentos, pagos), cambio de modo, categorías, aislamiento y volumen.
+
+**Prompt / Herramienta**
+Claude Code como revisor, sin haber escrito el código. Casos adversariales en `disciplines.review.integration.test.ts`; mediciones con `npm run measure:large` con y sin estadísticas.
+
+**Salida de la IA**
+(1) Baja y re-alta de la misma disciplina en el mismo mes cobraba dos veces: ahora una cuota por socio, disciplina y mes. (2) Con las tablas sin estadísticas (después de importar, emitir o sembrar) el resumen tardaba 12 s con 1.800 socios y más de un minuto con 5.000: resumen armado en memoria desde dos consultas simples y consultas sin loops anidados (`SET LOCAL` dentro de la consulta), más `app_analyze_after_bulk()` (SECURITY DEFINER, lista fija de tablas) tras cargas masivas. (3) El socio veía la nota interna de una beca en su cuenta corriente: ahora ve solo "Beca total" o "Beca parcial (X %)".
+
+**Validación y corrección humana**
+- **Aceptado:** pendiente de revisión humana del PR.
+- **Corregido:** los tres puntos de arriba, cada uno con un test que falla sin el arreglo.
+- **Descartado:** subconsultas correlacionadas por cargo (robustas pero 10 veces más lentas con estadísticas al día: 670 ms con 5.000 socios) y un `ANALYZE` directo con el rol de runtime (no es dueño de las tablas).
+
+---
+
 ## Plantilla para nuevas entradas
 
 ```markdown

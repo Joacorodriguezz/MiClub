@@ -1,4 +1,4 @@
-import type { ChargeAdjustmentType, PaymentMethod } from '@prisma/client';
+import type { AdjustmentKind, ChargeAdjustmentType, PaymentMethod } from '@prisma/client';
 import type { TenantTransaction } from '../../infrastructure/database/tenant';
 import { formatDateOnly, todayInArgentina } from '../../shared/utils/dates';
 import { CURRENCY } from '../../shared/utils/money';
@@ -156,7 +156,10 @@ export interface StatementCharge {
   amountCents: bigint;
   /** Bonificado o anulado. */
   adjustedCents: bigint;
-  adjustments: { type: ChargeAdjustmentType; amountCents: bigint; reason: string; createdAt: Date }[];
+  adjustments: { type: ChargeAdjustmentType; kind: AdjustmentKind | null; amountCents: bigint; reason: string; createdAt: Date }[];
+  /** Socio y disciplina del cargo. Null en los cargos por cuenta y en los sueltos. */
+  personId: string | null;
+  disciplineId: string | null;
   paidCents: bigint;
   outstandingCents: bigint;
   dueDate: string;
@@ -214,7 +217,7 @@ export async function getAccountStatement(
         allocations: effectiveAllocations,
         adjustments: {
           orderBy: { createdAt: 'asc' },
-          select: { type: true, amountCents: true, reason: true, createdAt: true },
+          select: { type: true, kind: true, amountCents: true, reason: true, createdAt: true },
         },
       },
     }),
@@ -245,6 +248,8 @@ export async function getAccountStatement(
       amountCents: c.amountCents,
       adjustedCents,
       adjustments: c.adjustments,
+      personId: c.personId,
+      disciplineId: c.disciplineId,
       paidCents,
       outstandingCents,
       dueDate,
