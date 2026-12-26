@@ -5,7 +5,7 @@ import { withTenant } from '../infrastructure/database/tenant';
 import { createIdentity, type Identity } from '../modules/auth/identity';
 import { getAccountStatement } from '../modules/finance/ledger.service';
 import { adminClient, deleteOrganizations, runtimeClient } from '../testing/helpers';
-import { assertNotProduction, DEMO_USERS, readDemoPassword, seedDemo } from './demo';
+import { assertNotProduction, DEMO_USERS, seedDemo } from './demo';
 
 const PASSWORD = `t-${randomBytes(12).toString('hex')}`;
 const db = adminClient();
