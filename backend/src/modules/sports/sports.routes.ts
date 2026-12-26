@@ -13,6 +13,7 @@ import {
   listDisciplines, listEquivalences, listSeasons, removeEquivalence, reopenEquivalences, updateDiscipline,
   updateEquivalence, updateLeague, updateSeason,
 } from './sports.service';
+import { copyCategoryExceptions, seasonChangeWarnings } from './season-change.service';
 
 const year = z.number('tiene que ser un año').int().min(2000).max(2100);
 const birthYear = z.number('tiene que ser un año de nacimiento').int().min(1900).max(2100);
@@ -27,6 +28,7 @@ const copy = z.object({ fromSeasonId: uuid, toSeasonId: uuid, shiftYears: z.numb
 const enrollment = z.object({ disciplineId: uuid, leagueId: uuid, startedOn: optionalDate });
 const end = z.object({ endedOn: optionalDate });
 const exception = z.object({ equivalenceId: uuid, reason: text(500) });
+const copyExceptions = z.object({ toSeasonId: uuid, enrollmentIds: z.array(uuid).min(1).max(500).optional() });
 
 const serializeEnrollment = (e: {
   id: string; personId: string; disciplineId: string; leagueId: string; startedOn: Date; endedOn: Date | null;
@@ -121,7 +123,17 @@ export function createSportsRouter(auth?: SessionAuth): Router {
   router.post('/leagues/:id/equivalences/confirm', tenantRoute(auth, ({ req, organizationId, run, userId }) => {
     const id = parseUuid(req.params.id, 'id');
     const { seasonId } = parseWith(seasonRef, req.body);
-    return run(async (tx) => confirmEquivalences(tx, organizationId, id, seasonId, await userId(tx)));
+    // Al confirmar se avisa qué socios quedan sin categoría y cuáles tenían una excepción manual que ya no rige.
+    return run(async (tx) => {
+      const table = await confirmEquivalences(tx, organizationId, id, seasonId, await userId(tx));
+      return { ...table, warnings: await seasonChangeWarnings(tx, organizationId, id, seasonId) };
+    });
+  }));
+
+  router.post('/leagues/:id/equivalences/copy-exceptions', tenantRoute(auth, ({ req, organizationId, run, userId }) => {
+    const id = parseUuid(req.params.id, 'id');
+    const input = parseWith(copyExceptions, req.body);
+    return run(async (tx) => copyCategoryExceptions(tx, organizationId, id, input, await userId(tx)));
   }));
 
   router.post('/leagues/:id/equivalences/reopen', tenantRoute(auth, ({ req, organizationId, run, userId }) => {

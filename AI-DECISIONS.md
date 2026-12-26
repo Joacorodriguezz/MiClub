@@ -1202,6 +1202,26 @@ Claude Code como revisor, sin haber escrito el código. Casos adversariales en `
 
 ---
 
+## AID-041 · Libreta anual, deudores por familia, avisos y promesas, e inicio del club
+
+**Fecha:** 2026-12-26 · **Responsable:** Joaquín (asistido por IA)
+
+**Problema abordado**
+Faltaba la API de la cobranza diaria del tesorero: qué debe cada socio mes por mes, qué familias llamar primero, a quién ya se avisó y quién prometió pagar, y un inicio que diga por dónde empezar. Más cuatro correcciones de la revisión del PR #36 y los permisos por columna que le quedaron pendientes a `miclub_member`.
+
+**Prompt / Herramienta**
+Claude Code (Sonnet 5.5) en un worktree propio, con el prototipo B2 y las reglas del CLAUDE.md como especificación.
+
+**Salida de la IA**
+Libreta (12 casilleros por cuota, estado derivado del ledger), deudores agrupados por cuenta con cursor estable, avisos y promesas append-only (trigger + RLS + auditoría; el estado de la promesa se deriva de los pagos), inicio del club en una llamada, orden fijo de imputación de pagos, modo de emisión "pegajoso" por período, avisos al confirmar una temporada y copia de excepciones. Migraciones aditivas: tablas nuevas y `REVOKE`/`GRANT` por columna sobre `charges` y `payment_reversals`.
+
+**Validación y corrección humana**
+- **Aceptado:** las reglas escritas (AVISADA = último aviso posterior al último vencimiento adeudado; promesa cumplida con pagos desde el día de la promesa, hora de Argentina; atípica = al menos 5 inscriptos, 150 % del atraso del club y 10 puntos de diferencia).
+- **Corregido:** con `enable_nestloop = off` un `LATERAL` disparaba el JIT de Postgres (~700 ms por consulta de 25 ms): se apaga también `jit` dentro de `withHashJoins`. El inicio hacía dos pasadas por el ledger y ahora hace una. La libreta sin estadísticas tardaba 500 ms con 1.800 socios: ahora corre sin loops anidados.
+- **Descartado:** guardar el estado de la promesa o de "avisado" (viola la regla 5), y copiar excepciones duplicando la inscripción (una inscripción tiene una sola excepción: se re-apunta y queda auditado).
+
+---
+
 ## Plantilla para nuevas entradas
 
 ```markdown

@@ -3,6 +3,9 @@ import { createPrismaClient } from '../infrastructure/database/prismaClient';
 import { withTenant } from '../infrastructure/database/tenant';
 import { createRuntimeClient } from '../infrastructure/database/runtimeClient';
 import { disciplineSummary, listDebtors } from '../modules/finance/debtors.service';
+import { listDebtorFamilies } from '../modules/finance/families.service';
+import { getClubHome } from '../modules/finance/home.service';
+import { getAccountLibreta, getPersonLibreta } from '../modules/finance/libreta.service';
 import { seedLargeClub } from '../seed/large';
 import { deleteOrganizations } from './helpers';
 
@@ -50,6 +53,18 @@ async function main(): Promise<void> {
         const firstPage = await run((tx) => listDebtors(tx, org.id, { limit: 50 }, today));
         await time('deudores 2ª página (cursor)', () => run((tx) => listDebtors(tx, org.id, { limit: 50, cursor: firstPage.nextCursor ?? undefined }, today)));
         await time('resumen por disciplina y categoría', () => run((tx) => disciplineSummary(tx, org.id, { today })));
+        // Libreta anual, deudores por familia e inicio del club.
+        const fam = await time('familias deudoras (página de 50, por deuda)', () => run((tx) => listDebtorFamilies(tx, org.id, { limit: 50 }, { today })));
+        console.log(`  familias deudoras: ${fam.total}`);
+        await time('familias deudoras con 2+ meses, por nombre', () => run((tx) => listDebtorFamilies(tx, org.id, { minMonthsOwed: 2, sort: 'name', limit: 50 }, { today })));
+        await time('familias deudoras sin avisar', () => run((tx) => listDebtorFamilies(tx, org.id, { notice: 'unnoticed', limit: 50 }, { today })));
+        await time('familias deudoras sin categoría', () => run((tx) => listDebtorFamilies(tx, org.id, { uncategorized: true, limit: 50 }, { today })));
+        await time('familias deudoras con búsqueda', () => run((tx) => listDebtorFamilies(tx, org.id, { search: 'gom', limit: 50 }, { today })));
+        await time('familias deudoras 2ª página (cursor)', () => run((tx) => listDebtorFamilies(tx, org.id, { limit: 50, cursor: fam.nextCursor ?? undefined }, { today })));
+        const first = fam.families[0]!;
+        await time('libreta de una familia', () => run((tx) => getAccountLibreta(tx, org.id, first.accountId, { year: 2026, today })));
+        await time('libreta de un socio', () => run((tx) => getPersonLibreta(tx, org.id, first.members[0]!.personId, { year: 2026, today })));
+        await time('inicio del club', () => run((tx) => getClubHome(tx, org.id, { today })));
       } finally {
         await deleteOrganizations(admin, [org.id]);
         await admin.user.deleteMany({ where: { id: user.id } });
