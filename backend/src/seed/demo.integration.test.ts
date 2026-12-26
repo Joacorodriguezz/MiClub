@@ -4,7 +4,7 @@ import { readAuthEnv } from '../config/auth';
 import { withTenant } from '../infrastructure/database/tenant';
 import { createIdentity, type Identity } from '../modules/auth/identity';
 import { getAccountStatement } from '../modules/finance/ledger.service';
-import { adminClient, deleteOrganizations, runtimeClient } from '../testing/helpers';
+import { adminClient, deleteOrganizations, runtimeClient, TEST_AUTH_SECRET } from '../testing/helpers';
 import { assertNotProduction, DEMO_USERS, seedDemo } from './demo';
 
 const PASSWORD = `t-${randomBytes(12).toString('hex')}`;
@@ -32,7 +32,7 @@ const counts = async () => {
 beforeAll(async () => {
   process.env.AUTH_BASE_URL = 'http://127.0.0.1:3100';
   process.env.AUTH_DATABASE_URL ??= 'postgresql://miclub_auth@localhost:55460/miclub_test';
-  process.env.BETTER_AUTH_SECRET = randomBytes(24).toString('hex');
+  process.env.BETTER_AUTH_SECRET = TEST_AUTH_SECRET;
   identity = createIdentity({ env: readAuthEnv()! });
 });
 

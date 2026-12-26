@@ -8,7 +8,7 @@ import { readAuthEnv } from '../../config/auth';
 import { createCrypto } from '../../infrastructure/crypto/crypto';
 import { withMember } from '../../infrastructure/database/member';
 import { createFakePayments } from '../../infrastructure/payments/fake';
-import { adminClient, deleteOrganizations, runtimeClient } from '../../testing/helpers';
+import { adminClient, deleteOrganizations, runtimeClient, TEST_AUTH_SECRET } from '../../testing/helpers';
 import { createIdentity, type Identity } from '../auth/identity';
 import { hashInvitationToken } from './invitation-tokens';
 
@@ -115,7 +115,7 @@ let clubB: Club;
 beforeAll(async () => {
   process.env.AUTH_BASE_URL = 'http://127.0.0.1:3100';
   process.env.AUTH_DATABASE_URL ??= 'postgresql://miclub_auth@localhost:55460/miclub_test';
-  process.env.BETTER_AUTH_SECRET = randomBytes(24).toString('hex');
+  process.env.BETTER_AUTH_SECRET = TEST_AUTH_SECRET;
   const env = readAuthEnv()!;
   identity = createIdentity({
     env, limits: { signInPerIp: GENEROUS, signInPerAccount: GENEROUS, resetPerAccount: GENEROUS, resetPerIp: GENEROUS },
