@@ -71,6 +71,11 @@
   box-shadow: inset 4px 0 0 var(--color-bad-ink);
 }
 
+/* Esta regla pisa la de :focus-visible por especificidad: se suman las dos sombras. */
+.field__input[aria-invalid='true']:focus-visible {
+  box-shadow: inset 4px 0 0 var(--color-bad-ink), 0 0 0 2px var(--focus-halo);
+}
+
 .field__hint {
   margin: 0;
   color: var(--color-muted);

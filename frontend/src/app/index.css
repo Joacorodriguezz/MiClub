@@ -187,6 +187,11 @@ a:hover {
   opacity: 0.85;
 }
 
+/* Sobre el azul de la barra, el anillo exterior pasa a blanco para que se vea. */
+.club-bar :focus-visible {
+  outline-color: var(--color-surface);
+}
+
 .club-bar .btn--secondary {
   border-color: var(--color-surface);
   color: var(--color-surface);
