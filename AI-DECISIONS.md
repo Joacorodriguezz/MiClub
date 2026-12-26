@@ -1128,6 +1128,28 @@ base, `docker compose` con seed, y recorrido en el navegador a 390 px.
 
 ---
 
+## AID-036 · Disciplinas, categorías por liga, precios y descuentos
+
+**Fecha:** 2026-12-26 · **Responsable:** Joaquín (dueño del producto); implementación asistida por IA
+
+**Problema abordado**
+El club cobra por disciplina, la categoría deportiva cambia por liga y por año, y hay descuentos (multidisciplina, hermano, becas).
+Hacía falta un modelo que derive la categoría, emita un cargo por inscripción sin duplicar y registre los descuentos sin tocar el precio base.
+
+**Prompt / Herramienta**
+Claude Code (agente implementador) con el encargo del doc 02 y las reglas de CLAUDE.md: modelo, emisión idempotente, descuentos, consulta de deudores, seed de 1.800 socios y tests contra Postgres 16 real.
+
+**Salida de la IA**
+Migración aditiva con 8 tablas (RLS y política del socio), triggers de inmutabilidad de equivalencias confirmadas y de fecha de nacimiento obligatoria, índices únicos parciales de cargos,
+servicios de sports/pricing/emisión/deudores, funciones puras de categorías y descuentos con tests, rutas, seed reproducible y script de medición.
+
+**Validación y corrección humana**
+- **Aceptado:** las decisiones del doc 02 tal cual; las de implementación que el doc no definía (listadas en el doc 02 y en el PR) como valores por defecto configurables.
+- **Corregido:** pendiente de revisión humana del PR (la IA eligió modo de emisión, redondeo, no prorrateo y precio cero = sin cargo; el dueño debe confirmarlos).
+- **Descartado:** un campo de categoría en el socio o la inscripción (se deriva); prorratear altas y bajas; que el descuento cambie el monto del cargo.
+
+---
+
 ## Plantilla para nuevas entradas
 
 ```markdown

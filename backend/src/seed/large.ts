@@ -248,14 +248,14 @@ export async function seedLargeClub(
     issueMs.push(Date.now() - started);
   }
 
-  // Pagos: ~58 % de las cuentas pagan todo, ~14 % la mitad y el resto nada (~28 % quedan en deuda).
+  // Pagos: ~70 % de las cuentas pagan todo, ~10 % la mitad y el resto nada (~500 de 1.800 socios quedan en deuda).
   await run(async (tx) => {
     const owed = await tx.$queryRaw<{ account_id: string; total: bigint }[]>`
       SELECT c.account_id, sum(c.amount_cents - COALESCE((SELECT sum(a.amount_cents) FROM charge_adjustments a WHERE a.charge_id = c.id), 0))::bigint AS total
       FROM charges c WHERE c.organization_id = ${organizationId}::uuid GROUP BY c.account_id`;
     const payments = owed.flatMap((row) => {
       const roll = rng.next();
-      const amount = roll < 0.58 ? row.total : roll < 0.72 ? row.total / 2n : 0n;
+      const amount = roll < 0.70 ? row.total : roll < 0.80 ? row.total / 2n : 0n;
       if (amount <= 0n) return [];
       return [{
         id: id(), organizationId, accountId: row.account_id, amountCents: amount, method: rng.next() < 0.5 ? ('CASH' as const) : ('TRANSFER' as const),
