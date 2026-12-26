@@ -79,6 +79,12 @@ describe('seed de demostración', () => {
         if (s.charges.some((c) => c.paidCents > 0n && c.outstandingCents > 0n)) partial.found = true;
       }
     }, runtime, { timeoutMs: 60_000 });
+    // La familia de la demo debe deuda: una cuota paga, una en parte y una vencida sin pagar.
+    const family = await withTenant(orgId, (tx) => getAccountStatement(tx, orgId, ibarra[0]!.accountId), runtime);
+    expect(family.totals.debtCents).toBeGreaterThan(0n);
+    expect(family.charges.filter((c) => c.status === 'PAID')).toHaveLength(1);
+    expect(family.charges.filter((c) => c.status === 'PARTIAL')).toHaveLength(1);
+    expect(family.charges.filter((c) => c.status === 'PENDING' && c.overdue).length).toBeGreaterThanOrEqual(1);
     expect(statuses.size).toBeGreaterThanOrEqual(2);
     expect(partial.found).toBe(true);
   }, 120_000);

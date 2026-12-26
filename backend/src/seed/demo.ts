@@ -41,6 +41,8 @@ const CLUBS = {
 const FIRST = ['Ana', 'Luis', 'Marta', 'Juan', 'Sofía', 'Pedro', 'Elena', 'Bruno', 'Carla', 'Hugo', 'Irene', 'Nicolás'];
 const LAST = ['Gómez', 'Pérez', 'Acosta', 'Benítez', 'Sosa', 'Molina', 'Ferreyra', 'Ledesma', 'Ojeda', 'Villalba', 'Rivas', 'Campos'];
 const SEED_TX_MS = 120_000;
+/** Patrón de pagos de la familia de la demo: el mes más viejo pago, el siguiente en parte y el último sin pagar. */
+const FAMILY_PATTERN = 200;
 const day = (year: number, month: number, date: number) => new Date(Date.UTC(year, month - 1, date));
 
 export function assertNotProduction(env: NodeJS.ProcessEnv = process.env): void {
@@ -145,7 +147,7 @@ async function seedClubContent(
             { firstName: 'Lola', lastName: 'Ibarra', categoryId: cadete.id, birthDate: day(year - 9, 9, 21), joinedOn },
           ],
         }, actorUserId);
-        accounts.push({ id: account.id, payPattern: 100 });
+        accounts.push({ id: account.id, payPattern: FAMILY_PATTERN });
         const found = await tx.person.findMany({ where: { accountId: account.id }, orderBy: { firstName: 'asc' } });
         for (const person of found) people[`ibarra-${person.firstName.toLowerCase().replace('á', 'a')}`] = person.id;
       }
@@ -181,9 +183,11 @@ async function seedClubContent(
           const fee = items.find((item) => item.accountId === account.id);
           if (!fee || fee.amountCents === 0n) continue;
           const paidAt = new Date(Math.min(day(period.year, period.month, 5).getTime() + 15 * 3600_000, Date.now()));
-          // 100 = al día. 0 = sin pagos. El resto: cada mes paga un poco menos de gente, y algunos pagan la mitad.
-          const full = account.payPattern === 100 || (account.payPattern !== 0 && account.payPattern <= 8 - index * 2);
-          const partial = !full && account.payPattern !== 0 && account.payPattern % 3 === 0;
+          // 100 = al día. 0 = sin pagos. FAMILY_PATTERN: pago, parcial y vencida. El resto: cada mes paga un
+          // poco menos de gente, y algunos pagan la mitad.
+          const family = account.payPattern === FAMILY_PATTERN;
+          const full = family ? index === 0 : account.payPattern === 100 || (account.payPattern !== 0 && account.payPattern <= 8 - index * 2);
+          const partial = family ? index === 1 : !full && account.payPattern !== 0 && account.payPattern % 3 === 0;
           if (!full && !partial) continue;
           await recordManualPayment(tx, organizationId, {
             accountId: account.id, amountCents: full ? fee.amountCents : fee.amountCents / 2n, method: account.payPattern % 2 ? 'CASH' : 'TRANSFER',
