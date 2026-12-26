@@ -18,7 +18,7 @@ import { hashInvitationToken } from './invitation-tokens';
  */
 const db = adminClient();
 const runtime = runtimeClient();
-const PASSWORD = 'una-clave-larga-y-unica-77';
+const PASSWORD = `t-${randomBytes(12).toString('hex')}`;
 const ORIGIN = 'http://localhost:5173';
 const GENEROUS = { window: 60, max: 100000 };
 
@@ -114,8 +114,8 @@ let clubB: Club;
 
 beforeAll(async () => {
   process.env.AUTH_BASE_URL = 'http://127.0.0.1:3100';
-  process.env.AUTH_DATABASE_URL ??= 'postgresql://miclub_auth:ap@localhost:55460/miclub_test';
-  process.env.BETTER_AUTH_SECRET = 'secreto-de-test-con-mas-de-32-caracteres-xx';
+  process.env.AUTH_DATABASE_URL ??= 'postgresql://miclub_auth@localhost:55460/miclub_test';
+  process.env.BETTER_AUTH_SECRET = randomBytes(24).toString('hex');
   const env = readAuthEnv()!;
   identity = createIdentity({
     env, limits: { signInPerIp: GENEROUS, signInPerAccount: GENEROUS, resetPerAccount: GENEROUS, resetPerIp: GENEROUS },

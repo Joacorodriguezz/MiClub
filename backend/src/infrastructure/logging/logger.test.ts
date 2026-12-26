@@ -1,8 +1,11 @@
+import { randomBytes } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { clubIdFromHeader, formatLogLine } from './logger';
 
 const CLUB_ID = '22222222-2222-4222-8222-222222222222';
 const NOW = new Date('2026-11-04T15:00:00.000Z');
+
+const SECRET = randomBytes(9).toString('hex');
 
 describe('formatLogLine', () => {
   it('incluye club_id en la línea y lo deja null si no hay club', () => {
@@ -24,7 +27,7 @@ describe('formatLogLine', () => {
       nombre: 'Ada Lovelace',
       dni: '30111222',
       authorization: 'Bearer eyJhbGci.secreto',
-      password: 'local-test-password',
+      password: SECRET,
       access_token: 'token-value',
     };
 
@@ -36,7 +39,7 @@ describe('formatLogLine', () => {
     expect(line).not.toContain('Ada');
     expect(line).not.toContain('30111222');
     expect(line).not.toContain('eyJ');
-    expect(line).not.toContain('local-test-password');
+    expect(line).not.toContain(SECRET);
     expect(line).not.toContain('token-value');
   });
 

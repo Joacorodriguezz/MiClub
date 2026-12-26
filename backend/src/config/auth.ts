@@ -1,8 +1,12 @@
+import { createHash } from 'node:crypto';
+
 /**
- * Secreto de desarrollo del compose. La API se niega a arrancar en producción con él:
- * cualquiera que lea el repo podría firmar tokens.
+ * SHA-256 del secreto fijo que tuvo el compose en versiones anteriores del repo (quedó en el
+ * historial de git, así que es público). Se guarda el hash, no el valor: la API se niega a
+ * arrancar en producción con él. El compose ya no trae ningún secreto fijo (`npm run local:init`).
  */
-export const DEV_AUTH_SECRET = 'miclub-desarrollo-local-no-usar-en-produccion-0123456789';
+const RETIRED_PUBLIC_SECRET_SHA256 = '7847feb35559b74cf699d8dc801419c0b364157485a4168eca8800c3ff19e38e';
+const sha256 = (value: string) => createHash('sha256').update(value).digest('hex');
 
 export interface AuthEnv {
   /** Origen público de la API, sin barra final. Es el emisor de los JWT. */
@@ -42,8 +46,8 @@ export function readAuthEnv(env: NodeJS.ProcessEnv = process.env): AuthEnv | nul
 export function validateAuthProductionEnv(env: NodeJS.ProcessEnv = process.env): string | null {
   if (env.NODE_ENV !== 'production') return null;
   if (!env.BETTER_AUTH_SECRET?.trim()) return 'BETTER_AUTH_SECRET es obligatorio cuando NODE_ENV=production.';
-  if (env.BETTER_AUTH_SECRET.trim() === DEV_AUTH_SECRET || env.BETTER_AUTH_SECRET.trim().length < 32) {
-    return 'BETTER_AUTH_SECRET es el de desarrollo o tiene menos de 32 caracteres: no puede usarse en producción.';
+  if (sha256(env.BETTER_AUTH_SECRET.trim()) === RETIRED_PUBLIC_SECRET_SHA256 || env.BETTER_AUTH_SECRET.trim().length < 32) {
+    return 'BETTER_AUTH_SECRET es un valor público de desarrollo o tiene menos de 32 caracteres: no puede usarse en producción.';
   }
   if (env.PAYMENTS_PROVIDER?.trim().toLowerCase() === 'fake') {
     return 'PAYMENTS_PROVIDER=fake no puede usarse en producción.';

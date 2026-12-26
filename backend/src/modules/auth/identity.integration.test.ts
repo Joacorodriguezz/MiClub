@@ -14,7 +14,8 @@ import { createIdentity, type Identity } from './identity';
  */
 const db = adminClient();
 const runtime = runtimeClient();
-const PASSWORD = 'una-clave-larga-y-unica-77';
+const NEW_PASSWORD = `t-${randomBytes(12).toString('hex')}`;
+const PASSWORD = `t-${randomBytes(12).toString('hex')}`;
 
 const GENEROUS = {
   signInPerIp: { window: 60, max: 1000 },
@@ -42,8 +43,8 @@ const newEmail = (name: string) => {
 
 beforeAll(async () => {
   process.env.AUTH_BASE_URL = 'http://127.0.0.1:3100';
-  process.env.AUTH_DATABASE_URL ??= 'postgresql://miclub_auth:ap@localhost:55460/miclub_test';
-  process.env.BETTER_AUTH_SECRET = 'secreto-de-test-con-mas-de-32-caracteres-xx';
+  process.env.AUTH_DATABASE_URL ??= 'postgresql://miclub_auth@localhost:55460/miclub_test';
+  process.env.BETTER_AUTH_SECRET = randomBytes(24).toString('hex');
   const env = readAuthEnv()!;
   identity = createIdentity({
     env,
@@ -184,13 +185,13 @@ describe('recuperar contraseña', () => {
 
     const weak = await request(app).post('/api/auth/reset-password').set('Origin', 'http://localhost:5173').send({ token, newPassword: 'corta' });
     expect(weak.status).toBe(400);
-    const done = await request(app).post('/api/auth/reset-password').set('Origin', 'http://localhost:5173').send({ token, newPassword: 'otra-clave-larga-y-nueva-55' });
+    const done = await request(app).post('/api/auth/reset-password').set('Origin', 'http://localhost:5173').send({ token, newPassword: NEW_PASSWORD });
     expect(done.status).toBe(200);
 
     expect((await call()).status).toBe(401);
     expect((await signIn(user.email)).status).toBe(401);
-    expect((await signIn(user.email, 'otra-clave-larga-y-nueva-55')).status).toBe(200);
-    const again = await request(app).post('/api/auth/reset-password').set('Origin', 'http://localhost:5173').send({ token, newPassword: 'una-tercera-clave-larga-99' });
+    expect((await signIn(user.email, NEW_PASSWORD)).status).toBe(200);
+    const again = await request(app).post('/api/auth/reset-password').set('Origin', 'http://localhost:5173').send({ token, newPassword: `t-${randomBytes(12).toString('hex')}` });
     expect(again.status).toBeGreaterThanOrEqual(400);
   });
 });
@@ -199,7 +200,7 @@ describe('límite de intentos', () => {
   let tight: Identity;
   let tightApp: Express;
   const attempt = (email: string, ip: string) =>
-    request(tightApp).post('/api/auth/sign-in/email').set('Origin', 'http://localhost:5173').set('X-Forwarded-For', ip).send({ email, password: 'mala-clave-larga-123' });
+    request(tightApp).post('/api/auth/sign-in/email').set('Origin', 'http://localhost:5173').set('X-Forwarded-For', ip).send({ email, password: `t-${randomBytes(12).toString('hex')}` });
 
   beforeAll(async () => {
     await identity.pool.query('DELETE FROM auth."rateLimit"');

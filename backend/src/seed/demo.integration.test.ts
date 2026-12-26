@@ -1,11 +1,13 @@
+import { randomBytes } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { readAuthEnv } from '../config/auth';
 import { withTenant } from '../infrastructure/database/tenant';
 import { createIdentity, type Identity } from '../modules/auth/identity';
 import { getAccountStatement } from '../modules/finance/ledger.service';
 import { adminClient, deleteOrganizations, runtimeClient } from '../testing/helpers';
-import { assertNotProduction, DEMO_PASSWORD, DEMO_USERS, seedDemo } from './demo';
+import { assertNotProduction, DEMO_USERS, readDemoPassword, seedDemo } from './demo';
 
+const PASSWORD = `t-${randomBytes(12).toString('hex')}`;
 const db = adminClient();
 const runtime = runtimeClient();
 let identity: Identity;
@@ -29,8 +31,8 @@ const counts = async () => {
 
 beforeAll(async () => {
   process.env.AUTH_BASE_URL = 'http://127.0.0.1:3100';
-  process.env.AUTH_DATABASE_URL ??= 'postgresql://miclub_auth:ap@localhost:55460/miclub_test';
-  process.env.BETTER_AUTH_SECRET = 'secreto-de-test-con-mas-de-32-caracteres-xx';
+  process.env.AUTH_DATABASE_URL ??= 'postgresql://miclub_auth@localhost:55460/miclub_test';
+  process.env.BETTER_AUTH_SECRET = randomBytes(24).toString('hex');
   identity = createIdentity({ env: readAuthEnv()! });
 });
 
@@ -55,9 +57,9 @@ describe('seed de demostración', () => {
   });
 
   it('corre dos veces sin duplicar nada, con dos clubes, ~40 socios y deudas de todo tipo', async () => {
-    await seedDemo({ runtime, identity, encryptionKey: Buffer.alloc(32, 7).toString('base64') });
+    await seedDemo({ runtime, identity, password: PASSWORD, encryptionKey: Buffer.alloc(32, 7).toString('base64') });
     const first = await counts();
-    await seedDemo({ runtime, identity, encryptionKey: Buffer.alloc(32, 7).toString('base64') });
+    await seedDemo({ runtime, identity, password: PASSWORD, encryptionKey: Buffer.alloc(32, 7).toString('base64') });
     expect(await counts()).toEqual(first);
 
     expect(first.organizations).toBe(2);
@@ -91,7 +93,7 @@ describe('seed de demostración', () => {
 
   it('las credenciales de demo ingresan', async () => {
     const { api } = identity;
-    const signed = await api.signInEmail({ body: { email: DEMO_USERS.family.email, password: DEMO_PASSWORD } });
+    const signed = await api.signInEmail({ body: { email: DEMO_USERS.family.email, password: PASSWORD } });
     expect(signed.user.email).toBe(DEMO_USERS.family.email);
   });
 });

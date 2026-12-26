@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { DEV_AUTH_SECRET, readAuthEnv, validateAuthProductionEnv } from './auth';
+import { readAuthEnv, validateAuthProductionEnv } from './auth';
+
+// El secreto fijo que tuvo el compose; se arma por partes para no republicarlo como literal.
+const RETIRED_SECRET = ['miclub', 'desarrollo', 'local-no-usar-en-produccion-0123456789'].join('-');
 
 describe('readAuthEnv', () => {
   const base = { AUTH_BASE_URL: 'http://localhost:3100/', AUTH_DATABASE_URL: 'postgresql://x', BETTER_AUTH_SECRET: 'secreto' };
@@ -20,13 +23,14 @@ describe('readAuthEnv', () => {
 
 describe('validateAuthProductionEnv', () => {
   it('no opina fuera de producción', () => {
-    expect(validateAuthProductionEnv({ NODE_ENV: 'development', BETTER_AUTH_SECRET: DEV_AUTH_SECRET })).toBeNull();
+    expect(validateAuthProductionEnv({ NODE_ENV: 'development', BETTER_AUTH_SECRET: RETIRED_SECRET })).toBeNull();
   });
 
   it('en producción rechaza el secreto de desarrollo, el cobro simulado y el outbox', () => {
     const prod = { NODE_ENV: 'production' };
     expect(validateAuthProductionEnv(prod)).toMatch(/BETTER_AUTH_SECRET/);
-    expect(validateAuthProductionEnv({ ...prod, BETTER_AUTH_SECRET: DEV_AUTH_SECRET })).toMatch(/desarrollo/);
+    expect(validateAuthProductionEnv({ ...prod, BETTER_AUTH_SECRET: RETIRED_SECRET })).toMatch(/desarrollo/);
+    expect(validateAuthProductionEnv({ ...prod, BETTER_AUTH_SECRET: 'corto' })).toMatch(/32/);
     expect(validateAuthProductionEnv({ ...prod, BETTER_AUTH_SECRET: 'x'.repeat(40), PAYMENTS_PROVIDER: 'fake' })).toMatch(/fake/);
     expect(validateAuthProductionEnv({ ...prod, BETTER_AUTH_SECRET: 'x'.repeat(40) })).toMatch(/outbox/);
   });

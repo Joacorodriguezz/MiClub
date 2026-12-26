@@ -6,6 +6,7 @@ import { createRuntimeClient } from '../infrastructure/database/runtimeClient';
 import { withTenant } from '../infrastructure/database/tenant';
 import { log } from '../infrastructure/logging/logger';
 import { createIdentity, type Identity } from '../modules/auth/identity';
+import { passwordProblem } from '../modules/auth/password';
 import { createBillingPeriod, issueBillingPeriod } from '../modules/finance/billing-periods.service';
 import { previewFees } from '../modules/finance/fees.service';
 import { hashInvitationToken } from '../modules/memberships/invitation-tokens';
@@ -19,9 +20,20 @@ import { todayInArgentina } from '../shared/utils/dates';
  *
  * - Es idempotente: correrlo dos veces no duplica nada (cuentas, clubes, vínculos).
  * - Usa los mismos servicios y funciones que la API (no escribe tablas por fuera de RLS).
- * - Se NIEGA a correr con `NODE_ENV=production`: las contraseñas de abajo son públicas.
+ * - Se NIEGA a correr con `NODE_ENV=production`, y la contraseña de las cuentas sale de `DEMO_PASSWORD`.
  */
-export const DEMO_PASSWORD = 'Demo-MiClub-2026!';
+
+/**
+ * La contraseña de las cuentas de demo NO está en el repo: sale de `DEMO_PASSWORD`
+ * (la genera `npm run local:init`). Sin ella, o con una que no pasa la política, el seed no corre.
+ */
+export function readDemoPassword(env: NodeJS.ProcessEnv = process.env): string {
+  const value = env.DEMO_PASSWORD?.trim();
+  if (!value) throw new Error('Falta DEMO_PASSWORD: corré `npm run local:init` (genera el .env del compose con una contraseña aleatoria).');
+  const problem = passwordProblem(value);
+  if (problem) throw new Error(`DEMO_PASSWORD no sirve: ${problem}`);
+  return value;
+}
 const DOMAIN = 'demo.miclub.test';
 const mail = (name: string) => `${name}@${DOMAIN}`;
 
@@ -47,20 +59,22 @@ const day = (year: number, month: number, date: number) => new Date(Date.UTC(yea
 
 export function assertNotProduction(env: NodeJS.ProcessEnv = process.env): void {
   if (env.NODE_ENV === 'production') {
-    throw new Error('El seed de demostración no corre con NODE_ENV=production: sus contraseñas son públicas.');
+    throw new Error('El seed de demostración no corre con NODE_ENV=production: la demo no se carga en producción.');
   }
 }
 
 interface Deps {
   runtime: PrismaClient;
   identity: Identity;
+  /** Contraseña de las cuentas de demo (`readDemoPassword()`). */
+  password: string;
   encryptionKey?: string;
 }
 
 async function ensureAccount(deps: Deps, user: { email: string; name: string }): Promise<{ authUserId: string; userId: string }> {
   const email = user.email.toLowerCase();
   const authUserId = (await deps.identity.findUserIdByEmail(email))
-    ?? (await deps.identity.createUser({ email, password: DEMO_PASSWORD, name: user.name })).id;
+    ?? (await deps.identity.createUser({ email, password: deps.password, name: user.name })).id;
   const [row] = await deps.runtime.$queryRaw<{ id: string }[]>`SELECT app_ensure_user(${authUserId}::uuid, ${email}) AS id`;
   return { authUserId, userId: row!.id };
 }
@@ -260,6 +274,7 @@ export async function seedDemo(deps: Deps): Promise<void> {
 
 async function main(): Promise<void> {
   assertNotProduction();
+  const password = readDemoPassword();
   const runtimeUrl = process.env.RUNTIME_DATABASE_URL?.trim();
   const authEnv = readAuthEnv();
   if (!runtimeUrl || !authEnv) {
@@ -268,7 +283,7 @@ async function main(): Promise<void> {
   const runtime = createRuntimeClient(runtimeUrl);
   const identity = createIdentity({ env: authEnv });
   try {
-    await seedDemo({ runtime, identity, encryptionKey: process.env.APP_ENCRYPTION_KEY });
+    await seedDemo({ runtime, identity, password, encryptionKey: process.env.APP_ENCRYPTION_KEY });
     log({ level: 'info', msg: 'Seed de demostración listo' });
   } finally {
     await runtime.$disconnect();

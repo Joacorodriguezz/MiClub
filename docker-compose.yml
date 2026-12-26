@@ -6,8 +6,9 @@
 # carga datos de demostración inventados, y arranca la API y el frontend.
 # Los puertos del host se cambian con variables (ver docker/.env.example) si chocan con otros.
 #
-# TODO ESTO ES SOLO PARA DESARROLLO: las contraseñas y claves de abajo son públicas.
-# La API se niega a arrancar en producción con ellas (NODE_ENV=production).
+# Antes de la primera vez: `npm run local:init` (genera `.env` con contraseñas y claves aleatorias).
+# El repo no guarda ningún valor fijo; si falta alguno, el compose se niega a arrancar.
+# SOLO PARA DESARROLLO: la API y el seed se niegan a correr con NODE_ENV=production.
 name: ${COMPOSE_PROJECT_NAME:-miclub}
 
 x-backend: &backend
@@ -18,16 +19,16 @@ x-backend: &backend
   environment: &backend-env
     NODE_ENV: development
     TZ: UTC
-    DATABASE_URL: postgresql://miclub_owner:${OWNER_PASSWORD:-miclub-owner-dev}@db:5432/miclub
-    RUNTIME_DATABASE_URL: postgresql://miclub_runtime:${RUNTIME_PASSWORD:-miclub-runtime-dev}@db:5432/miclub
-    AUTH_DATABASE_URL: postgresql://miclub_auth:${AUTH_PASSWORD:-miclub-auth-dev}@db:5432/miclub
+    DATABASE_URL: postgresql://miclub_owner:${OWNER_PASSWORD:?Falta OWNER_PASSWORD - corré npm run local:init (genera el .env con valores aleatorios)}@db:5432/miclub
+    RUNTIME_DATABASE_URL: postgresql://miclub_runtime:${RUNTIME_PASSWORD:?Falta RUNTIME_PASSWORD - corré npm run local:init (genera el .env con valores aleatorios)}@db:5432/miclub
+    AUTH_DATABASE_URL: postgresql://miclub_auth:${AUTH_PASSWORD:?Falta AUTH_PASSWORD - corré npm run local:init (genera el .env con valores aleatorios)}@db:5432/miclub
     # La API es el emisor de los tokens: su dirección PÚBLICA, la que ve el navegador.
     AUTH_BASE_URL: http://localhost:${API_PORT:-3100}
-    BETTER_AUTH_SECRET: miclub-desarrollo-local-no-usar-en-produccion-0123456789
+    BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?Falta BETTER_AUTH_SECRET - corré npm run local:init (genera el .env con valores aleatorios)}
     FRONTEND_URL: http://localhost:${WEB_PORT:-5180}
     CORS_ORIGIN: http://localhost:${WEB_PORT:-5180},http://127.0.0.1:${WEB_PORT:-5180}
-    # Clave de cifrado de desarrollo (32 bytes en base64). No sirve para nada real.
-    APP_ENCRYPTION_KEY: bWljbHViLWRldi1jbGF2ZS0zMi1ieXRlcy1sb2NhbCE=
+    # Clave de cifrado local (32 bytes en base64), generada por npm run local:init.
+    APP_ENCRYPTION_KEY: ${APP_ENCRYPTION_KEY:?Falta APP_ENCRYPTION_KEY - corré npm run local:init (genera el .env con valores aleatorios)}
     # Cobro simulado: no hay Mercado Pago. Los links de invitación se ven en la app (outbox).
     PAYMENTS_PROVIDER: fake
     MAIL_TRANSPORT: outbox
@@ -39,7 +40,7 @@ services:
     # en la API). La API comprueba al arrancar que la base esté en UTC y no levanta si no lo está.
     command: ["postgres", "-c", "timezone=UTC", "-c", "log_timezone=UTC"]
     environment:
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres-dev}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Falta POSTGRES_PASSWORD - corré npm run local:init (genera el .env con valores aleatorios)}
       POSTGRES_DB: postgres
     ports:
       - "${DB_PORT:-55432}:5432"
@@ -59,8 +60,8 @@ services:
     environment:
       PGHOST: db
       PGUSER: postgres
-      PGPASSWORD: ${POSTGRES_PASSWORD:-postgres-dev}
-      OWNER_PASSWORD: ${OWNER_PASSWORD:-miclub-owner-dev}
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Falta POSTGRES_PASSWORD - corré npm run local:init (genera el .env con valores aleatorios)}
+      OWNER_PASSWORD: ${OWNER_PASSWORD:?Falta OWNER_PASSWORD - corré npm run local:init (genera el .env con valores aleatorios)}
     command:
       - bash
       - -ec
@@ -90,14 +91,14 @@ services:
     environment:
       PGHOST: db
       PGUSER: miclub_owner
-      PGPASSWORD: ${OWNER_PASSWORD:-miclub-owner-dev}
+      PGPASSWORD: ${OWNER_PASSWORD:?Falta OWNER_PASSWORD - corré npm run local:init (genera el .env con valores aleatorios)}
       PGDATABASE: miclub
     volumes:
       - ./backend/scripts/db-roles.sql:/db-roles.sql:ro
     command:
       - bash
       - -ec
-      - psql -v ON_ERROR_STOP=1 -v runtime_password="${RUNTIME_PASSWORD:-miclub-runtime-dev}" -v auth_password="${AUTH_PASSWORD:-miclub-auth-dev}" -f /db-roles.sql
+      - psql -v ON_ERROR_STOP=1 -v runtime_password="${RUNTIME_PASSWORD:?Falta RUNTIME_PASSWORD - corré npm run local:init (genera el .env con valores aleatorios)}" -v auth_password="${AUTH_PASSWORD:?Falta AUTH_PASSWORD - corré npm run local:init (genera el .env con valores aleatorios)}" -f /db-roles.sql
     restart: "no"
 
   # Datos de demostración 100 % inventados. Idempotente: se puede correr las veces que sea.
@@ -105,6 +106,10 @@ services:
     <<: *backend
     depends_on:
       db-roles: { condition: service_completed_successfully }
+    environment:
+      <<: *backend-env
+      # Contraseña de las cuentas de demostración: solo el seed la recibe.
+      DEMO_PASSWORD: ${DEMO_PASSWORD:?Falta DEMO_PASSWORD - corré npm run local:init (genera el .env con valores aleatorios)}
     command: ["node", "dist/seed/demo.js"]
     restart: "no"
 
