@@ -2,6 +2,7 @@ import type { AdjustmentKind, ChargeAdjustmentType, PaymentMethod } from '@prism
 import type { TenantTransaction } from '../../infrastructure/database/tenant';
 import { formatDateOnly, todayInArgentina } from '../../shared/utils/dates';
 import { CURRENCY } from '../../shared/utils/money';
+import { compareCharges } from './charge-order';
 import {
   allocateFifo,
   allocateFifoByAccount,
@@ -58,17 +59,20 @@ export async function allocateOpenBalances(
   const accountsWithPayments = [...new Set(payments.map((p) => p.accountId))];
   if (accountsWithPayments.length === 0) return [];
 
-  const charges = await tx.charge.findMany({
+  const charges = (await tx.charge.findMany({
     where: { organizationId, accountId: { in: accountsWithPayments } },
-    orderBy: [{ dueDate: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
     select: {
       id: true,
       accountId: true,
+      dueDate: true,
+      createdAt: true,
+      concept: true,
+      discipline: { select: { name: true } },
       amountCents: true,
       allocations: effectiveAllocations,
       adjustments: { select: { amountCents: true } },
     },
-  });
+  })).sort(compareCharges);
 
   const allocations = allocateFifoByAccount(
     payments.map((p) => ({
@@ -108,9 +112,9 @@ export async function allocateToCharges(
   const [charges, payments] = await Promise.all([
     tx.charge.findMany({
       where: { organizationId, accountId, id: { in: chargeIds } },
-      orderBy: [{ dueDate: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
       select: {
-        id: true, amountCents: true, allocations: effectiveAllocations, adjustments: { select: { amountCents: true } },
+        id: true, dueDate: true, createdAt: true, concept: true, discipline: { select: { name: true } },
+        amountCents: true, allocations: effectiveAllocations, adjustments: { select: { amountCents: true } },
       },
     }),
     tx.payment.findMany({
@@ -124,7 +128,7 @@ export async function allocateToCharges(
       id: p.id,
       availableCents: p.amountCents - sum(p.allocations.map((a) => a.amountCents)),
     })),
-    charges.map((c) => ({
+    [...charges].sort(compareCharges).map((c) => ({
       id: c.id,
       outstandingCents:
         c.amountCents - sum(c.adjustments.map((a) => a.amountCents)) - sum(c.allocations.map((a) => a.amountCents)),
@@ -206,13 +210,20 @@ export async function getAccountStatement(
   organizationId: string,
   accountId: string,
   today: string = todayInArgentina(),
+  /**
+   * 'member': lo lee la cuenta del socio (`miclub_member`), que no puede leer quién cargó un cargo ni quién revirtió un
+   * pago (permisos por columna, migración member_ledger_column_grants): no se pide `userId` de la reversión.
+   */
+  view: 'club' | 'member' = 'club',
 ): Promise<AccountStatement> {
   await lockAccount(tx, accountId);
   const [charges, payments] = await Promise.all([
     tx.charge.findMany({
       where: { organizationId, accountId },
       orderBy: [{ dueDate: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
-      include: {
+      // Solo las columnas del estado de cuenta: sin `created_by_user_id`, que el socio no puede leer.
+      select: {
+        id: true, type: true, concept: true, amountCents: true, dueDate: true, personId: true, disciplineId: true,
         billingPeriod: { select: { year: true, month: true } },
         allocations: effectiveAllocations,
         adjustments: {
@@ -224,7 +235,12 @@ export async function getAccountStatement(
     tx.payment.findMany({
       where: { organizationId, accountId },
       orderBy: [{ paidAt: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
-      include: { allocations: effectiveAllocations, reversal: { select: { userId: true, reason: true, createdAt: true } } },
+      // Solo las columnas del estado de cuenta: el socio no ve `notes`, `recorded_by_user_id` ni `request_id`.
+      select: {
+        id: true, amountCents: true, method: true, paidAt: true, externalReference: true,
+        allocations: effectiveAllocations,
+        reversal: { select: view === 'member' ? { reason: true, createdAt: true } : { userId: true, reason: true, createdAt: true } },
+      },
     }),
   ]);
 
@@ -262,7 +278,7 @@ export async function getAccountStatement(
     method: p.method,
     paidAt: p.paidAt,
     externalReference: p.externalReference,
-    reversal: p.reversal,
+    reversal: p.reversal && { userId: (p.reversal as { userId?: string | null }).userId ?? null, reason: p.reversal.reason, createdAt: p.reversal.createdAt },
   }));
 
   const chargedCents = sum(statementCharges.map((c) => c.amountCents));

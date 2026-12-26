@@ -3,6 +3,7 @@ import type { TenantTransaction } from '../../infrastructure/database/tenant';
 import { badRequest } from '../../shared/errors/http-error';
 import { todayInArgentina } from '../../shared/utils/dates';
 import { currentSeason } from '../sports/sports.service';
+import { withHashJoins } from './ledger-sql';
 
 /**
  * Consulta de deudores por disciplina, liga, categoría deportiva y año de nacimiento, y
@@ -68,26 +69,8 @@ const outstandingCharges = (organizationId: string, extra: Prisma.Sql) => Prisma
              GROUP BY pa.charge_id) a ON a.charge_id = c.id
   WHERE c.organization_id = ${organizationId}::uuid AND c.person_id IS NOT NULL ${extra}`;
 
-/**
- * Corre `fn` sin loops anidados. Estas consultas cruzan agregados de todo el club contra los cargos: con las
- * estadísticas al día el planificador usa hash joins (decenas de ms), pero justo después de una importación, de
- * una emisión masiva o del seed no hay estadísticas, estima 1 fila de cada lado, elige un loop anidado y
- * recalcula el agregado completo por cada cargo: segundos con 1.800 socios y minutos con 5.000. Apagar el loop
- * anidado hace que el plan sea el bueno con o sin estadísticas. Vale para el resto de la transacción de la
- * consulta (la API abre una por pedido); se vuelve a prender al terminar.
- */
-async function withHashJoins<T>(tx: TenantTransaction, fn: () => Promise<T>): Promise<T> {
-  await tx.$executeRaw`SET LOCAL enable_nestloop = off`;
-  try {
-    return await fn();
-  } finally {
-    // Si la consulta abortó la transacción este SET también falla: no tiene que tapar el error original.
-    await tx.$executeRaw`SET LOCAL enable_nestloop = on`.catch(() => undefined);
-  }
-}
-
 /** Categoría deportiva de una inscripción en una temporada: la excepción manual, o la derivada del año de nacimiento. */
-const derivedCategory = (seasonId: string | null) =>
+export const derivedCategory = (seasonId: string | null) =>
   seasonId === null
     ? Prisma.sql`NULL::text`
     : Prisma.sql`COALESCE(
@@ -100,13 +83,13 @@ const derivedCategory = (seasonId: string | null) =>
 const plain = (column: Prisma.Sql, like: string) =>
   Prisma.sql`translate(lower(${column}), 'áéíóúüñ', 'aeiouun') LIKE translate(lower(${like}), 'áéíóúüñ', 'aeiouun')`;
 
-interface Cursor {
+export interface Cursor {
   /** Valor de orden, como texto. */
   v: string;
   id: string;
 }
 
-function decodeCursor(raw: string): Cursor {
+export function decodeCursor(raw: string): Cursor {
   try {
     const parsed = JSON.parse(Buffer.from(raw, 'base64url').toString('utf8')) as Cursor;
     if (typeof parsed.v === 'string' && typeof parsed.id === 'string') return parsed;
@@ -116,7 +99,7 @@ function decodeCursor(raw: string): Cursor {
   throw badRequest('cursor inválido');
 }
 
-const encodeCursor = (c: Cursor) => Buffer.from(JSON.stringify(c)).toString('base64url');
+export const encodeCursor = (c: Cursor) => Buffer.from(JSON.stringify(c)).toString('base64url');
 
 const MAX_LIMIT = 200;
 

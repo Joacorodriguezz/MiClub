@@ -55,3 +55,20 @@ ajustes visibles (`discounts.ts`, función pura). Sin disciplinas rige la emisi�
 | GET | `/debtors` | Filtros `disciplineId, leagueId, category, birthYear, seasonId, minMonthsOwed, search`; `sort=debt\|months\|name\|oldest`; `cursor`, `limit` |
 | GET | `/disciplines-summary` | Deuda por disciplina, liga y categoría |
 
+### Libreta, familias deudoras, avisos e inicio
+
+Todo se deriva del ledger en cada consulta; lo único que se guarda son los avisos y las promesas (append-only: trigger, RLS y auditoría).
+Estados de un casillero: `PAID` (con el día en que terminó de pagarse, hora de Argentina), `DUE`, `PARTIAL`, `VOIDED`, `SCHOLARSHIP`, `NO_CHARGE`, `NOT_ISSUED`.
+Un pago se reparte siempre en el mismo orden: vencimiento, cuota social, disciplinas por nombre, concepto, alta, id (`charge-order.ts`).
+Una familia está *avisada* si su último aviso es posterior al último vencimiento adeudado. Una promesa se cumple con los pagos no revertidos desde el día en que se registró.
+
+| Método | Ruta | Qué hace |
+|---|---|---|
+| GET | `/home` | Inicio del club en una llamada: tareas, avance contra el mes anterior a la misma altura, cobrado/falta, disciplinas de peor a mejor y hasta 3 categorías atípicas |
+| GET | `/people/:id/libreta?year`, `/accounts/:id/libreta?year` | Libreta del socio / de la familia |
+| GET | `/me/people/:id/libreta`, `/me/accounts/:id/libreta` | Lo mismo para el socio, solo de su familia y sin notas internas |
+| GET | `/debtors/families` | Como `/debtors` más `uncategorized`, `maxMonthsOwed`, `notice=noticed\|unnoticed\|no-phone\|promise-overdue`, `sort`, `cursor`, `year` |
+| GET | `/accounts/:id/collection` | Historial de avisos y promesas de la cuenta |
+| POST | `/accounts/:id/notices` | `{ channel, note?, requestId? }` (idempotente por `requestId`) |
+| POST | `/accounts/:id/promises` | `{ promisedOn, amountCents?, note?, requestId? }` |
+| POST | `/leagues/:id/equivalences/copy-exceptions` | Copia las excepciones manuales a la temporada nueva |

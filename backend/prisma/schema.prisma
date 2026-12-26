@@ -64,6 +64,8 @@ model Organization {
   discountRules         DiscountRule[]
   scholarships          Scholarship[]
   billingSettings       BillingSettings?
+  collectionNotices     CollectionNotice[]
+  paymentPromises       PaymentPromise[]
 
   @@map("organizations")
 }
@@ -86,6 +88,8 @@ model User {
   chargeAdjustments    ChargeAdjustment[]
   auditLogs            AuditLog[]
   personLinks          PersonUserLink[]
+  collectionNotices    CollectionNotice[]
+  paymentPromises      PaymentPromise[]
 
   @@map("users")
 }
@@ -393,6 +397,8 @@ model Account {
   paymentLinks   PaymentLink[]
   paymentIntents PaymentIntent[]
   payerAliases   PayerAlias[]
+  notices        CollectionNotice[]
+  promises       PaymentPromise[]
 
   @@unique([organizationId, id])
   @@map("accounts")
@@ -1014,4 +1020,59 @@ model BillingSettings {
   organization Organization @relation(fields: [organizationId], references: [id])
 
   @@map("billing_settings")
+}
+
+// ---------------------------------------------------------------------------
+// Avisos de cobranza y promesas de pago. Solo se agregan (un trigger impide UPDATE y DELETE).
+// El estado (avisado, promesa cumplida o vencida) se deriva de los pagos y de la fecha; no se guarda.
+// ---------------------------------------------------------------------------
+
+enum NoticeChannel {
+  WHATSAPP
+  PHONE
+  EMAIL
+  IN_PERSON
+  OTHER
+
+  @@map("notice_channel")
+}
+
+/// "Se le avisó a esta cuenta": quién, cuándo y por qué canal. El envío es manual.
+model CollectionNotice {
+  id              String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId  String        @map("organization_id") @db.Uuid
+  accountId       String        @map("account_id") @db.Uuid
+  channel         NoticeChannel
+  note            String?
+  /// Clave de idempotencia: reenviar el mismo pedido no duplica el aviso.
+  requestId       String?       @map("request_id") @db.Uuid
+  createdByUserId String        @map("created_by_user_id") @db.Uuid
+  createdAt       DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id])
+  account      Account      @relation(fields: [organizationId, accountId], references: [organizationId, id], onDelete: Restrict)
+  createdBy    User         @relation(fields: [createdByUserId], references: [id])
+
+  @@index([organizationId, accountId, createdAt(sort: Desc)])
+  @@map("collection_notices")
+}
+
+/// Promesa de pago de una cuenta, con fecha. La vigente es la última; cumplida o vencida se deriva de los pagos.
+model PaymentPromise {
+  id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId  String   @map("organization_id") @db.Uuid
+  accountId       String   @map("account_id") @db.Uuid
+  promisedOn      DateTime @map("promised_on") @db.Date
+  amountCents     BigInt   @map("amount_cents")
+  note            String?
+  requestId       String?  @map("request_id") @db.Uuid
+  createdByUserId String   @map("created_by_user_id") @db.Uuid
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id])
+  account      Account      @relation(fields: [organizationId, accountId], references: [organizationId, id], onDelete: Restrict)
+  createdBy    User         @relation(fields: [createdByUserId], references: [id])
+
+  @@index([organizationId, accountId, createdAt(sort: Desc)])
+  @@map("payment_promises")
 }

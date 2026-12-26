@@ -9,6 +9,7 @@ import type { SessionAuth } from '../../shared/types/session-auth';
 import { parseWith, uuid } from '../../shared/validation/body';
 import { parseUuid } from '../../shared/validation/ids';
 import { getAccountStatement } from '../finance/ledger.service';
+import { getAccountLibreta, getPersonLibreta, yearQuery } from '../finance/libreta.service';
 import { startAccountCheckout } from '../payments/online.service';
 import { authenticate } from '../auth/authenticate';
 import { getMember, requireMember } from '../auth/requireMember';
@@ -78,7 +79,7 @@ export function createMemberRouter(services: Services | undefined, auth?: Sessio
         ]);
         const withDebt = [];
         for (const account of accounts) {
-          const { totals, status } = await getAccountStatement(tx, member.organizationId, account.id);
+          const { totals, status } = await getAccountStatement(tx, member.organizationId, account.id, undefined, 'member');
           withDebt.push({
             ...account, status,
             debtCents: totals.debtCents, overdueCents: totals.overdueCents, creditCents: totals.creditCents,
@@ -94,7 +95,7 @@ export function createMemberRouter(services: Services | undefined, auth?: Sessio
     tx.account.findFirst({ where: { id: accountId }, select: { id: true } }).then(async (visible) => {
       // La política no deja ver una cuenta ajena: 404, igual que una que no existe.
       if (!visible) throw notFound('No encontrado');
-      return getAccountStatement(tx, organizationId, accountId);
+      return getAccountStatement(tx, organizationId, accountId, undefined, 'member');
     });
 
   router.get(
@@ -132,6 +133,32 @@ export function createMemberRouter(services: Services | undefined, auth?: Sessio
       const accountId = parseUuid(req.params.accountId, 'accountId');
       const s = await member.run((tx) => statementOf(tx, member.organizationId, accountId));
       res.json(serialize({ payments: s.payments.map(publicPayment) }));
+    }),
+  );
+
+  /**
+   * Libreta anual de una persona de la familia y de toda la familia. Solo lectura y solo lo propio: el aislamiento lo
+   * hace la base (club y cuenta vinculada), así que una persona de otra familia responde 404. No lleva notas del club.
+   */
+  router.get(
+    '/me/people/:personId/libreta',
+    guard,
+    asyncHandler(async (req, res) => {
+      const member = getMember(req);
+      const personId = parseUuid(req.params.personId, 'personId');
+      const { year } = parseWith(yearQuery, req.query);
+      res.json(serialize(await member.run((tx) => getPersonLibreta(tx, member.organizationId, personId, { year }))));
+    }),
+  );
+
+  router.get(
+    '/me/accounts/:accountId/libreta',
+    guard,
+    asyncHandler(async (req, res) => {
+      const member = getMember(req);
+      const accountId = parseUuid(req.params.accountId, 'accountId');
+      const { year } = parseWith(yearQuery, req.query);
+      res.json(serialize(await member.run((tx) => getAccountLibreta(tx, member.organizationId, accountId, { year }))));
     }),
   );
 
