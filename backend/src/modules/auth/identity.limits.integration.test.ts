@@ -142,6 +142,46 @@ describe('ingreso', () => {
   });
 });
 
+describe('limpieza de contadores', () => {
+  const exists = async (key: string) =>
+    (await identity.pool.query('SELECT 1 FROM auth.attempt_counter WHERE key = $1', [key])).rowCount === 1;
+  const stale = `test:stale:${randomUUID()}`;
+  const live = `test:live:${randomUUID()}`;
+
+  it('borra los contadores vencidos y deja los vigentes', async () => {
+    await identity.pool.query(
+      `INSERT INTO auth.attempt_counter (key, window_start, count) VALUES ($1, now() - interval '3 hours', 5), ($2, now() - interval '5 minutes', 5)`,
+      [stale, live],
+    );
+    await identity.pool.query(
+      `INSERT INTO auth."rateLimit" ("key", "count", "lastRequest") VALUES ($1, 1, $2), ($3, 1, $4)`,
+      [`test:rl-stale:${stale}`, Date.now() - 3 * 3600_000, `test:rl-live:${live}`, Date.now()],
+    );
+    expect(await identity.purgeAttempts()).toBeGreaterThanOrEqual(1);
+    expect(await exists(stale)).toBe(false);
+    expect(await exists(live)).toBe(true);
+    const limits = await identity.pool.query('SELECT "key" FROM auth."rateLimit" WHERE "key" LIKE $1', ['test:rl-%']);
+    expect(limits.rows.map((r) => r.key)).toEqual([`test:rl-live:${live}`]);
+    await identity.pool.query('DELETE FROM auth.attempt_counter WHERE key = $1', [live]);
+    await identity.pool.query('DELETE FROM auth."rateLimit" WHERE "key" LIKE $1', ['test:rl-%']);
+  });
+
+  it('corre sola y periódicamente, y close() la detiene', async () => {
+    const own = createIdentity({ env: readAuthEnv()!, limits: LIMITS });
+    const old = `test:periodic:${randomUUID()}`;
+    try {
+      own.startCleanup(40);
+      await own.pool.query("INSERT INTO auth.attempt_counter (key, window_start, count) VALUES ($1, now() - interval '3 hours', 1)", [old]);
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      expect(await exists(old)).toBe(false);
+    } finally {
+      await own.close();
+    }
+    // Detenida: cerrada la conexión no quedan pedidos pendientes (si siguiera corriendo, fallaría y lo registraría).
+    await new Promise((resolve) => setTimeout(resolve, 150));
+  });
+});
+
 describe('recuperación de contraseña', () => {
   it('quien pide recuperaciones con el mail de otro agota las suyas, no las de la víctima', async () => {
     const victim = await newUser('recupera');

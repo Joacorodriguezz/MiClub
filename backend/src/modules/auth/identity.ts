@@ -60,6 +60,13 @@ export interface Identity extends IdentityPort {
   handler: RequestHandler;
   keys: JWTVerifyGetKey;
   sessionAlive(sessionId: string): Promise<boolean>;
+  /**
+   * Borra los contadores de intentos (y los del límite general) cuya ventana ya venció: sin esto la tabla
+   * crece con cada IP y cada mail que alguna vez falló. Devuelve cuántos contadores borró.
+   */
+  purgeAttempts(): Promise<number>;
+  /** Corre `purgeAttempts` ahora y cada `everyMs` (10 minutos por defecto). `close()` lo detiene. */
+  startCleanup(everyMs?: number): void;
   /** Solo tests y el seed. */
   api: ReturnType<typeof betterAuth>['api'];
   pool: Pool;
@@ -104,6 +111,30 @@ export function createIdentity({ env, limits: overrides, mailer: makeMailer, sec
   const tooMany = () => new APIError('TOO_MANY_REQUESTS', { message: 'Demasiados intentos. Esperá unos minutos y probá de nuevo.' });
 
   // Turnos del tope por cuenta (en memoria de esta réplica): demora, nunca corta.
+  // Un contador vencido no cuenta para nada: se guarda el doble de la ventana más larga y se borra el resto.
+  const retentionSeconds = 2 * Math.max(
+    limits.signInPerAccountAndIp.window, limits.signInPerIp.window, limits.signInPerAccount.window,
+    limits.resetPerAccountAndIp.window, limits.resetPerAccount.window, limits.resetPerIp.window, limits.requestsPerIp.window, 600,
+    // Las invitaciones y el resto de los usos de `hit` (ventanas de hasta una hora).
+    3600,
+  );
+  const purgeAttempts = async (): Promise<number> => {
+    const attempts = await pool.query(
+      'DELETE FROM auth.attempt_counter WHERE window_start < now() - make_interval(secs => $1)', [retentionSeconds],
+    );
+    await pool.query('DELETE FROM auth."rateLimit" WHERE "lastRequest" < $1', [Date.now() - retentionSeconds * 1000]);
+    return attempts.rowCount ?? 0;
+  };
+  let cleanupTimer: NodeJS.Timeout | null = null;
+  const startCleanup = (everyMs = 600_000): void => {
+    if (cleanupTimer) return;
+    const run = () => void purgeAttempts().catch(() => log({ level: 'error', msg: 'No se pudo limpiar los contadores de intentos' }));
+    run();
+    // `unref`: la limpieza no mantiene vivo el proceso.
+    cleanupTimer = setInterval(run, everyMs);
+    cleanupTimer.unref();
+  };
+
   const turns = new Map<string, number>();
   const takeTurn = (key: string, { spacingMs, maxWaitMs }: SoftLimit): number => {
     const now = Date.now();
@@ -305,6 +336,12 @@ export function createIdentity({ env, limits: overrides, mailer: makeMailer, sec
       );
       return rows[0] ? { link: rows[0].link, expiresAt: rows[0].expires_at } : null;
     },
-    close: () => pool.end(),
+    purgeAttempts,
+    startCleanup,
+    close: () => {
+      if (cleanupTimer) clearInterval(cleanupTimer);
+      cleanupTimer = null;
+      return pool.end();
+    },
   };
 }

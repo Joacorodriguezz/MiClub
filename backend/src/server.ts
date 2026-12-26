@@ -77,6 +77,8 @@ function createAuth(): SessionAuth | undefined {
     return undefined;
   }
   identity = createIdentity({ env: authEnv });
+  // Los contadores de intentos vencidos se borran cada 10 minutos.
+  identity.startCleanup();
   return {
     runtimeClient: createRuntimeClient(databaseUrl),
     keys: identity.keys,
