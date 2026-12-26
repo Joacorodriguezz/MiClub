@@ -1,35 +1,23 @@
-import type { Request, RequestHandler } from 'express';
-import type { TenantTransaction } from '../../infrastructure/database/tenant';
-import { requireTenant as requireSession } from '../../modules/auth/requireTenant';
-import type { SessionAuth } from '../../modules/auth/router';
+import type { Request } from 'express';
+import type { TenantTransaction, TenantTransactionOptions } from '../../infrastructure/database/tenant';
 import { HttpError } from '../errors/http-error';
 
 /**
  * Contexto del request autenticado, tal como lo deja el middleware del módulo
- * `auth`: JWT válido, membresía activa en el club de `X-Organization-Id` y
- * `withTenant` atado a ese club con el cliente de runtime.
+ * `auth` (`tenantGuard`): JWT válido, membresía activa en el club de
+ * `X-Organization-Id` y `withTenant` atado a ese club con el cliente de runtime.
  */
 export interface TenantContext {
   organizationId: string;
   authUserId: string;
-  run: <T>(fn: (tx: TenantTransaction) => Promise<T>) => Promise<T>;
+  run: <T>(
+    fn: (tx: TenantTransaction) => Promise<T>,
+    options?: TenantTransactionOptions,
+  ) => Promise<T>;
 }
 
 const unauthorized = () =>
   new HttpError(401, 'Se requiere un usuario autenticado con un club seleccionado');
-
-/**
- * Middleware de las rutas de negocio. Sin auth configurada responde 503, igual
- * que `/session`: falla cerrado, nunca se toma el club de un header sin validar.
- */
-export function tenantGuard(auth: SessionAuth | undefined): RequestHandler {
-  if (!auth) {
-    return (_req, res) => {
-      res.status(503).json({ error: 'Auth no configurada' });
-    };
-  }
-  return requireSession(auth.runtimeClient, auth.keys);
-}
 
 export function getTenant(req: Request): TenantContext {
   if (!req.auth || !req.withTenant) {

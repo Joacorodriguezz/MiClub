@@ -1,7 +1,14 @@
 import type { BillingPeriod } from '@prisma/client';
 import type { TenantTransaction } from '../../infrastructure/database/tenant';
 import { conflict, isUniqueViolation, notFound } from '../../shared/errors/http-error';
-import { allocateOpenBalance } from './ledger.service';
+import { allocateOpenBalances } from './ledger.service';
+
+/**
+ * Rango de años de un período. Tiene que coincidir con el CHECK
+ * `billing_periods_year_check` de la migración `finance_ledger`.
+ */
+export const PERIOD_YEAR_MIN = 2000;
+export const PERIOD_YEAR_MAX = 2100;
 
 export interface NewBillingPeriod {
   year: number;
@@ -22,6 +29,23 @@ export async function createBillingPeriod(
     }
     throw err;
   }
+}
+
+/** Año y mes de un período del club, o `null` si no existe (o es de otro club). */
+export function findBillingPeriodSummary(
+  tx: TenantTransaction,
+  organizationId: string,
+  periodId: string,
+): Promise<{ year: number; month: number } | null> {
+  return tx.billingPeriod.findFirst({
+    where: { id: periodId, organizationId },
+    select: { year: true, month: true },
+  });
+}
+
+/** Concepto por defecto de una cuota: "Cuota MM/YYYY" (sin período, "Cuota"). */
+export function defaultChargeConcept(period: { year: number; month: number } | null): string {
+  return `Cuota ${period ? `${String(period.month).padStart(2, '0')}/${period.year}` : ''}`.trim();
 }
 
 export function listBillingPeriods(
@@ -98,22 +122,13 @@ export async function issueBillingPeriod(
         })
       : period;
 
-  const accountsWithPayments = await tx.payment.findMany({
-    where: { organizationId, accountId: { in: accountIds } },
-    select: { accountId: true },
-    distinct: ['accountId'],
-  });
-
-  let allocatedCount = 0;
-  for (const { accountId } of accountsWithPayments) {
-    const allocations = await allocateOpenBalance(tx, organizationId, accountId);
-    allocatedCount += allocations.length;
-  }
+  // Un bloque para todas las cuentas: no una ronda de consultas por cuenta.
+  const allocations = await allocateOpenBalances(tx, organizationId, accountIds);
 
   return {
     period: issuedPeriod,
     createdCount: count,
     skippedCount: items.length - count,
-    allocatedCount,
+    allocatedCount: allocations.length,
   };
 }

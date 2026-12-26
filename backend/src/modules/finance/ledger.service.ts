@@ -2,7 +2,12 @@ import type { PaymentMethod } from '@prisma/client';
 import type { TenantTransaction } from '../../infrastructure/database/tenant';
 import { formatDateOnly, todayInArgentina } from '../../shared/utils/dates';
 import { CURRENCY } from '../../shared/utils/money';
-import { allocateFifo, type Allocation, chargeStatus, type ChargeStatus } from './allocation';
+import {
+  allocateFifoByAccount,
+  type Allocation,
+  chargeStatus,
+  type ChargeStatus,
+} from './allocation';
 
 /**
  * Ledger de una cuenta: aplicación de pagos y cuenta corriente.
@@ -22,36 +27,47 @@ export async function lockAccount(tx: TenantTransaction, accountId: string): Pro
 }
 
 /**
- * Aplica todo el dinero sin aplicar de la cuenta a sus cargos abiertos, en
+ * Aplica todo el dinero sin aplicar de cada cuenta a sus cargos abiertos, en
  * orden FIFO. Es idempotente: si no hay saldo a favor o no hay deuda, no hace
  * nada. Se llama después de registrar un pago y después de emitir cargos.
+ *
+ * Trabaja en bloque: un lock, una lectura de pagos, una de cargos y un insert,
+ * sin importar cuántas cuentas sean. Así la emisión de un período no hace varias
+ * consultas por cuenta dentro de la transacción.
  */
-export async function allocateOpenBalance(
+export async function allocateOpenBalances(
   tx: TenantTransaction,
   organizationId: string,
-  accountId: string,
+  accountIds: string[],
 ): Promise<Allocation[]> {
-  await lockAccount(tx, accountId);
+  const uniqueIds = [...new Set(accountIds)];
+  if (uniqueIds.length === 0) return [];
 
-  const [charges, payments] = await Promise.all([
-    tx.charge.findMany({
-      where: { organizationId, accountId },
-      orderBy: [{ dueDate: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
-      select: { id: true, amountCents: true, allocations: { select: { amountCents: true } } },
-    }),
-    tx.payment.findMany({
-      where: { organizationId, accountId },
-      orderBy: [{ paidAt: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
-      select: { id: true, amountCents: true, allocations: { select: { amountCents: true } } },
-    }),
-  ]);
+  // Mismas claves que `lockAccount` (y que el trigger de aplicaciones), tomadas en orden por la base.
+  await tx.$queryRaw`SELECT 1 AS locked FROM app_lock_ledger_accounts(${uniqueIds}::uuid[])`;
 
-  const allocations = allocateFifo(
+  const payments = await tx.payment.findMany({
+    where: { organizationId, accountId: { in: uniqueIds } },
+    orderBy: [{ paidAt: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
+    select: { id: true, accountId: true, amountCents: true, allocations: { select: { amountCents: true } } },
+  });
+  const accountsWithPayments = [...new Set(payments.map((p) => p.accountId))];
+  if (accountsWithPayments.length === 0) return [];
+
+  const charges = await tx.charge.findMany({
+    where: { organizationId, accountId: { in: accountsWithPayments } },
+    orderBy: [{ dueDate: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
+    select: { id: true, accountId: true, amountCents: true, allocations: { select: { amountCents: true } } },
+  });
+
+  const allocations = allocateFifoByAccount(
     payments.map((p) => ({
+      accountId: p.accountId,
       id: p.id,
       availableCents: p.amountCents - sum(p.allocations.map((a) => a.amountCents)),
     })),
     charges.map((c) => ({
+      accountId: c.accountId,
       id: c.id,
       outstandingCents: c.amountCents - sum(c.allocations.map((a) => a.amountCents)),
     })),
@@ -64,6 +80,15 @@ export async function allocateOpenBalance(
   }
 
   return allocations;
+}
+
+/** Aplica el dinero sin aplicar de una sola cuenta. Ver `allocateOpenBalances`. */
+export function allocateOpenBalance(
+  tx: TenantTransaction,
+  organizationId: string,
+  accountId: string,
+): Promise<Allocation[]> {
+  return allocateOpenBalances(tx, organizationId, [accountId]);
 }
 
 export type AccountStatus = 'UP_TO_DATE' | 'IN_ARREARS';

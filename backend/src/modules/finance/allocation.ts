@@ -46,6 +46,37 @@ export function allocateFifo(payments: AvailablePayment[], charges: OpenCharge[]
   return allocations;
 }
 
+/**
+ * FIFO para varias cuentas a la vez. Agrupa por `accountId` manteniendo el orden
+ * de llegada (ya viene ordenado por antigüedad), y reparte dentro de cada cuenta.
+ * Cuentas sin pagos o sin deuda no generan aplicaciones.
+ */
+export function allocateFifoByAccount(
+  payments: (AvailablePayment & { accountId: string })[],
+  charges: (OpenCharge & { accountId: string })[],
+): Allocation[] {
+  const paymentsByAccount = new Map<string, AvailablePayment[]>();
+  for (const { accountId, ...payment } of payments) {
+    const list = paymentsByAccount.get(accountId) ?? [];
+    list.push(payment);
+    paymentsByAccount.set(accountId, list);
+  }
+  const chargesByAccount = new Map<string, OpenCharge[]>();
+  for (const { accountId, ...charge } of charges) {
+    const list = chargesByAccount.get(accountId) ?? [];
+    list.push(charge);
+    chargesByAccount.set(accountId, list);
+  }
+
+  const allocations: Allocation[] = [];
+  for (const [accountId, accountPayments] of paymentsByAccount) {
+    allocations.push(
+      ...allocateFifo(accountPayments, chargesByAccount.get(accountId) ?? []),
+    );
+  }
+  return allocations;
+}
+
 /** Estado de un cargo derivado de lo aplicado. Nunca se guarda. */
 export type ChargeStatus = 'PENDING' | 'PARTIAL' | 'PAID';
 

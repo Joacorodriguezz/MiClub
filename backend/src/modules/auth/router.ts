@@ -1,16 +1,11 @@
-import type { PrismaClient } from '@prisma/client';
 import { Router, type Request, type Response } from 'express';
-import type { JWTVerifyGetKey } from 'jose';
 import { readAuthConfig, verifyAccessToken } from './accessToken';
 import { AuthUnavailableError, UnauthorizedError } from './errors';
 import { readBearerToken, requireTenant, sendAuthError } from './requireTenant';
 import type { MembershipRoleName } from './membership';
+import type { SessionAuth } from '../../shared/types/session-auth';
 
-export type SessionAuth = {
-  runtimeClient: PrismaClient;
-  /** Claves para validar el JWT. Sin esto, el JWKS público del proyecto Supabase. */
-  keys?: JWTVerifyGetKey;
-};
+export type { SessionAuth } from '../../shared/types/session-auth';
 
 type UserOrganizationRow = { organization_id: string; organization_name: string; role: string };
 

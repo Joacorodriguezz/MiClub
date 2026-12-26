@@ -2,38 +2,55 @@ import { type Request, type Response, Router } from 'express';
 import type { BillingPeriod } from '@prisma/client';
 import { badRequest } from '../../shared/errors/http-error';
 import { asyncHandler } from '../../shared/http/async-handler';
-import type { SessionAuth } from '../auth/router';
+import type { SessionAuth } from '../../shared/types/session-auth';
 import { requireRole } from '../auth/requireRole';
-import { currentUserId, getTenant, tenantGuard } from '../../shared/http/tenant-context';
+import { tenantGuard } from '../auth/tenant-guard';
+import { currentUserId, getTenant } from '../../shared/http/tenant-context';
 import { formatDateOnly, parseDateOnly } from '../../shared/utils/dates';
 import { centsToNumber, parseAmountCents } from '../../shared/utils/money';
 import { parseUuid } from '../../shared/validation/ids';
 import {
   type ChargeToIssue,
   createBillingPeriod,
+  defaultChargeConcept,
+  findBillingPeriodSummary,
   issueBillingPeriod,
   listBillingPeriods,
+  PERIOD_YEAR_MAX,
+  PERIOD_YEAR_MIN,
 } from './billing-periods.service';
 import { type AccountStatement, getAccountStatement } from './ledger.service';
 
 const MAX_CHARGES_PER_ISSUE = 5000;
+const MAX_CONCEPT_LENGTH = 200;
+/**
+ * La emisión escribe muchos cargos y aplicaciones en una sola transacción. Con
+ * el timeout por defecto de Prisma (5 s) un club grande podría cortarse a mitad
+ * de camino. Solo esta operación tiene timeout propio.
+ */
+export const ISSUE_TRANSACTION_TIMEOUT_MS = 30_000;
 
 function body(req: Request): Record<string, unknown> {
   return typeof req.body === 'object' && req.body !== null ? req.body : {};
 }
 
-function parsePeriodInput(raw: Record<string, unknown>) {
+export function parsePeriodInput(raw: Record<string, unknown>) {
   const { year, month } = raw;
-  if (typeof year !== 'number' || !Number.isInteger(year) || year < 2000 || year > 2100) {
-    throw badRequest('year tiene que ser un año entre 2000 y 2100');
+  if (typeof year !== 'number' || !Number.isInteger(year) || year < PERIOD_YEAR_MIN || year > PERIOD_YEAR_MAX) {
+    throw badRequest(`year tiene que ser un año entre ${PERIOD_YEAR_MIN} y ${PERIOD_YEAR_MAX}`);
   }
   if (typeof month !== 'number' || !Number.isInteger(month) || month < 1 || month > 12) {
     throw badRequest('month tiene que ser un número de mes entre 1 y 12');
   }
-  return { year, month, dueDate: parseDateOnly(raw.dueDate, 'dueDate') };
+  const dueDate = parseDateOnly(raw.dueDate, 'dueDate');
+  const periodMonth = `${year}-${String(month).padStart(2, '0')}`;
+  if (!formatDateOnly(dueDate).startsWith(`${periodMonth}-`)) {
+    throw badRequest(`dueDate tiene que caer en el mes del período (${periodMonth})`);
+  }
+  return { year, month, dueDate };
 }
 
-function parseChargesToIssue(raw: unknown, period: { year: number; month: number } | null): ChargeToIssue[] {
+export function parseChargesToIssue(raw: unknown, period: { year: number; month: number } | null): ChargeToIssue[] {
   if (!Array.isArray(raw) || raw.length === 0 || raw.length > MAX_CHARGES_PER_ISSUE) {
     throw badRequest(`charges tiene que ser una lista de 1 a ${MAX_CHARGES_PER_ISSUE} cuotas`);
   }
@@ -45,10 +62,13 @@ function parseChargesToIssue(raw: unknown, period: { year: number; month: number
       throw badRequest(`La cuenta ${accountId} aparece dos veces`);
     }
     seen.add(accountId);
+    if (typeof entry.concept === 'string' && entry.concept.length > MAX_CONCEPT_LENGTH) {
+      throw badRequest(`charges[${index}].concept tiene que tener hasta ${MAX_CONCEPT_LENGTH} caracteres`);
+    }
     const concept =
       typeof entry.concept === 'string' && entry.concept.trim() !== ''
         ? entry.concept.trim()
-        : `Cuota ${period ? `${String(period.month).padStart(2, '0')}/${period.year}` : ''}`.trim();
+        : defaultChargeConcept(period);
     return {
       accountId,
       amountCents: parseAmountCents(entry.amountCents, `charges[${index}].amountCents`),
@@ -134,15 +154,15 @@ export function createFinanceRouter(auth?: SessionAuth): Router {
     asyncHandler(async (req: Request, res: Response) => {
       const { organizationId, authUserId, run } = getTenant(req);
       const periodId = parseUuid(req.params.periodId, 'periodId');
-      const result = await run(async (tx) => {
-        const userId = await currentUserId(tx, authUserId);
-        const period = await tx.billingPeriod.findFirst({
-          where: { id: periodId, organizationId },
-          select: { year: true, month: true },
-        });
-        const items = parseChargesToIssue(body(req).charges, period);
-        return issueBillingPeriod(tx, organizationId, periodId, items, userId);
-      });
+      const result = await run(
+        async (tx) => {
+          const userId = await currentUserId(tx, authUserId);
+          const period = await findBillingPeriodSummary(tx, organizationId, periodId);
+          const items = parseChargesToIssue(body(req).charges, period);
+          return issueBillingPeriod(tx, organizationId, periodId, items, userId);
+        },
+        { timeoutMs: ISSUE_TRANSACTION_TIMEOUT_MS },
+      );
       res.json({
         billingPeriod: serializeBillingPeriod(result.period),
         createdCount: result.createdCount,

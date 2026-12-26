@@ -34,3 +34,9 @@ test('formatea el vencimiento en la fecha de Argentina sin correrse de día', ()
   assert.equal(dueDate('2026-10-15'), '15/10/2026');
   assert.equal(dueDate('2026-01-01'), '01/01/2026');
 });
+
+test('muestra los montos negativos con el signo antes del $', () => {
+  assert.equal(pesos(-150), '-$\u00a01,50');
+  assert.equal(pesos(-5), '-$\u00a00,05');
+  assert.equal(pesos(0), '$\u00a00,00');
+});
