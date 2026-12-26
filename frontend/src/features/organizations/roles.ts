@@ -2,9 +2,9 @@
 export function roleLabel(role: string): string {
   switch (role) {
     case 'OWNER':
-      return 'Administrador';
+      return 'Administrador del club';
     case 'ADMIN':
-      return 'Tesorero';
+      return 'Rol administrativo';
     default:
       return 'Sin rol asignado';
   }
