@@ -462,6 +462,25 @@ describe('aislamiento de todas las tablas', () => {
     await db.personUserLink.create({
       data: { organizationId: orgA, personId: person.id, userId: owner.id, relation: 'TITULAR', invitationId: invitation.id },
     });
+    // Disciplinas: un caso por tabla nueva (el socio necesita fecha de nacimiento para inscribirse).
+    await db.person.update({ where: { id: person.id }, data: { birthDate: new Date('2012-04-05') } });
+    const discipline = await db.discipline.create({ data: { organizationId: orgA, name: 'Aislamiento' } });
+    const league = await db.league.create({ data: { organizationId: orgA, disciplineId: discipline.id, name: 'Liga' } });
+    const season = await db.season.create({ data: { organizationId: orgA, year: 2026, startsOn: new Date('2026-03-01'), endsOn: new Date('2026-12-31') } });
+    const equivalence = await db.categoryEquivalence.create({
+      data: { organizationId: orgA, leagueId: league.id, seasonId: season.id, name: 'Sub 14', birthYearFrom: 2012, birthYearTo: 2013 },
+    });
+    await db.enrollment.create({
+      data: { organizationId: orgA, personId: person.id, disciplineId: discipline.id, leagueId: league.id, startedOn: new Date('2026-03-01'), createdByUserId: owner.id },
+    });
+    await db.discountRule.create({
+      data: { organizationId: orgA, kind: 'MULTI_DISCIPLINE', valueType: 'PERCENT', percentBp: 1000, updatedByUserId: owner.id },
+    });
+    await db.scholarship.create({
+      data: { organizationId: orgA, personId: person.id, valueType: 'PERCENT', percentBp: 5000, validFrom: new Date('2026-01-01'), reason: 'Beca de prueba', createdByUserId: owner.id },
+    });
+    await db.billingSettings.create({ data: { organizationId: orgA, stackDiscounts: false, updatedByUserId: owner.id } });
+    expect(equivalence.id).toBeTruthy();
     for (const { name, forced } of tables) {
       expect(forced, name).toBe(true);
       const count = (org: string) => withTenant(org, async (tx) => {

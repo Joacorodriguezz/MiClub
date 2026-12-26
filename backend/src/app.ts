@@ -16,6 +16,8 @@ import { createCollectionRouter, createPublicRouter } from './modules/payments/o
 import { createTransfersRouter } from './modules/payments/transfers.routes';
 import { createPeopleRouter } from './modules/people/people.routes';
 import { createFinanceRouter } from './modules/finance/finance.routes';
+import { createDisciplineBillingRouter } from './modules/finance/disciplines.routes';
+import { createSportsRouter } from './modules/sports/sports.routes';
 import { createPaymentsRouter } from './modules/payments/payments.routes';
 import { errorHandler } from './shared/http/error-handler';
 import { AUTH_BASE_PATH } from './modules/auth/identityConstants';
@@ -151,6 +153,8 @@ export function createApp(options?: {
     createMemberRouter(services, auth),
     createPeopleRouter(auth),
     createFinanceRouter(auth),
+    createSportsRouter(auth),
+    createDisciplineBillingRouter(auth),
     createPaymentsRouter(auth),
     createCollectionRouter(services, auth),
     createTransfersRouter(services, auth),

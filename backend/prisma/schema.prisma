@@ -56,6 +56,14 @@ model Organization {
   membershipInvitations MembershipInvitation[]
   personInvitations     PersonInvitation[]
   personUserLinks       PersonUserLink[]
+  disciplines           Discipline[]
+  leagues               League[]
+  seasons               Season[]
+  categoryEquivalences  CategoryEquivalence[]
+  enrollments           Enrollment[]
+  discountRules         DiscountRule[]
+  scholarships          Scholarship[]
+  billingSettings       BillingSettings?
 
   @@map("organizations")
 }
@@ -185,19 +193,31 @@ model Charge {
   dueDate         DateTime   @map("due_date") @db.Date
   createdByUserId String?    @map("created_by_user_id") @db.Uuid
   createdAt       DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
+  /// Socio al que corresponde el cargo. Null en los cargos por cuenta (emisión anterior a las disciplinas).
+  personId        String?    @map("person_id") @db.Uuid
+  /// Disciplina de la cuota. Null en la cuota social y en los cargos sueltos.
+  disciplineId    String?    @map("discipline_id") @db.Uuid
+  /// Inscripción que originó la cuota. Null en la cuota social.
+  enrollmentId    String?    @map("enrollment_id") @db.Uuid
 
   organization  Organization        @relation(fields: [organizationId], references: [id])
   account       Account             @relation(fields: [organizationId, accountId], references: [organizationId, id], onDelete: Restrict)
+  person        Person?             @relation(fields: [organizationId, personId], references: [organizationId, id], onDelete: Restrict)
+  discipline    Discipline?         @relation(fields: [organizationId, disciplineId], references: [organizationId, id], onDelete: Restrict)
+  enrollment    Enrollment?         @relation(fields: [organizationId, enrollmentId], references: [organizationId, id], onDelete: Restrict)
   billingPeriod BillingPeriod?      @relation(fields: [organizationId, billingPeriodId], references: [organizationId, id], onDelete: Restrict)
   createdBy     User?               @relation(fields: [createdByUserId], references: [id])
   allocations   PaymentAllocation[]
   adjustments   ChargeAdjustment[]
 
   @@unique([organizationId, id])
-  /// Emisión idempotente: un cargo por cuenta, período y tipo.
-  @@unique([organizationId, accountId, billingPeriodId, type])
+  // La emisión idempotente la hacen tres índices únicos parciales (ver la migración `disciplines`):
+  // uno por cuenta, período y tipo para los cargos sin socio, uno por inscripción y período, y uno
+  // por socio y período para la cuota social. Prisma no representa índices parciales.
   @@index([organizationId, accountId])
   @@index([billingPeriodId])
+  @@index([organizationId, personId])
+  @@index([organizationId, disciplineId])
   @@map("charges")
 }
 
@@ -267,6 +287,15 @@ model PaymentReversal {
   @@map("payment_reversals")
 }
 
+/// Origen de un descuento. Null en los ajustes manuales y en los anteriores a las disciplinas.
+enum AdjustmentKind {
+  MULTI_DISCIPLINE
+  SIBLING
+  SCHOLARSHIP
+
+  @@map("adjustment_kind")
+}
+
 enum ChargeAdjustmentType {
   /// Error de emisión: cancela todo lo que falta pagar.
   VOID
@@ -287,10 +316,16 @@ model ChargeAdjustment {
   reason         String
   userId         String               @map("user_id") @db.Uuid
   createdAt      DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+  kind           AdjustmentKind?
+  /// Regla que lo generó (multidisciplina, hermano). Null en becas y ajustes manuales.
+  discountRuleId String?              @map("discount_rule_id") @db.Uuid
+  scholarshipId  String?              @map("scholarship_id") @db.Uuid
 
-  organization Organization @relation(fields: [organizationId], references: [id])
-  charge       Charge       @relation(fields: [organizationId, chargeId], references: [organizationId, id], onDelete: Restrict)
-  user         User         @relation(fields: [userId], references: [id])
+  organization Organization  @relation(fields: [organizationId], references: [id])
+  charge       Charge        @relation(fields: [organizationId, chargeId], references: [organizationId, id], onDelete: Restrict)
+  user         User          @relation(fields: [userId], references: [id])
+  discountRule DiscountRule? @relation(fields: [organizationId, discountRuleId], references: [organizationId, id], onDelete: Restrict)
+  scholarship  Scholarship?  @relation(fields: [organizationId, scholarshipId], references: [organizationId, id], onDelete: Restrict)
 
   @@index([organizationId, chargeId])
   @@map("charge_adjustments")
@@ -322,15 +357,21 @@ model CategoryPrice {
   id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   organizationId  String   @map("organization_id") @db.Uuid
   categoryId      String   @map("category_id") @db.Uuid
-  /// 0 = categoría exenta (vitalicios).
+  /// 0 = categoría exenta (vitalicios) o disciplina gratuita.
   amountCents     BigInt   @map("amount_cents")
   validFrom       DateTime @map("valid_from") @db.Date
   createdByUserId String   @map("created_by_user_id") @db.Uuid
   createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  /// Null = cuota social. Con valor, es el precio de esa disciplina para esa categoría de socio.
+  disciplineId    String?  @map("discipline_id") @db.Uuid
+  /// Meses (1 a 12) en los que se cobra este cargo. Null = todo el año.
+  billingMonths   Int[]    @map("billing_months") @db.SmallInt
 
-  category Category @relation(fields: [organizationId, categoryId], references: [organizationId, id], onDelete: Restrict)
+  category   Category    @relation(fields: [organizationId, categoryId], references: [organizationId, id], onDelete: Restrict)
+  discipline Discipline? @relation(fields: [organizationId, disciplineId], references: [organizationId, id], onDelete: Restrict)
 
   @@index([organizationId, categoryId, validFrom])
+  @@index([organizationId, disciplineId, categoryId, validFrom])
   @@map("category_prices")
 }
 
@@ -386,8 +427,11 @@ model Person {
   account  Account  @relation(fields: [organizationId, accountId], references: [organizationId, id], onDelete: Restrict)
   category Category @relation(fields: [organizationId, categoryId], references: [organizationId, id], onDelete: Restrict)
 
-  userLinks   PersonUserLink[]
-  invitations PersonInvitation[]
+  userLinks    PersonUserLink[]
+  invitations  PersonInvitation[]
+  enrollments  Enrollment[]
+  scholarships Scholarship[]
+  charges      Charge[]
 
   @@unique([organizationId, id])
   @@index([organizationId, accountId])
@@ -741,4 +785,226 @@ model PersonUserLink {
   @@index([organizationId, personId])
   @@index([userId, organizationId])
   @@map("person_user_links")
+}
+
+// ---------------------------------------------------------------------------
+// Disciplinas (módulo `sports`, doc 02). Una disciplina es una actividad del club; la
+// categoría deportiva NO se guarda: se deriva de la fecha de nacimiento, la liga y la
+// temporada con la tabla de equivalencias. No confundir con `Category` (tipo de socio).
+// ---------------------------------------------------------------------------
+
+model Discipline {
+  id             String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String    @map("organization_id") @db.Uuid
+  name           String
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  /// Baja lógica: deja de ofrecerse, conserva inscripciones, cargos y precios.
+  deletedAt      DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  organization Organization    @relation(fields: [organizationId], references: [id])
+  leagues      League[]
+  enrollments  Enrollment[]
+  prices       CategoryPrice[]
+  charges      Charge[]
+  scholarships Scholarship[]
+
+  @@unique([organizationId, id])
+  @@map("disciplines")
+}
+
+/// Competencia donde juega el club en una disciplina. Define los nombres de las categorías.
+model League {
+  id             String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String    @map("organization_id") @db.Uuid
+  disciplineId   String    @map("discipline_id") @db.Uuid
+  name           String
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt      DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  organization Organization          @relation(fields: [organizationId], references: [id])
+  discipline   Discipline            @relation(fields: [organizationId, disciplineId], references: [organizationId, id], onDelete: Restrict)
+  equivalences CategoryEquivalence[]
+  enrollments  Enrollment[]
+
+  @@unique([organizationId, id])
+  @@unique([organizationId, disciplineId, id])
+  @@index([organizationId, disciplineId])
+  @@map("leagues")
+}
+
+/// Temporada del club: un año con fechas configurables (por defecto, de marzo a diciembre).
+model Season {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  year           Int
+  startsOn       DateTime @map("starts_on") @db.Date
+  endsOn         DateTime @map("ends_on") @db.Date
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization          @relation(fields: [organizationId], references: [id])
+  equivalences CategoryEquivalence[]
+
+  @@unique([organizationId, id])
+  @@unique([organizationId, year])
+  @@map("seasons")
+}
+
+enum EquivalenceStatus {
+  DRAFT
+  CONFIRMED
+
+  @@map("equivalence_status")
+}
+
+/// Una fila de la tabla de equivalencias: en esta liga y temporada, `name` son los nacidos
+/// entre `birthYearFrom` y `birthYearTo` (ambos inclusive). Se confirma la tabla entera.
+model CategoryEquivalence {
+  id                String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId    String            @map("organization_id") @db.Uuid
+  leagueId          String            @map("league_id") @db.Uuid
+  seasonId          String            @map("season_id") @db.Uuid
+  name              String
+  birthYearFrom     Int               @map("birth_year_from")
+  birthYearTo       Int               @map("birth_year_to")
+  status            EquivalenceStatus @default(DRAFT)
+  confirmedAt       DateTime?         @map("confirmed_at") @db.Timestamptz(6)
+  confirmedByUserId String?           @map("confirmed_by_user_id") @db.Uuid
+  createdAt         DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime          @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id])
+  league       League       @relation(fields: [organizationId, leagueId], references: [organizationId, id], onDelete: Restrict)
+  season       Season       @relation(fields: [organizationId, seasonId], references: [organizationId, id], onDelete: Restrict)
+  exceptions   Enrollment[]
+
+  @@unique([organizationId, id])
+  @@unique([organizationId, leagueId, id])
+  @@unique([organizationId, leagueId, seasonId, name])
+  @@index([organizationId, leagueId, seasonId])
+  @@map("category_equivalences")
+}
+
+/// Vínculo socio ↔ disciplina y liga. La categoría deportiva se deriva; la excepción manual
+/// apunta a una fila de equivalencias (de una temporada) y exige motivo.
+model Enrollment {
+  id                     String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId         String    @map("organization_id") @db.Uuid
+  personId               String    @map("person_id") @db.Uuid
+  disciplineId           String    @map("discipline_id") @db.Uuid
+  leagueId               String    @map("league_id") @db.Uuid
+  startedOn              DateTime  @map("started_on") @db.Date
+  /// Último día inscripto. Null = vigente. La baja cierra la inscripción, no la borra.
+  endedOn                DateTime? @map("ended_on") @db.Date
+  exceptionEquivalenceId String?   @map("exception_equivalence_id") @db.Uuid
+  exceptionReason        String?   @map("exception_reason")
+  createdByUserId        String    @map("created_by_user_id") @db.Uuid
+  endedByUserId          String?   @map("ended_by_user_id") @db.Uuid
+  createdAt              DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt              DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization         @relation(fields: [organizationId], references: [id])
+  person       Person               @relation(fields: [organizationId, personId], references: [organizationId, id], onDelete: Restrict)
+  discipline   Discipline           @relation(fields: [organizationId, disciplineId], references: [organizationId, id], onDelete: Restrict)
+  league       League               @relation(fields: [organizationId, disciplineId, leagueId], references: [organizationId, disciplineId, id], onDelete: Restrict)
+  exception    CategoryEquivalence? @relation(fields: [organizationId, leagueId, exceptionEquivalenceId], references: [organizationId, leagueId, id], onDelete: Restrict)
+  charges      Charge[]
+
+  @@unique([organizationId, id])
+  @@index([organizationId, personId])
+  @@index([organizationId, disciplineId, leagueId])
+  @@map("enrollments")
+}
+
+enum DiscountRuleKind {
+  /// Descuento por practicar dos o más disciplinas.
+  MULTI_DISCIPLINE
+  /// Precio hermano.
+  SIBLING
+
+  @@map("discount_rule_kind")
+}
+
+enum DiscountValueType {
+  PERCENT
+  FIXED
+
+  @@map("discount_value_type")
+}
+
+enum SiblingScope {
+  /// Toda la cuenta (familia), sin importar la disciplina.
+  FAMILY
+  /// Solo entre hermanos inscriptos en la misma disciplina.
+  SAME_DISCIPLINE
+
+  @@map("sibling_scope")
+}
+
+/// Regla de descuento del club (una por tipo). Su cambio no toca cargos ya emitidos.
+model DiscountRule {
+  id              String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId  String            @map("organization_id") @db.Uuid
+  kind            DiscountRuleKind
+  valueType       DiscountValueType @map("value_type")
+  /// Puntos básicos: 1000 = 10 %. Solo con `PERCENT`.
+  percentBp       Int?              @map("percent_bp")
+  /// Solo con `FIXED`.
+  fixedCents      BigInt?           @map("fixed_cents")
+  /// Solo con `SIBLING`.
+  siblingScope    SiblingScope?     @map("sibling_scope")
+  active          Boolean           @default(true)
+  updatedByUserId String            @map("updated_by_user_id") @db.Uuid
+  createdAt       DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime          @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization       @relation(fields: [organizationId], references: [id])
+  adjustments  ChargeAdjustment[]
+
+  @@unique([organizationId, id])
+  @@unique([organizationId, kind])
+  @@map("discount_rules")
+}
+
+/// Beca de un socio: total (100 %) o parcial. Sin `disciplineId` alcanza todos sus cargos.
+model Scholarship {
+  id              String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId  String            @map("organization_id") @db.Uuid
+  personId        String            @map("person_id") @db.Uuid
+  disciplineId    String?           @map("discipline_id") @db.Uuid
+  valueType       DiscountValueType @map("value_type")
+  percentBp       Int?              @map("percent_bp")
+  fixedCents      BigInt?           @map("fixed_cents")
+  validFrom       DateTime          @map("valid_from") @db.Date
+  /// Último día de la beca. Null = sin vencimiento.
+  validTo         DateTime?         @map("valid_to") @db.Date
+  reason          String
+  createdByUserId String            @map("created_by_user_id") @db.Uuid
+  createdAt       DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  revokedAt       DateTime?         @map("revoked_at") @db.Timestamptz(6)
+  revokedByUserId String?           @map("revoked_by_user_id") @db.Uuid
+
+  organization Organization       @relation(fields: [organizationId], references: [id])
+  person       Person             @relation(fields: [organizationId, personId], references: [organizationId, id], onDelete: Restrict)
+  discipline   Discipline?        @relation(fields: [organizationId, disciplineId], references: [organizationId, id], onDelete: Restrict)
+  adjustments  ChargeAdjustment[]
+
+  @@unique([organizationId, id])
+  @@index([organizationId, personId])
+  @@map("scholarships")
+}
+
+/// Configuración de cobranza del club. Sin fila, rigen los valores por defecto.
+model BillingSettings {
+  organizationId  String   @id @map("organization_id") @db.Uuid
+  /// Si los descuentos se suman. Por defecto no: se aplica el mayor.
+  stackDiscounts  Boolean  @default(false) @map("stack_discounts")
+  updatedByUserId String   @map("updated_by_user_id") @db.Uuid
+  updatedAt       DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id])
+
+  @@map("billing_settings")
 }
