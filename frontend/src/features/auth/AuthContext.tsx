@@ -1,38 +1,76 @@
-import type { Session, SupabaseClient } from '@supabase/supabase-js';
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ApiError, request, type RequestOptions } from '../../shared/api/client';
 import { useQuery } from '../../shared/hooks/useQuery';
 import type { Club } from '../../shared/types/api';
-import { createSupabase, readSupabaseConfig } from './supabase';
+import { fetchAccessToken, signInRequest, signOutRequest, storedSession } from './identity';
+import { isFresh, readClaims } from './token';
 
 const CLUB_KEY = 'miclub.club';
 
+export interface SessionUser { id: string; email: string }
 interface Auth {
-  supabase: SupabaseClient | null;
   /** undefined mientras se lee la sesión guardada. */
-  session: Session | null | undefined;
-  /** La persona llegó por el link de recuperación y tiene que elegir una contraseña. */
-  recovering: boolean;
-  finishRecovery: () => void;
+  session: { user: SessionUser } | null | undefined;
+  signIn: (email: string, password: string) => Promise<void>;
+  signOut: () => Promise<void>;
+  /** JWT vigente: lo renueva si le quedan menos de 30 segundos. */
+  getToken: () => Promise<string>;
 }
 const AuthContext = createContext<Auth | null>(null);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const supabase = useMemo(() => {
-    const config = readSupabaseConfig();
-    return config && createSupabase(config);
+  const [session, setSession] = useState<Auth['session']>(undefined);
+  const cached = useRef<{ token: string; exp: number } | null>(null);
+  const renewing = useRef<Promise<string> | null>(null);
+
+  const drop = useCallback(() => {
+    storedSession.clear();
+    cached.current = null;
+    renewing.current = null;
+    setSession(null);
   }, []);
-  const [session, setSession] = useState<Session | null | undefined>(supabase ? undefined : null);
-  const [recovering, setRecovering] = useState(false);
+
+  const getToken = useCallback(async () => {
+    const current = cached.current;
+    if (current && isFresh(current.exp, Date.now())) return current.token;
+    const stored = storedSession.read();
+    if (!stored) throw new ApiError(401, 'Tu sesión venció. Volvé a ingresar.');
+    // Varios pedidos a la vez comparten una sola renovación.
+    renewing.current ??= fetchAccessToken(stored)
+      .then((token) => {
+        const claims = readClaims(token);
+        if (!claims) throw new ApiError(401, 'Tu sesión venció. Volvé a ingresar.');
+        cached.current = { token, exp: claims.exp };
+        setSession((previous) => previous ?? { user: { id: claims.sub, email: claims.email } });
+        return token;
+      })
+      .catch((error: unknown) => {
+        if (error instanceof ApiError && error.status === 401) drop();
+        throw error;
+      })
+      .finally(() => { renewing.current = null; });
+    return renewing.current;
+  }, [drop]);
+
+  // Al abrir la app: si hay una sesión guardada, se comprueba contra el servidor.
   useEffect(() => {
-    const subscription = supabase?.auth.onAuthStateChange((event, current) => {
-      if (event === 'PASSWORD_RECOVERY') setRecovering(true);
-      setSession(current);
-    }).data.subscription;
-    return () => subscription?.unsubscribe();
-  }, [supabase]);
-  const finishRecovery = useCallback(() => setRecovering(false), []);
-  const value = useMemo(() => ({ supabase, session, recovering, finishRecovery }), [supabase, session, recovering, finishRecovery]);
+    if (!storedSession.read()) { setSession(null); return; }
+    getToken().catch(() => undefined);
+  }, [getToken]);
+
+  const signIn = useCallback(async (email: string, password: string) => {
+    storedSession.write(await signInRequest(email.trim(), password));
+    cached.current = null;
+    await getToken();
+  }, [getToken]);
+
+  const signOut = useCallback(async () => {
+    const stored = storedSession.read();
+    drop();
+    if (stored) await signOutRequest(stored);
+  }, [drop]);
+
+  const value = useMemo(() => ({ session, signIn, signOut, getToken }), [session, signIn, signOut, getToken]);
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 
@@ -42,16 +80,12 @@ export function useAuth(): Auth {
   return auth;
 }
 
-/** Llamadas autenticadas. El token se pide en cada una: Supabase lo renueva solo. */
+/** Llamadas autenticadas. El JWT se pide en cada una: se renueva solo antes de vencer. */
 export function useRequest(clubId: string | null) {
-  const { supabase } = useAuth();
+  const { getToken } = useAuth();
   return useCallback(
-    async (path: string, options?: RequestOptions) => {
-      const token = (await supabase?.auth.getSession())?.data.session?.access_token;
-      if (!token) throw new ApiError(401, 'Tu sesión venció. Volvé a ingresar.');
-      return request(path, options, { token, clubId });
-    },
-    [supabase, clubId],
+    async (path: string, options?: RequestOptions) => request(path, options, { token: await getToken(), clubId }),
+    [getToken, clubId],
   );
 }
 

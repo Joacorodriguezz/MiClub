@@ -36,14 +36,14 @@ let userA: string;
 const authUserA = randomUUID();
 
 // Auth real de la API: JWT firmado con una clave local y membresía en la base.
-const SUPABASE_URL = 'http://127.0.0.1:54321';
+const AUTH_BASE_URL = 'http://127.0.0.1:3100';
 let privateKey: KeyLike;
 let keys: JWTVerifyGetKey;
 const signAsA = () =>
-  new SignJWT({ sub: authUserA, role: 'authenticated' })
+  new SignJWT({ sub: authUserA })
     .setProtectedHeader({ alg: 'ES256', kid: 'test-key' })
-    .setIssuer(`${SUPABASE_URL}/auth/v1`)
-    .setAudience('authenticated')
+    .setIssuer(`${AUTH_BASE_URL}/api/auth`)
+    .setAudience('miclub-api')
     .setExpirationTime('1h')
     .sign(privateKey);
 
@@ -63,7 +63,7 @@ const cashPayment = (accountId: string, amountCents: bigint, externalReference: 
 });
 
 beforeAll(async () => {
-  process.env.SUPABASE_URL = SUPABASE_URL;
+  process.env.AUTH_BASE_URL = AUTH_BASE_URL;
   const pair = await generateKeyPair('ES256');
   privateKey = pair.privateKey;
   keys = createLocalJWKSet({ keys: [{ ...(await exportJWK(pair.publicKey)), kid: 'test-key', alg: 'ES256' }] });

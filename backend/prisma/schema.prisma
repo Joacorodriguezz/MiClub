@@ -38,30 +38,33 @@ model Organization {
   updatedAt DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
   deletedAt DateTime? @map("deleted_at") @db.Timestamptz(6)
 
-  memberships        OrganizationMembership[]
-  billingPeriods     BillingPeriod[]
-  charges            Charge[]
-  payments           Payment[]
-  paymentAllocations PaymentAllocation[]
-  chargeAdjustments  ChargeAdjustment[]
-  categories         Category[]
-  accounts           Account[]
-  auditLogs          AuditLog[]
-  paymentIntegration PaymentIntegration?
-  webhookEvents      WebhookEvent[]
-  jobs               Job[]
-  reconciliationRuns ReconciliationRun[]
-  importBatches      ImportBatch[]
-  aiCalls            AiCall[]
+  memberships           OrganizationMembership[]
+  billingPeriods        BillingPeriod[]
+  charges               Charge[]
+  payments              Payment[]
+  paymentAllocations    PaymentAllocation[]
+  chargeAdjustments     ChargeAdjustment[]
+  categories            Category[]
+  accounts              Account[]
+  auditLogs             AuditLog[]
+  paymentIntegration    PaymentIntegration?
+  webhookEvents         WebhookEvent[]
+  jobs                  Job[]
+  reconciliationRuns    ReconciliationRun[]
+  importBatches         ImportBatch[]
+  aiCalls               AiCall[]
+  membershipInvitations MembershipInvitation[]
+  personInvitations     PersonInvitation[]
+  personUserLinks       PersonUserLink[]
 
   @@map("organizations")
 }
 
-/// Usuario de la plataforma (administrador de uno o más clubes).
-/// No es un socio: los socios no inician sesión en el MVP.
+/// Usuario de la plataforma. Una cuenta puede ser a la vez administrativa de uno o más
+/// clubes (OrganizationMembership) y socia vinculada a personas del padrón (PersonUserLink).
 model User {
   id         String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  /// Id del usuario en Supabase Auth (`auth.users.id`).
+  /// Id de la identidad en el esquema `auth` (`auth.user.id`, Better Auth). Mismo UUID.
   authUserId String    @unique @map("auth_user_id") @db.Uuid
   email      String    @unique
   createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
@@ -74,6 +77,7 @@ model User {
   recordedPayments     Payment[]
   chargeAdjustments    ChargeAdjustment[]
   auditLogs            AuditLog[]
+  personLinks          PersonUserLink[]
 
   @@map("users")
 }
@@ -382,6 +386,10 @@ model Person {
   account  Account  @relation(fields: [organizationId, accountId], references: [organizationId, id], onDelete: Restrict)
   category Category @relation(fields: [organizationId, categoryId], references: [organizationId, id], onDelete: Restrict)
 
+  userLinks   PersonUserLink[]
+  invitations PersonInvitation[]
+
+  @@unique([organizationId, id])
   @@index([organizationId, accountId])
   @@index([organizationId, lastName, firstName])
   @@map("people")
@@ -654,4 +662,90 @@ model AiCall {
   @@index([organizationId, task, inputHash])
   @@index([organizationId, createdAt])
   @@map("ai_calls")
+}
+
+// ---------------------------------------------------------------------------
+// Invitaciones y cuenta del socio (ADR 0002). Las filas las crean y las usan funciones
+// SECURITY DEFINER (ver la migración `member_accounts`): el rol de runtime solo las lee.
+// El token viaja en el link y acá se guarda su SHA-256; el link claro solo existe en el
+// outbox del entorno de desarrollo.
+// ---------------------------------------------------------------------------
+
+enum PersonRelation {
+  /// La propia persona.
+  TITULAR
+  FAMILIAR
+  /// Adulto responsable de un menor.
+  TUTOR
+
+  @@map("person_relation")
+}
+
+/// Invitación del dueño a una persona del personal administrativo. Un solo uso, vence.
+model MembershipInvitation {
+  id              String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId  String         @map("organization_id") @db.Uuid
+  /// Email invitado, en minúsculas. La cuenta que acepta tiene que ser esta.
+  email           String
+  role            MembershipRole @default(ADMIN)
+  tokenHash       Bytes          @unique @map("token_hash")
+  expiresAt       DateTime       @map("expires_at") @db.Timestamptz(6)
+  usedAt          DateTime?      @map("used_at") @db.Timestamptz(6)
+  usedByUserId    String?        @map("used_by_user_id") @db.Uuid
+  createdByUserId String         @map("created_by_user_id") @db.Uuid
+  createdAt       DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  revokedAt       DateTime?      @map("revoked_at") @db.Timestamptz(6)
+  revokedByUserId String?        @map("revoked_by_user_id") @db.Uuid
+
+  organization Organization @relation(fields: [organizationId], references: [id])
+
+  @@index([organizationId, createdAt])
+  @@map("membership_invitations")
+}
+
+/// Invitación del personal administrativo a una persona concreta del padrón.
+model PersonInvitation {
+  id              String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId  String         @map("organization_id") @db.Uuid
+  personId        String         @map("person_id") @db.Uuid
+  invitedEmail    String         @map("invited_email")
+  relation        PersonRelation @default(TITULAR)
+  tokenHash       Bytes          @unique @map("token_hash")
+  expiresAt       DateTime       @map("expires_at") @db.Timestamptz(6)
+  usedAt          DateTime?      @map("used_at") @db.Timestamptz(6)
+  createdByUserId String         @map("created_by_user_id") @db.Uuid
+  createdAt       DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  revokedAt       DateTime?      @map("revoked_at") @db.Timestamptz(6)
+  revokedByUserId String?        @map("revoked_by_user_id") @db.Uuid
+
+  organization Organization     @relation(fields: [organizationId], references: [id])
+  person       Person           @relation(fields: [organizationId, personId], references: [organizationId, id], onDelete: Restrict)
+  links        PersonUserLink[]
+
+  @@index([organizationId, personId])
+  @@map("person_invitations")
+}
+
+/// Vínculo de una cuenta de usuario con una persona del padrón. Único camino: aceptar una
+/// invitación. Nunca se crea por saber un DNI o un mail. Baja lógica (regla 6).
+model PersonUserLink {
+  id              String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId  String         @map("organization_id") @db.Uuid
+  personId        String         @map("person_id") @db.Uuid
+  userId          String         @map("user_id") @db.Uuid
+  relation        PersonRelation
+  invitationId    String?        @map("invitation_id") @db.Uuid
+  createdByUserId String?        @map("created_by_user_id") @db.Uuid
+  createdAt       DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  revokedAt       DateTime?      @map("revoked_at") @db.Timestamptz(6)
+  revokedByUserId String?        @map("revoked_by_user_id") @db.Uuid
+
+  organization Organization      @relation(fields: [organizationId], references: [id])
+  person       Person            @relation(fields: [organizationId, personId], references: [organizationId, id], onDelete: Restrict)
+  user         User              @relation(fields: [userId], references: [id])
+  invitation   PersonInvitation? @relation(fields: [invitationId], references: [id])
+
+  @@index([organizationId, personId])
+  @@index([userId, organizationId])
+  @@map("person_user_links")
 }

@@ -402,3 +402,14 @@ El filtro por `club_id` no alcanza: dentro de un club, un socio no debe ver la c
 - Paso 9: el seed local crea usuarios administrativos **y socios** (con vínculos) con `auth.api.createUser`.
 - Paso nuevo: redacción del token de reset en `requestLog.ts` y Sentry.
 - Pregunta 6 para el dueño: lista exacta de datos del grupo familiar que ve el socio, y si se permite el link entregado en mano.
+
+## Implementación (rama `feat/auth-propia`, 2026-12-26)
+
+Lo implementado difiere del texto de arriba en esto (el estado del ADR no cambia: sigue **Propuesto** hasta que el dueño lo acepte):
+
+- **Ruta:** la identidad se monta en `/api/auth/*` (no en un `/auth/v1` parecido al de Supabase). Emisor `AUTH_BASE_URL/api/auth`, audiencia `miclub-api`.
+- **Sesión viva por pedido** (más estricto que la opción A): el JWT lleva `sid` y la API comprueba en la base que esa sesión exista y no haya vencido. Cerrar sesión o cambiar la contraseña corta el acceso al instante.
+- **Tokens en el fragmento:** los links de invitación y de recuperación llevan el token en `#…`; el navegador no lo manda en ningún pedido. Se envía por POST (body).
+- **Claves:** la API valida con las claves locales de la propia identidad (`getJwks()`), sin pedirlas por HTTP a su URL pública.
+- **Cuenta del socio:** rol `miclub_member` de solo lectura (`withMember`), políticas por club y vínculo, columnas sensibles (DNI, fecha de nacimiento, teléfono y mail de la cuenta) sin permiso de lectura. Solo `app_member_account_ids()` es ejecutable por ese rol.
+- **Mail:** solo existe el transporte `outbox` (solo desarrollo). Producción queda bloqueada hasta que haya un transporte real.

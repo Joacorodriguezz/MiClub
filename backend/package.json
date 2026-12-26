@@ -18,6 +18,7 @@
     "lint": "eslint .",
     "jobs": "node dist/jobs.js",
     "ai:eval": "ts-node --transpile-only src/modules/ai/eval/cli.ts",
+    "seed": "node dist/seed/demo.js",
     "seed:demo": "ts-node --transpile-only src/testing/seed-demo.ts"
   },
   "engines": {
@@ -28,10 +29,12 @@
     "@prisma/adapter-pg": "^7.10.1",
     "@prisma/client": "^7.10.1",
     "@sentry/node": "^11.29.0",
+    "better-auth": "1.7.32",
     "cors": "^2.8.5",
     "express": "^4.21.2",
     "express-rate-limit": "^8.7.6",
     "jose": "^5.10.0",
+    "pg": "8.23.1",
     "read-excel-file": "^9.3.32",
     "zod": "^4.6.7"
   },
@@ -40,6 +43,7 @@
     "@types/cors": "^2.8.17",
     "@types/express": "^4.17.21",
     "@types/node": "^22.20.8",
+    "@types/pg": "8.23.1",
     "@types/supertest": "^6.0.2",
     "eslint": "^10.17.0",
     "globals": "^17.15.1",

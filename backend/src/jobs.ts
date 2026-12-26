@@ -1,6 +1,7 @@
 import type { Services } from './config/services';
 import { createServices } from './config/services';
 import { createRuntimeClient } from './infrastructure/database/runtimeClient';
+import { assertDatabaseUtc } from './infrastructure/database/timezone';
 import { drainJobs, enqueueReconciliations, type JobHandler } from './infrastructure/jobs/queue';
 import { log } from './infrastructure/logging/logger';
 import { initSentry } from './infrastructure/observability/sentry';
@@ -34,6 +35,11 @@ async function main(): Promise<void> {
   if (!url) throw new Error('Falta RUNTIME_DATABASE_URL');
   const client = createRuntimeClient(url);
   try {
+    // Nuestro mensaje (sin DSN ni datos): se muestra completo.
+    await assertDatabaseUtc(client).catch((error: unknown) => {
+      log({ level: 'error', msg: error instanceof Error ? error.message : 'La base no está en UTC' });
+      throw error;
+    });
     await enqueueReconciliations(client);
     const count = await drainJobs(client, createJobHandlers(createServices(client)));
     log({ level: 'info', msg: `trabajos procesados: ${count}` });

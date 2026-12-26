@@ -1,5 +1,6 @@
 import type { PrismaClient } from '@prisma/client';
 import { createCrypto, type Crypto } from '../infrastructure/crypto/crypto';
+import { createFakePayments } from '../infrastructure/payments/fake';
 import { createMercadoPago } from '../infrastructure/payments/mercadopago';
 import type { PaymentProvider } from '../infrastructure/payments/provider';
 import { createAiProvider } from '../modules/ai/config';
@@ -25,7 +26,9 @@ export function createServices(client: PrismaClient, env: NodeJS.ProcessEnv = pr
     client,
     crypto,
     // Sin clave de cifrado no se pueden guardar los tokens del club: no hay cobro online.
-    payments: crypto ? createMercadoPago(env, `${frontendUrl}/mercado-pago/conectar`) : null,
+    payments: !crypto ? null : env.PAYMENTS_PROVIDER?.trim().toLowerCase() === 'fake'
+      ? createFakePayments(frontendUrl)
+      : createMercadoPago(env, `${frontendUrl}/mercado-pago/conectar`),
     ai: createAiProvider(env),
     frontendUrl,
     wakeWorker: () => undefined,

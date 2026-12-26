@@ -1,6 +1,7 @@
 import { useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useClub, useClubQuery } from '../features/auth/AuthContext';
+import { PersonAccess } from '../features/invitations/PersonAccess';
 import { PersonFields, readPerson } from '../features/people/PersonFields';
 import { Confirm, Dialog } from '../shared/components/Dialog';
 import { Done, Empty, PageHeader } from '../shared/components/layout';
@@ -363,6 +364,7 @@ function People({ account, saved }: { account: Account; saved: (message?: ReactN
   const { api } = useClub();
   const categories = useClubQuery<{ categories: Category[] }>('/categories');
   const [editing, setEditing] = useState<Person | 'new' | null>(null);
+  const [access, setAccess] = useState<Person | null>(null);
   const { run, busy, error, setError } = useAction();
   const edit = (target: typeof editing) => { setError(''); setEditing(target); };
   const send = (path: string, method: 'POST' | 'PATCH', body: unknown) => run(async () => {
@@ -383,6 +385,7 @@ function People({ account, saved }: { account: Account; saved: (message?: ReactN
             {p.status !== 'INACTIVE' && (
               <div className="row">
                 <button type="button" className="link" onClick={() => edit(p)}>Editar</button>
+                <button type="button" className="link" onClick={() => setAccess(p)}>Acceso del socio</button>
                 <button type="button" className="link" disabled={busy}
                   onClick={() => void send(`/people/${p.id}`, 'PATCH', { status: p.status === 'ACTIVE' ? 'SUSPENDED' : 'ACTIVE' })}>
                   {p.status === 'ACTIVE' ? 'Suspender' : 'Reactivar'}
@@ -395,6 +398,11 @@ function People({ account, saved }: { account: Account; saved: (message?: ReactN
         ))}
       </ul>
       {editing === null && <Notice>{error}</Notice>}
+      {access && (
+        <Dialog title={`Acceso de ${access.firstName} a sus cuotas`} onClose={() => setAccess(null)}>
+          <PersonAccess personId={access.id} />
+        </Dialog>
+      )}
       {editing !== null && (
         <Dialog title={person ? 'Editar socio' : 'Sumar socio a la cuenta'} onClose={() => setEditing(null)}>
           {!categories.data ? categories.error ? <Notice>{categories.error}</Notice> : <Loading /> : (

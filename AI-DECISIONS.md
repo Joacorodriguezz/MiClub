@@ -1088,6 +1088,44 @@ documentación, sin reescribir historia y sin tocar el código de Supabase Auth.
 **Validación y corrección humana.** Pendiente. Quedan por hacer desde los paneles: dar de baja los proyectos
 y rotar tokens (la IA no toca servicios remotos), y borrar los secrets de Actions que ya no se usan.
 
+## AID-035 · Login propio, cuenta del socio y entorno local con Docker
+
+**Fecha:** 2026-12-26 · **Responsable:** Joaquín (revisión pendiente)
+
+**Problema abordado**
+Sacar Supabase del código vivo y poder correr todo en local, sin ningún servicio externo. Implementar lo propuesto en el
+[ADR 0002](docs/architecture/adr/0002-autenticacion.md): identidad propia, invitaciones, cuenta del socio y un compose reproducible.
+
+**Prompt / Herramienta**
+Claude Code (agente implementador, modelo Sonnet 5.5), con el encargo del coordinador del proyecto: Better Auth en la API según el ADR y
+el spike, límites de intentos por IP real y por cuenta, invitaciones de un solo uso, cuenta del socio aislada por club y vínculo en la
+base, `docker compose` con seed, y recorrido en el navegador a 390 px.
+
+**Salida de la IA**
+- Better Auth 1.7.32 fijada, esquema `auth` aplicado con una migración versionada (`auth_identity`) y conexión `pg` propia del rol
+  `miclub_auth` (por eso no está en `schema.prisma` y el control de drift sigue en verde). ES256 + JWKS, JWT de 5 minutos, registro abierto cerrado.
+- **Más estricto que la opción A del ADR:** cada pedido comprueba que la sesión (`sid`) siga viva, así cerrar sesión o cambiar la contraseña
+  corta el acceso al instante en lugar de esperar los 5 minutos del JWT.
+- Límite de intentos en la base (`auth.hit_attempt`), por IP y por cuenta; la IP sale de `req.ip` según `TRUST_PROXY` y una cabecera interna,
+  no del `X-Forwarded-For` del cliente. El token de recuperación viaja en el fragmento del link y en el body del POST, nunca en una URL de la API.
+- Invitaciones con token de 256 bits, hasheado (SHA-256), un solo uso, 7 días; aceptar es una función `SECURITY DEFINER`. El vínculo cuenta ↔ persona
+  nace solo de aceptar una invitación. Rol `miclub_member` de solo lectura con políticas por club **y** vínculo, y columnas sensibles ocultas por permisos.
+- Transporte de mail `outbox` (solo desarrollo; la API se niega a arrancar en producción con él, con el secreto de desarrollo o con `PAYMENTS_PROVIDER=fake`).
+- Compose: Postgres 16 en UTC, dueño de tablas sin `BYPASSRLS`, roles de runtime e identidad, seed idempotente que se niega a correr en producción.
+- Además, los cinco arreglos pedidos por el coordinador (UTC, una sola lista de clubes, función de baja de miembro, borrar validadores muertos, sin «Reintentar» en link inválido).
+
+**Validación y corrección humana**
+- **Aceptado:** pendiente de revisión humana del PR. Verificado por la IA con tests de integración sobre Postgres real y un recorrido en navegador.
+- **Corregido durante el desarrollo (detectado por las pruebas):** ambigüedad de columnas en las funciones plpgsql de invitación
+  (`#variable_conflict`); el orden de inicialización de la identidad en `server.ts` (lo detectó el compose, no los tests unitarios);
+  el seed de la familia de la demo, que quedaba «al día» y no mostraba deuda.
+- **Descartado:** verificar el JWT contra el JWKS por HTTP a la propia API (se usan las claves locales); guardar el vínculo del socio en el JWT
+  (se resuelve en la base en cada pedido, para que revocarlo corte el acceso); simular la aprobación del pago en el cobro falso (no se registra ningún pago).
+- **Pendiente humano:** el ADR 0002 sigue «Propuesto»; pasarlo a Aceptado es del dueño. Un transporte de mail real y el alta de un club nuevo sin invitación
+  quedan fuera de este PR. Quedan por hacer desde los paneles la baja de Supabase/Render/Vercel y la rotación de claves (la IA no toca servicios remotos).
+
+---
+
 ---
 
 ## AID-036 · Proveedor de IA intercambiable (DeepSeek / Claude) y evaluación comparativa

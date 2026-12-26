@@ -1,8 +1,8 @@
 import type { Request, RequestHandler } from 'express';
 import { assertRuntimeConnection } from '../../infrastructure/database/runtimeClient';
-import { readAuthConfig, verifyIdentity } from './accessToken';
+import { authenticate } from './authenticate';
 import { AuthUnavailableError, HttpError, UnauthorizedError } from './errors';
-import { readBearerToken, sendAuthError } from './requireTenant';
+import { sendAuthError } from './requireTenant';
 import type { SessionAuth } from './router';
 
 export interface UserContext {
@@ -16,13 +16,9 @@ const users = new WeakMap<Request, UserContext>();
 export function requireUser(auth: SessionAuth | undefined): RequestHandler {
   return (req, res, next) => {
     void (async () => {
-      const config = auth ? readAuthConfig(process.env, auth.keys) : null;
-      if (!auth || !config) throw new AuthUnavailableError();
-      const token = readBearerToken(req.header('authorization'));
-      if (!token) throw new UnauthorizedError();
-      const { authUserId, email } = await verifyIdentity(token, config);
+      const { authUserId, email } = await authenticate(req, auth);
       if (!email) throw new HttpError(403, 'La cuenta no tiene un email');
-      await assertRuntimeConnection(auth.runtimeClient).catch(() => {
+      await assertRuntimeConnection(auth!.runtimeClient).catch(() => {
         throw new AuthUnavailableError();
       });
       users.set(req, { authUserId, email });

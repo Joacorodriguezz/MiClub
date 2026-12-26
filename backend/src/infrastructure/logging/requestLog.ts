@@ -2,9 +2,15 @@ import { randomUUID } from 'node:crypto';
 import type { NextFunction, Request, Response } from 'express';
 import { clubIdFromHeader, log } from './logger';
 
-/** El token de un link de pago es una credencial: no va al log. */
+/**
+ * El token de un link de pago y el de recuperación de contraseña son credenciales: no van
+ * al log. (El link de recuperación de MiClub lleva el token en el fragmento y la API lo
+ * recibe por POST, pero la ruta de la librería `/reset-password/:token` también se oculta.)
+ */
 export function loggablePath(url: string): string {
-  return (url.split('?')[0] ?? '').replace(/^(\/api\/v1\/public\/pay\/)[^/]+/, '$1[token]');
+  return (url.split('?')[0] ?? '')
+    .replace(/^(\/api\/v1\/public\/pay\/)[^/]+/, '$1[token]')
+    .replace(/^(\/api\/auth\/reset-password\/)[^/]+/, '$1[token]');
 }
 
 /**
