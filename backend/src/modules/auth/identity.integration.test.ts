@@ -196,6 +196,59 @@ describe('CSRF: el origen se valida en todo lo que cambia estado', () => {
   });
 });
 
+describe('mails: el outbox solo existe con MAIL_TRANSPORT=outbox explícito', () => {
+  const outboxCount = async (to: string) =>
+    Number((await identity.pool.query('SELECT count(*) FROM auth.email_outbox WHERE to_email = $1', [to])).rows[0].count);
+
+  it('la configuración sin MAIL_TRANSPORT no activa el outbox', () => {
+    expect(readAuthEnv({ ...process.env, MAIL_TRANSPORT: undefined })!.mailTransport).toBeNull();
+    expect(readAuthEnv({ ...process.env, MAIL_TRANSPORT: 'outbox' })!.mailTransport).toBe('outbox');
+  });
+
+  it('sin transporte no se guarda ningún link de recuperación, y la respuesta no cambia', async () => {
+    const bare = createIdentity({ env: { ...readAuthEnv()!, mailTransport: null }, limits: GENEROUS_LIMITS });
+    try {
+      expect(bare.mailer.available).toBe(false);
+      const bareApp = appFor(bare);
+      const user = await newUser('sin-mail');
+      const ask = (email: string) => request(bareApp).post('/api/auth/request-password-reset').set('Origin', 'http://localhost:5173')
+        .send({ email, redirectTo: 'http://localhost:5173/restablecer' });
+      const known = await ask(user.email);
+      const unknown = await ask(newEmail('nadie'));
+      expect(known.status).toBe(200);
+      expect(known.body).toEqual(unknown.body);
+      await new Promise((r) => setTimeout(r, 300));
+      expect(await outboxCount(user.email)).toBe(0);
+    } finally {
+      await bare.close();
+    }
+  });
+
+  it('sin transporte las invitaciones responden 503 y no crean nada; con el outbox explícito, 201', async () => {
+    const bare = createIdentity({ env: { ...readAuthEnv()!, mailTransport: null }, limits: GENEROUS_LIMITS });
+    try {
+      const bareApp = appFor(bare);
+      const owner = await newUser('duena-sin-mail');
+      const { jwt } = await login(owner.email);
+      const org = await request(bareApp).post('/api/v1/organizations').set('Authorization', `Bearer ${jwt}`).send({ name: 'Club sin mail' });
+      expect(org.status).toBe(201);
+      orgIds.push(org.body.id);
+      const invite = (target: Express) => request(target).post('/api/v1/members/invitations')
+        .set('Authorization', `Bearer ${jwt}`).set('X-Organization-Id', org.body.id).send({ email: newEmail('invitada') });
+      const refused = await invite(bareApp);
+      expect(refused.status).toBe(503);
+      const pending = await request(bareApp).get('/api/v1/members/invitations')
+        .set('Authorization', `Bearer ${jwt}`).set('X-Organization-Id', org.body.id);
+      expect(pending.body.invitations).toEqual([]);
+
+      const accepted = await invite(app);
+      expect(accepted.status, JSON.stringify(accepted.body)).toBe(201);
+    } finally {
+      await bare.close();
+    }
+  });
+});
+
 describe('qué token acepta la API', () => {
   it('acepta el JWT real, y rechaza vencido, de otra clave y alg none', async () => {
     const user = await newUser('tokens');

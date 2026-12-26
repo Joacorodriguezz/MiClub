@@ -1,4 +1,5 @@
 import type { ErrorRequestHandler, NextFunction, Request, Response } from 'express';
+import { isProductionLike } from '../../config/environment';
 import { clubIdFromHeader } from '../../infrastructure/logging/logger';
 import { captureError, moduleFromPath } from '../../infrastructure/observability/sentry';
 import { isUniqueViolation } from '../errors/http-error';
@@ -37,7 +38,7 @@ export const errorHandler: ErrorRequestHandler = (
   const body: { error: string; stack?: string } = { error: message };
 
   if (
-    process.env.NODE_ENV !== 'production' &&
+    !isProductionLike() &&
     typeof err === 'object' &&
     err !== null &&
     'stack' in err &&

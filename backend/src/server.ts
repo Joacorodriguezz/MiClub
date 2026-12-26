@@ -9,6 +9,7 @@ import { assertDatabaseUtc } from './infrastructure/database/timezone';
 import { log } from './infrastructure/logging/logger';
 import { initSentry } from './infrastructure/observability/sentry';
 import { readAuthEnv, validateAuthProductionEnv } from './config/auth';
+import { isProductionLike } from './config/environment';
 import { createIdentity, type Identity } from './modules/auth/identity';
 import type { SessionAuth } from './shared/types/session-auth';
 
@@ -46,7 +47,7 @@ const PORT = Number(process.env.PORT ?? 3000);
 // Debe declararse antes de createAuth(): la función lo asigna al crearse.
 let identity: Identity | null = null;
 const auth = createAuth();
-if (!auth && process.env.NODE_ENV === 'production') {
+if (!auth && isProductionLike()) {
   // Sin auth la API respondería 503 en todo lo autenticado con /health en verde.
   log({ level: 'error', msg: 'En producción la auth es obligatoria. No se levanta el servidor.' });
   process.exit(1);

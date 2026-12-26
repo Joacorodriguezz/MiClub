@@ -1,12 +1,13 @@
 import type { CorsOptions } from 'cors';
+import { isProductionLike } from './environment';
 
 /**
  * En producción, CORS_ORIGIN debe estar definido en la configuración del ambiente.
  * Sin esto, la API no debe arrancar sirviendo solo a localhost.
  */
 export function validateProductionEnv(): string | null {
-  if (process.env.NODE_ENV === 'production' && !process.env.CORS_ORIGIN?.trim()) {
-    return 'CORS_ORIGIN es obligatorio cuando NODE_ENV=production.';
+  if (isProductionLike() && !process.env.CORS_ORIGIN?.trim()) {
+    return 'CORS_ORIGIN es obligatorio fuera de development y test (y sin NODE_ENV).';
   }
   return null;
 }

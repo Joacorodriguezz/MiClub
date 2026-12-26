@@ -41,6 +41,10 @@ export function createInvitationsRouter(services: Services | undefined, auth?: S
     if (!auth?.identity) throw new HttpError(503, 'El servicio no está disponible. Probá de nuevo en un minuto');
     return auth.identity;
   };
+  /** Sin transporte de mail no se crea ninguna invitación: quedaría una cuenta pendiente sin link para nadie. */
+  const mailReady = () => {
+    if (!identity().mailer.available) throw new HttpError(503, 'El envío de mails no está configurado en este entorno');
+  };
 
   // --- Personal administrativo (solo el dueño) ------------------------------
 
@@ -49,6 +53,7 @@ export function createInvitationsRouter(services: Services | undefined, auth?: S
     tenantRoute(
       auth,
       async ({ req, organizationId, authUserId, run, userId }) => {
+        mailReady();
         const input = parseWith(staffInvitation, req.body);
         const { token, hash, expiresAt } = newInvitationToken();
         const result = await run(async (tx) => {
@@ -121,6 +126,7 @@ export function createInvitationsRouter(services: Services | undefined, auth?: S
       auth,
       async ({ req, organizationId, authUserId, run, userId }) => {
         const personId = parseUuid(req.params.personId, 'personId');
+        mailReady();
         const input = parseWith(memberInvitation, req.body);
         const { token, hash, expiresAt } = newInvitationToken();
         const result = await run(async (tx) => {

@@ -9,7 +9,7 @@ import { admin, jwt } from 'better-auth/plugins';
 import type { AuthEnv } from '../../config/auth';
 import { isProductionLike } from '../../config/environment';
 import { createOutboxMailer } from '../../infrastructure/email/outbox';
-import type { Mailer } from '../../infrastructure/email/mailer';
+import { createUnavailableMailer, type Mailer } from '../../infrastructure/email/mailer';
 import { log } from '../../infrastructure/logging/logger';
 import type { IdentityPort } from '../../shared/types/identity';
 import { CLIENT_IP_HEADER, stampClientIp } from './clientIp';
@@ -71,7 +71,7 @@ export interface IdentityOptions {
   limits?: Partial<IdentityLimits>;
   /** Cookie de sesión con `Secure`. Por defecto sí, salvo en `development` y `test`. */
   secureCookies?: boolean;
-  /** Tests: otro transporte de mail. Por defecto, el outbox. */
+  /** Tests: otro transporte de mail. Por defecto, el de `env.mailTransport`: sin él, no salen mails. */
   mailer?: (pool: Pool) => Mailer;
 }
 
@@ -85,7 +85,9 @@ const sha = (value: string) => createHash('sha256').update(value).digest('hex');
 export function createIdentity({ env, limits: overrides, mailer: makeMailer, secureCookies }: IdentityOptions): Identity {
   const limits = { ...DEFAULT_LIMITS, ...overrides };
   const pool = new Pool({ connectionString: env.databaseUrl, options: '-c search_path=auth', max: 10 });
-  const mailer = makeMailer ? makeMailer(pool) : createOutboxMailer(pool);
+  // El outbox solo con MAIL_TRANSPORT=outbox explícito: nunca por falta de configuración.
+  const mailer = makeMailer ? makeMailer(pool) : env.mailTransport === 'outbox' ? createOutboxMailer(pool) : createUnavailableMailer();
+  if (!mailer.available) log({ level: 'warn', msg: 'Mails desactivados: falta MAIL_TRANSPORT=outbox (solo desarrollo). No salen recuperaciones ni invitaciones.' });
 
   const hit = async (key: string, windowSeconds: number, max: number): Promise<boolean> => {
     const { rows } = await pool.query<{ ok: boolean }>('SELECT auth.hit_attempt($1, $2, $3) AS ok', [key, windowSeconds, max]);

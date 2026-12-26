@@ -1,4 +1,5 @@
 import type { RequestHandler } from 'express';
+import { isProductionLike } from '../../config/environment';
 
 /**
  * Cabecera interna con la IP del cliente. La única fuente es esta función: borra lo que
@@ -17,11 +18,11 @@ export const stampClientIp: RequestHandler = (req, _res, next) => {
 /**
  * `TRUST_PROXY`: cantidad de proxies de confianza delante de la API (`1`), o una lista de
  * IP/CIDR separadas por coma (`10.0.0.0/8,loopback`). Sin configurar: en producción, 1
- * (el balanceador del hosting); en cualquier otro entorno, ninguno.
+ * (el balanceador del hosting); solo en `development` y `test` explícitos, ninguno.
  */
 export function readTrustProxy(env: NodeJS.ProcessEnv = process.env): boolean | number | string[] {
   const raw = env.TRUST_PROXY?.trim();
-  if (!raw) return env.NODE_ENV === 'production' ? 1 : false;
+  if (!raw) return isProductionLike(env) ? 1 : false;
   if (/^\d+$/.test(raw)) return Number(raw);
   if (raw === 'false') return false;
   return raw.split(',').map((entry) => entry.trim()).filter(Boolean);

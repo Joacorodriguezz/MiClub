@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto';
+import { readMailTransport, type MailTransportName } from '../infrastructure/email/mailer';
+import { isProductionLike } from './environment';
 
 /**
  * SHA-256 del secreto fijo que tuvo el compose en versiones anteriores del repo (quedó en el
@@ -18,6 +20,8 @@ export interface AuthEnv {
   /** Orígenes del navegador que pueden llamar a la API. */
   trustedOrigins: string[];
   sessionHours: number;
+  /** Solo con `MAIL_TRANSPORT=outbox` explícito. Null: los mails no salen. */
+  mailTransport: MailTransportName | null;
 }
 
 const stripSlash = (value: string) => value.trim().replace(/\/+$/, '');
@@ -41,24 +45,27 @@ export function readAuthEnv(env: NodeJS.ProcessEnv = process.env): AuthEnv | nul
     baseUrl, databaseUrl, secret, frontendUrl,
     trustedOrigins: readTrustedOrigins(env),
     sessionHours: Number.isFinite(hours) && hours > 0 ? hours : 12,
+    mailTransport: readMailTransport(env),
   };
 }
 
 /**
  * Configuración que no puede llegar a producción. Devuelve el motivo, o null.
+ * Producción es todo lo que no sea `NODE_ENV=development|test` explícito: un `NODE_ENV` ausente cuenta como producción.
  * Un `outbox` con links de recuperación es una puerta a cualquier cuenta; el secreto de
  * desarrollo y el cobro simulado tampoco.
  */
 export function validateAuthProductionEnv(env: NodeJS.ProcessEnv = process.env): string | null {
-  if (env.NODE_ENV !== 'production') return null;
-  if (!env.BETTER_AUTH_SECRET?.trim()) return 'BETTER_AUTH_SECRET es obligatorio cuando NODE_ENV=production.';
+  if (!isProductionLike(env)) return null;
+  if (!env.BETTER_AUTH_SECRET?.trim()) return 'BETTER_AUTH_SECRET es obligatorio fuera de development y test (y sin NODE_ENV).';
   if (sha256(env.BETTER_AUTH_SECRET.trim()) === RETIRED_PUBLIC_SECRET_SHA256 || env.BETTER_AUTH_SECRET.trim().length < 32) {
     return 'BETTER_AUTH_SECRET es un valor público de desarrollo o tiene menos de 32 caracteres: no puede usarse en producción.';
   }
   if (env.PAYMENTS_PROVIDER?.trim().toLowerCase() === 'fake') {
     return 'PAYMENTS_PROVIDER=fake no puede usarse en producción.';
   }
-  const transport = (env.MAIL_TRANSPORT?.trim() || 'outbox').toLowerCase();
+  const transport = env.MAIL_TRANSPORT?.trim().toLowerCase();
+  if (!transport) return 'MAIL_TRANSPORT es obligatorio en producción y no hay un valor por defecto: ningún transporte real está implementado todavía.';
   if (transport === 'outbox') {
     return 'MAIL_TRANSPORT=outbox no puede usarse en producción: guarda los links de recuperación en la base.';
   }

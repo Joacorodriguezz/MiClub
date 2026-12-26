@@ -52,7 +52,10 @@ afterAll(async () => {
 
 describe('seed de demostración', () => {
   it('se niega a correr en producción', () => {
-    expect(() => assertNotProduction({ NODE_ENV: 'production' })).toThrow(/NODE_ENV=production/);
+    expect(() => assertNotProduction({ NODE_ENV: 'production' })).toThrow(/NODE_ENV=development/);
+    // Sin NODE_ENV (o mal escrito) cuenta como producción: la demo tiene cuentas con contraseña conocida.
+    expect(() => assertNotProduction({})).toThrow(/NODE_ENV=development/);
+    expect(() => assertNotProduction({ NODE_ENV: 'staging' })).toThrow();
     expect(() => assertNotProduction({ NODE_ENV: 'development' })).not.toThrow();
   });
 
