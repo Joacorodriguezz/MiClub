@@ -5,6 +5,7 @@ import { createServices } from './config/services';
 import { startWorker } from './infrastructure/jobs/queue';
 import { createJobHandlers } from './jobs';
 import { createRuntimeClient } from './infrastructure/database/runtimeClient';
+import { assertDatabaseUtc } from './infrastructure/database/timezone';
 import { log } from './infrastructure/logging/logger';
 import { initSentry } from './infrastructure/observability/sentry';
 import { readAuthConfig } from './modules/auth/accessToken';
@@ -41,10 +42,6 @@ if (!auth && process.env.NODE_ENV === 'production') {
   process.exit(1);
 }
 
-const services = createConfiguredServices();
-const worker = services ? startWorker(services.client, createJobHandlers(services)) : null;
-if (services && worker) services.wakeWorker = worker.wake;
-
 function createConfiguredServices() {
   if (!auth) return undefined;
   try {
@@ -58,13 +55,6 @@ function createConfiguredServices() {
   }
 }
 
-// Con auth, /ready prueba el rol de runtime: es la conexión de todo el tráfico autenticado.
-const app = createApp({
-  auth,
-  services,
-  readinessProbe: auth ? () => checkRuntimeDatabase(auth.runtimeClient) : undefined,
-});
-
 function createAuth(): { runtimeClient: ReturnType<typeof createRuntimeClient> } | undefined {
   const databaseUrl = process.env.RUNTIME_DATABASE_URL?.trim();
   if (!databaseUrl || !readAuthConfig()) {
@@ -77,14 +67,42 @@ function createAuth(): { runtimeClient: ReturnType<typeof createRuntimeClient> }
   return { runtimeClient: createRuntimeClient(databaseUrl) };
 }
 
-const server = app.listen(PORT, '0.0.0.0', () => {
-  log({ level: 'info', msg: 'escuchando' });
-});
+/**
+ * La API no escucha ni procesa trabajos si la sesión de la base no está en UTC:
+ * adapter-pg correría las fechas y los jobs no arrancarían.
+ */
+async function start(): Promise<void> {
+  if (auth) {
+    try {
+      await assertDatabaseUtc(auth.runtimeClient);
+    } catch (error) {
+      log({ level: 'error', msg: error instanceof Error ? error.message : 'No se pudo comprobar la zona horaria de la base.' });
+      process.exit(1);
+    }
+  }
 
-// El hosting avisa antes de reemplazar la instancia: se termina lo que está en curso.
-process.once('SIGTERM', () => {
-  server.close();
-  void Promise.resolve(worker?.stop())
-    .then(() => auth?.runtimeClient.$disconnect())
-    .finally(() => process.exit(0));
-});
+  const services = createConfiguredServices();
+  const worker = services ? startWorker(services.client, createJobHandlers(services)) : null;
+  if (services && worker) services.wakeWorker = worker.wake;
+
+  // Con auth, /ready prueba el rol de runtime: es la conexión de todo el tráfico autenticado.
+  const app = createApp({
+    auth,
+    services,
+    readinessProbe: auth ? () => checkRuntimeDatabase(auth.runtimeClient) : undefined,
+  });
+
+  const server = app.listen(PORT, '0.0.0.0', () => {
+    log({ level: 'info', msg: 'escuchando' });
+  });
+
+  // El hosting avisa antes de reemplazar la instancia: se termina lo que está en curso.
+  process.once('SIGTERM', () => {
+    server.close();
+    void Promise.resolve(worker?.stop())
+      .then(() => auth?.runtimeClient.$disconnect())
+      .finally(() => process.exit(0));
+  });
+}
+
+void start();
