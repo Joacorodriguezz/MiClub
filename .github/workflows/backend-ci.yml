@@ -70,6 +70,11 @@ jobs:
       - name: Validar schema de Prisma
         run: npx prisma validate
 
+      # El typecheck corre antes del build, y `prisma generate` solo estaba en
+      # `prebuild`: sin cliente generado, @prisma/client no exporta sus tipos.
+      - name: Generar el cliente de Prisma
+        run: npm run prisma:generate
+
       - name: Typecheck
         run: npm run typecheck
 
