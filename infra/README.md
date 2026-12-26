@@ -57,6 +57,38 @@ No hay un DSN en el repo. Con la variable vacía el SDK no arranca. `SENTRY_DSN`
 no en GitHub Actions. El backend manda el error con el tag `module` y `club_id` si el header es
 un UUID; no manda usuario, headers, body ni variables locales.
 
+### Si hay DSN, abrirle la CSP al navegador
+
+La imagen del frontend trae una CSP que solo deja hablar al propio origen (`connect-src 'self'`). Para que el
+navegador pueda mandar errores a Sentry, el host del DSN tiene que estar en `connect-src`:
+
+- Construyendo la imagen con `--build-arg VITE_SENTRY_DSN=...`, el contenedor lo deriva solo (`csp-from-dsn.envsh`).
+- Si el DSN se incrusta por otro camino, definí `CSP_CONNECT_EXTRA` al arrancar el contenedor
+  (`https://oNNN.ingest.sentry.io`, varios separados por espacio). Un valor explícito gana sobre el derivado.
+
+## Encabezados de seguridad y proxy `/api`: qué repetir en Azure
+
+La web y la API comparten **un solo origen**: el navegador llama a `/api/...` y el contenedor web (nginx,
+[`frontend/nginx.conf`](../frontend/nginx.conf)) lo reenvía a la API. La sesión es una cookie `HttpOnly` +
+`SameSite=Lax` (`Secure` salvo `NODE_ENV=development|test`). Si el hosting de la web cambia (p. ej. Static Web Apps
+o Front Door delante), hay que **repetir** lo siguiente donde termine el tráfico del navegador:
+
+| Qué | Valor | Por qué |
+|---|---|---|
+| Ruta `/api/*` → API | mismo dominio que la web | La cookie no viaja a otro origen. No hace falta CORS |
+| `Content-Security-Policy` | `default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self' <host de Sentry>; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'self'` | Sin `unsafe-inline` ni `unsafe-eval`. El pago de Mercado Pago es una navegación, no necesita permiso |
+| `X-Content-Type-Options` | `nosniff` | |
+| `Referrer-Policy` | `no-referrer` | |
+| `X-Frame-Options` | `DENY` | Compatibilidad con navegadores sin `frame-ancestors` |
+| `Permissions-Policy` | `camera=(), microphone=(), geolocation=(), payment=()` | |
+| `Strict-Transport-Security` | `max-age=31536000` | Lo pone la API; en el borde con TLS (Front Door / Container Apps) también |
+| Sin cache en el HTML, cache largo en `/assets/` | `no-store` / `public, max-age=31536000, immutable` | |
+| `TRUST_PROXY` en la API | cantidad de proxies entre el cliente y la API (nginx = 1; **con el ingress de Container Apps delante, 2**) | De ahí sale la IP real del límite de intentos. Un número de menos cuenta a todos como una sola IP; uno de más deja que el cliente falsifique `X-Forwarded-For` |
+| `AUTH_BASE_URL`, `FRONTEND_URL` | el origen público de la web (`https://...`) | Emisor de los JWT, origen de la cookie y origen de confianza contra CSRF |
+| `NODE_ENV` | `production` explícito | Sin él, la API lo trata como producción igual, pero un valor mal escrito rompe el arranque a propósito |
+
+Con la plantilla propia del repo (la imagen), solo hace falta `API_UPSTREAM_URL` (la URL de la API, p. ej. `https://api.<env>.azurecontainerapps.io`).
+
 ## Fuera de alcance
 
 - Aprovisionar Azure: lo define el ADR 0001 y va en otros PR.

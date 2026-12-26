@@ -26,6 +26,20 @@ async function login(page: Page, email: string, password = PASSWORD) {
   await page.getByRole('button', { name: 'Ingresar' }).click();
 }
 
+/**
+ * La CSP de nginx (`default-src 'self'`, sin `unsafe-inline` en scripts) no puede romper nada de la app:
+ * el navegador deja un error en la consola por cada recurso o estilo que bloquea. Ninguno debe aparecer.
+ */
+const violations: string[] = [];
+test.beforeEach(({ page }) => {
+  violations.length = 0;
+  page.on('console', (message) => { if (/Content[- ]Security[- ]Policy/i.test(message.text())) violations.push(message.text()); });
+  page.on('pageerror', (error) => { if (/Content[- ]Security[- ]Policy/i.test(error.message)) violations.push(error.message); });
+});
+test.afterEach(() => {
+  expect(violations, 'la CSP bloqueó algo').toEqual([]);
+});
+
 /** A 390 px nada debe desbordar a los costados. */
 async function expectNoHorizontalScroll(page: Page) {
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
@@ -131,4 +145,19 @@ test('la sesión es una cookie HttpOnly que sobrevive a recargar, y no hay ning�
   await expect(page).toHaveURL(/\/ingresar/);
   await page.goto('/socio');
   await expect(page).toHaveURL(/\/ingresar/);
+});
+
+test('la página trae la CSP y los encabezados de seguridad, también en los pedidos a la API', async ({ page, request }) => {
+  const response = await page.goto('/ingresar');
+  const csp = response!.headers()['content-security-policy']!;
+  expect(csp).toContain("default-src 'self'");
+  expect(csp).toContain("frame-ancestors 'none'");
+  expect(csp).toContain("base-uri 'none'");
+  expect(csp.split(';').find((d) => d.trim().startsWith('script-src'))).not.toMatch(/unsafe-/);
+  expect(response!.headers()['x-content-type-options']).toBe('nosniff');
+  expect(response!.headers()['referrer-policy']).toBe('no-referrer');
+  // La API responde por el mismo origen, con sus propios encabezados (sin duplicar los de nginx).
+  const api = await request.get('/api/health');
+  expect(api.status()).toBe(200);
+  expect(api.headers()['content-security-policy']).toBe("default-src 'none'; frame-ancestors 'none'");
 });
