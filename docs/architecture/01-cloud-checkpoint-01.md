@@ -1,5 +1,9 @@
 # Arquitectura cloud de MiClub — checkpoint 01
 
+> **Reemplazado por el [ADR 0001](adr/0001-nube-demo-y-produccion.md) (2026-12-26).** Se descartan
+> Vercel, Render y Supabase; el desarrollo es local y el destino es Azure. Este documento se conserva
+> como registro del checkpoint 01; los archivos de `infra/` y `vercel.json` que cita se eliminaron.
+
 **Fecha de corte:** 28/09/2026  
 **Base examinada:** `development` en `ec016b3f44a2380e8ce08048e74a9a3e6b8441a5`  
 **Estado:** decisión de arquitectura cloud para el checkpoint 01. La configuración

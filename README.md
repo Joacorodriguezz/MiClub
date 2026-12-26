@@ -45,24 +45,23 @@ Detalle en [docs/09-ia-en-el-producto.md](docs/09-ia-en-el-producto.md).
 
 | Componente | Elección |
 |---|---|
-| Frontend | React + Vite + TypeScript, desplegado en **Vercel** (CDN) |
-| Backend / API | Node.js + Express + TypeScript, desplegado en **Render** (Web Service) |
-| Persistencia | **Supabase Postgres**, con Row Level Security |
-| Auth | Supabase Auth |
-| Storage | Supabase Storage |
+| Frontend | React + Vite + TypeScript (SPA) |
+| Backend / API | Node.js + Express + TypeScript, en contenedor (`backend/Dockerfile`) |
+| Persistencia | **PostgreSQL 16** con Row Level Security |
+| Auth | Supabase Auth, **transitorio**: se reemplaza en un PR aparte |
+| Nube (destino) | **Azure** ([ADR 0001](docs/architecture/adr/0001-nube-demo-y-produccion.md)). No se usan Vercel, Render ni Supabase |
 | Jobs | Cola en Postgres + worker en el proceso de la API (`npm run jobs` para correrlos aparte) |
 | IA | Claude API con salida estructurada |
 | Pagos | Mercado Pago en modo marketplace (OAuth) |
 
-La topología cloud, el diagrama y la justificación por servicio están en
-[docs/architecture/01-cloud-checkpoint-01.md](docs/architecture/01-cloud-checkpoint-01.md).
-El setup inicial de infraestructura se documenta en [`infra/README.md`](infra/README.md).
-Contexto histórico del stack original (Next.js + Vercel Functions) en
-[docs/05-arquitectura.md](docs/05-arquitectura.md).
+El desarrollo es local y el destino es Azure (ADR 0001). La propuesta del checkpoint 01
+([docs/architecture/01-cloud-checkpoint-01.md](docs/architecture/01-cloud-checkpoint-01.md)) quedó
+reemplazada por el ADR. Qué hay de infraestructura en el repo: [`infra/README.md`](infra/README.md).
+Contexto histórico del stack original en [docs/05-arquitectura.md](docs/05-arquitectura.md).
 
 ## Correrlo en local
 
-Hace falta Node 22, Docker y un proyecto de Supabase para el login.
+Hace falta Node 22 y un PostgreSQL 16 local. El login todavía usa Supabase Auth (se reemplaza en un PR aparte); sin esa configuración, el ingreso avisa que falta configurarlo.
 
 ```bash
 docker run -d --name miclub-db -p 127.0.0.1:5432:5432 -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_DB=miclub postgres:16
@@ -97,8 +96,8 @@ Empezar por [CLAUDE.md](CLAUDE.md): contexto del proyecto y **reglas no negociab
 | [03 · MVP](docs/03-mvp.md) | Alcance cerrado: qué entra, qué no, criterios de aceptación |
 | [04 · Pagos y Mercado Pago](docs/04-pagos-y-mercadopago.md) | La decisión más cara del proyecto: cómo fluye la plata |
 | [05 · Arquitectura](docs/05-arquitectura.md) | Multi-tenancy, stack justificado, diseño cloud-native, seguridad |
-| [Arquitectura cloud · CP1](docs/architecture/01-cloud-checkpoint-01.md) | Diagrama cloud, servicios y setup de infraestructura |
-| [Infraestructura](infra/README.md) | Cómo provisionar Vercel, Render y Supabase |
+| [Arquitectura cloud · CP1](docs/architecture/01-cloud-checkpoint-01.md) | Propuesta histórica del checkpoint 01 (reemplazada por el ADR 0001) |
+| [Infraestructura](infra/README.md) | Desarrollo local, destino Azure y qué infraestructura hay en el repo |
 | [06 · Decisiones abiertas](docs/06-decisiones-abiertas.md) | Qué está decidido, qué no, y qué bloquea |
 | [07 · Roadmap](docs/07-roadmap.md) | Fases y orden de construcción |
 | [08 · Descubrimiento](docs/08-descubrimiento-club.md) | Guion de entrevista para hablar con clubes |

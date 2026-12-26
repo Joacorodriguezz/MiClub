@@ -25,7 +25,9 @@ y ningún tesorero le confía la recaudación a un tercero desconocido.
 **Impacto si se decide mal:** cambiar de agregador a marketplace después implica
 rehacer la integración, el onboarding, los términos y el pricing. Ver doc 04.
 
-**Estado: ✅ DECIDIDA (2026-08-25) — cuenta del club vía OAuth (marketplace).**
+**Estado (2026-12-26): reemplazada parcialmente por el [ADR 0001](architecture/adr/0001-nube-demo-y-produccion.md):** el stack de aplicación es React + Vite + Node/Express + Prisma + PostgreSQL, el desarrollo es local y el destino es Azure. No se usan Vercel, Render ni Supabase. El texto siguiente es el registro de la decisión original.
+
+**Estado original: ✅ DECIDIDA (2026-08-25) — cuenta del club vía OAuth (marketplace).**
 Consecuencias detalladas en el doc 04.
 
 ---

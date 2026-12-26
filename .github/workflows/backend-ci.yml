@@ -5,12 +5,10 @@ on:
     branches: [main, development]
     paths:
       - 'backend/**'
-      - 'infra/render.yaml'
       - '.github/workflows/backend-ci.yml'
   pull_request:
     paths:
       - 'backend/**'
-      - 'infra/render.yaml'
       - '.github/workflows/backend-ci.yml'
   # Corrida manual desde Actions, por si un PR queda sin CI (p. ej. tras un
   # rebase mientras GitHub lo marcaba con conflictos y no disparó el workflow).

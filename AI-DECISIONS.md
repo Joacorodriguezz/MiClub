@@ -1067,6 +1067,29 @@ conservando toda la funcionalidad de #17/#18 y todas las correcciones de `develo
 
 ---
 
+## AID-034 · Se sacan Vercel y Render del proyecto
+
+**Fecha:** 2026-12-26 · **Responsable:** pendiente de revisión por el equipo
+
+**Problema abordado.** El dueño descartó Vercel, Render y Supabase (todo pasa a Azure, ADR 0001). El repo
+seguía con su configuración y sus jobs de deploy.
+
+**Prompt / Herramienta.** Claude Code. Pedido: borrar la configuración de Vercel y Render y actualizar la
+documentación, sin reescribir historia y sin tocar el código de Supabase Auth.
+
+**Salida de la IA.**
+- Se borraron el job `deploy-frontend`, `infra/render.yaml`, `infra/verify-setup.sh` y `frontend/vercel.json`.
+  El `vercel.json` solo tenía build de Vite y el rewrite SPA: nada que frene deploys automáticos de Git
+  (el "Ignored Build Step" que se vio en el PR es un ajuste del panel de Vercel).
+- Los orígenes CORS salen solo de configuración; el test usa dominios de ejemplo.
+- Se actualizaron CLAUDE.md (D6), README, docs 05, 06 y 15, `infra/README.md` y `infra/environments.md`.
+  El checkpoint 01, ONE-PAGER y las entradas viejas de este log quedan, con nota de "reemplazado por el ADR 0001".
+
+**Validación y corrección humana.** Pendiente. Quedan por hacer desde los paneles: dar de baja los proyectos
+y rotar tokens (la IA no toca servicios remotos), y borrar los secrets de Actions que ya no se usan.
+
+---
+
 ## Plantilla para nuevas entradas
 
 ```markdown

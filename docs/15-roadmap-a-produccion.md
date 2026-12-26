@@ -25,8 +25,8 @@
 - **Modelo de permisos por club.** El owner asigna permisos a roles administrativos (tesorero, cobrador). Hoy #24 deja `requireRole(OWNER, ADMIN)`, que no refleja esto. Es el cambio de mayor impacto de producto y debe ir antes de la muestra.
 - Cerrar `UPDATE(deleted_at)` en membresías, y decidir 2FA (`aal`) para roles de dinero.
 - Decidir si la tabla `accounts` lleva FK (decisión de dominio, queda en #24).
-- Auditoría de grants y RLS en Supabase (incidente de septiembre por RLS mal configurado en otros proyectos).
-- Rotar tokens solo si la revisión manual de Vercel muestra accesos no reconocidos.
+- Auditoría de grants y RLS en la base de cada ambiente (incidente de septiembre por RLS mal configurado en otros proyectos).
+- Dar de baja los proyectos de Vercel, Render y Supabase y rotar sus tokens o claves, desde sus paneles (ya no se usan; ADR 0001).
 - Permisos mínimos y pin por SHA en GitHub Actions; `npm audit` en CI.
 - Prisma CLI con advisory high sin versión estable que lo corrija: seguir el upstream y registrar la excepción.
 
@@ -53,7 +53,7 @@ Según doc 14, en orden:
 - Confirmar fecha con la cátedra (pendiente).
 - **Guía integrada:** confirmar en el enunciado si es requisito del TPI (pendiente). Si lo es, entra antes que el asistente.
 - **Asistente de consultas (doc 13):** decisión de MVP pendiente (D13). Solo entra si la decisión es sí y si se resuelve la pregunta de datos personales (Fase F).
-- Verificación manual de UX con Supabase Auth real: login, restauración de sesión, teclado. #19 no lo verificó.
+- Verificación manual de UX con la auth real: login, restauración de sesión, teclado. #19 no lo verificó.
 
 ### Fase E · Nube (enero–abril)
 
@@ -72,11 +72,10 @@ Decisión vigente en memoria: **demo en Azure con créditos de estudiante; produ
 ### Fase F · Legal y operación (en paralelo, antes de H4)
 
 - Política de privacidad y términos de uso.
-- Acuerdo de tratamiento de datos (DPA) con cada proveedor (Supabase, Render o Azure, Vercel, Sentry, proveedor de IA).
+- Acuerdo de tratamiento de datos (DPA) con cada proveedor (Azure, Sentry, proveedor de IA).
 - **Transferencia internacional** si el texto de las consultas sale a un proveedor de IA (Ley 25.326, art. 12). Bloquea el asistente hasta resolverse.
 - Datos de menores: los socios de un club pueden ser menores. Definir qué se guarda y quién lo ve.
 - Cuenta de Mercado Pago a nombre del club (D1 ya decidido).
-- Plan de pago de Vercel: el plan Hobby no permite uso comercial. Pasar a Pro antes de cobrar a un club.
 
 ### Fase G · Piloto con un club (después de H3)
 
@@ -105,7 +104,7 @@ Decisión vigente en memoria: **demo en Azure con créditos de estudiante; produ
 | Estrategia de tests sin línea base | testing | A | Pendiente en #21 |
 | Asistente de consultas: decisión de MVP y datos personales | IA / legal | D y F | Pendiente |
 | Privacidad, DPA, menores | legal | F | Pendiente |
-| Vercel Hobby no comercial | operación | F | Pendiente |
+| Vercel, Render y Supabase abandonados: dar de baja sus proyectos | operación | F | Pendiente |
 
 ## 4. Qué no está en este roadmap
 

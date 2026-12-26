@@ -1,5 +1,5 @@
-# API de MiClub. Sirve en cualquier plataforma de contenedores (Render, Cloud Run, Azure
-# Container Apps). La misma imagen corre los trabajos programados: `node dist/jobs.js`.
+# API de MiClub. Sirve en cualquier plataforma de contenedores (Azure Container Apps,
+# Cloud Run). La misma imagen corre los trabajos programados: `node dist/jobs.js`.
 FROM node:22-slim AS build
 WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends openssl ca-certificates && rm -rf /var/lib/apt/lists/*

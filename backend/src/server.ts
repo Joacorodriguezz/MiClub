@@ -11,7 +11,7 @@ import { readAuthConfig } from './modules/auth/accessToken';
 
 /**
  * Punto de entrada del proceso. Levanta el servidor HTTP.
- * Render inyecta PORT; en local usa 3000. Bind 0.0.0.0 para el Web Service.
+ * El ambiente inyecta PORT; en local usa 3000. Bind 0.0.0.0 para correr en un contenedor.
  */
 if (!initSentry()) {
   log({ level: 'info', msg: 'Sentry desactivado: falta SENTRY_DSN' });

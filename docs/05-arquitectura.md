@@ -84,6 +84,11 @@ Es **RLS + pooling de conexiones**. Los tres pueden filtrar datos entre clubes s
 contexto de tenant se setea mal o se reusa una conexión sucia. Presupuestá tiempo
 para resolver eso bien, sea cual sea la elección.
 
+> **⚠️ Revisión (2026-12-26) — hosting.** Se descartan Vercel, Render y Supabase. El
+> desarrollo es local y el destino es **Azure**, según el
+> [ADR 0001](architecture/adr/0001-nube-demo-y-produccion.md). Lo que sigue sobre
+> Vercel y Supabase es registro histórico de la evaluación.
+>
 > **⚠️ Revisión (2026-09-18) — D6 cambiado.** La decisión original de esta sección
 > (Next.js + Vercel + Supabase) fue revertida. El stack vigente es **React + Vite +
 > TypeScript** en el frontend y **Node.js + Express + Prisma + PostgreSQL** en el

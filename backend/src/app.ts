@@ -22,7 +22,7 @@ import { errorHandler } from './shared/http/error-handler';
  */
 export type ReadinessProbe = () => Promise<unknown>;
 
-/** La sonda no puede colgar el health check de Render. */
+/** La sonda no puede colgar el health check del orquestador. */
 const READINESS_TIMEOUT_MS = 2000;
 /** Un monitor frecuente no golpea la base en cada request. */
 const READINESS_CACHE_MS = 5000;
