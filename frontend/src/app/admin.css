@@ -359,3 +359,14 @@ dl.history { margin-top: var(--e2); }
   .receipt { max-width: none; border: 1px solid #555; box-shadow: none; }
   .receipt > header { background: none; color: #000; border-bottom: 1px solid #555; }
 }
+
+/* Cuenta del socio: una columna sobria, con la navegación al pie */
+.member .pay-club select { flex: 1; min-width: 0; padding: var(--e2) var(--e3); border: 1px solid rgb(255 255 255 / 0.4); border-radius: var(--r-campo, 0.5rem); background: transparent; color: inherit; font: inherit; }
+.member .pay-club select option { color: var(--tinta); background: var(--hoja); }
+.member-page { flex: 1; display: flex; flex-direction: column; }
+.member-page > h1 { margin-top: 0; }
+.member-nav { display: flex; flex-wrap: wrap; justify-content: space-around; gap: var(--e2) var(--e4); margin: var(--e5) calc(-1 * var(--e4)) 0; padding: var(--e3) var(--e4); border-top: 1px solid var(--linea); background: var(--hoja); }
+.member-nav a, .member-nav button { padding: var(--e2) var(--e3); font-weight: 600; }
+.member-nav a.active { text-decoration: underline; text-underline-offset: 0.3em; }
+.invite-link { display: grid; gap: var(--e3); margin-top: var(--e3); }
+.invite-link input { width: 100%; }

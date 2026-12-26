@@ -85,3 +85,20 @@ export interface Receipt {
   method: Statement['payments'][number]['method']; paidAt: string; externalReference: string | null;
   reversal: { reason: string } | null; applied: { concept: string; amountCents: number }[];
 }
+
+/** Cuenta del socio (`/me/...`): solo lo suyo. */
+export interface MemberClub { id: string; name: string; color: string | null }
+export interface MemberAccount {
+  id: string; name: string; status: 'UP_TO_DATE' | 'IN_ARREARS'; debtCents: number; overdueCents: number; creditCents: number;
+  people: { id: string; firstName: string; lastName: string; status: 'ACTIVE' | 'SUSPENDED' | 'INACTIVE' }[];
+}
+export interface MemberCharge {
+  id: string; concept: string; dueDate: string; amountCents: number; adjustedCents: number; paidCents: number;
+  outstandingCents: number; overdue: boolean; status: 'PENDING' | 'PARTIAL' | 'PAID' | 'VOIDED' | 'WAIVED';
+}
+export interface MemberPayment {
+  id: string; amountCents: number; appliedCents: number; method: 'CASH' | 'TRANSFER' | 'MERCADO_PAGO' | 'OTHER';
+  paidAt: string; externalReference: string | null; reversal: { reason: string } | null;
+}
+export interface Invitation { id: string; email: string; expiresAt: string; role?: Role; relation?: string }
+export interface InvitationCreated { id: string; email: string; expiresAt: string; link: string | null }
