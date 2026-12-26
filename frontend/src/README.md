@@ -29,4 +29,4 @@ descarga sin el código de administración. `/estado` muestra `/health` y `/read
 - Las acciones abren un `Dialog` (`shared/components/`) y las definitivas pasan por `Confirm`.
 - Los pedidos pasan por `useClub()` (con token y club) o por `request()` (públicos).
 - Los importes viajan en centavos enteros. `pesos()` y `parsePesos()` son la única conversión.
-- Sin `VITE_SUPABASE_URL` y `VITE_SUPABASE_ANON_KEY`, el ingreso avisa que falta configurarlo.
+- Sin `VITE_API_URL`, la app avisa que falta configurar la dirección de la API.

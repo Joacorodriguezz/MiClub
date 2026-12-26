@@ -12,5 +12,5 @@ export function tenantGuard(auth: SessionAuth | undefined): RequestHandler {
       res.status(503).json({ error: 'El servicio no está disponible. Probá de nuevo en un minuto' });
     };
   }
-  return requireSession(auth.runtimeClient, auth.keys);
+  return requireSession(auth);
 }

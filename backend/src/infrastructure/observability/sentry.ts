@@ -47,6 +47,9 @@ export function moduleFromPath(path: string): string {
   if (path === '/session' || path.startsWith('/session/')) {
     return 'auth';
   }
+  if (path === '/api/auth' || path.startsWith('/api/auth/')) {
+    return 'auth';
+  }
   const segments = path.split('/').filter(Boolean);
   // Las rutas de negocio van bajo /api/v1: el módulo es el segmento siguiente.
   const segment = segments[0] === 'api' && segments[1] === 'v1' ? segments[2] : segments[0];

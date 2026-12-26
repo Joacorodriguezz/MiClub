@@ -9,13 +9,14 @@ La propuesta del checkpoint 01 (Vercel + Render + Supabase) queda como registro 
 [docs/architecture/01-cloud-checkpoint-01.md](../docs/architecture/01-cloud-checkpoint-01.md),
 **reemplazada por el ADR 0001**.
 
-> Pendiente conocido: el login todavía usa Supabase Auth (`frontend/src/features/auth`, `SUPABASE_URL`
-> en la API). Se reemplaza en un PR aparte; hasta entonces el ingreso necesita esa configuración.
+> El login es propio (Better Auth dentro de la API, ADR 0002) y el entorno local corre entero con
+> [`docker-compose.yml`](../docker-compose.yml): sin ningún servicio externo.
 
 ## Qué hay en el repo
 
 | Pieza | Para qué |
 |---|---|
+| [`docker-compose.yml`](../docker-compose.yml) | Entorno local completo: Postgres 16 (UTC, volumen), migraciones, roles, seed de demostración, API y frontend. Solo desarrollo |
 | [`backend/Dockerfile`](../backend/Dockerfile) | Imagen de la API y de los trabajos (`node dist/jobs.js`). Corre en cualquier plataforma de contenedores; el destino es Azure Container Apps |
 | [`.github/workflows/backend-ci.yml`](../.github/workflows/backend-ci.yml) | Lint, typecheck, build, tests, migraciones en base efímera, drift, aislamiento y build de la imagen. **No migra ni despliega ningún ambiente** |
 | [`.github/workflows/frontend-ci.yml`](../.github/workflows/frontend-ci.yml) | Lint, tests y build del frontend. No publica |

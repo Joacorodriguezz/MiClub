@@ -23,9 +23,9 @@ const SETUP = [
 ];
 
 export function OrganizationLayout() {
-  const { session, recovering } = useAuth();
+  const { session } = useAuth();
   if (session === undefined) return <main className="narrow"><Loading /></main>;
-  if (!session || recovering) return <Navigate to="/ingresar" replace />;
+  if (!session) return <Navigate to="/ingresar" replace />;
   return (
     <ClubProvider
       empty={(created) => <main className="narrow"><NewClub created={created} /></main>}
@@ -94,8 +94,8 @@ function ClubSwitch() {
 }
 
 function SignOut() {
-  const { supabase } = useAuth();
-  return <button type="button" className="link" onClick={() => void supabase?.auth.signOut()}><ExitIcon />Salir</button>;
+  const { signOut } = useAuth();
+  return <button type="button" className="link" onClick={() => void signOut()}><ExitIcon />Salir</button>;
 }
 
 /** Navegación del celular: lo de todos los días a mano y el resto en «Más». */

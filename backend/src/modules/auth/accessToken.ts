@@ -1,63 +1,45 @@
-import { createRemoteJWKSet, errors as joseErrors, jwtVerify, type JWTVerifyGetKey } from 'jose';
+import { errors as joseErrors, jwtVerify, type JWTVerifyGetKey } from 'jose';
+import { AUTH_BASE_PATH, JWT_AUDIENCE } from './identityConstants';
 import { AuthUnavailableError, UnauthorizedError } from './errors';
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
- * Supabase firma los access tokens con claves asimétricas y publica las públicas
- * en JWKS. No se aceptan tokens HS256: la API no guarda ningún secret de firma.
+ * La identidad propia firma los access tokens con ES256 y la API los valida contra el
+ * JWKS de esa misma identidad. No se aceptan HS256 ni `alg: none`: la API no guarda
+ * ningún secret de firma que se pueda usar para falsificar un token.
  */
-const ALLOWED_ALGORITHMS = ['ES256', 'RS256'];
+const ALLOWED_ALGORITHMS = ['ES256'];
 
 export type AccessTokenConfig = {
   issuer: string;
-  audience: 'authenticated';
+  audience: string;
   keys: JWTVerifyGetKey;
 };
 
-/** Un JWKS por URL: `jose` cachea las claves y las refresca ante un `kid` nuevo. */
-const remoteKeySets = new Map<string, JWTVerifyGetKey>();
-
-function remoteKeys(issuer: string): JWTVerifyGetKey {
-  let keys = remoteKeySets.get(issuer);
-  if (!keys) {
-    keys = createRemoteJWKSet(new URL(`${issuer}/.well-known/jwks.json`));
-    remoteKeySets.set(issuer, keys);
-  }
-  return keys;
-}
-
 /**
- * Lee la config del JWT de Supabase. Null si falta `SUPABASE_URL` o no es http(s).
- * `keys` reemplaza el JWKS remoto (tests). No hay valores por defecto.
+ * Lee la config del JWT. Null si falta `AUTH_BASE_URL` (http/https) o las claves.
+ * `keys` son las claves públicas de la identidad (`Identity.keys`) o, en tests, un
+ * JWKS local. No hay valores por defecto: sin claves no se valida nada.
  */
-export function readAuthConfig(
-  env: NodeJS.ProcessEnv = process.env,
-  keys?: JWTVerifyGetKey,
-): AccessTokenConfig | null {
-  const supabaseUrl = env.SUPABASE_URL?.trim().replace(/\/$/, '');
-  if (!supabaseUrl || !/^https?:\/\//.test(supabaseUrl)) {
+export function readAuthConfig(env: NodeJS.ProcessEnv = process.env, keys?: JWTVerifyGetKey): AccessTokenConfig | null {
+  const baseUrl = env.AUTH_BASE_URL?.trim().replace(/\/+$/, '');
+  if (!baseUrl || !/^https?:\/\//.test(baseUrl) || !keys) {
     return null;
   }
-  const issuer = `${supabaseUrl}/auth/v1`;
-  return {
-    issuer,
-    audience: 'authenticated',
-    keys: keys ?? remoteKeys(issuer),
-  };
+  return { issuer: `${baseUrl}${AUTH_BASE_PATH}`, audience: JWT_AUDIENCE, keys };
 }
 
 /**
- * Valida un access token de Supabase Auth contra el JWKS del proyecto.
- * Exige emisor, audiencia `authenticated`, vencimiento y `role = authenticated`.
+ * Valida un access token. Exige firma, emisor, audiencia, vencimiento y `sub` UUID.
  * No devuelve el email ni ningún otro claim.
  */
 export async function verifyAccessToken(
   token: string,
   config: AccessTokenConfig,
-): Promise<{ authUserId: string }> {
-  const { authUserId } = await verifyIdentity(token, config);
-  return { authUserId };
+): Promise<{ authUserId: string; sessionId: string | null }> {
+  const { authUserId, sessionId } = await verifyIdentity(token, config);
+  return { authUserId, sessionId };
 }
 
 /**
@@ -67,7 +49,7 @@ export async function verifyAccessToken(
 export async function verifyIdentity(
   token: string,
   config: AccessTokenConfig,
-): Promise<{ authUserId: string; email: string | null }> {
+): Promise<{ authUserId: string; email: string | null; sessionId: string | null }> {
   let payload;
   try {
     ({ payload } = await jwtVerify(token, config.keys, {
@@ -77,8 +59,8 @@ export async function verifyIdentity(
       requiredClaims: ['exp', 'sub'],
     }));
   } catch (error) {
-    // Si el JWKS no se pudo descargar no es culpa del token: 503, no 401.
-    if (error instanceof joseErrors.JWKSTimeout || !(error instanceof joseErrors.JOSEError)) {
+    // Si las claves no se pudieron leer no es culpa del token: 503, no 401.
+    if (!(error instanceof joseErrors.JOSEError)) {
       throw new AuthUnavailableError();
     }
     throw new UnauthorizedError();
@@ -88,12 +70,13 @@ export async function verifyIdentity(
     throw new UnauthorizedError();
   }
 
-  if (payload.role !== 'authenticated' || typeof payload.sub !== 'string' || !UUID_PATTERN.test(payload.sub)) {
+  if (typeof payload.sub !== 'string' || !UUID_PATTERN.test(payload.sub)) {
     throw new UnauthorizedError();
   }
 
   return {
     authUserId: payload.sub,
     email: typeof payload.email === 'string' && payload.email ? payload.email.toLowerCase() : null,
+    sessionId: typeof payload.sid === 'string' && UUID_PATTERN.test(payload.sid) ? payload.sid : null,
   };
 }

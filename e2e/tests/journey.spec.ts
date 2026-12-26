@@ -1,0 +1,103 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { expect, test, type Page } from '@playwright/test';
+
+/**
+ * Cuentas de DEMOSTRACIÓN del seed (datos inventados, solo entorno local). La contraseña no
+ * está en el repo: sale de `DEMO_PASSWORD` o del `.env` de la raíz (`npm run local:init`).
+ */
+function demoPassword(): string {
+  const fromEnv = process.env.DEMO_PASSWORD?.trim();
+  if (fromEnv) return fromEnv;
+  const file = join(__dirname, '..', '..', '.env');
+  const line = existsSync(file) ? readFileSync(file, 'utf8').split(/\r?\n/).find((l) => l.startsWith('DEMO_PASSWORD=')) : undefined;
+  const value = line?.slice('DEMO_PASSWORD='.length).trim();
+  if (!value) throw new Error('Falta DEMO_PASSWORD: definila o corré `npm run local:init` en la raíz del repo.');
+  return value;
+}
+const PASSWORD = demoPassword();
+const FAMILY = 'familia.ibarra@demo.miclub.test';
+const OWNER = 'dueno.alerces@demo.miclub.test';
+
+async function login(page: Page, email: string, password = PASSWORD) {
+  await page.goto('/ingresar');
+  await page.getByLabel('Email').fill(email);
+  await page.getByLabel('Contraseña').fill(password);
+  await page.getByRole('button', { name: 'Ingresar' }).click();
+}
+
+/** A 390 px nada debe desbordar a los costados. */
+async function expectNoHorizontalScroll(page: Page) {
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  expect(overflow, 'desborda horizontalmente').toBeLessThanOrEqual(0);
+}
+
+test('el socio ingresa, ve su deuda y empieza a pagar', async ({ page }) => {
+  await login(page, FAMILY);
+  await expect(page).toHaveURL(/\/socio$/);
+  await expect(page.getByRole('heading', { name: /Ibarra/ })).toBeVisible();
+  // La familia con dos hijos: los tres nombres en una sola cuenta.
+  await expect(page.getByTestId('people')).toContainText('Marcela');
+  await expect(page.getByTestId('people')).toContainText('Tomás');
+  await expect(page.getByTestId('people')).toContainText('Lola');
+  // Debe cuotas: aparecen como cupones y hay un total.
+  await expect(page.getByText('Total')).toBeVisible();
+  await expectNoHorizontalScroll(page);
+  await page.screenshot({ path: 'test-results/socio-inicio-390.png', fullPage: true });
+
+  await page.getByRole('button', { name: 'Pagar con Mercado Pago' }).click();
+  await expect(page).toHaveURL(/\/pago-simulado/);
+  await expect(page.getByRole('heading', { name: 'Pago simulado' })).toBeVisible();
+  await expect(page.getByText('no es Mercado Pago y no se cobra nada')).toBeVisible();
+  await expectNoHorizontalScroll(page);
+
+  // Volver mantiene la sesión; sus pagos están en su pantalla.
+  await page.getByRole('link', { name: 'Volver a mis cuotas' }).click();
+  await expect(page.getByRole('heading', { name: /Ibarra/ })).toBeVisible();
+  await page.getByRole('link', { name: 'Mis pagos' }).click();
+  await expect(page.getByRole('heading', { name: 'Mis pagos' })).toBeVisible();
+});
+
+test('el dueño invita a un socio, que acepta y ve solo lo suyo', async ({ page, browser }) => {
+  const invited = `e2e-${Date.now()}@demo.miclub.test`;
+  await login(page, OWNER);
+  await expect(page).toHaveURL(/\/$/);
+
+  // Elige un socio del padrón y abre su acceso.
+  await page.goto('/cuentas?buscar=Acosta');
+  await page.getByText(/^Acosta,/).first().click();
+  await expect(page.getByRole('heading', { name: /Acosta/ })).toBeVisible();
+  await page.getByRole('button', { name: 'Acceso del socio' }).first().click();
+  await page.getByLabel('Email de quien va a ver las cuotas').fill(invited);
+  await page.getByRole('button', { name: 'Invitar', exact: true }).click();
+  const link = await page.getByLabel('Link de la invitación').inputValue();
+  expect(link).toMatch(/\/invitacion#[\w-]{40,}$/);
+  await expectNoHorizontalScroll(page);
+
+  // La persona invitada abre el link en un navegador limpio y define su contraseña.
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: 'es-AR' });
+  try {
+    const guest = await context.newPage();
+    await guest.goto(link);
+    await expect(guest.getByRole('heading', { name: 'Te invitaron a MiClub' })).toBeVisible();
+    await expect(guest.getByText(invited)).toBeVisible();
+    await guest.getByLabel('Elegí tu contraseña').fill('una-clave-propia-2026');
+    await guest.getByRole('button', { name: 'Crear mi cuenta y aceptar' }).click();
+    await expect(guest).toHaveURL(/\/socio$/);
+    await expect(guest.getByRole('heading', { name: /Acosta/ })).toBeVisible();
+    // Solo ve lo suyo: nada de la familia Ibarra ni de otros socios.
+    await expect(guest.locator('body')).not.toContainText('Ibarra');
+    await expect(guest.getByText('Administrar')).toHaveCount(0);
+    await expectNoHorizontalScroll(guest);
+    await guest.screenshot({ path: 'test-results/invitado-390.png', fullPage: true });
+
+    // El link ya no sirve: un solo uso.
+    await guest.goto(link);
+    await expect(guest.getByText(/no es válida o venció/)).toBeVisible();
+    // Y sus rutas de administración no le abren nada.
+    await guest.goto('/cuentas');
+    await expect(guest.getByText('Socios', { exact: true })).toHaveCount(0);
+  } finally {
+    await context.close();
+  }
+});

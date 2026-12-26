@@ -1,33 +1,26 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
-import { Navigate } from 'react-router-dom';
+import { Navigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../features/auth/AuthContext';
+import { requestPasswordReset } from '../features/auth/identity';
+import { safeReturn } from '../features/auth/return';
 import { Crest, Field, Notice, Stub } from '../shared/components/ui';
 import { useAction } from '../shared/hooks/useQuery';
 
-type Mode = 'login' | 'register' | 'recover';
-const TITLES = { login: 'Ingresar', register: 'Crear cuenta', recover: 'Recuperar contraseña' };
+type Mode = 'login' | 'recover';
+const TITLES = { login: 'Ingresar', recover: 'Recuperar contraseña' };
 
 export function LoginPage() {
-  const { supabase, session, recovering, finishRecovery } = useAuth();
+  const { session, signIn } = useAuth();
+  const [params] = useSearchParams();
   const [mode, setMode] = useState<Mode>('login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [sent, setSent] = useState('');
+  const [sent, setSent] = useState(params.get('listo') ? 'Listo: ya podés ingresar con tu contraseña nueva.' : '');
   const { run, busy, error, setError } = useAction();
-  const title = recovering ? 'Elegí una contraseña nueva' : TITLES[mode];
+  const title = TITLES[mode];
   useEffect(() => { document.title = `${title} | MiClub`; }, [title]);
 
-  if (!supabase) {
-    return (
-      <Gate>
-        <h1>Ingresar</h1>
-        <Notice>
-          El ingreso no está configurado en este ambiente: faltan VITE_SUPABASE_URL y VITE_SUPABASE_ANON_KEY.
-        </Notice>
-      </Gate>
-    );
-  }
-  if (session && !recovering) return <Navigate to="/" replace />;
+  if (session) return <Navigate to={safeReturn(params.get('volver')) ?? '/entrar'} replace />;
 
   const go = (next: Mode) => {
     setMode(next);
@@ -38,28 +31,12 @@ export function LoginPage() {
   function submit(event: FormEvent) {
     event.preventDefault();
     void run(async () => {
-      const auth = supabase!.auth;
       const address = email.trim();
-      if (recovering) {
-        const { error: failed } = await auth.updateUser({ password });
-        if (failed) throw new Error('No se pudo cambiar la contraseña. Pedí un link nuevo o elegí otra.');
-        finishRecovery();
-      } else if (mode === 'login') {
-        const { error: failed } = await auth.signInWithPassword({ email: address, password });
-        if (failed) {
-          throw new Error(failed.code === 'email_not_confirmed'
-            ? 'Falta confirmar tu email. Revisá tu casilla.'
-            : failed.status === 400 ? 'El email o la contraseña no coinciden.' : 'No se pudo ingresar. Probá de nuevo.');
-        }
-      } else if (mode === 'register') {
-        const { data, error: failed } = await auth.signUp({
-          email: address, password, options: { emailRedirectTo: window.location.origin },
-        });
-        if (failed) throw new Error(failed.code === 'weak_password' ? 'Elegí una contraseña más larga.' : 'No se pudo crear la cuenta. Probá de nuevo.');
-        if (!data.session) setSent('Te mandamos un email para confirmar la cuenta. Abrilo y volvé a ingresar.');
+      if (mode === 'login') {
+        await signIn(address, password);
       } else {
         // El mensaje es el mismo exista o no la cuenta: no se revela quién está registrado.
-        await auth.resetPasswordForEmail(address, { redirectTo: `${window.location.origin}/ingresar` });
+        await requestPasswordReset(address);
         setSent('Si hay una cuenta con ese email, te llega un link para elegir otra contraseña.');
       }
     });
@@ -69,37 +46,28 @@ export function LoginPage() {
     <Gate>
       <h1>{title}</h1>
       <form className="form" onSubmit={submit}>
-        {!recovering && (
-          <Field label="Email" hint={mode === 'recover' ? 'Te mandamos un link para elegir otra contraseña.' : undefined}>
-            <input type="email" autoComplete="username" required value={email} onChange={(e) => setEmail(e.target.value)} />
-          </Field>
-        )}
-        {(recovering || mode !== 'recover') && (
-          <Field label="Contraseña" hint={recovering || mode === 'register' ? 'Al menos 8 caracteres.' : undefined}>
-            <input type="password" required minLength={recovering || mode === 'register' ? 8 : undefined}
-              autoComplete={recovering || mode === 'register' ? 'new-password' : 'current-password'}
-              value={password} onChange={(e) => setPassword(e.target.value)} />
+        <Field label="Email" hint={mode === 'recover' ? 'Te mandamos un link para elegir otra contraseña.' : undefined}>
+          <input type="email" name="email" autoComplete="username" required value={email} onChange={(e) => setEmail(e.target.value)} />
+        </Field>
+        {mode === 'login' && (
+          <Field label="Contraseña">
+            <input type="password" name="password" required autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />
           </Field>
         )}
         <Notice>{error}</Notice>
         <Notice kind="ok">{sent}</Notice>
-        <button className="wide" disabled={busy}>
-          {busy ? 'Un momento…' : recovering ? 'Guardar contraseña' : mode === 'recover' ? 'Enviar link' : title}
-        </button>
+        <button className="wide" disabled={busy}>{busy ? 'Un momento…' : mode === 'recover' ? 'Enviar link' : title}</button>
       </form>
-      {!recovering && (
-        <nav aria-label="Otras opciones de ingreso">
-          {mode !== 'login' && <button type="button" className="link" onClick={() => go('login')}>Ya tengo cuenta</button>}
-          {mode === 'login' && <button type="button" className="link" onClick={() => go('recover')}>Olvidé mi contraseña</button>}
-          {mode !== 'register' && <button type="button" className="link" onClick={() => go('register')}>Crear una cuenta para mi club</button>}
-        </nav>
-      )}
+      <nav aria-label="Otras opciones de ingreso">
+        {mode === 'recover' && <button type="button" className="link" onClick={() => go('login')}>Ya tengo cuenta</button>}
+        {mode === 'login' && <button type="button" className="link" onClick={() => go('recover')}>Olvidé mi contraseña</button>}
+      </nav>
     </Gate>
   );
 }
 
 /** Portada: la cancha vista desde arriba y un cupón cobrado, que es de lo que se trata. */
-function Gate({ children }: { children: ReactNode }) {
+export function Gate({ children }: { children: ReactNode }) {
   return (
     <div className="gate">
       <header className="pitch">

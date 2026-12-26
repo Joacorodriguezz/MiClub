@@ -17,13 +17,10 @@ next-env.d.ts
 !.env.example
 
 
-# supabase
-.branches
-.temp
-supabase/.temp/
-
 # tests
 coverage/
+e2e/test-results/
+e2e/playwright-report/
 
 # logs
 *.log

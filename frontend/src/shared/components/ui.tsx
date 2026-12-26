@@ -26,13 +26,13 @@ export function Loading({ label = 'Cargando…' }: { label?: string }) {
 
 /** Contenido de una consulta: cargando, error con reintento, o los datos. */
 export function Loaded<T>({ query, children }: {
-  query: { data: T | null; error: string; loading: boolean; reload: () => void };
+  query: { data: T | null; error: string; retryable?: boolean; loading: boolean; reload: () => void };
   children: (data: T) => ReactNode;
 }) {
   return (
     <>
       {query.error && (
-        <Notice>{query.error} <button type="button" className="link" onClick={query.reload}>Reintentar</button></Notice>
+        <Notice>{query.error}{query.retryable !== false && <> <button type="button" className="link" onClick={query.reload}>Reintentar</button></>}</Notice>
       )}
       {query.data !== null ? children(query.data) : query.loading && <Loading />}
     </>

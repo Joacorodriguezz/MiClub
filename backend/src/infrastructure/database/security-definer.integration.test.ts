@@ -90,10 +90,11 @@ describe('rol de runtime', () => {
 
 describe('todas las funciones SECURITY DEFINER', () => {
   it('fijan search_path y no se pueden ejecutar como PUBLIC', async () => {
-    const rows = await db.$queryRaw<{ proname: string; proconfig: string[] | null; public_exec: boolean; app_exec: boolean }[]>`
+    const rows = await db.$queryRaw<{ proname: string; proconfig: string[] | null; public_exec: boolean; app_exec: boolean; member_exec: boolean }[]>`
       SELECT p.proname, p.proconfig,
              has_function_privilege('public', p.oid, 'EXECUTE') AS public_exec,
-             has_function_privilege('miclub_app', p.oid, 'EXECUTE') AS app_exec
+             has_function_privilege('miclub_app', p.oid, 'EXECUTE') AS app_exec,
+             has_function_privilege('miclub_member', p.oid, 'EXECUTE') AS member_exec
       FROM pg_proc p
       WHERE p.pronamespace = 'public'::regnamespace AND p.prosecdef`;
     expect(rows.length).toBeGreaterThan(5);
@@ -101,6 +102,72 @@ describe('todas las funciones SECURITY DEFINER', () => {
       expect(row.proconfig?.some((c) => c.startsWith('search_path=')), `${row.proname} sin search_path fijo`).toBe(true);
       expect(row.public_exec, `${row.proname} ejecutable por PUBLIC`).toBe(false);
       expect(row.app_exec, `${row.proname} no ejecutable por miclub_app`).toBe(true);
+      // El rol del socio solo lee: no acepta invitaciones, no crea vínculos, no invita. La única
+      // función que ejecuta es la que usan sus políticas para saber qué cuentas tiene vinculadas.
+      expect(row.member_exec, `${row.proname} y miclub_member`).toBe(row.proname === 'app_member_account_ids');
     }
+  });
+
+  it('las funciones del esquema auth no se pueden ejecutar como PUBLIC ni por los roles de los clubes', async () => {
+    const rows = await db.$queryRaw<{ proname: string; public_exec: boolean; app_exec: boolean; member_exec: boolean }[]>`
+      SELECT p.proname,
+             has_function_privilege('public', p.oid, 'EXECUTE') AS public_exec,
+             has_function_privilege('miclub_app', p.oid, 'EXECUTE') AS app_exec,
+             has_function_privilege('miclub_member', p.oid, 'EXECUTE') AS member_exec
+      FROM pg_proc p WHERE p.pronamespace = 'auth'::regnamespace`;
+    expect(rows.length).toBeGreaterThan(0);
+    for (const row of rows) {
+      expect(row.public_exec, `auth.${row.proname} ejecutable por PUBLIC`).toBe(false);
+      expect(row.app_exec, `auth.${row.proname} ejecutable por miclub_app`).toBe(false);
+      expect(row.member_exec, `auth.${row.proname} ejecutable por miclub_member`).toBe(false);
+    }
+  });
+});
+
+describe('app_remove_member', () => {
+  const removeMember = async (caller: string, org: string, membershipId: string) =>
+    (await runtime.$queryRaw<{ r: string }[]>`
+      SELECT app_remove_member(${caller}::uuid, ${org}::uuid, ${membershipId}::uuid) AS r`)[0]!.r;
+  const membershipOf = (authUserId: string, org: string) =>
+    db.organizationMembership.findFirstOrThrow({ where: { organizationId: org, user: { authUserId } } });
+
+  it('el rol de runtime no puede dar de baja a nadie por SQL directo, ni siquiera al OWNER', async () => {
+    await expect(
+      withTenant(orgA, (tx) => tx.$executeRaw`UPDATE organization_memberships SET deleted_at = now() WHERE organization_id = ${orgA}::uuid`, runtime),
+    ).rejects.toThrow(/permission denied/);
+    await expect(
+      withTenant(orgA, (tx) => tx.$queryRaw`SELECT id FROM organization_memberships WHERE organization_id = ${orgA}::uuid FOR UPDATE`, runtime),
+    ).rejects.toThrow(/permission denied/);
+    expect((await membershipOf(ownerA, orgA)).deletedAt).toBeNull();
+  });
+
+  it('un ADMIN no puede dar de baja a nadie, ni al OWNER ni a sí mismo', async () => {
+    const owner = await membershipOf(ownerA, orgA);
+    const admin = await membershipOf(adminA, orgA);
+    expect(await removeMember(adminA, orgA, owner.id)).toBe('forbidden');
+    expect(await removeMember(adminA, orgA, admin.id)).toBe('forbidden');
+    expect((await membershipOf(ownerA, orgA)).deletedAt).toBeNull();
+    expect((await membershipOf(adminA, orgA)).deletedAt).toBeNull();
+  });
+
+  it('el dueño de otro club no puede dar de baja a un miembro de este', async () => {
+    const admin = await membershipOf(adminA, orgA);
+    expect(await removeMember(ownerB, orgA, admin.id)).toBe('forbidden');
+    expect(await removeMember(randomUUID(), orgA, admin.id)).toBe('forbidden');
+  });
+
+  it('el único OWNER no puede darse de baja: el club no se queda sin dueño', async () => {
+    const owner = await membershipOf(ownerB, orgB);
+    expect(await removeMember(ownerB, orgB, owner.id)).toBe('last_owner');
+    expect((await membershipOf(ownerB, orgB)).deletedAt).toBeNull();
+  });
+
+  it('el OWNER da de baja a un ADMIN y no puede usar el id de un miembro de otro club', async () => {
+    const admin = await membershipOf(adminA, orgA);
+    const foreignOwner = await membershipOf(ownerB, orgB);
+    expect(await removeMember(ownerA, orgA, foreignOwner.id)).toBe('not_found');
+    expect(await removeMember(ownerA, orgA, admin.id)).toBe('ok');
+    expect((await membershipOf(adminA, orgA)).deletedAt).not.toBeNull();
+    expect(await removeMember(ownerA, orgA, admin.id)).toBe('not_found');
   });
 });

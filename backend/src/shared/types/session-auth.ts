@@ -1,5 +1,6 @@
 import type { PrismaClient } from '@prisma/client';
 import type { JWTVerifyGetKey } from 'jose';
+import type { IdentityPort } from './identity';
 
 /**
  * Configuración de auth que reciben los routers de negocio. Vive en `shared`
@@ -7,6 +8,14 @@ import type { JWTVerifyGetKey } from 'jose';
  */
 export type SessionAuth = {
   runtimeClient: PrismaClient;
-  /** Claves para validar el JWT. Sin esto, el JWKS público del proyecto Supabase. */
+  /** Claves públicas para validar el JWT (las de la propia identidad). Sin esto, el token no se valida. */
   keys?: JWTVerifyGetKey;
+  /**
+   * ¿La sesión del token (`sid`) sigue viva? Corta la sesión al instante cuando se cierra
+   * o se cambia la contraseña, sin esperar los 5 minutos del JWT. Sin esto, vale el JWT.
+   */
+  sessionAlive?: (sessionId: string) => Promise<boolean>;
+  identity?: IdentityPort;
+  /** URL pública del frontend, sin barra final: arma los links de invitación. */
+  frontendUrl?: string;
 };

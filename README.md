@@ -48,7 +48,7 @@ Detalle en [docs/09-ia-en-el-producto.md](docs/09-ia-en-el-producto.md).
 | Frontend | React + Vite + TypeScript (SPA) |
 | Backend / API | Node.js + Express + TypeScript, en contenedor (`backend/Dockerfile`) |
 | Persistencia | **PostgreSQL 16** con Row Level Security |
-| Auth | Supabase Auth, **transitorio**: se reemplaza en un PR aparte |
+| Auth | **Propia**: Better Auth dentro de la API (JWT ES256 de 5 minutos), tablas en el esquema `auth` ([ADR 0002](docs/architecture/adr/0002-autenticacion.md)) |
 | Nube (destino) | **Azure** ([ADR 0001](docs/architecture/adr/0001-nube-demo-y-produccion.md)). No se usan Vercel, Render ni Supabase |
 | Jobs | Cola en Postgres + worker en el proceso de la API (`npm run jobs` para correrlos aparte) |
 | IA | Claude API con salida estructurada |
@@ -61,29 +61,54 @@ Contexto histórico del stack original en [docs/05-arquitectura.md](docs/05-arqu
 
 ## Correrlo en local
 
-Hace falta Node 22 y un PostgreSQL 16 local. El login todavía usa Supabase Auth (se reemplaza en un PR aparte); sin esa configuración, el ingreso avisa que falta configurarlo.
+Hace falta **Docker** (Compose v2). Nada más: no hay ningún servicio externo.
 
 ```bash
-docker run -d --name miclub-db -p 127.0.0.1:5432:5432 -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_DB=miclub postgres:16
-
-cd backend
-cp .env.example .env      # DATABASE_URL=postgresql://postgres@localhost:5432/miclub
-npm ci
-npx prisma migrate deploy
-docker exec miclub-db psql -U postgres -d miclub -c "CREATE ROLE miclub_runtime LOGIN NOSUPERUSER NOBYPASSRLS IN ROLE miclub_app"
-npm run dev               # RUNTIME_DATABASE_URL=postgresql://miclub_runtime@localhost:5432/miclub
-
-cd ../frontend
-cp .env.example .env.local
-npm ci && npm run dev     # http://localhost:5173
+npm run local:init               # una vez: crea .env con contraseñas y claves ALEATORIAS y muestra la de la demo
+docker compose up --build        # primera vez: unos minutos
 ```
 
-Sin credenciales de Mercado Pago o de Claude, esas funciones quedan apagadas y el resto
-anda. Para una demo, crear el club desde la app y cargarle datos inventados con
-`npm run seed:demo -- <id del club>` (en `backend/`).
+El repo no guarda ninguna contraseña ni clave fija: `npm run local:init` (Node, sin dependencias; Windows, macOS y Linux) genera un
+`.env` ignorado por git, y el compose **se niega a arrancar** con un mensaje claro si falta alguno de sus valores. Para regenerarlo:
+`npm run local:init -- --force` y `docker compose down -v`.
 
-Tests: `npm test` en cada carpeta, y `npm run test:integration` en `backend/` con
-`DATABASE_URL` y `RUNTIME_DATABASE_URL` apuntando a una base **descartable**: la limpian.
+Levanta Postgres 16 (en UTC, con volumen persistente), aplica las migraciones, crea el dueño de las tablas y los
+roles de la API (**sin `BYPASSRLS`**), carga datos de demostración inventados y arranca la API y el frontend:
+
+| Qué | Dirección |
+|---|---|
+| App (frontend) | http://localhost:5180 |
+| API | http://localhost:3100 (`/health`) |
+| Postgres | `localhost:55432` (usuario `postgres`, contraseña `POSTGRES_PASSWORD` de tu `.env`) |
+
+Si alguno de esos puertos está ocupado, se cambia sin tocar el compose: `WEB_PORT=5181 API_PORT=3101 DB_PORT=55433 docker compose up --build`
+(o en el mismo `.env`; ver [`.env.docker.example`](.env.docker.example)). Para tener dos copias a la vez, además `COMPOSE_PROJECT_NAME=otro`.
+Para empezar de cero: `docker compose down -v`.
+
+**Usuarios de demostración** (todos con la contraseña `DEMO_PASSWORD` de tu `.env`, que `npm run local:init` muestra en pantalla; datos 100 % inventados):
+
+| Usuario | Qué es |
+|---|---|
+| `dueno.alerces@demo.miclub.test` | Dueña del Club Atlético Los Alerces (~40 socios) |
+| `tesoreria.alerces@demo.miclub.test` | Administrativo de Los Alerces, y además socio del mismo club |
+| `dueno.lagoazul@demo.miclub.test` | Dueño del Club Náutico Lago Azul |
+| `familia.ibarra@demo.miclub.test` | Socia titular de la familia Ibarra (ella y dos hijos): debe cuotas, con una pagada, una en parte y una vencida |
+| `socio.doble@demo.miclub.test` | Socio de **los dos clubes** (con deuda en Los Alerces, al día en Lago Azul) |
+
+El seed es idempotente (correrlo otra vez no duplica nada) y **se niega a correr con `NODE_ENV=production`** o sin `DEMO_PASSWORD`.
+El cobro es **simulado** (`PAYMENTS_PROVIDER=fake`): "Pagar" abre una página que explica que es un simulador y no registra ningún pago.
+Los links de invitación y de recuperación de contraseña no se mandan por mail: con `MAIL_TRANSPORT=outbox` se **ven y se copian en la app**
+(quien invita los ve al crear la invitación; el de recuperación queda en la tabla `auth.email_outbox`).
+
+Sin compose, a mano (Node 22 y un PostgreSQL 16 en UTC): crear un dueño con `CREATEROLE`, correr `npx prisma migrate deploy` en `backend/`,
+después `backend/scripts/db-roles.sql` con `psql -v runtime_password=… -v auth_password=…`, y completar el `.env` desde `backend/.env.example`
+(`npm run dev`; el seed es `npm run build && npm run seed`).
+
+Sin credenciales de Mercado Pago o de Claude, esas funciones quedan apagadas y el resto anda.
+
+**Pruebas.** `npm test` en `backend/` y `frontend/`; `npm run test:integration` en `backend/` con `DATABASE_URL`, `RUNTIME_DATABASE_URL` y
+`AUTH_DATABASE_URL` apuntando a una base **descartable** (la limpian; los roles salen de `db-roles.sql`). El recorrido en el navegador a 390 px
+(`e2e/`) corre contra el compose levantado (lee `DEMO_PASSWORD` del entorno o del `.env` de la raíz): `cd e2e && npm ci && npx playwright install chromium && E2E_WEB_URL=http://localhost:5180 npm test`.
 
 ## Documentación
 

@@ -1,5 +1,7 @@
 import { useState } from 'react';
 import { useClub, useClubQuery } from '../features/auth/AuthContext';
+import { InviteLink } from '../features/invitations/InviteLink';
+import { LinkOf } from '../features/invitations/PersonAccess';
 import { ColorField } from '../features/organizations/ColorField';
 import { NewClub } from '../layouts/OrganizationLayout/OrganizationLayout';
 import { roleLabel } from '../features/organizations/roles';
@@ -7,8 +9,8 @@ import { Confirm, Dialog } from '../shared/components/Dialog';
 import { PageHeader } from '../shared/components/layout';
 import { Field, Loaded, Money, Notice, Section, Table } from '../shared/components/ui';
 import { useAction } from '../shared/hooks/useQuery';
-import type { MercadoPago, Role } from '../shared/types/api';
-import { moment } from '../shared/utils/format';
+import type { Invitation, InvitationCreated, MercadoPago, Role } from '../shared/types/api';
+import { day, moment } from '../shared/utils/format';
 
 
 export function SettingsPage() {
@@ -143,6 +145,50 @@ function ClubColor({ owner }: { owner: boolean }) {
   );
 }
 
+function StaffInvitations() {
+  const { api } = useClub();
+  const query = useClubQuery<{ invitations: Invitation[] }>('/members/invitations');
+  const { run, busy, error } = useAction();
+  const [created, setCreated] = useState<InvitationCreated | null>(null);
+  const [shown, setShown] = useState<string | null>(null);
+  return (
+    <div style={{ marginTop: 'var(--e4)' }}>
+      <form className="sheet inline" onSubmit={(event) => {
+        event.preventDefault();
+        const element = event.currentTarget;
+        const body = Object.fromEntries(new FormData(element));
+        void run(async () => {
+          setCreated(await api<InvitationCreated>('/members/invitations', { method: 'POST', body }));
+          element.reset();
+          query.reload();
+        });
+      }}>
+        <Field label="Invitar al equipo" hint="Recibe un link para crear su contraseña. Va a poder administrar cobranza y padrón."><input name="email" type="email" required /></Field>
+        <button className="secondary" disabled={busy}>Invitar</button>
+      </form>
+      <Notice>{error}</Notice>
+      {created?.link && <InviteLink link={created.link} />}
+      {created && !created.link && <Notice kind="ok">Invitación enviada a {created.email}.</Notice>}
+      <Loaded query={query}>
+        {({ invitations }) => invitations.length > 0 ? (
+          <ul className="rows">
+            {invitations.map((i) => (
+              <li key={i.id} className="line">
+                <span>{i.email} <span className="tag wait">Invitación pendiente</span><small>Vence el {day(i.expiresAt)}</small></span>
+                <span className="row">
+                  <button type="button" className="link" onClick={() => setShown(shown === i.id ? null : i.id)}>Ver link</button>
+                  <button type="button" className="link" disabled={busy} onClick={() => void run(async () => { await api(`/members/invitations/${i.id}`, { method: 'DELETE' }); query.reload(); })}>Cancelar</button>
+                </span>
+              </li>
+            ))}
+          </ul>
+        ) : null}
+      </Loaded>
+      {shown && <LinkOf path={`/members/invitations/${shown}/link`} />}
+    </div>
+  );
+}
+
 function Members({ owner }: { owner: boolean }) {
   const { api } = useClub();
   const query = useClubQuery<{ members: { id: string; email: string; role: Role }[] }>('/members');
@@ -162,22 +208,7 @@ function Members({ owner }: { owner: boolean }) {
           </ul>
         )}
       </Loaded>
-      {owner && (
-        <form className="sheet inline" style={{ marginTop: 'var(--e4)' }} onSubmit={(event) => {
-          event.preventDefault();
-          const element = event.currentTarget;
-          const body = Object.fromEntries(new FormData(element));
-          void run(async () => {
-            await api('/members', { method: 'POST', body });
-            element.reset();
-            query.reload();
-          });
-        }}>
-          <Field label="Email" hint="Tiene que haber creado su cuenta antes."><input name="email" type="email" required /></Field>
-          <Field label="Rol"><select name="role"><option value="ADMIN">{roleLabel('ADMIN')}</option><option value="OWNER">{roleLabel('OWNER')}</option></select></Field>
-          <button className="secondary" disabled={busy}>Sumar persona</button>
-        </form>
-      )}
+      {owner && <StaffInvitations />}
       <Notice>{error}</Notice>
     </Section>
   );

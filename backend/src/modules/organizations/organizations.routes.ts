@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { Router } from 'express';
 import { z } from 'zod';
 import { withTenant } from '../../infrastructure/database/tenant';
-import { badRequest, notFound } from '../../shared/errors/http-error';
+import { badRequest, HttpError, notFound } from '../../shared/errors/http-error';
 import { asyncHandler } from '../../shared/http/async-handler';
 import { tenantRoute } from '../../shared/http/routes';
 import { normalizeText } from '../../shared/utils/text';
@@ -126,18 +126,15 @@ export function createOrganizationsRouter(auth?: SessionAuth): Router {
     '/members/:id',
     tenantRoute(
       auth,
-      ({ req, organizationId, run, userId }) => {
+      ({ req, organizationId, authUserId, run, userId }) => {
         const id = parseUuid(req.params.id, 'id');
         return run(async (tx) => {
-          // Bloquea las membresías: dos bajas simultáneas no pueden dejar al club sin dueño.
-          await tx.$queryRaw`SELECT id FROM organization_memberships WHERE organization_id = ${organizationId}::uuid FOR UPDATE`;
-          const member = await tx.organizationMembership.findFirst({ where: { organizationId, id, deletedAt: null } });
-          if (!member) throw notFound('Miembro inexistente');
-          if (member.role === 'OWNER') {
-            const owners = await tx.organizationMembership.count({ where: { organizationId, role: 'OWNER', deletedAt: null } });
-            if (owners < 2) throw badRequest('El club no puede quedarse sin dueño');
-          }
-          await tx.organizationMembership.update({ where: { id, organizationId }, data: { deletedAt: new Date() } });
+          // La baja es una función de la base: solo un OWNER del club puede, y no puede dejarlo sin dueño.
+          const [row] = await tx.$queryRaw<{ result: string }[]>`
+            SELECT app_remove_member(${authUserId}::uuid, ${organizationId}::uuid, ${id}::uuid) AS result`;
+          if (row?.result === 'not_found') throw notFound('Miembro inexistente');
+          if (row?.result === 'last_owner') throw badRequest('El club no puede quedarse sin dueño');
+          if (row?.result !== 'ok') throw new HttpError(403, 'Solo el dueño del club puede hacer esto');
           await audit(tx, organizationId, { userId: await userId(tx), entity: 'membership', entityId: id, action: 'remove' });
         });
       },

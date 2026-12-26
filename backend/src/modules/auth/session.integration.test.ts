@@ -12,8 +12,8 @@ import { createPrismaClient } from '../../infrastructure/database/prismaClient';
  * Si el cliente de la API es el de migraciones, el test del rol falla y
  * `GET /session` responde 503 sin leer datos del club.
  */
-const SUPABASE_URL = 'http://127.0.0.1:54321';
-const ISSUER = `${SUPABASE_URL}/auth/v1`;
+const AUTH_BASE_URL = 'http://127.0.0.1:3100';
+const ISSUER = `${AUTH_BASE_URL}/api/auth`;
 
 function requiredUrl(name: string): string {
   const value = process.env[name];
@@ -38,17 +38,17 @@ let userC: string;
 let privateKey: KeyLike;
 let keys: JWTVerifyGetKey;
 
-async function sign(authUserId: string): Promise<string> {
-  return new SignJWT({ sub: authUserId, role: 'authenticated', email: `persona-${suffix}@test.local` })
+async function sign(authUserId: string, email = `persona-${suffix}@test.local`): Promise<string> {
+  return new SignJWT({ sub: authUserId, email })
     .setProtectedHeader({ alg: 'ES256', kid: 'test-key' })
     .setIssuer(ISSUER)
-    .setAudience('authenticated')
+    .setAudience('miclub-api')
     .setExpirationTime('1h')
     .sign(privateKey);
 }
 
 beforeAll(async () => {
-  process.env.SUPABASE_URL = SUPABASE_URL;
+  process.env.AUTH_BASE_URL = AUTH_BASE_URL;
   const pair = await generateKeyPair('ES256');
   privateKey = pair.privateKey;
   keys = createLocalJWKSet({ keys: [{ ...(await exportJWK(pair.publicKey)), kid: 'test-key', alg: 'ES256' }] });
@@ -146,24 +146,24 @@ describe('GET /session (integración)', () => {
   });
 });
 
-describe('GET /session/organizaciones (integración)', () => {
+describe('GET /api/v1/me/organizations (integración)', () => {
   const app = createApp({ auth: { runtimeClient: runtime, keys: testKeys } });
 
   it('lista solo los clubes del usuario del token, sin email', async () => {
     const response = await request(app)
-      .get('/session/organizaciones')
-      .set('Authorization', `Bearer ${await sign(authA)}`);
+      .get('/api/v1/me/organizations')
+      .set('Authorization', `Bearer ${await sign(authA, `a-${suffix}@test.local`)}`);
 
     expect(response.status).toBe(200);
-    expect(response.body).toEqual({ organizations: [{ id: orgA, name: 'Club A', role: 'OWNER' }] });
+    expect(response.body).toEqual({ organizations: [{ id: orgA, name: 'Club A', role: 'OWNER', color: null }] });
     expect(JSON.stringify(response.body)).not.toContain('@');
     expect(JSON.stringify(response.body)).not.toContain(orgB);
   });
 
   it('no lista clubes de una membresía dada de baja', async () => {
     const response = await request(app)
-      .get('/session/organizaciones')
-      .set('Authorization', `Bearer ${await sign(authC)}`);
+      .get('/api/v1/me/organizations')
+      .set('Authorization', `Bearer ${await sign(authC, `c-${suffix}@test.local`)}`);
 
     expect(response.status).toBe(200);
     expect(response.body).toEqual({ organizations: [] });

@@ -22,7 +22,8 @@ Decidido hasta ahora:
   PostgreSQL** (`frontend/` + `backend/`, modular monolith). El desarrollo es **local** y el
   destino en la nube es **Azure** ([ADR 0001](docs/architecture/adr/0001-nube-demo-y-produccion.md)).
   **No se usan Vercel, Render ni Supabase.** Reemplaza la nota del 2026-09-18, que mantenía ese
-  hosting. Pendiente: Supabase Auth sigue en el código hasta el PR que lo reemplaza.
+  hosting. El login es **propio** (Better Auth dentro de la API, [ADR 0002](docs/architecture/adr/0002-autenticacion.md)),
+  y todo corre en local con `docker compose up --build`.
   Trazabilidad en [AI-DECISIONS.md](AI-DECISIONS.md) (AID-006 y AID-034).
 - **D12 ✅ (2026-08-25):** la IA del producto son el **importador inteligente de
   padrón** y la **conciliación semántica de pagos**. Ver [doc 09](docs/09-ia-en-el-producto.md).

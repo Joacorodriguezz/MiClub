@@ -1,11 +1,14 @@
 import cors from 'cors';
 import { rateLimit } from 'express-rate-limit';
-import express, { type Express, type Request, type Response } from 'express';
+import express, { type Express, type Request, type RequestHandler, type Response } from 'express';
 import { buildCorsOptions } from './config/cors';
 import { log } from './infrastructure/logging/logger';
 import { requestLogger } from './infrastructure/logging/requestLog';
 import { captureError } from './infrastructure/observability/sentry';
 import { createSessionRouter, type SessionAuth } from './modules/auth/router';
+import { readTrustProxy } from './modules/auth/clientIp';
+import { createInvitationsRouter, createPublicInvitationsRouter } from './modules/memberships/invitations.routes';
+import { createMemberRouter } from './modules/memberships/member.routes';
 import type { Services } from './config/services';
 import { createImportsRouter } from './modules/imports/imports.routes';
 import { createOrganizationsRouter } from './modules/organizations/organizations.routes';
@@ -15,6 +18,7 @@ import { createPeopleRouter } from './modules/people/people.routes';
 import { createFinanceRouter } from './modules/finance/finance.routes';
 import { createPaymentsRouter } from './modules/payments/payments.routes';
 import { errorHandler } from './shared/http/error-handler';
+import { AUTH_BASE_PATH } from './modules/auth/identityConstants';
 
 /**
  * Sonda de readiness. El default ejecuta `SELECT 1` contra DATABASE_URL.
@@ -54,6 +58,8 @@ async function defaultReadinessProbe(): Promise<void> {
 export function createApp(options?: {
   readinessProbe?: ReadinessProbe;
   auth?: SessionAuth;
+  /** Identidad propia (Better Auth) en `/api/auth/*`. Va antes del body parser: la librería lee el body por su cuenta. */
+  identityHandler?: RequestHandler;
   /** Mercado Pago, IA y cifrado. Sin esto, esas funciones responden 503. */
   services?: Services;
 }): Express {
@@ -61,8 +67,9 @@ export function createApp(options?: {
   let lastReadiness: { ok: boolean; at: number } | null = null;
   const app = express();
   app.disable('x-powered-by');
-  // Detrás del proxy del hosting, la IP real viene en X-Forwarded-For. La usa el límite de pedidos.
-  if (process.env.NODE_ENV === 'production') app.set('trust proxy', 1);
+  // Solo se confía en el X-Forwarded-For de los proxies listados en TRUST_PROXY (ver `readTrustProxy`).
+  // De ahí sale la IP real del límite de pedidos y del de intentos de ingreso.
+  app.set('trust proxy', readTrustProxy());
 
   // CORS antes del body parser: JSON inválido sigue respondiendo con headers CORS.
   app.use(cors(buildCorsOptions()));
@@ -77,6 +84,8 @@ export function createApp(options?: {
     });
     next();
   });
+  // La identidad lee el body por su cuenta: va antes de express.json() y del límite de /api/v1.
+  if (options?.identityHandler) app.all(`${AUTH_BASE_PATH}/*`, options.identityHandler);
   app.use(
     '/api/v1',
     rateLimit({
@@ -136,7 +145,10 @@ export function createApp(options?: {
   app.use(
     '/api/v1',
     createPublicRouter(services),
+    createPublicInvitationsRouter(auth),
     createOrganizationsRouter(auth),
+    createInvitationsRouter(services, auth),
+    createMemberRouter(services, auth),
     createPeopleRouter(auth),
     createFinanceRouter(auth),
     createPaymentsRouter(auth),

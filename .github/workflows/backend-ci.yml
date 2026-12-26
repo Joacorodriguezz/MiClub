@@ -51,6 +51,8 @@ jobs:
       DATABASE_URL: postgresql://postgres@localhost:5432/miclub_test
       # Rol con el que se conecta la API: LOGIN, sin SUPERUSER ni BYPASSRLS.
       RUNTIME_DATABASE_URL: postgresql://miclub_runtime@localhost:5432/miclub_test
+      # Rol de la identidad (Better Auth): solo ve el esquema auth.
+      AUTH_DATABASE_URL: postgresql://miclub_auth@localhost:5432/miclub_test
       SHADOW_DATABASE_URL: postgresql://postgres@localhost:5432/miclub_shadow
 
     steps:
@@ -98,10 +100,10 @@ jobs:
             --to-schema prisma/schema.prisma \
             --exit-code
 
-      - name: Crear el rol de runtime de la API
+      # Roles de conexión de la API (runtime e identidad), los mismos que crea el compose local.
+      - name: Crear los roles de runtime y de identidad
         run: |
-          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 \
-            -c "CREATE ROLE miclub_runtime LOGIN NOSUPERUSER NOBYPASSRLS IN ROLE miclub_app"
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -v runtime_password=ci -v auth_password=ci -f scripts/db-roles.sql
 
       - name: Tests de integración (aislamiento, ledger y recorrido del MVP)
         run: npm run test:integration
