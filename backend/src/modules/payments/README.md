@@ -16,18 +16,28 @@ Mercado Pago, pero el dominio NO se acopla al SDK: la integración vive en
 | Método | Ruta | Qué hace |
 |---|---|---|
 | POST | `/api/v1/accounts/:accountId/payments` | `{ amountCents, method: CASH\|TRANSFER\|OTHER, paidAt?, externalReference?, notes? }` |
+| POST | `/api/v1/accounts/:accountId/payments/:paymentId/reversal` | Revierte íntegramente el pago manual y registra el usuario, la fecha y el motivo obligatorio (`reason`). |
 
 `paidAt` va en ISO 8601 con zona (`2026-11-03T15:00:00-03:00`); si falta, es ahora.
 
-## Pendiente
+Un reintento de reversión devuelve el asiento original. La cuenta corriente conserva el pago y su motivo de reversión, descuenta el importe de los totales y vuelve a aplicar cualquier otro crédito disponible por orden FIFO.
 
-- Mercado Pago: OAuth, checkout y webhook idempotente. El webhook registra el
-  `Payment` con `method: MERCADO_PAGO` y llama a `allocateOpenBalance` del módulo
-  finance, igual que el pago manual.
-- Reversiones de pagos como contraasientos.
-- **Pendiente de decisión:** `transfer-review.ts` (revisión semántica de
-  transferencias para conciliar con cuentas, IA-2 fase 1) tiene test propio pero
-  ninguna ruta ni servicio lo importa. No se borra hasta confirmar si se conecta
-  al flujo de conciliación o se descarta.
+## Cobro online (`online.service.ts`)
 
-Para reintentar un pago manual sin referencia externa, el cliente genera un UUID por operación y envía el mismo valor en el header `Idempotency-Key`. Un reintento responde 409 y conserva el primer asiento. Dos pagos distintos en efectivo requieren claves distintas. La clave y la referencia son únicas dentro del club.
+- El club conecta su cuenta por OAuth; los tokens se guardan cifrados.
+- El link `/pagar/:token` es público, va firmado y no lleva datos personales.
+- La vuelta de Mercado Pago trae el id del pago (`?volver=`). `GET /public/pay/:token?pago=<id>`
+  informa si se acreditó, aunque queden otras cuotas. Solo responde por pagos de esa cuenta.
+- El webhook valida la firma, guarda el aviso y encola. El pago se lee de la API de MP: el
+  contenido del aviso no se usa. Repetirlo no duplica.
+- La reconciliación compara los últimos tres días, registra lo que falte e informa diferencias.
+- Una devolución o contracargo revierte el pago y reabre la deuda.
+
+## Transferencias (`transfers.service.ts`, IA-2)
+
+Alias ya confirmados, después reglas, después la IA sobre un máximo de cinco candidatos. El pago
+se registra recién cuando una persona confirma.
+
+## Reintentos
+
+Para reintentar un pago manual sin referencia externa, el cliente genera un UUID por operación y envía el mismo valor en el header `Idempotency-Key`. Un reintento con los mismos datos devuelve el pago ya registrado (200); la misma clave con otros datos responde 409. Dos pagos distintos en efectivo requieren claves distintas. La clave y la referencia son únicas dentro del club.

@@ -3,8 +3,9 @@
 SaaS de gestión de socios y cobranza de cuotas para clubes. Argentina, Mercado Pago,
 multi-tenant desde el día uno.
 
-> **Estado: Checkpoint 1 — definición de arquitectura.** Esqueleto de código en
-> `frontend/` y `backend/`; despliegue inicial documentado en [`infra/`](infra/README.md).
+> **Estado: MVP implementado, sin validar con un club real.** Falta probarlo contra Mercado
+> Pago y Claude reales y desplegarlo: ver los criterios del [doc 03](docs/03-mvp.md) y la
+> puesta en marcha en [`infra/`](infra/README.md).
 
 ## El problema
 
@@ -44,20 +45,45 @@ Detalle en [docs/09-ia-en-el-producto.md](docs/09-ia-en-el-producto.md).
 
 | Componente | Elección |
 |---|---|
-| Frontend | React + Vite + TypeScript, desplegado en **Vercel** (CDN) |
-| Backend / API | Node.js + Express + TypeScript, desplegado en **Render** (Web Service) |
-| Persistencia | **Supabase Postgres**, con Row Level Security |
-| Auth | Supabase Auth |
-| Storage | Supabase Storage |
-| Jobs | Cola en Postgres + worker en Render *(checkpoint 02)* |
-| IA | Claude API con salida estructurada *(checkpoint 02)* |
-| Pagos | Mercado Pago en modo marketplace (OAuth) *(checkpoint 02)* |
+| Frontend | React + Vite + TypeScript (SPA) |
+| Backend / API | Node.js + Express + TypeScript, en contenedor (`backend/Dockerfile`) |
+| Persistencia | **PostgreSQL 16** con Row Level Security |
+| Auth | Supabase Auth, **transitorio**: se reemplaza en un PR aparte |
+| Nube (destino) | **Azure** ([ADR 0001](docs/architecture/adr/0001-nube-demo-y-produccion.md)). No se usan Vercel, Render ni Supabase |
+| Jobs | Cola en Postgres + worker en el proceso de la API (`npm run jobs` para correrlos aparte) |
+| IA | Claude API con salida estructurada |
+| Pagos | Mercado Pago en modo marketplace (OAuth) |
 
-La topología cloud, el diagrama y la justificación por servicio están en
-[docs/architecture/01-cloud-checkpoint-01.md](docs/architecture/01-cloud-checkpoint-01.md).
-El setup inicial de infraestructura se documenta en [`infra/README.md`](infra/README.md).
-Contexto histórico del stack original (Next.js + Vercel Functions) en
-[docs/05-arquitectura.md](docs/05-arquitectura.md).
+El desarrollo es local y el destino es Azure (ADR 0001). La propuesta del checkpoint 01
+([docs/architecture/01-cloud-checkpoint-01.md](docs/architecture/01-cloud-checkpoint-01.md)) quedó
+reemplazada por el ADR. Qué hay de infraestructura en el repo: [`infra/README.md`](infra/README.md).
+Contexto histórico del stack original en [docs/05-arquitectura.md](docs/05-arquitectura.md).
+
+## Correrlo en local
+
+Hace falta Node 22 y un PostgreSQL 16 local. El login todavía usa Supabase Auth (se reemplaza en un PR aparte); sin esa configuración, el ingreso avisa que falta configurarlo.
+
+```bash
+docker run -d --name miclub-db -p 127.0.0.1:5432:5432 -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_DB=miclub postgres:16
+
+cd backend
+cp .env.example .env      # DATABASE_URL=postgresql://postgres@localhost:5432/miclub
+npm ci
+npx prisma migrate deploy
+docker exec miclub-db psql -U postgres -d miclub -c "CREATE ROLE miclub_runtime LOGIN NOSUPERUSER NOBYPASSRLS IN ROLE miclub_app"
+npm run dev               # RUNTIME_DATABASE_URL=postgresql://miclub_runtime@localhost:5432/miclub
+
+cd ../frontend
+cp .env.example .env.local
+npm ci && npm run dev     # http://localhost:5173
+```
+
+Sin credenciales de Mercado Pago o de Claude, esas funciones quedan apagadas y el resto
+anda. Para una demo, crear el club desde la app y cargarle datos inventados con
+`npm run seed:demo -- <id del club>` (en `backend/`).
+
+Tests: `npm test` en cada carpeta, y `npm run test:integration` en `backend/` con
+`DATABASE_URL` y `RUNTIME_DATABASE_URL` apuntando a una base **descartable**: la limpian.
 
 ## Documentación
 
@@ -70,13 +96,14 @@ Empezar por [CLAUDE.md](CLAUDE.md): contexto del proyecto y **reglas no negociab
 | [03 · MVP](docs/03-mvp.md) | Alcance cerrado: qué entra, qué no, criterios de aceptación |
 | [04 · Pagos y Mercado Pago](docs/04-pagos-y-mercadopago.md) | La decisión más cara del proyecto: cómo fluye la plata |
 | [05 · Arquitectura](docs/05-arquitectura.md) | Multi-tenancy, stack justificado, diseño cloud-native, seguridad |
-| [Arquitectura cloud · CP1](docs/architecture/01-cloud-checkpoint-01.md) | Diagrama cloud, servicios y setup de infraestructura |
-| [Infraestructura](infra/README.md) | Cómo provisionar Vercel, Render y Supabase |
+| [Arquitectura cloud · CP1](docs/architecture/01-cloud-checkpoint-01.md) | Propuesta histórica del checkpoint 01 (reemplazada por el ADR 0001) |
+| [Infraestructura](infra/README.md) | Desarrollo local, destino Azure y qué infraestructura hay en el repo |
 | [06 · Decisiones abiertas](docs/06-decisiones-abiertas.md) | Qué está decidido, qué no, y qué bloquea |
 | [07 · Roadmap](docs/07-roadmap.md) | Fases y orden de construcción |
 | [08 · Descubrimiento](docs/08-descubrimiento-club.md) | Guion de entrevista para hablar con clubes |
 | [09 · IA en el producto](docs/09-ia-en-el-producto.md) | Diseño de las funciones asistidas por IA |
 | [10 · Entrega académica](docs/10-entrega-academica.md) | Requisitos del TPI, hitos y estándares de ingeniería |
+| [11 · Migración a otra nube](docs/11-migracion-cloud.md) | Qué implica pasar a Google Cloud o Azure |
 
 ## Reglas no negociables
 
@@ -84,7 +111,7 @@ Resumidas; completas en [CLAUDE.md](CLAUDE.md). Si algo las contradice, es un bu
 
 1. **La plata es un ledger, no un campo.** No existe `socio.saldo` mutable
 2. **Montos en enteros** (centavos), nunca float
-3. **Todo query lleva `club_id`.** El aislamiento se garantiza en la base, con RLS
+3. **Todo query lleva `organization_id`.** El aislamiento se garantiza en la base, con RLS
 4. **Los webhooks son no confiables.** Handlers idempotentes + reconciliación
 5. **El estado "al día / moroso" es derivado.** Se calcula, nunca se edita
 6. **Nada se borra.** Bajas lógicas y auditoría

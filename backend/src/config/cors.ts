@@ -1,7 +1,7 @@
 import type { CorsOptions } from 'cors';
 
 /**
- * En producción, CORS_ORIGIN debe estar definido en Render (sync: false).
+ * En producción, CORS_ORIGIN debe estar definido en la configuración del ambiente.
  * Sin esto, la API no debe arrancar sirviendo solo a localhost.
  */
 export function validateProductionEnv(): string | null {
@@ -33,7 +33,7 @@ function parseOriginPattern(): RegExp | null {
 
 /**
  * CORS_ORIGIN: orígenes exactos separados por coma (prod + local en dev).
- * CORS_ORIGIN_PATTERN (opcional): regex para previews de Vercel u otros subdominios.
+ * CORS_ORIGIN_PATTERN (opcional): regex para subdominios de preview. Los orígenes salen solo de configuración.
  */
 export function buildCorsOptions(): CorsOptions {
   const raw = process.env.CORS_ORIGIN?.trim();

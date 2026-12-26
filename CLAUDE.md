@@ -8,18 +8,22 @@ Es además el **Trabajo Práctico Integrador** de *Ingeniería de Software en la
 cronograma están en el [doc 10](docs/10-entrega-academica.md); no son opcionales y
 condicionan el alcance.
 
-**Estado: Fase 1 — MVP en construcción.** Hay backend base (Express + Prisma), schema
-multi-tenant con RLS y CI. El resto del dominio todavía no está implementado.
+**Estado: Fase 1 — MVP implementado, sin validar con un club.** El recorrido del
+[doc 03](docs/03-mvp.md) funciona de punta a punta en local y en los tests. Falta probarlo
+contra Mercado Pago y Claude reales, desplegarlo y usarlo con un padrón real. El detalle de
+qué está cumplido y qué no está en los criterios de aceptación del doc 03.
 
 Decidido hasta ahora:
 
 - **D1 ✅ (2026-08-25):** la plata cae en la **cuenta de Mercado Pago de cada club**,
   conectada por OAuth. No custodiamos fondos de terceros. Ver [doc 04](docs/04-pagos-y-mercadopago.md).
 - **D3 🟠 en curso:** hay contactos de clubes, ninguno confirmado. Guion en el [doc 08](docs/08-descubrimiento-club.md).
-- **D6 🔄 revisado (2026-09-18):** stack cambiado a **React + Vite + Node/Express +
-  Prisma + PostgreSQL**, con separación `frontend/` + `backend/` (modular monolith).
-  Revierte el cierre original (Next.js + Vercel + Supabase). Ver la nota de revisión
-  en el [doc 05](docs/05-arquitectura.md) y el registro en [AI-DECISIONS.md](AI-DECISIONS.md) (AID-006).
+- **D6 🔄 revisado (2026-12-26):** stack **React + Vite + Node/Express + Prisma +
+  PostgreSQL** (`frontend/` + `backend/`, modular monolith). El desarrollo es **local** y el
+  destino en la nube es **Azure** ([ADR 0001](docs/architecture/adr/0001-nube-demo-y-produccion.md)).
+  **No se usan Vercel, Render ni Supabase.** Reemplaza la nota del 2026-09-18, que mantenía ese
+  hosting. Pendiente: Supabase Auth sigue en el código hasta el PR que lo reemplaza.
+  Trazabilidad en [AI-DECISIONS.md](AI-DECISIONS.md) (AID-006 y AID-034).
 - **D12 ✅ (2026-08-25):** la IA del producto son el **importador inteligente de
   padrón** y la **conciliación semántica de pagos**. Ver [doc 09](docs/09-ia-en-el-producto.md).
 
@@ -37,6 +41,7 @@ Decidido hasta ahora:
 | [docs/08-descubrimiento-club.md](docs/08-descubrimiento-club.md) | Guion de entrevista para hablar con clubes candidatos |
 | [docs/09-ia-en-el-producto.md](docs/09-ia-en-el-producto.md) | La IA **dentro del producto**: qué hace, cómo se integra, cómo degrada |
 | [docs/10-entrega-academica.md](docs/10-entrega-academica.md) | Requisitos del TPI: hitos, Git, PRs, kanban, CI/CD, defensa |
+| [docs/11-migracion-cloud.md](docs/11-migracion-cloud.md) | Qué implica pasar a Google Cloud o Azure desde el estado actual |
 | [docs/15-roadmap-a-produccion.md](docs/15-roadmap-a-produccion.md) | Roadmap de hoy a producción en nube: fases, hitos y hallazgos de las revisiones |
 | [docs/16-design-system.md](docs/16-design-system.md) | Design system del frontend: tokens, componentes, reglas de uso y accesibilidad |
 | [ONE-PAGER.md](ONE-PAGER.md) | Entregable de la Clase 1 |

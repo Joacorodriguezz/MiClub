@@ -21,10 +21,10 @@ export function createSessionRouter(auth?: SessionAuth): Router {
 
   if (!auth) {
     router.get('/session', (_req, res) => {
-      res.status(503).json({ error: 'Auth no configurada' });
+      res.status(503).json({ error: 'El servicio no está disponible. Probá de nuevo en un minuto' });
     });
     router.get('/session/organizaciones', (_req, res) => {
-      res.status(503).json({ error: 'Auth no configurada' });
+      res.status(503).json({ error: 'El servicio no está disponible. Probá de nuevo en un minuto' });
     });
     return router;
   }

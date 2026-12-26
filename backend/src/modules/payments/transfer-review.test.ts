@@ -33,6 +33,13 @@ describe("prepareTransferReview", () => {
     expect(prepareTransferReview({ ...transfer, amountCents: 0n }, six)).toEqual({ kind: "manual" });
   });
 
+  it("keeps the clear winner when weaker candidates tie at the cutoff", () => {
+    const tied = Array.from({ length: 8 }, (_, i) => account(String(i), { openDebtCents: transfer.amountCents }));
+    const winner = account("w", { names: ["José Pérez"], openDebtCents: transfer.amountCents });
+    const review = prepareTransferReview(transfer, [...tied, winner]);
+    expect(review.kind === "shortlist" && review.candidates.map(item => item.accountId)).toEqual(["w"]);
+  });
+
   it("keeps five candidates when the cutoff distinguishes the sixth", () => {
     const first = Array.from({ length: 5 }, (_, i) => account(String(i), { names: ["Pérez"] }));
     const review = prepareTransferReview(transfer, [...first, account("6", { openDebtCents: transfer.amountCents })]);

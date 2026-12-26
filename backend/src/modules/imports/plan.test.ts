@@ -1,0 +1,73 @@
+import { describe, expect, it } from 'vitest';
+import { parseCsv, readSpreadsheet } from './file';
+import { applyPlan, buildSample, parseSheetDate, planProblem, rulesPlan } from './plan';
+
+const TODAY = '2026-12-24';
+const csv = `Club Ejemplo;;;;;
+Apellido y Nombre;DNI;Cat.;Tel/Cel;Mail;F. Nac.
+PÉREZ, ANA;30.111.222;Activo;221 555-1234;ana@test.local;25/03/1985
+PEREZ JUAN CRUZ;no tiene;ACTIVO;(0221) 555-1234;;1/2/2015
+De la Cruz María;31222333;Vitalicio;;no-es-mail;31/02/1950
+
+Apellido y Nombre;DNI;Cat.;Tel/Cel;Mail;F. Nac.
+Gómez, Luis;30111222;Activo;;;
+Total socios;4;;;;`;
+
+describe('importador de padrón', () => {
+  const sheets = [{ name: 'CSV', rows: parseCsv(csv) }];
+
+  it('lee CSV con comillas, separadores y latin1', async () => {
+    expect(parseCsv('a,"b, ""c""",d\r\n1,2,3')).toEqual([['a', 'b, "c"', 'd'], ['1', '2', '3']]);
+    const [sheet] = await readSpreadsheet(Buffer.from('Apellido;Nombre\nMuñoz;José', 'latin1'));
+    expect(sheet?.rows[1]).toEqual(['Muñoz', 'José']);
+    await expect(readSpreadsheet(Buffer.from('PKbasura'))).rejects.toMatchObject({ status: 400 });
+  });
+
+  it('las reglas encuentran los encabezados sin ayuda', () => {
+    const plan = rulesPlan(sheets);
+    expect(plan.headerRow).toBe(1);
+    expect(plan.columns.map((c) => c.field)).toEqual(['fullName', 'dni', 'category', 'phone', 'email', 'birthDate']);
+    expect(planProblem(plan, sheets)).toBeNull();
+  });
+
+  it('aplica el plan: normaliza, agrupa familias, descarta con motivo y avisa', () => {
+    const preview = applyPlan(sheets, rulesPlan(sheets), new Set(), TODAY);
+    expect(preview.people.map((p) => [p.lastName, p.firstName, p.dni, p.birthDate, p.category])).toEqual([
+      ['Pérez', 'Ana', '30111222', '1985-03-25', 'Activo'],
+      ['Perez', 'Juan Cruz', null, '2015-02-01', 'Activo'],
+      ['De la Cruz', 'María', '31222333', null, 'Vitalicio'],
+    ]);
+    expect(preview.groups[0]).toMatchObject({ name: 'Familia Pérez', rows: [2, 3], reason: 'Mismo apellido y mismo teléfono' });
+    expect(preview.discarded.map((d) => d.reason)).toEqual(['Encabezado repetido', 'DNI repetido en el archivo', 'Fila de totales']);
+    expect(preview.people[2]?.warnings).toEqual(['Email no válido', 'Fecha de nacimiento no válida']);
+  });
+
+  it('no repite socios que ya están en el club', () => {
+    const preview = applyPlan(sheets, rulesPlan(sheets), new Set(['31222333']), TODAY);
+    expect(preview.discarded.map((d) => d.reason)).toContain('Ya hay un socio con ese DNI en el club');
+  });
+
+  it('interpreta años de dos dígitos y rechaza fechas futuras o imposibles', () => {
+    expect(parseSheetDate('5/6/85', 'DMY', TODAY)).toBe('1985-06-05');
+    expect(parseSheetDate('5/6/12', 'DMY', TODAY)).toBe('2012-06-05');
+    expect(parseSheetDate('2030-01-01', 'DMY', TODAY)).toBeNull();
+    expect(parseSheetDate('30/02/2000', 'DMY', TODAY)).toBeNull();
+  });
+
+  it('la muestra no lleva documentos, teléfonos, fechas ni emails', () => {
+    const sample = JSON.stringify(buildSample(sheets));
+    for (const secret of ['30.111.222', '31222333', '555-1234', 'ana@test.local', '25/03/1985']) expect(sample).not.toContain(secret);
+    expect(sample).toContain('99.999.999');
+  });
+
+  it('la muestra tiene tamaño fijo', () => {
+    const big = [{ name: 'x', rows: Array.from({ length: 5000 }, (_, i) => [`Socio ${i}`]) }];
+    expect(buildSample(big)[0]?.rows.length).toBeLessThanOrEqual(31);
+  });
+
+  it('rechaza un plan que no corresponde al archivo', () => {
+    const plan = rulesPlan(sheets);
+    expect(planProblem({ ...plan, sheet: 3 }, sheets)).toMatch(/hoja/);
+    expect(planProblem({ ...plan, columns: [] }, sheets)).toMatch(/nombre/);
+  });
+});

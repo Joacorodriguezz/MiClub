@@ -6,6 +6,13 @@ Ordenadas por **costo de equivocarse**, no por urgencia.
 **En curso:** D3 (club de diseño).
 **Abiertas:** D2, D4, D5, D7 a D11.
 
+> **Lo que el código ya asume (2026-12-24)**, siguiendo la recomendación de cada punto. Es
+> para que el equipo lo confirme o lo cambie, no una decisión cerrada:
+> D4 cuenta corriente por grupo familiar · D7 DNI opcional y único por club · D8 `wa.me` ·
+> D10 `owner` y `admin` · D11 una sola URL, sin subdominios.
+> Del doc 02: sin prorrateo por alta a mitad de mes, sin recargo automático por mora, y la
+> cuota familiar es la suma de sus socios.
+
 ---
 
 ## D1 — ¿Dónde cae la plata? 🔴 bloqueante
@@ -18,7 +25,9 @@ y ningún tesorero le confía la recaudación a un tercero desconocido.
 **Impacto si se decide mal:** cambiar de agregador a marketplace después implica
 rehacer la integración, el onboarding, los términos y el pricing. Ver doc 04.
 
-**Estado: ✅ DECIDIDA (2026-08-25) — cuenta del club vía OAuth (marketplace).**
+**Estado (2026-12-26): reemplazada parcialmente por el [ADR 0001](architecture/adr/0001-nube-demo-y-produccion.md):** el stack de aplicación es React + Vite + Node/Express + Prisma + PostgreSQL, el desarrollo es local y el destino es Azure. No se usan Vercel, Render ni Supabase. El texto siguiente es el registro de la decisión original.
+
+**Estado original: ✅ DECIDIDA (2026-08-25) — cuenta del club vía OAuth (marketplace).**
 Consecuencias detalladas en el doc 04.
 
 ---

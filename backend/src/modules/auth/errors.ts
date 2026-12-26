@@ -27,6 +27,6 @@ export class ForbiddenError extends HttpError {
 
 export class AuthUnavailableError extends HttpError {
   constructor() {
-    super(503, 'Auth no configurada');
+    super(503, 'El servicio no está disponible. Probá de nuevo en un minuto');
   }
 }

@@ -86,6 +86,12 @@ beforeAll(async () => {
   periodA = periods[0].id;
   periodB = periods[1].id;
 
+  // Los cargos y pagos cuelgan de una cuenta (FK compuesta con el club).
+  await Promise.all([
+    admin.account.create({ data: { id: accountA, organizationId: orgA, name: 'Cuenta A' } }),
+    admin.account.create({ data: { id: accountB, organizationId: orgB, name: 'Cuenta B' } }),
+  ]);
+
   const charges = await Promise.all([
     admin.charge.create({
       data: {
@@ -137,6 +143,7 @@ afterAll(async () => {
     await tx.payment.deleteMany({ where: { organizationId: { in: orgs } } });
     await tx.charge.deleteMany({ where: { organizationId: { in: orgs } } });
     await tx.billingPeriod.deleteMany({ where: { organizationId: { in: orgs } } });
+    await tx.account.deleteMany({ where: { organizationId: { in: orgs } } });
     await tx.organizationMembership.deleteMany({ where: { organizationId: { in: orgs } } });
     await tx.user.deleteMany({ where: { id: { in: [userA, userB] } } });
     await tx.organization.deleteMany({ where: { id: { in: orgs } } });

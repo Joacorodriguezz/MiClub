@@ -6,7 +6,8 @@ import { createApp } from '../../app';
 import { createPrismaClient } from '../../infrastructure/database/prismaClient';
 import { type TenantTransaction, withTenant } from '../../infrastructure/database/tenant';
 import { parseDateOnly } from '../../shared/utils/dates';
-import { recordManualPayment } from '../payments/payments.service';
+import { deleteOrganizations } from '../../testing/helpers';
+import { recordManualPayment, reverseManualPayment } from '../payments/payments.service';
 import {
   createBillingPeriod,
   issueBillingPeriod,
@@ -46,6 +47,9 @@ const signAsA = () =>
     .setExpirationTime('1h')
     .sign(privateKey);
 
+const newAccount = async (organizationId = orgA, id: string = randomUUID()) =>
+  (await db.account.create({ data: { id, organizationId, name: 'Cuenta de prueba' } })).id;
+
 const asA = <T>(fn: (tx: TenantTransaction) => Promise<T>) => withTenant(orgA, fn, runtime);
 const asB = <T>(fn: (tx: TenantTransaction) => Promise<T>) => withTenant(orgB, fn, runtime);
 
@@ -71,6 +75,9 @@ beforeAll(async () => {
   orgA = a.id;
   orgB = b.id;
 
+  await newAccount(orgA, account1);
+  await newAccount(orgA, account2);
+
   const user = await db.user.create({
     data: { authUserId: authUserA, email: `tesorero-${suffix}@test.local` },
   });
@@ -81,19 +88,8 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  // Los registros de dinero no se pueden borrar ni siquiera como dueño de la
-  // tabla: para limpiar, el test desactiva los triggers en su transacción.
-  const orgs = [orgA, orgB];
-  await db.$transaction(async (tx) => {
-    await tx.$executeRawUnsafe('SET LOCAL session_replication_role = replica');
-    await tx.paymentAllocation.deleteMany({ where: { organizationId: { in: orgs } } });
-    await tx.payment.deleteMany({ where: { organizationId: { in: orgs } } });
-    await tx.charge.deleteMany({ where: { organizationId: { in: orgs } } });
-    await tx.billingPeriod.deleteMany({ where: { organizationId: { in: orgs } } });
-    await tx.organizationMembership.deleteMany({ where: { organizationId: { in: orgs } } });
-    await tx.user.deleteMany({ where: { id: userA } });
-    await tx.organization.deleteMany({ where: { id: { in: orgs } } });
-  });
+  await deleteOrganizations(db, [orgA, orgB]);
+  await db.user.deleteMany({ where: { id: userA } });
   await Promise.all([runtime.$disconnect(), db.$disconnect()]);
 });
 
@@ -240,7 +236,7 @@ describe('ledger de cobranza', () => {
     expect(result.allocatedCount).toBe(1);
 
     const statement = await asA((tx) => getAccountStatement(tx, orgA, account1, '2026-12-01'));
-    const decemberCharge = statement.charges.find((c) => c.period.month === 12);
+    const decemberCharge = statement.charges.find((c) => c.period?.month === 12);
     expect(decemberCharge).toMatchObject({ paidCents: 200_000n, status: 'PARTIAL' });
     expect(statement.totals).toMatchObject({ debtCents: 1_300_000n, creditCents: 0n });
   });
@@ -377,17 +373,20 @@ describe('aislamiento multi-tenant del ledger (RLS)', () => {
 
   it('la FK del cargo exige que el periodo pertenezca al mismo club', async () => {
     const period = await asA((tx) => tx.billingPeriod.findFirstOrThrow({ where: { organizationId: orgA } }));
+    const accountB = await newAccount(orgB);
     await expect(asB((tx) => tx.charge.create({
       data: {
-        organizationId: orgB, billingPeriodId: period.id, accountId: randomUUID(),
+        organizationId: orgB, billingPeriodId: period.id, accountId: accountB,
         type: 'FEE', amountCents: 123n, concept: 'Cuota', dueDate: period.dueDate,
       },
     }))).rejects.toMatchObject({ code: 'P2003' });
   });
 
   it('el club B no puede aplicar un pago suyo a un cargo del club A', async () => {
+    await expect(asB((tx) => recordManualPayment(tx, orgB, cashPayment(account1, 1n), null))).rejects.toMatchObject({ status: 404 });
+    const accountB = await newAccount(orgB);
     const { payment } = await asB((tx) =>
-      recordManualPayment(tx, orgB, cashPayment(account1, 100_000n), null),
+      recordManualPayment(tx, orgB, cashPayment(accountB, 100_000n), null),
     );
     const chargeA = await asA((tx) => tx.charge.findFirstOrThrow({ where: { accountId: account2 } }));
 
@@ -402,7 +401,7 @@ describe('aislamiento multi-tenant del ledger (RLS)', () => {
 });
 
 it('aplica el primer pago aun cuando la emision empieza antes del commit', async () => {
-  const accountId = randomUUID();
+  const accountId = await newAccount();
   const period = await asA((tx) => createBillingPeriod(tx, orgA, {
     year: 2027, month: 3, dueDate: new Date('2027-03-10'),
   }));
@@ -418,6 +417,91 @@ it('aplica el primer pago aun cuando la emision empieza antes del commit', async
   await Promise.all([paying, issuing]);
   const statement = await asA((tx) => getAccountStatement(tx, orgA, accountId));
   expect(statement.totals).toMatchObject({ appliedCents: 100n, creditCents: 0n, debtCents: 0n });
+});
+
+it('revierte un pago, conserva las aplicaciones históricas y aplica el crédito restante', async () => {
+  const account = await newAccount();
+  const charge = await asA(async (tx) => {
+    const period = await createBillingPeriod(tx, orgA, {
+      year: 2028, month: 5, dueDate: parseDateOnly('2028-05-10', 'dueDate'),
+    });
+    await issueBillingPeriod(tx, orgA, period.id, [{ accountId: account, amountCents: 100n, concept: 'Cuota' }], userA);
+    return tx.charge.findFirstOrThrow({ where: { organizationId: orgA, accountId: account } });
+  });
+  const pay = (amount: bigint) => asA((tx) => recordManualPayment(tx, orgA, cashPayment(account, amount), userA));
+  const { payment: first } = await pay(60n);
+  const { payment: second } = await pay(75n);
+  const reverse = () => asA((tx) => reverseManualPayment(tx, orgA, account, first.id, userA, 'Pago inexistente'));
+  const [a, b] = await Promise.all([reverse(), reverse()]);
+  expect(a).toEqual(b);
+  expect(a).toMatchObject({ paymentId: first.id, userId: userA, reason: 'Pago inexistente' });
+  expect(await asB((tx) => tx.paymentReversal.findMany())).toEqual([]);
+  await expect(asB((tx) => reverseManualPayment(tx, orgB, account, first.id, userA, 'Error'))).rejects.toThrow(/inexistente/);
+  await expect(asB((tx) => tx.paymentReversal.create({
+    data: { organizationId: orgA, paymentId: second.id, userId: userA, reason: 'Error' },
+  }))).rejects.toThrow();
+  await expect(asA((tx) => tx.paymentAllocation.create({
+    data: { organizationId: orgA, paymentId: first.id, chargeId: charge.id, amountCents: 1n },
+  }))).rejects.toThrow(/revertido/);
+  await expect(db.paymentReversal.update({ where: { paymentId: first.id }, data: { reason: 'Cambio' } })).rejects.toThrow(/inmutables/);
+  await expect(db.paymentReversal.delete({ where: { paymentId: first.id } })).rejects.toThrow(/inmutables/);
+  const history = await asA((tx) => tx.paymentAllocation.findMany({ where: { paymentId: first.id, organizationId: orgA } }));
+  expect(history.map((row) => row.amountCents)).toEqual([60n]);
+  const statement = await asA((tx) => getAccountStatement(tx, orgA, account, '2028-05-11'));
+  expect(statement.totals).toMatchObject({ paidCents: 75n, appliedCents: 75n, overdueCents: 25n, creditCents: 0n });
+  expect(statement.status).toBe('IN_ARREARS');
+  expect(statement.payments.find((p) => p.id === first.id)).toMatchObject({
+    amountCents: 60n, appliedCents: 0n, reversal: { userId: userA, createdAt: a.createdAt },
+  });
+});
+
+it('reabre dos cargos y cancela el excedente sin volver a utilizar el pago revertido', async () => {
+  const account = await newAccount();
+  await asA(async (tx) => {
+    for (const month of [1, 2]) {
+      const period = await createBillingPeriod(tx, orgA, {
+        year: 2029, month, dueDate: parseDateOnly('2029-0' + month + '-10', 'dueDate'),
+      });
+      await issueBillingPeriod(tx, orgA, period.id, [{ accountId: account, amountCents: 50n, concept: 'Cuota' }], userA);
+    }
+  });
+  const { payment } = await asA((tx) => recordManualPayment(tx, orgA, cashPayment(account, 120n), userA));
+  await asA((tx) => reverseManualPayment(tx, orgA, account, payment.id, userA, 'Importe incorrecto'));
+  const statement = await asA((tx) => getAccountStatement(tx, orgA, account, '2029-03-01'));
+  expect(statement.totals).toMatchObject({ appliedCents: 0n, paidCents: 0n, creditCents: 0n, debtCents: 100n, overdueCents: 100n });
+  expect(statement.charges.map((charge) => charge.status)).toEqual(['PENDING', 'PENDING']);
+  await asA((tx) => recordManualPayment(tx, orgA, cashPayment(account, 10n), userA));
+  const corrected = await asA((tx) => getAccountStatement(tx, orgA, account));
+  expect(corrected.charges.map((charge) => charge.paidCents)).toEqual([10n, 0n]);
+});
+
+it('serializa la reversión y el alta concurrente de otro pago sobre la misma cuenta', async () => {
+  const account = await newAccount();
+  await asA(async (tx) => {
+    const period = await createBillingPeriod(tx, orgA, {
+      year: 2029, month: 4, dueDate: parseDateOnly('2029-04-10', 'dueDate'),
+    });
+    await issueBillingPeriod(tx, orgA, period.id, [{ accountId: account, amountCents: 90n, concept: 'Cuota' }], userA);
+  });
+  const { payment } = await asA((tx) => recordManualPayment(tx, orgA, cashPayment(account, 100n), userA));
+  await Promise.all([
+    asA((tx) => reverseManualPayment(tx, orgA, account, payment.id, userA, 'Error de registro')),
+    asA((tx) => recordManualPayment(tx, orgA, cashPayment(account, 75n), userA)),
+  ]);
+  const statement = await asA((tx) => getAccountStatement(tx, orgA, account));
+  expect(statement.totals).toMatchObject({ paidCents: 75n, appliedCents: 75n, creditCents: 0n, debtCents: 15n });
+  expect(statement.charges[0].status).toBe('PARTIAL');
+});
+
+it('rechaza revertir un pago de Mercado Pago desde el servicio y la base', async () => {
+  const account = await newAccount();
+  const payment = await asA((tx) => tx.payment.create({
+    data: { ...cashPayment(account, 50n), organizationId: orgA, method: 'MERCADO_PAGO' },
+  }));
+  await expect(asA((tx) => reverseManualPayment(tx, orgA, account, payment.id, userA, 'Error'))).rejects.toThrow(/manual/);
+  await expect(asA((tx) => tx.paymentReversal.create({
+    data: { organizationId: orgA, paymentId: payment.id, userId: userA, reason: 'Error' },
+  }))).rejects.toThrow(/manual/);
 });
 
 describe('API de cobranza', () => {
@@ -447,7 +531,22 @@ describe('API de cobranza', () => {
       post: (url: string) => as(request(server).post(url)),
     };
 
-    const account = randomUUID();
+    const account = await newAccount();
+
+    // El monto sale del padrón: categoría con precio y un socio activo.
+    const category = await db.category.create({ data: { organizationId: orgA, name: 'Activo' } });
+    await db.categoryPrice.create({
+      data: {
+        organizationId: orgA, categoryId: category.id, amountCents: 1_200_000n, createdByUserId: userA,
+        validFrom: new Date('2026-01-01'),
+      },
+    });
+    await db.person.create({
+      data: {
+        organizationId: orgA, accountId: account, categoryId: category.id, firstName: 'Ana', lastName: 'Pérez',
+        joinedOn: new Date('2026-01-01'),
+      },
+    });
 
     const created = await app
       .post('/api/v1/billing-periods')
@@ -457,7 +556,7 @@ describe('API de cobranza', () => {
 
     const issued = await app
       .post(`/api/v1/billing-periods/${created.body.id}/issue`)
-      .send({ charges: [{ accountId: account, amountCents: 1_200_000 }] });
+      .send({ expectedTotalCents: 1_200_000 });
     expect(issued.status).toBe(200);
     expect(issued.body).toMatchObject({ createdCount: 1, billingPeriod: { status: 'ISSUED' } });
 
@@ -466,7 +565,7 @@ describe('API de cobranza', () => {
       .send({ amountCents: 15.5, method: 'CASH' });
     expect(invalid.status).toBe(400);
 
-    const cashAccount = randomUUID();
+    const cashAccount = await newAccount();
     const cashUrl = `/api/v1/accounts/${cashAccount}/payments`;
     const cash = { amountCents: 100, method: 'CASH' };
     expect((await app.post(cashUrl).send(cash)).status).toBe(400);
@@ -480,6 +579,14 @@ describe('API de cobranza', () => {
     expect(otherPayload.status).toBe(409);
     const cashStatement = await app.get(`/api/v1/accounts/${cashAccount}/statement`);
     expect(cashStatement.body.totals.paidCents).toBe(100);
+    const reversalUrl = cashUrl + '/' + cashStatement.body.payments[0].id + '/reversal';
+    expect((await request(server).post(reversalUrl).set('X-Organization-Id', orgA).send({ reason: 'Error' })).status).toBe(401);
+    expect((await app.post(reversalUrl).send({ reason: ' ' })).status).toBe(400);
+    const reversed = await app.post(reversalUrl).send({ reason: 'Pago duplicado' });
+    expect(reversed.status).toBe(200);
+    const corrected = await app.get('/api/v1/accounts/' + cashAccount + '/statement');
+    expect(corrected.body.totals).toMatchObject({ paidCents: 0, creditCents: 0 });
+    expect(corrected.body.payments[0].reversal).toMatchObject({ userId: userA, reason: 'Pago duplicado' });
 
     const paid = await app
       .post(`/api/v1/accounts/${account}/payments`)

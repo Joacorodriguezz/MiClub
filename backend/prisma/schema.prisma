@@ -30,6 +30,10 @@ model Organization {
   id        String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   name      String
   slug      String    @unique
+  /// Día del mes en que vencen las cuotas (1 a 28), por defecto del período.
+  dueDay    Int       @default(10) @map("due_day")
+  /// Color del club, `#rrggbb` en minúsculas. Null = el de MiClub.
+  color     String?
   createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
   deletedAt DateTime? @map("deleted_at") @db.Timestamptz(6)
@@ -39,6 +43,16 @@ model Organization {
   charges            Charge[]
   payments           Payment[]
   paymentAllocations PaymentAllocation[]
+  chargeAdjustments  ChargeAdjustment[]
+  categories         Category[]
+  accounts           Account[]
+  auditLogs          AuditLog[]
+  paymentIntegration PaymentIntegration?
+  webhookEvents      WebhookEvent[]
+  jobs               Job[]
+  reconciliationRuns ReconciliationRun[]
+  importBatches      ImportBatch[]
+  aiCalls            AiCall[]
 
   @@map("organizations")
 }
@@ -58,6 +72,8 @@ model User {
   issuedBillingPeriods BillingPeriod[]
   createdCharges       Charge[]
   recordedPayments     Payment[]
+  chargeAdjustments    ChargeAdjustment[]
+  auditLogs            AuditLog[]
 
   @@map("users")
 }
@@ -75,6 +91,8 @@ model OrganizationMembership {
   organization Organization @relation(fields: [organizationId], references: [id])
   user         User         @relation(fields: [userId], references: [id])
 
+  paymentReversals PaymentReversal[]
+
   @@unique([organizationId, userId])
   @@index([userId])
   @@map("organization_memberships")
@@ -91,9 +109,8 @@ model OrganizationMembership {
 // - Fechas de vencimiento como `DATE` en hora de Argentina
 //   (America/Argentina/Buenos_Aires), sin conversión de zona.
 //
-// `account_id` es la cuenta (unidad de facturación, ver doc 02). La tabla de
-// cuentas es del módulo de padrón y todavía no existe: la FK se agrega en la
-// migración que la cree.
+// `account_id` es la cuenta (unidad de facturación, ver doc 02), con FK compuesta
+// por club: un cargo o un pago no puede apuntar a la cuenta de otro club.
 // ---------------------------------------------------------------------------
 
 enum BillingPeriodStatus {
@@ -109,6 +126,10 @@ enum ChargeType {
   FEE
   /// Recargo por atraso.
   LATE_FEE
+  /// Matrícula de ingreso (cargo único).
+  REGISTRATION
+  /// Cuota extraordinaria u otro cargo suelto.
+  EXTRAORDINARY
 
   @@map("charge_type")
 }
@@ -151,7 +172,8 @@ model Charge {
   id              String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   organizationId  String     @map("organization_id") @db.Uuid
   accountId       String     @map("account_id") @db.Uuid
-  billingPeriodId String     @map("billing_period_id") @db.Uuid
+  /// Null en los cargos sueltos, que no pertenecen a la emisión de un período.
+  billingPeriodId String?    @map("billing_period_id") @db.Uuid
   type            ChargeType
   concept         String
   amountCents     BigInt     @map("amount_cents")
@@ -161,10 +183,13 @@ model Charge {
   createdAt       DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
 
   organization  Organization        @relation(fields: [organizationId], references: [id])
-  billingPeriod BillingPeriod       @relation(fields: [organizationId, billingPeriodId], references: [organizationId, id])
+  account       Account             @relation(fields: [organizationId, accountId], references: [organizationId, id], onDelete: Restrict)
+  billingPeriod BillingPeriod?      @relation(fields: [organizationId, billingPeriodId], references: [organizationId, id], onDelete: Restrict)
   createdBy     User?               @relation(fields: [createdByUserId], references: [id])
   allocations   PaymentAllocation[]
+  adjustments   ChargeAdjustment[]
 
+  @@unique([organizationId, id])
   /// Emisión idempotente: un cargo por cuenta, período y tipo.
   @@unique([organizationId, accountId, billingPeriodId, type])
   @@index([organizationId, accountId])
@@ -190,9 +215,14 @@ model Payment {
   createdAt         DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
 
   organization Organization        @relation(fields: [organizationId], references: [id])
+  account      Account             @relation(fields: [organizationId, accountId], references: [organizationId, id], onDelete: Restrict)
   recordedBy   User?               @relation(fields: [recordedByUserId], references: [id])
   allocations  PaymentAllocation[]
+  transfer     Transfer?
 
+  reversal PaymentReversal?
+
+  @@unique([organizationId, id])
   @@unique([organizationId, requestId])
   @@unique([organizationId, externalReference])
   @@index([organizationId, accountId])
@@ -212,7 +242,409 @@ model PaymentAllocation {
   payment      Payment      @relation(fields: [paymentId], references: [id])
   charge       Charge       @relation(fields: [chargeId], references: [id])
 
-  @@unique([paymentId, chargeId])
+  @@index([paymentId, chargeId])
   @@index([chargeId])
   @@map("payment_allocations")
+}
+
+/// Contraasiento total del importe y las aplicaciones del pago original.
+model PaymentReversal {
+  paymentId      String   @id @map("payment_id") @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  /// Null solo si la devolución la informó Mercado Pago.
+  userId         String?  @map("user_id") @db.Uuid
+  reason         String
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  payment Payment                 @relation(fields: [organizationId, paymentId], references: [organizationId, id], onDelete: NoAction, onUpdate: NoAction)
+  actor   OrganizationMembership? @relation(fields: [organizationId, userId], references: [organizationId, userId], onDelete: NoAction, onUpdate: NoAction)
+
+  @@unique([organizationId, paymentId])
+  @@map("payment_reversals")
+}
+
+enum ChargeAdjustmentType {
+  /// Error de emisión: cancela todo lo que falta pagar.
+  VOID
+  /// Bonificación autorizada, total o parcial.
+  DISCOUNT
+
+  @@map("charge_adjustment_type")
+}
+
+/// Contraasiento que baja lo que se debe de un cargo. Inmutable: el cargo original
+/// no se toca. El importe efectivo del cargo es `amount` menos sus ajustes.
+model ChargeAdjustment {
+  id             String               @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String               @map("organization_id") @db.Uuid
+  chargeId       String               @map("charge_id") @db.Uuid
+  type           ChargeAdjustmentType
+  amountCents    BigInt               @map("amount_cents")
+  reason         String
+  userId         String               @map("user_id") @db.Uuid
+  createdAt      DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id])
+  charge       Charge       @relation(fields: [organizationId, chargeId], references: [organizationId, id], onDelete: Restrict)
+  user         User         @relation(fields: [userId], references: [id])
+
+  @@index([organizationId, chargeId])
+  @@map("charge_adjustments")
+}
+
+// ---------------------------------------------------------------------------
+// Padrón (módulo `people`): cuentas, socios, categorías y precios con vigencia.
+// ---------------------------------------------------------------------------
+
+/// Categoría de socio (activo, cadete, vitalicio). El precio vive en CategoryPrice.
+model Category {
+  id             String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String    @map("organization_id") @db.Uuid
+  name           String
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt      DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  organization Organization    @relation(fields: [organizationId], references: [id])
+  prices       CategoryPrice[]
+  people       Person[]
+
+  @@unique([organizationId, id])
+  @@map("categories")
+}
+
+/// Historial de precios. Inmutable: un aumento es una fila nueva con otra vigencia.
+model CategoryPrice {
+  id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId  String   @map("organization_id") @db.Uuid
+  categoryId      String   @map("category_id") @db.Uuid
+  /// 0 = categoría exenta (vitalicios).
+  amountCents     BigInt   @map("amount_cents")
+  validFrom       DateTime @map("valid_from") @db.Date
+  createdByUserId String   @map("created_by_user_id") @db.Uuid
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  category Category @relation(fields: [organizationId, categoryId], references: [organizationId, id], onDelete: Restrict)
+
+  @@index([organizationId, categoryId, validFrom])
+  @@map("category_prices")
+}
+
+/// Unidad de facturación: una persona o un grupo familiar.
+model Account {
+  id             String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String    @map("organization_id") @db.Uuid
+  name           String
+  phone          String?
+  email          String?
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt      DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  organization   Organization    @relation(fields: [organizationId], references: [id])
+  people         Person[]
+  charges        Charge[]
+  payments       Payment[]
+  paymentLinks   PaymentLink[]
+  paymentIntents PaymentIntent[]
+  payerAliases   PayerAlias[]
+
+  @@unique([organizationId, id])
+  @@map("accounts")
+}
+
+enum PersonStatus {
+  ACTIVE
+  SUSPENDED
+  /// Baja. Terminal: conserva la historia.
+  INACTIVE
+
+  @@map("person_status")
+}
+
+/// Socio. "Moroso" no es un estado de la persona: se deriva de su cuenta.
+model Person {
+  id             String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String       @map("organization_id") @db.Uuid
+  accountId      String       @map("account_id") @db.Uuid
+  categoryId     String       @map("category_id") @db.Uuid
+  firstName      String       @map("first_name")
+  lastName       String       @map("last_name")
+  /// Opcional (menores, socios históricos). Único por club entre los no dados de baja.
+  dni            String?
+  birthDate      DateTime?    @map("birth_date") @db.Date
+  status         PersonStatus @default(ACTIVE)
+  joinedOn       DateTime     @map("joined_on") @db.Date
+  leftOn         DateTime?    @map("left_on") @db.Date
+  createdAt      DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime     @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  account  Account  @relation(fields: [organizationId, accountId], references: [organizationId, id], onDelete: Restrict)
+  category Category @relation(fields: [organizationId, categoryId], references: [organizationId, id], onDelete: Restrict)
+
+  @@index([organizationId, accountId])
+  @@index([organizationId, lastName, firstName])
+  @@map("people")
+}
+
+/// Quién hizo qué y cuándo. Solo se inserta.
+model AuditLog {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  /// Null si lo hizo el sistema (jobs, webhooks).
+  userId         String?  @map("user_id") @db.Uuid
+  entity         String
+  entityId       String   @map("entity_id") @db.Uuid
+  action         String
+  before         Json?
+  after          Json?
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id])
+  user         User?        @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@index([organizationId, entity, entityId])
+  @@index([organizationId, createdAt])
+  @@map("audit_logs")
+}
+
+// ---------------------------------------------------------------------------
+// Cobro online (Mercado Pago), cola de trabajos y reconciliación.
+// ---------------------------------------------------------------------------
+
+enum IntegrationStatus {
+  CONNECTED
+  /// El token venció o el club revocó el acceso: hay que volver a conectar.
+  REVOKED
+
+  @@map("integration_status")
+}
+
+/// Cuenta de Mercado Pago del club. Los tokens van cifrados (AES-256-GCM).
+model PaymentIntegration {
+  organizationId    String            @id @map("organization_id") @db.Uuid
+  providerUserId    String            @map("provider_user_id")
+  accessTokenEnc    String            @map("access_token_enc")
+  refreshTokenEnc   String?           @map("refresh_token_enc")
+  tokenExpiresAt    DateTime          @map("token_expires_at") @db.Timestamptz(6)
+  status            IntegrationStatus @default(CONNECTED)
+  connectedByUserId String            @map("connected_by_user_id") @db.Uuid
+  connectedAt       DateTime          @default(now()) @map("connected_at") @db.Timestamptz(6)
+  updatedAt         DateTime          @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id])
+
+  @@map("payment_integrations")
+}
+
+/// Link público de pago de una cuenta. El token es el id firmado con HMAC: no se guarda.
+model PaymentLink {
+  id             String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String    @map("organization_id") @db.Uuid
+  accountId      String    @map("account_id") @db.Uuid
+  expiresAt      DateTime  @map("expires_at") @db.Timestamptz(6)
+  revokedAt      DateTime? @map("revoked_at") @db.Timestamptz(6)
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  account Account @relation(fields: [organizationId, accountId], references: [organizationId, id], onDelete: Restrict)
+
+  @@index([organizationId, accountId])
+  @@map("payment_links")
+}
+
+enum PaymentIntentStatus {
+  CREATED
+  PAID
+
+  @@map("payment_intent_status")
+}
+
+/// Entre "quiere pagar" y "el pago existe". Su id viaja como external_reference.
+model PaymentIntent {
+  id             String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String              @map("organization_id") @db.Uuid
+  accountId      String              @map("account_id") @db.Uuid
+  chargeIds      String[]            @map("charge_ids") @db.Uuid
+  /// Congelado al crearse.
+  amountCents    BigInt              @map("amount_cents")
+  preferenceId   String?             @map("preference_id")
+  checkoutUrl    String?             @map("checkout_url")
+  status         PaymentIntentStatus @default(CREATED)
+  expiresAt      DateTime            @map("expires_at") @db.Timestamptz(6)
+  createdAt      DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime            @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  account Account @relation(fields: [organizationId, accountId], references: [organizationId, id], onDelete: Restrict)
+
+  @@index([organizationId, accountId])
+  @@map("payment_intents")
+}
+
+/// Notificación recibida. El índice único la deduplica.
+model WebhookEvent {
+  id             String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String    @map("organization_id") @db.Uuid
+  eventKey       String    @map("event_key")
+  topic          String
+  resourceId     String    @map("resource_id")
+  receivedAt     DateTime  @default(now()) @map("received_at") @db.Timestamptz(6)
+  processedAt    DateTime? @map("processed_at") @db.Timestamptz(6)
+  outcome        String?
+
+  organization Organization @relation(fields: [organizationId], references: [id])
+
+  @@unique([organizationId, eventKey])
+  @@index([organizationId, receivedAt])
+  @@map("webhook_events")
+}
+
+enum JobStatus {
+  PENDING
+  RUNNING
+  DONE
+  FAILED
+
+  @@map("job_status")
+}
+
+/// Cola de trabajos en Postgres. El worker la reclama con `app_claim_job`.
+model Job {
+  id             String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String    @map("organization_id") @db.Uuid
+  type           String
+  payload        Json
+  /// Clave de idempotencia: encolar dos veces lo mismo no duplica el trabajo.
+  dedupeKey      String    @map("dedupe_key")
+  status         JobStatus @default(PENDING)
+  attempts       Int       @default(0)
+  runAt          DateTime  @default(now()) @map("run_at") @db.Timestamptz(6)
+  lockedAt       DateTime? @map("locked_at") @db.Timestamptz(6)
+  lastError      String?   @map("last_error")
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  finishedAt     DateTime? @map("finished_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id])
+
+  @@unique([organizationId, dedupeKey])
+  @@index([status, runAt])
+  @@map("jobs")
+}
+
+/// Resultado de comparar los pagos de Mercado Pago con el ledger.
+model ReconciliationRun {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  checkedCount   Int      @map("checked_count")
+  createdCount   Int      @map("created_count")
+  /// Diferencias para revisión humana. Nunca se corrigen solas.
+  discrepancies  Json
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id])
+
+  @@index([organizationId, createdAt])
+  @@map("reconciliation_runs")
+}
+
+// ---------------------------------------------------------------------------
+// IA: importador de padrón (IA-1), conciliación (IA-2) y registro de uso.
+// ---------------------------------------------------------------------------
+
+enum ImportStatus {
+  /// Esperando el plan de la IA. El plan por reglas ya está disponible.
+  ANALYZING
+  READY
+  CONFIRMED
+
+  @@map("import_status")
+}
+
+model ImportBatch {
+  id              String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId  String       @map("organization_id") @db.Uuid
+  fileName        String       @map("file_name")
+  status          ImportStatus @default(ANALYZING)
+  /// Filas crudas. Se vacían al confirmar: son datos personales que ya no hacen falta.
+  rows            Json
+  plan            Json
+  planSource      String       @map("plan_source")
+  notice          String?
+  report          Json?
+  createdByUserId String       @map("created_by_user_id") @db.Uuid
+  createdAt       DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  confirmedAt     DateTime?    @map("confirmed_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id])
+
+  @@index([organizationId, createdAt])
+  @@map("import_batches")
+}
+
+enum TransferStatus {
+  PENDING
+  CONFIRMED
+  DISCARDED
+
+  @@map("transfer_status")
+}
+
+/// Transferencia recibida sin identificar. No es un pago hasta que alguien la confirma.
+model Transfer {
+  id                String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId    String         @map("organization_id") @db.Uuid
+  description       String
+  amountCents       BigInt         @map("amount_cents")
+  occurredOn        DateTime       @map("occurred_on") @db.Date
+  externalReference String         @map("external_reference")
+  status            TransferStatus @default(PENDING)
+  /// Propuesta de reglas o IA: candidatos, cuenta sugerida, confianza y motivo.
+  suggestion        Json?
+  paymentId         String?        @unique @map("payment_id") @db.Uuid
+  resolvedByUserId  String?        @map("resolved_by_user_id") @db.Uuid
+  resolvedAt        DateTime?      @map("resolved_at") @db.Timestamptz(6)
+  createdAt         DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  payment Payment? @relation(fields: [organizationId, paymentId], references: [organizationId, id], onDelete: Restrict)
+
+  @@unique([organizationId, externalReference])
+  @@unique([organizationId, paymentId])
+  @@index([organizationId, status])
+  @@map("transfers")
+}
+
+/// "Esta descripción es de esta cuenta", confirmado por una persona.
+model PayerAlias {
+  id                String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId    String   @map("organization_id") @db.Uuid
+  accountId         String   @map("account_id") @db.Uuid
+  alias             String
+  confirmedByUserId String   @map("confirmed_by_user_id") @db.Uuid
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  account Account @relation(fields: [organizationId, accountId], references: [organizationId, id], onDelete: Restrict)
+
+  @@unique([organizationId, alias, accountId])
+  @@map("payer_aliases")
+}
+
+/// Cada llamada al proveedor de IA: presupuesto, métricas y caché por hash.
+model AiCall {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  task           String
+  model          String
+  inputHash      String   @map("input_hash")
+  /// OK, INVALID (no cumple el esquema) o ERROR.
+  outcome        String
+  inputTokens    Int      @map("input_tokens")
+  outputTokens   Int      @map("output_tokens")
+  latencyMs      Int      @map("latency_ms")
+  result         Json?
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id])
+
+  @@index([organizationId, task, inputHash])
+  @@index([organizationId, createdAt])
+  @@map("ai_calls")
 }

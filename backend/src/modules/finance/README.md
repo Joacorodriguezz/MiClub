@@ -6,13 +6,14 @@ Deuda que una cuenta tiene con el club y su cuenta corriente. Separar estrictame
 - **Charge**: deuda concreta de una cuenta en un período (cuota `FEE` o recargo
   `LATE_FEE`). Inmutable: el monto queda congelado al emitir.
 - **PaymentAllocation**: qué parte de un pago cancela qué cargo.
-- **FeePlan** (pendiente): regla de cuánto debería pagar alguien. Hoy el monto lo
-  pasa quien emite. Sale del padrón (categoría y precio vigente).
+- **ChargeAdjustment**: contraasiento que bonifica o anula lo que falta pagar de un cargo.
 
 No confundir Charge con Payment (movimiento real de dinero, en el módulo payments).
 
 ## Implementado
 
+- `fees.service.ts`: calcula la cuota de cada cuenta desde el padrón, cargos sueltos y ajustes.
+- `balances.service.ts`: deuda por cuenta, filtros y panel.
 - `billing-periods.service.ts`: crear y listar períodos, y **emisión idempotente**
   (un cargo por cuenta, período y tipo; reemitir no duplica).
 - `ledger.service.ts`: aplicación FIFO del dinero sin aplicar a los cargos abiertos
@@ -29,13 +30,12 @@ No confundir Charge con Payment (movimiento real de dinero, en el módulo paymen
 |---|---|---|
 | GET | `/billing-periods` | Lista los períodos del club |
 | POST | `/billing-periods` | Crea un período: `{ year, month, dueDate: "YYYY-MM-DD" }` |
-| POST | `/billing-periods/:periodId/issue` | Emite cuotas: `{ charges: [{ accountId, amountCents, concept? }] }` |
+| GET | `/billing-periods/:periodId/preview` | Qué se emitiría |
+| POST | `/billing-periods/:periodId/issue` | Emite: `{ expectedTotalCents }`, el total que se vio en el resumen |
 | GET | `/accounts/:accountId/statement` | Cuenta corriente de una cuenta |
+| POST | `/accounts/:accountId/charges` | Matrícula o extraordinaria |
+| POST | `/charges/:chargeId/adjustments` | Bonifica (`DISCOUNT`) o anula (`VOID`) |
+| GET | `/dashboard` | Números del panel |
 
 Montos en JSON: enteros en centavos (`amountCents: 1500000` = $15.000).
 
-## Pendiente
-
-- FK de `account_id` a la tabla de cuentas (la crea el módulo de padrón).
-- Bonificaciones y anulaciones de cargos como contraasientos.
-- IA-2: conciliación semántica de pagos (doc 09).

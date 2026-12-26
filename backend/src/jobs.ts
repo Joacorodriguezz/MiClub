@@ -1,0 +1,50 @@
+import type { Services } from './config/services';
+import { createServices } from './config/services';
+import { createRuntimeClient } from './infrastructure/database/runtimeClient';
+import { drainJobs, enqueueReconciliations, type JobHandler } from './infrastructure/jobs/queue';
+import { log } from './infrastructure/logging/logger';
+import { initSentry } from './infrastructure/observability/sentry';
+import { analyzeBatch } from './modules/imports/imports.service';
+import { reconcile, syncPayment } from './modules/payments/online.service';
+import { suggestTransfer } from './modules/payments/transfers.service';
+
+const field = (payload: unknown, name: string): string => {
+  const value = (payload as Record<string, unknown> | null)?.[name];
+  if (typeof value !== 'string') throw new Error(`Trabajo sin ${name}`);
+  return value;
+};
+
+export function createJobHandlers(services: Services): Record<string, JobHandler> {
+  return {
+    'payments.sync': async (job) => {
+      const outcome = await syncPayment(services, job.organizationId, field(job.payload, 'resourceId'));
+      // El aviso puede llegar antes de que la API muestre el pago: se reintenta.
+      if (outcome === 'not-found') throw new Error('El pago todavía no está disponible');
+    },
+    'payments.reconcile': (job) => reconcile(services, job.organizationId),
+    'imports.analyze': (job) => analyzeBatch(services, job.organizationId, field(job.payload, 'id')),
+    'transfers.suggest': (job) => suggestTransfer(services, job.organizationId, field(job.payload, 'id')),
+  };
+}
+
+/** `npm run jobs`: encola las reconciliaciones, vacía la cola y termina. */
+async function main(): Promise<void> {
+  initSentry();
+  const url = process.env.RUNTIME_DATABASE_URL?.trim();
+  if (!url) throw new Error('Falta RUNTIME_DATABASE_URL');
+  const client = createRuntimeClient(url);
+  try {
+    await enqueueReconciliations(client);
+    const count = await drainJobs(client, createJobHandlers(createServices(client)));
+    log({ level: 'info', msg: `trabajos procesados: ${count}` });
+  } finally {
+    await client.$disconnect();
+  }
+}
+
+if (require.main === module) {
+  main().catch((error: unknown) => {
+    log({ level: 'error', msg: `jobs: ${error instanceof Error ? error.name : 'error'}` });
+    process.exitCode = 1;
+  });
+}

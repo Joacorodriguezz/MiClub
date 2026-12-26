@@ -1,13 +1,14 @@
 import { type Request, type Response, Router } from 'express';
-import { badRequest } from '../../shared/errors/http-error';
+import { badRequest, notFound } from '../../shared/errors/http-error';
 import { asyncHandler } from '../../shared/http/async-handler';
+import { tenantRoute } from '../../shared/http/routes';
 import type { SessionAuth } from '../../shared/types/session-auth';
 import { requireRole } from '../auth/requireRole';
 import { tenantGuard } from '../auth/tenant-guard';
 import { currentUserId, getTenant } from '../../shared/http/tenant-context';
 import { centsToNumber, parseAmountCents } from '../../shared/utils/money';
 import { parseUuid } from '../../shared/validation/ids';
-import { type NewManualPayment, recordManualPayment } from './payments.service';
+import { type NewManualPayment, recordManualPayment, reverseManualPayment } from './payments.service';
 
 const MANUAL_METHODS = ['CASH', 'TRANSFER', 'OTHER'] as const;
 // Fecha y hora ISO 8601 con zona explícita (Z u offset), para no adivinar el día.
@@ -45,6 +46,7 @@ function parseManualPayment(accountId: string, raw: Record<string, unknown>): Ne
     paidAt,
     externalReference: optionalText(raw.externalReference, 'externalReference', 200),
     notes: optionalText(raw.notes, 'notes', 1000),
+    ...(raw.chargeId ? { chargeId: parseUuid(raw.chargeId, 'chargeId') } : {}),
   };
 }
 
@@ -89,6 +91,56 @@ export function createPaymentsRouter(auth?: SessionAuth): Router {
           chargeId: a.chargeId,
           amountCents: centsToNumber(a.amountCents),
         })),
+      });
+    }),
+  );
+
+  router.post(
+    '/accounts/:accountId/payments/:paymentId/reversal',
+    requireTenant,
+    requireCobranza,
+    asyncHandler(async (req: Request, res: Response) => {
+      const { organizationId, authUserId, run } = getTenant(req);
+      const accountId = parseUuid(req.params.accountId, 'accountId');
+      const paymentId = parseUuid(req.params.paymentId, 'paymentId');
+      const reason = optionalText(req.body?.reason, 'reason', 1000);
+      if (!reason) throw badRequest('Se requiere un motivo de reversión');
+      const reversal = await run(async (tx) =>
+        reverseManualPayment(
+          tx,
+          organizationId,
+          accountId,
+          paymentId,
+          await currentUserId(tx, authUserId),
+          reason,
+        ),
+      );
+      res.json(reversal);
+    }),
+  );
+
+  // Constancia de pago. Es un recibo interno del club, no una factura.
+  router.get(
+    '/payments/:id/receipt',
+    tenantRoute(auth, ({ req, organizationId, run }) => {
+      const id = parseUuid(req.params.id, 'id');
+      return run(async (tx) => {
+        const payment = await tx.payment.findFirst({
+          where: { organizationId, id },
+          include: {
+            organization: { select: { name: true } },
+            account: { select: { name: true } },
+            reversal: { select: { reason: true, createdAt: true } },
+            allocations: { orderBy: { createdAt: 'asc' }, select: { amountCents: true, charge: { select: { concept: true } } } },
+          },
+        });
+        if (!payment) throw notFound('Pago inexistente');
+        return {
+          id, organizationName: payment.organization.name, accountId: payment.accountId, accountName: payment.account.name,
+          amountCents: payment.amountCents, method: payment.method, paidAt: payment.paidAt,
+          externalReference: payment.externalReference, reversal: payment.reversal,
+          applied: payment.allocations.map((a) => ({ concept: a.charge.concept, amountCents: a.amountCents })),
+        };
       });
     }),
   );

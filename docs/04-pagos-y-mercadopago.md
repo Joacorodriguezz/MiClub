@@ -7,6 +7,11 @@
 > Todo detalle de API acá es orientativo: **verificar contra `developers.mercadopago.com.ar`
 > al momento de implementar**, porque cambian nombres de campos y políticas.
 
+> **Sin probar contra Mercado Pago (2026-12-24).** La integración está escrita según la
+> documentación y probada con un proveedor simulado. Antes de cobrar de verdad hay que
+> confirmar en sandbox: el formato de la firma del webhook (`id:…;request-id:…;ts:…;`), los
+> campos de la respuesta de `/oauth/token`, y la vuelta del checkout.
+
 ## La pregunta que hay que responder primero
 
 **¿En qué cuenta cae la plata del socio?**

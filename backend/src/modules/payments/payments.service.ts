@@ -1,8 +1,9 @@
 import type { Payment, PaymentMethod } from '@prisma/client';
 import type { TenantTransaction } from '../../infrastructure/database/tenant';
-import { conflict, isUniqueViolation } from '../../shared/errors/http-error';
+import { conflict, isUniqueViolation, notFound } from '../../shared/errors/http-error';
 import type { Allocation } from '../finance/allocation';
-import { allocateOpenBalance, lockAccount } from '../finance/ledger.service';
+import { requireAccount } from '../people/people.service';
+import { allocateOpenBalance, allocateToCharges, lockAccount } from '../finance/ledger.service';
 
 export interface NewManualPayment {
   requestId?: string;
@@ -13,6 +14,8 @@ export interface NewManualPayment {
   paidAt: Date | null;
   externalReference: string | null;
   notes: string | null;
+  /** Cargo a cancelar primero. Lo que sobre se aplica del más viejo al más nuevo. */
+  chargeId?: string;
 }
 
 export interface RecordedPayment {
@@ -59,6 +62,7 @@ export async function recordManualPayment(
   input: NewManualPayment,
   recordedByUserId: string | null,
 ): Promise<RecordedPayment> {
+  await requireAccount(tx, organizationId, input.accountId);
   await lockAccount(tx, input.accountId);
 
   // El lock de la cuenta serializa los reintentos concurrentes: el segundo ve
@@ -88,18 +92,48 @@ export async function recordManualPayment(
     }
   }
 
+  const { chargeId, ...data } = input;
+  if (chargeId && !(await tx.charge.findFirst({ where: { organizationId, accountId: input.accountId, id: chargeId } }))) {
+    throw notFound('Cargo inexistente en esta cuenta');
+  }
   let payment: Payment;
   try {
     payment = await tx.payment.create({
-      data: { organizationId, ...input, paidAt: input.paidAt ?? new Date(), recordedByUserId },
+      data: { organizationId, ...data, paidAt: data.paidAt ?? new Date(), recordedByUserId },
     });
   } catch (err) {
     if (isUniqueViolation(err)) {
-      throw conflict('Ya se registro un pago con esta clave de operacion o referencia');
+      throw conflict('Ya se registró un pago con esta clave de operación o referencia');
     }
     throw err;
   }
 
-  const allocations = await allocateOpenBalance(tx, organizationId, input.accountId);
+  const allocations = await allocateToCharges(
+    tx, organizationId, input.accountId, payment.id, chargeId ? [chargeId] : [],
+  );
   return { payment, allocations, replayed: false };
+}
+
+export async function reverseManualPayment(
+  tx: TenantTransaction,
+  organizationId: string,
+  accountId: string,
+  paymentId: string,
+  userId: string,
+  reason: string,
+) {
+  await lockAccount(tx, accountId);
+  const payment = await tx.payment.findFirst({
+    where: { organizationId, accountId, id: paymentId },
+    include: { reversal: true },
+  });
+  if (!payment) throw notFound('Pago inexistente');
+  if (payment.method === 'MERCADO_PAGO') throw conflict('Se requiere un pago manual');
+  if (payment.reversal) return payment.reversal;
+
+  const reversal = await tx.paymentReversal.create({
+    data: { organizationId, paymentId, userId, reason },
+  });
+  await allocateOpenBalance(tx, organizationId, accountId);
+  return reversal;
 }

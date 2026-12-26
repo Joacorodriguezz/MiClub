@@ -4,11 +4,7 @@ Adaptadores tecnológicos, **no reglas de negocio**. Aquí vive el detalle de "c
 se habla con el mundo exterior; el "qué" del dominio vive en `modules/`.
 
 - `database/` — cliente Prisma / conexión a Postgres, helpers de tenant/RLS.
-- `payments/` — integración con proveedores de pago. Mercado Pago será el primero
-  (ej. `payments/mercado-pago/`). El dominio no depende del SDK: depende de una
-  interfaz definida acá.
-- `email/` — envío de correos.
-- `storage/` — almacenamiento de archivos.
-- `jobs/` — tareas programadas / en background (sin Redis, BullMQ ni Kafka).
-
-Nada implementado todavía.
+- `payments/` — `provider.ts` es la interfaz; `mercadopago.ts`, la única implementación.
+- `jobs/` — cola en Postgres y worker, sin Redis.
+- `crypto/` — cifrado de tokens (AES-256-GCM) y firma de links y estados.
+- `logging/`, `observability/` — logs estructurados sin datos personales y Sentry.

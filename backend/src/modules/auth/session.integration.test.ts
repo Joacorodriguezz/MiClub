@@ -140,7 +140,7 @@ describe('GET /session (integración)', () => {
       .set('X-Organization-Id', orgA);
 
     expect(response.status).toBe(503);
-    expect(response.body).toEqual({ error: 'Auth no configurada' });
+    expect(response.body).toEqual({ error: 'El servicio no está disponible. Probá de nuevo en un minuto' });
     expect(JSON.stringify(response.body)).not.toContain(orgA);
     expect(JSON.stringify(response.body)).not.toContain('Club');
   });

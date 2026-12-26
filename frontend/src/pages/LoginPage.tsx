@@ -1,289 +1,125 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import type { SupabaseClient } from '@supabase/supabase-js';
-import { AccountStatement } from '../features/finance/AccountStatement';
-import { createSupabase, readSupabaseConfig } from '../features/auth/supabase';
-import { roleLabel } from '../features/organizations/roles';
-import { Button, Field, Notice } from '../shared/components';
-import {
-  getOrganizations,
-  getSession,
-  isOrganizationList,
-  readApiUrl,
-  type OrganizationSummary,
-} from '../shared/api/client';
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { Navigate } from 'react-router-dom';
+import { useAuth } from '../features/auth/AuthContext';
+import { Crest, Field, Notice, Stub } from '../shared/components/ui';
+import { useAction } from '../shared/hooks/useQuery';
 
-type Stage =
-  | { kind: 'checking' }
-  | { kind: 'form' }
-  | { kind: 'choosing'; userId: string; organizations: OrganizationSummary[] }
-  | { kind: 'in'; userId: string; club: OrganizationSummary };
-
-const CONNECTION_ERROR = 'No pudimos conectarnos con MiClub. Revisá tu conexión y volvé a intentar.';
-const MESSAGE_ID = 'ingreso-error';
+type Mode = 'login' | 'register' | 'recover';
+const TITLES = { login: 'Ingresar', register: 'Crear cuenta', recover: 'Recuperar contraseña' };
 
 export function LoginPage() {
-  const apiUrl = useMemo(() => readApiUrl(), []);
-  const supabaseConfig = useMemo(() => readSupabaseConfig(), []);
-  const supabase = useMemo(
-    () => (supabaseConfig ? createSupabase(supabaseConfig) : null),
-    [supabaseConfig],
-  );
-  const configured = apiUrl !== null && supabase !== null;
+  const { supabase, session, recovering, finishRecovery } = useAuth();
+  const [mode, setMode] = useState<Mode>('login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [stage, setStage] = useState<Stage>({ kind: 'checking' });
-  const [message, setMessage] = useState('');
-  const [busy, setBusy] = useState(false);
+  const [sent, setSent] = useState('');
+  const { run, busy, error, setError } = useAction();
+  const title = recovering ? 'Elegí una contraseña nueva' : TITLES[mode];
+  useEffect(() => { document.title = `${title} | MiClub`; }, [title]);
 
-  // Sesión restaurada: si Supabase ya tiene una, se pasa directo al panel (o a la elección de club).
-  useEffect(() => {
-    if (!supabase || !configured) {
-      setStage({ kind: 'form' });
-      if (!configured) {
-        console.warn('MiClub: faltan VITE_API_URL, VITE_SUPABASE_URL o VITE_SUPABASE_ANON_KEY.');
-      }
-      return;
-    }
-    let cancelled = false;
-    void (async () => {
-      const { data } = await supabase.auth.getSession();
-      if (cancelled) return;
-      const session = data.session;
-      if (!session) {
-        setStage({ kind: 'form' });
-        return;
-      }
-      const error = await openClubs(supabase, session.user.id, session.access_token, setStage);
-      if (!cancelled && error) {
-        setStage({ kind: 'form' });
-        setMessage(error);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [supabase, configured]);
+  if (!supabase) {
+    return (
+      <Gate>
+        <h1>Ingresar</h1>
+        <Notice>
+          El ingreso no está configurado en este ambiente: faltan VITE_SUPABASE_URL y VITE_SUPABASE_ANON_KEY.
+        </Notice>
+      </Gate>
+    );
+  }
+  if (session && !recovering) return <Navigate to="/" replace />;
 
-  // Si la sesión se cierra en otra pestaña o expira, se vuelve al formulario.
-  useEffect(() => {
-    if (!supabase) return;
-    const { data } = supabase.auth.onAuthStateChange((event) => {
-      if (event === 'SIGNED_OUT') {
-        setStage({ kind: 'form' });
+  const go = (next: Mode) => {
+    setMode(next);
+    setError('');
+    setSent('');
+  };
+
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    void run(async () => {
+      const auth = supabase!.auth;
+      const address = email.trim();
+      if (recovering) {
+        const { error: failed } = await auth.updateUser({ password });
+        if (failed) throw new Error('No se pudo cambiar la contraseña. Pedí un link nuevo o elegí otra.');
+        finishRecovery();
+      } else if (mode === 'login') {
+        const { error: failed } = await auth.signInWithPassword({ email: address, password });
+        if (failed) {
+          throw new Error(failed.code === 'email_not_confirmed'
+            ? 'Falta confirmar tu email. Revisá tu casilla.'
+            : failed.status === 400 ? 'El email o la contraseña no coinciden.' : 'No se pudo ingresar. Probá de nuevo.');
+        }
+      } else if (mode === 'register') {
+        const { data, error: failed } = await auth.signUp({
+          email: address, password, options: { emailRedirectTo: window.location.origin },
+        });
+        if (failed) throw new Error(failed.code === 'weak_password' ? 'Elegí una contraseña más larga.' : 'No se pudo crear la cuenta. Probá de nuevo.');
+        if (!data.session) setSent('Te mandamos un email para confirmar la cuenta. Abrilo y volvé a ingresar.');
+      } else {
+        // El mensaje es el mismo exista o no la cuenta: no se revela quién está registrado.
+        await auth.resetPasswordForEmail(address, { redirectTo: `${window.location.origin}/ingresar` });
+        setSent('Si hay una cuenta con ese email, te llega un link para elegir otra contraseña.');
       }
     });
-    return () => data.subscription.unsubscribe();
-  }, [supabase]);
-
-  async function onSubmit(event: FormEvent) {
-    event.preventDefault();
-    if (!supabase || busy) {
-      return;
-    }
-    setBusy(true);
-    setMessage('');
-    try {
-      const { data, error } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
-      if (error) {
-        setMessage(error.status === 400 ? 'El email o la contraseña no son correctos.' : CONNECTION_ERROR);
-        return;
-      }
-      if (!data.session?.access_token) {
-        setMessage('No pudimos iniciar tu sesión. Volvé a intentar.');
-        return;
-      }
-      // Solo tras un login exitoso: si falla, el usuario corrige sin reescribir la contraseña.
-      setPassword('');
-      const failure = await openClubs(supabase, data.session.user.id, data.session.access_token, setStage);
-      if (failure) {
-        setStage({ kind: 'form' });
-        setMessage(failure);
-      }
-    } finally {
-      setBusy(false);
-    }
   }
-
-  async function chooseClub(club: OrganizationSummary, userId: string) {
-    if (!supabase || busy) return;
-    setBusy(true);
-    setMessage('');
-    const failure = await enterClub(supabase, userId, club, setStage);
-    if (failure) setMessage(failure);
-    setBusy(false);
-  }
-
-  async function signOut() {
-    await supabase?.auth.signOut();
-    setPassword('');
-    setMessage('');
-    setStage({ kind: 'form' });
-  }
-
-  const showAlert = message !== '' && stage.kind !== 'checking';
 
   return (
-    <main className={stage.kind === 'in' ? 'page page--wide' : 'page'}>
-      <h1 className="brand">MiClub</h1>
-
-      {stage.kind === 'checking' ? (
-        <p className="lead" role="status">
-          Verificando tu sesión…
-        </p>
-      ) : null}
-
-      {!configured && stage.kind !== 'checking' ? (
-        <Notice>MiClub no está configurado en este equipo todavía. Avisá al equipo técnico.</Notice>
-      ) : null}
-
-      {showAlert ? <Notice id={MESSAGE_ID}>{message}</Notice> : null}
-
-      {configured && stage.kind === 'form' ? (
-        <>
-          <p className="lead">Entrada de administradores. El socio no inicia sesión.</p>
-          <form className="form" onSubmit={(event) => void onSubmit(event)}>
-            <Field
-              label="Email"
-              type="email"
-              autoComplete="username"
-              value={email}
-              onChange={(event) => setEmail(event.target.value)}
-              errorId={showAlert ? MESSAGE_ID : undefined}
-              required
-            />
-            <Field
-              label="Contraseña"
-              type="password"
-              autoComplete="current-password"
-              value={password}
-              onChange={(event) => setPassword(event.target.value)}
-              errorId={showAlert ? MESSAGE_ID : undefined}
-              required
-            />
-            <Button type="submit" block disabled={busy}>
-              {busy ? 'Entrando…' : 'Entrar'}
-            </Button>
-          </form>
-        </>
-      ) : null}
-
-      {configured && stage.kind === 'choosing' && supabase ? (
-        <section className="stack" aria-labelledby="elegir-club">
-          <h2 id="elegir-club" className="section-title">
-            Elegí el club
-          </h2>
-          <ul className="club-list">
-            {stage.organizations.map((club) => (
-              <li key={club.id}>
-                <button
-                  type="button"
-                  className="club-option"
-                  disabled={busy}
-                  onClick={() => void chooseClub(club, stage.userId)}
-                >
-                  <span className="club-option__name">{club.name}</span>
-                  <span className="club-role">{roleLabel(club.role)}</span>
-                </button>
-              </li>
-            ))}
-          </ul>
-          <div className="actions">
-            <Button variant="secondary" onClick={() => void signOut()}>
-              Salir
-            </Button>
-          </div>
-        </section>
-      ) : null}
-
-      {configured && stage.kind === 'in' && supabase ? (
-        <div className="stack">
-          <header className="club-bar">
-            <div>
-              <p className="club-bar__context">Club</p>
-              <h2 className="club-name">{stage.club.name}</h2>
-              <p className="club-role">{roleLabel(stage.club.role)}</p>
-            </div>
-            <Button variant="secondary" onClick={() => void signOut()}>
-              Salir
-            </Button>
-          </header>
-          <AccountStatement
-            key={stage.club.id + stage.userId}
-            club={stage.club.id}
-            userId={stage.userId}
-            auth={supabase}
-          />
-        </div>
-      ) : null}
-    </main>
+    <Gate>
+      <h1>{title}</h1>
+      <form className="form" onSubmit={submit}>
+        {!recovering && (
+          <Field label="Email" hint={mode === 'recover' ? 'Te mandamos un link para elegir otra contraseña.' : undefined}>
+            <input type="email" autoComplete="username" required value={email} onChange={(e) => setEmail(e.target.value)} />
+          </Field>
+        )}
+        {(recovering || mode !== 'recover') && (
+          <Field label="Contraseña" hint={recovering || mode === 'register' ? 'Al menos 8 caracteres.' : undefined}>
+            <input type="password" required minLength={recovering || mode === 'register' ? 8 : undefined}
+              autoComplete={recovering || mode === 'register' ? 'new-password' : 'current-password'}
+              value={password} onChange={(e) => setPassword(e.target.value)} />
+          </Field>
+        )}
+        <Notice>{error}</Notice>
+        <Notice kind="ok">{sent}</Notice>
+        <button className="wide" disabled={busy}>
+          {busy ? 'Un momento…' : recovering ? 'Guardar contraseña' : mode === 'recover' ? 'Enviar link' : title}
+        </button>
+      </form>
+      {!recovering && (
+        <nav aria-label="Otras opciones de ingreso">
+          {mode !== 'login' && <button type="button" className="link" onClick={() => go('login')}>Ya tengo cuenta</button>}
+          {mode === 'login' && <button type="button" className="link" onClick={() => go('recover')}>Olvidé mi contraseña</button>}
+          {mode !== 'register' && <button type="button" className="link" onClick={() => go('register')}>Crear una cuenta para mi club</button>}
+        </nav>
+      )}
+    </Gate>
   );
 }
 
-/** Lista los clubes del usuario y entra directo si hay uno solo. Devuelve el mensaje de error o null. */
-async function openClubs(
-  supabase: SupabaseClient,
-  userId: string,
-  accessToken: string,
-  setStage: (stage: Stage) => void,
-): Promise<string | null> {
-  let result;
-  try {
-    result = await getOrganizations(accessToken);
-  } catch {
-    return CONNECTION_ERROR;
-  }
-  if (result.httpStatus !== 200 || !isOrganizationList(result.body)) {
-    return messageForStatus(result.httpStatus);
-  }
-  const organizations = result.body.organizations;
-  if (organizations.length === 0) {
-    return 'Tu usuario no tiene ningún club asignado. Consultá con MiClub.';
-  }
-  if (organizations.length === 1 && organizations[0]) {
-    return enterClub(supabase, userId, organizations[0], setStage);
-  }
-  setStage({ kind: 'choosing', userId, organizations });
-  return null;
-}
-
-/** Confirma la membresía con `GET /session` y pasa al panel. Devuelve el mensaje de error o null. */
-async function enterClub(
-  supabase: SupabaseClient,
-  userId: string,
-  club: OrganizationSummary,
-  setStage: (stage: Stage) => void,
-): Promise<string | null> {
-  const { data } = await supabase.auth.getSession();
-  const token = data.session?.access_token;
-  if (!token) {
-    return 'Tu sesión venció. Volvé a ingresar.';
-  }
-  try {
-    const result = await getSession(token, club.id);
-    if (result.httpStatus === 200 && isSessionBody(result.body)) {
-      setStage({ kind: 'in', userId, club });
-      return null;
-    }
-    return messageForStatus(result.httpStatus);
-  } catch {
-    return CONNECTION_ERROR;
-  }
-}
-
-function messageForStatus(status: number): string {
-  if (status === 401) return 'Tu sesión venció. Volvé a ingresar.';
-  if (status === 403) return 'Tu usuario no tiene acceso a este club.';
-  if (status === 503) return 'MiClub no está disponible en este momento. Volvé a intentar en unos minutos.';
-  return 'No pudimos completar el ingreso. Volvé a intentar.';
-}
-
-function isSessionBody(body: unknown): body is { organizationId: string; role: string } {
+/** Portada: la cancha vista desde arriba y un cupón cobrado, que es de lo que se trata. */
+function Gate({ children }: { children: ReactNode }) {
   return (
-    typeof body === 'object' &&
-    body !== null &&
-    'organizationId' in body &&
-    typeof body.organizationId === 'string' &&
-    'role' in body &&
-    typeof body.role === 'string'
+    <div className="gate">
+      <header className="pitch">
+        <svg className="lines" viewBox="0 0 600 800" preserveAspectRatio="xMidYMid slice" fill="none" stroke="#fff" strokeOpacity="0.13" strokeWidth="5" aria-hidden="true">
+          <path d="M-10 560h620M175 -10v150h250V-10M250 -10v60h100v-60M235 140a75 75 0 0 0 130 0" />
+          <circle cx="300" cy="560" r="130" /><circle cx="300" cy="560" r="5" />
+        </svg>
+        <div className="brand"><Crest name="Mi Club" size={40} />MiClub</div>
+        <div>
+          <p className="claim">El padrón y las cuotas de tu club, sin planillas perdidas.</p>
+          <div className="ticket" aria-hidden="true">
+            <Stub year={2026} month={8} tone="ok" />
+            <div className="ticket-body">
+              <p><strong>Sosa, Marta</strong><small>Cuota de agosto</small><span className="money strong">$ 15.000,00</span></p>
+              <span className="stamp">Pagado</span>
+            </div>
+          </div>
+        </div>
+      </header>
+      <main className="door">{children}</main>
+    </div>
   );
 }

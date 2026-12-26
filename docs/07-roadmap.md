@@ -32,6 +32,10 @@ Conviene resolverlos durante las primeras semanas, no al final.
 Alcance en el [doc 03](03-mvp.md), con el recorte por cronograma ya asumido ahí.
 Orden sugerido; cada paso es construible y verificable por separado.
 
+**Estado al 2026-12-24:** los puntos 1 a 13 están implementados y con tests, con Mercado Pago
+y Claude simulados. Del 14 está el seed de demostración; el ensayo es del equipo. Lo que
+falta para la salida: sandbox de MP, despliegue y un club real.
+
 ### Primera mitad — hasta el Checkpoint 1 (28/09)
 
 1. Tenant + auth + club + roles, con **RLS y test de aislamiento en CI**

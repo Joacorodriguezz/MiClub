@@ -31,7 +31,9 @@ export function createSupabase(config: SupabaseConfig): SupabaseClient {
     auth: {
       persistSession: true,
       autoRefreshToken: true,
-      detectSessionInUrl: false,
+      // Los links de confirmación y de recuperación traen la sesión en la URL. La vuelta
+      // de Mercado Pago también trae un `code`, que no es de Supabase.
+      detectSessionInUrl: !window.location.pathname.startsWith('/mercado-pago'),
     },
   });
 }

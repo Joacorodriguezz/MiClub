@@ -1,0 +1,216 @@
+import type { Person, PersonStatus } from '@prisma/client';
+import type { TenantTransaction } from '../../infrastructure/database/tenant';
+import { badRequest, conflict, isUniqueViolation, notFound } from '../../shared/errors/http-error';
+import { formatDateOnly, parseDateOnly, todayInArgentina } from '../../shared/utils/dates';
+import { audit } from '../audit/audit.service';
+
+export interface NewPerson {
+  firstName: string;
+  lastName: string;
+  categoryId: string;
+  dni?: string | null;
+  birthDate?: Date | null;
+  joinedOn?: Date | null;
+}
+
+const duplicatedDni = () => conflict('Ya hay un socio con ese DNI en el club');
+
+async function requireCategory(tx: TenantTransaction, organizationId: string, id: string) {
+  const category = await tx.category.findFirst({ where: { organizationId, id, deletedAt: null } });
+  if (!category) throw badRequest('La categoría no existe en este club');
+}
+
+export async function requireAccount(tx: TenantTransaction, organizationId: string, id: string) {
+  const account = await tx.account.findFirst({ where: { organizationId, id, deletedAt: null } });
+  if (!account) throw notFound('Cuenta inexistente');
+  return account;
+}
+
+/** Nombre de la cuenta: la persona, o "Familia X" si son varias. */
+export function accountName(people: { firstName: string; lastName: string }[]): string {
+  const [first] = people;
+  if (!first) throw badRequest('La cuenta necesita al menos un socio');
+  return people.length === 1 ? `${first.lastName}, ${first.firstName}` : `Familia ${first.lastName}`;
+}
+
+export async function addPerson(
+  tx: TenantTransaction,
+  organizationId: string,
+  accountId: string,
+  input: NewPerson,
+  userId: string,
+): Promise<Person> {
+  await requireAccount(tx, organizationId, accountId);
+  await requireCategory(tx, organizationId, input.categoryId);
+  try {
+    const person = await tx.person.create({
+      data: {
+        organizationId,
+        accountId,
+        categoryId: input.categoryId,
+        firstName: input.firstName,
+        lastName: input.lastName,
+        dni: input.dni ?? null,
+        birthDate: input.birthDate ?? null,
+        joinedOn: input.joinedOn ?? parseDateOnly(todayInArgentina(), 'joinedOn'),
+      },
+    });
+    await audit(tx, organizationId, { userId, entity: 'person', entityId: person.id, action: 'create', after: person });
+    return person;
+  } catch (err) {
+    if (isUniqueViolation(err)) throw duplicatedDni();
+    throw err;
+  }
+}
+
+export async function createAccount(
+  tx: TenantTransaction,
+  organizationId: string,
+  input: { name?: string | null; phone?: string | null; email?: string | null; people: NewPerson[] },
+  userId: string,
+) {
+  const account = await tx.account.create({
+    data: {
+      organizationId,
+      name: input.name ?? accountName(input.people),
+      phone: input.phone ?? null,
+      email: input.email ?? null,
+    },
+  });
+  await audit(tx, organizationId, { userId, entity: 'account', entityId: account.id, action: 'create', after: account });
+  for (const person of input.people) {
+    await addPerson(tx, organizationId, account.id, person, userId);
+  }
+  return account;
+}
+
+export async function updateAccount(
+  tx: TenantTransaction,
+  organizationId: string,
+  id: string,
+  data: { name?: string; phone?: string | null; email?: string | null },
+  userId: string,
+) {
+  const before = await requireAccount(tx, organizationId, id);
+  const after = await tx.account.update({ where: { organizationId_id: { organizationId, id } }, data });
+  await audit(tx, organizationId, { userId, entity: 'account', entityId: id, action: 'update', before, after });
+  return after;
+}
+
+export type PersonChanges = Partial<NewPerson> & { status?: PersonStatus; accountId?: string };
+
+export async function updatePerson(
+  tx: TenantTransaction,
+  organizationId: string,
+  id: string,
+  changes: PersonChanges,
+  userId: string,
+): Promise<Person> {
+  const before = await tx.person.findFirst({ where: { organizationId, id } });
+  if (!before) throw notFound('Socio inexistente');
+  if (before.status === 'INACTIVE') {
+    throw conflict('El socio está dado de baja: conserva su historia y no se edita. Si vuelve, se da de alta de nuevo');
+  }
+  if (changes.categoryId) await requireCategory(tx, organizationId, changes.categoryId);
+  if (changes.accountId) await requireAccount(tx, organizationId, changes.accountId);
+  const { joinedOn, ...rest } = changes;
+  try {
+    const after = await tx.person.update({
+      where: { id, organizationId },
+      data: {
+        ...rest,
+        ...(joinedOn ? { joinedOn } : {}),
+        ...(changes.status === 'INACTIVE' ? { leftOn: parseDateOnly(todayInArgentina(), 'leftOn') } : {}),
+      },
+    });
+    await audit(tx, organizationId, { userId, entity: 'person', entityId: id, action: 'update', before, after });
+    return after;
+  } catch (err) {
+    if (isUniqueViolation(err)) throw duplicatedDni();
+    throw err;
+  }
+}
+
+export async function createCategory(
+  tx: TenantTransaction,
+  organizationId: string,
+  input: { name: string; amountCents: bigint; validFrom?: Date | null },
+  userId: string,
+) {
+  let category;
+  try {
+    category = await tx.category.create({ data: { organizationId, name: input.name } });
+  } catch (err) {
+    if (isUniqueViolation(err)) throw conflict('Ya existe una categoría con ese nombre');
+    throw err;
+  }
+  await audit(tx, organizationId, { userId, entity: 'category', entityId: category.id, action: 'create', after: category });
+  await setPrice(tx, organizationId, category.id, input.amountCents, input.validFrom ?? null, userId);
+  return category;
+}
+
+/** Un cambio de precio es una fila nueva: los cargos ya emitidos no cambian. */
+export async function setPrice(
+  tx: TenantTransaction,
+  organizationId: string,
+  categoryId: string,
+  amountCents: bigint,
+  validFrom: Date | null,
+  userId: string,
+) {
+  await requireCategory(tx, organizationId, categoryId);
+  const price = await tx.categoryPrice.create({
+    data: {
+      organizationId,
+      categoryId,
+      amountCents,
+      validFrom: validFrom ?? parseDateOnly(todayInArgentina(), 'validFrom'),
+      createdByUserId: userId,
+    },
+  });
+  await audit(tx, organizationId, { userId, entity: 'category', entityId: categoryId, action: 'set-price', after: price });
+  return price;
+}
+
+/** Precio vigente a una fecha por categoría. A igual fecha gana el último cargado. */
+export async function pricesAt(
+  tx: TenantTransaction,
+  organizationId: string,
+  date: string,
+): Promise<Map<string, bigint>> {
+  const rows = await tx.$queryRaw<{ category_id: string; amount_cents: bigint }[]>`
+    SELECT DISTINCT ON (category_id) category_id, amount_cents
+    FROM category_prices
+    WHERE organization_id = ${organizationId}::uuid AND valid_from <= ${date}::date
+    ORDER BY category_id, valid_from DESC, created_at DESC`;
+  return new Map(rows.map((row) => [row.category_id, row.amount_cents]));
+}
+
+export async function listCategories(tx: TenantTransaction, organizationId: string) {
+  const [categories, current] = await Promise.all([
+    tx.category.findMany({
+      where: { organizationId, deletedAt: null },
+      orderBy: { name: 'asc' },
+      include: {
+        prices: { orderBy: [{ validFrom: 'desc' }, { createdAt: 'desc' }] },
+        _count: { select: { people: { where: { status: { not: 'INACTIVE' } } } } },
+      },
+    }),
+    pricesAt(tx, organizationId, todayInArgentina()),
+  ]);
+  return categories.map((c) => ({
+    id: c.id,
+    name: c.name,
+    peopleCount: c._count.people,
+    currentPriceCents: current.get(c.id) ?? null,
+    prices: c.prices.map((p) => ({ id: p.id, amountCents: p.amountCents, validFrom: formatDateOnly(p.validFrom) })),
+  }));
+}
+
+export async function deleteCategory(tx: TenantTransaction, organizationId: string, id: string, userId: string) {
+  await requireCategory(tx, organizationId, id);
+  const inUse = await tx.person.count({ where: { organizationId, categoryId: id, status: { not: 'INACTIVE' } } });
+  if (inUse > 0) throw conflict(`La categoría tiene ${inUse} socios: cambialos de categoría antes de darla de baja`);
+  await tx.category.update({ where: { organizationId_id: { organizationId, id } }, data: { deletedAt: new Date() } });
+  await audit(tx, organizationId, { userId, entity: 'category', entityId: id, action: 'delete' });
+}

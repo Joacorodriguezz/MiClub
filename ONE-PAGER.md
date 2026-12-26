@@ -1,5 +1,8 @@
 # MiClub — One-Pager
 
+> **Nota (2026-12-26):** el hosting mencionado acá (Vercel, Render, Supabase) fue reemplazado por
+> el [ADR 0001](docs/architecture/adr/0001-nube-demo-y-produccion.md): desarrollo local y destino Azure.
+
 **Trabajo Práctico Integrador — Ingeniería de Software en la Nube**
 UTN FRLP · Departamento de Ingeniería en Sistemas de Información · Ciclo lectivo 2026
 Hito: Clase 1 · Equipo: Rodriguez Joaquin, Legorburu Lucas, Devida Facundo y Giordani Luca

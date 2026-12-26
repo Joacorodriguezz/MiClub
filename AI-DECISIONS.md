@@ -735,7 +735,7 @@ DSN desde el entorno. Sin inventar un DSN ni un proyecto.
 
 ---
 
-## AID-019 · El access token exige el claim exp
+## AID-019 bis · El access token exige el claim exp
 
 **Fecha:** 2026-11-26 · **Responsable:** Luca Giordani · **Herramienta:** Cursor Grok 4.7
 
@@ -829,6 +829,28 @@ Claude Code: resolver el conflicto de `backend/src/app.ts` con `development` y a
 
 ---
 
+## AID-023 · Reversión íntegra de pagos manuales
+
+**Fecha:** 2026-11-20 · **Responsable:** pendiente de revisión por el equipo
+
+**Problema abordado**
+
+Un pago manual cargado por error puede haber cubierto varias cuotas y dejado saldo a favor. La corrección debe poder reconstruirse y un reintento debe producir el mismo resultado.
+
+**Prompt / Herramienta**
+
+Codex recibió la instrucción de implementar la reversión íntegra de un pago manual inexistente y probar su aislamiento y auditoría.
+
+**Salida de la IA**
+
+Un asiento inmutable identifica al pago y compensa su importe completo y todas sus aplicaciones. Conserva el usuario del club, la fecha y el motivo. Los totales y los topes de aplicación consideran únicamente pagos vigentes. Al reabrirse deuda, el saldo de otros pagos se aplica por la regla FIFO existente. Una misma pareja pago/cargo puede recibir otra aplicación cuando queda saldo disponible por la reversión.
+
+**Validación y corrección humana**
+
+Pendiente. Las pruebas automatizadas en PostgreSQL 16 cubren la reversión concurrente, pagos aplicados a varios cargos, excedentes, redistribución de crédito, conservación de filas originales, aislamiento por club y rechazo de pagos de Mercado Pago.
+
+---
+
 ## AID-024 · Consulta administrativa de cuenta corriente
 
 **Fecha:** 2026-11-27
@@ -840,6 +862,130 @@ Claude Code: resolver el conflicto de `backend/src/app.ts` con `development` y a
 **Salida de la IA.** Tras el ingreso en `/ingresar`, la pantalla consulta por UUID de cuenta. Cada consulta usa el token de la sesión y el club validado por `/session` (`Authorization` + `X-Organization-Id`). El cliente valida la forma de la respuesta del servidor y muestra los importes en centavos enteros, sin float. Los totales, cargos y pagos provienen del ledger. La pantalla no establece el vínculo de la cuenta con socios o familias.
 
 **Validación y corrección humana.** Pendiente. Verificar con tesorería una cuenta con pagos parciales, una sin movimientos y el rechazo de acceso entre clubes.
+
+---
+
+## AID-028 · Cierre del MVP: padrón, cobro online, importador e interfaz
+
+**Fecha:** 2026-12-24 · **Responsable:** pendiente de revisión por el equipo
+
+**Problema abordado.** Faltaba casi todo el recorrido del doc 03: padrón, precios, emisión
+desde el padrón, Mercado Pago, importador, conciliación, panel y todas las pantallas.
+
+**Prompt / Herramienta.** Claude Code, con la instrucción de revisar el repositorio y sus ramas
+y completar lo que faltara del plan.
+
+**Salida de la IA.**
+- Migración `20261224000000_mvp`: RLS forzada en todas las tablas nuevas, importes y asientos
+  inmutables por trigger, y funciones `SECURITY DEFINER` acotadas para lo que ocurre antes de
+  tener club (alta, link público, webhook, cola).
+- Emisión con el precio vigente al vencimiento. Quien emite confirma el total que vio; si el
+  padrón cambió en el medio, se rechaza.
+- Webhook que solo encola: el pago se lee de la API de MP. Reconciliación cada tanto y a pedido.
+- IA-1 devuelve un plan de lectura, nunca datos; IA-2 ordena hasta cinco candidatos. Con la IA
+  apagada, sin presupuesto o con respuesta inválida sigue el flujo manual.
+- Frontend completo. La página de pago se descarga sin Supabase ni Sentry.
+
+**Correcciones durante la prueba en el navegador.**
+- Al volver de MP el botón de pagar seguía visible antes de acreditarse: invitaba a pagar dos veces.
+- Emitir un mes anterior al ingreso de los socios daba "0 cuotas" sin explicación.
+- Con la base caída, el mensaje era "Auth no configurada".
+- AID-021 descartaba a un candidato claro si había empate en el quinto lugar. Ahora descarta
+  solo el grupo empatado.
+
+**Validación y corrección humana.** Pendiente. Nadie del equipo lo revisó, y no se probó contra
+Mercado Pago ni Claude reales. Para la defensa, cada módulo necesita que su dueño lo lea y lo
+pueda explicar.
+
+---
+
+## AID-029 · El pipeline falla si no puede desplegar
+
+**Fecha:** 2026-12-24 · **Responsable:** pendiente de revisión por el equipo
+
+**Problema abordado.** Sin `MIGRATION_DATABASE_URL` el job avisaba y terminaba en verde. La API
+publicada quedó en la versión del Checkpoint 1 y nadie lo notó.
+
+**Prompt / Herramienta.** Claude Code, misma sesión que AID-028.
+
+**Salida de la IA.** El job `deploy-api` termina en rojo si falta un secret. Se agregó un
+Dockerfile, que CI construye, para no depender del runtime de un proveedor (doc 11).
+
+**Reemplazada por AID-033:** el dueño descartó Render y el job `deploy-api` se quitó del workflow.
+Queda el Dockerfile y su build en CI.
+
+**Validación y corrección humana.** Pendiente.
+
+---
+
+## AID-030 · Rediseño de la interfaz
+
+**Fecha:** 2026-12-24 · **Responsable:** pendiente de revisión por el equipo
+
+**Problema abordado.** La interfaz funcionaba pero se veía básica: tablas que se cortaban en el
+celular, formularios que empujaban la pantalla y un club nuevo sin un próximo paso claro.
+
+**Prompt / Herramienta.** Claude Code, con la instrucción de mejorar solo la UI y la UX del frontend,
+sin tocar la API ni las reglas de negocio.
+
+**Salida de la IA.**
+- Dirección visual basada en el talonario del club: cada cuota es un cupón y el color indica su
+  estado. Tokens en `index.css` y estilos del panel aparte, para no cargar la página de pago.
+- Tipografía Archivo recortada y servida por la app. Sin dependencias nuevas.
+- Navegación lateral en escritorio e inferior en el celular. Inicio con pendientes concretos o, en un
+  club nuevo, los pasos en orden.
+- Registrar un pago muestra cómo queda la cuenta antes de confirmar, y el botón lleva el importe. Es una
+  vista previa: el saldo sigue viniendo de la API.
+
+**Correcciones durante la prueba en el navegador.**
+- El panel no abría en Chrome reciente: `window.scrollTo` devuelve un valor y React lo tomaba como
+  función de limpieza del efecto.
+- Los filtros de socios pasaron a la dirección, así que cambiar de club ahora vuelve al inicio para no
+  arrastrar una categoría del club anterior.
+
+**Validación y corrección humana.** Pendiente.
+
+---
+
+## AID-031 · Confirmación de un pago parcial y dependencias
+
+**Fecha:** 2026-12-24 · **Responsable:** pendiente de revisión por el equipo
+
+**Problema abordado.** Quien pagaba solo algunas cuotas seguía viendo "Estamos confirmando tu pago"
+después de acreditarse: la página pública solo conocía la deuda. Además, con una sesión inválida el
+panel no ofrecía volver a ingresar, y `npm audit` marcaba avisos críticos en herramientas de test.
+
+**Prompt / Herramienta.** Claude Code, con la instrucción de seguir con las correcciones.
+
+**Salida de la IA.**
+- La dirección de vuelta lleva el id del intento de pago y la API pública informa su estado, solo si
+  es de la cuenta del link.
+- Sentry y Vitest actualizados. Quedan cuatro avisos, todos de la herramienta de línea de comandos de
+  Prisma 6: resolverlos exige pasar a Prisma 8, y se dejó para un cambio aparte.
+
+**Validación y corrección humana.** Pendiente.
+
+---
+
+## AID-032 · Color propio por club
+
+**Fecha:** 2026-12-24 · **Responsable:** pendiente de revisión por el equipo
+
+**Problema abordado.** Toda la interfaz era verde. Para un club cuyo rival histórico es verde, eso
+alcanza para rechazar el producto.
+
+**Prompt / Herramienta.** Claude Code, con el pedido de que cada club elija su color en la configuración.
+
+**Salida de la IA.**
+- El club guarda un solo color. El frontend calcula el resto: texto oscuro o claro encima, tono de los
+  links y fondos. Un test recorre 729 colores y exige contraste AA en los pares principales.
+- Se elige al crear el club, no solo después, para que nadie vea primero el color equivocado.
+- Los estados conservan verde, rosa y amarillo en todos los clubes: significan pagado, vencido y por hacer.
+- La marca MiClub (ingreso y clubes sin color) pasó de verde a un gris neutro, por el mismo motivo.
+- **Descartado:** oscurecer los colores claros para usar siempre texto blanco. Un amarillo oscurecido es
+  marrón y deja de ser el color del club.
+
+**Validación y corrección humana.** Pendiente.
 
 ---
 
@@ -891,6 +1037,56 @@ Claude Code: resolver el conflicto de `backend/src/app.ts` con `development` y a
 - **Corregido (revisión de agente):** faltaban roles ARIA en la tabla apilada; el anillo de foco no se veía sobre la barra azul y se perdía en campos con error por especificidad; `Card` decía usar `aria-labelledby` y no lo hacía; el badge podía desbordar a 320 px; el doc 16 subestimaba los usos de la franja; faltaba la fuente condensada de Android. Todo aplicado en la misma rama.
 - **Corregido (por el propio agente):** el borde de los campos tenía 1.6:1 y no cumplía WCAG 1.4.11; se agregó `--color-line-strong` (4.0:1).
 - **Pendiente:** validación de una persona del equipo (esta sección la redactó la IA a partir de la revisión de agente; según la regla del log, no cuenta hasta que una persona la confirme). Sin probar con lector de pantalla real, en Safari/iOS ni contra el backend real.
+
+---
+
+## AID-033 · Integración del MVP y el rediseño con `development`
+
+**Fecha:** 2026-12-26 · **Responsable:** pendiente de revisión por el equipo
+
+**Problema abordado.** Los PR #17 (MVP) y #18 (rediseño) y `development` (Prisma 7, `requireRole`,
+emisión en bloque, capas, ESLint, design system) avanzaron en paralelo y chocaban en unos 21 archivos.
+
+**Prompt / Herramienta.** Claude Code. Pedido: merge de `development` sobre `feat/ui-redesign`
+conservando toda la funcionalidad de #17/#18 y todas las correcciones de `development`.
+
+**Salida de la IA.**
+- Backend: Prisma 7 con adapter; `requireRole('OWNER','ADMIN')` en las rutas de dinero y
+  configuración de #17 (por defecto en `tenantRoute`); reparto en bloque que respeta contraasientos y
+  ajustes; timeout propio solo en emisión, confirmación de importación y seed.
+- Migraciones sin editar. Las de #17/#18 se aplican después de las de `development` y los miembros se
+  escriben por `app_add_member` (SECURITY DEFINER, solo OWNER), sin devolver `UPDATE ("role")`.
+- Frontend: base #18; se descartó el segundo sistema visual (tokens y componentes de #30) y se reescribió
+  el doc 16. Se rescataron las etiquetas de rol.
+- Numeración: los AID-025 a 029 de #17/#18 pasan a AID-028 a 032.
+- Por decisión del dueño (Render, y luego Supabase y Vercel, pasan a Azure en otros PR), se quitó del
+  workflow el job que migraba la base y desplegaba la API.
+
+**Validación y corrección humana.** Pendiente. La IA verificó con un Postgres 16 descartable
+(migraciones en base vacía y sobre una con las de `development`, drift, integración).
+
+---
+
+## AID-034 · Se sacan Vercel y Render del proyecto
+
+**Fecha:** 2026-12-26 · **Responsable:** pendiente de revisión por el equipo
+
+**Problema abordado.** El dueño descartó Vercel, Render y Supabase (todo pasa a Azure, ADR 0001). El repo
+seguía con su configuración y sus jobs de deploy.
+
+**Prompt / Herramienta.** Claude Code. Pedido: borrar la configuración de Vercel y Render y actualizar la
+documentación, sin reescribir historia y sin tocar el código de Supabase Auth.
+
+**Salida de la IA.**
+- Se borraron el job `deploy-frontend`, `infra/render.yaml`, `infra/verify-setup.sh` y `frontend/vercel.json`.
+  El `vercel.json` solo tenía build de Vite y el rewrite SPA: nada que frene deploys automáticos de Git
+  (el "Ignored Build Step" que se vio en el PR es un ajuste del panel de Vercel).
+- Los orígenes CORS salen solo de configuración; el test usa dominios de ejemplo.
+- Se actualizaron CLAUDE.md (D6), README, docs 05, 06 y 15, `infra/README.md` y `infra/environments.md`.
+  El checkpoint 01, ONE-PAGER y las entradas viejas de este log quedan, con nota de "reemplazado por el ADR 0001".
+
+**Validación y corrección humana.** Pendiente. Quedan por hacer desde los paneles: dar de baja los proyectos
+y rotar tokens (la IA no toca servicios remotos), y borrar los secrets de Actions que ya no se usan.
 
 ---
 

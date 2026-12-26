@@ -15,18 +15,24 @@
     "prisma:migrate:deploy": "prisma migrate deploy",
     "test": "vitest run",
     "test:integration": "vitest run --config vitest.integration.config.ts",
-    "lint": "eslint ."
+    "lint": "eslint .",
+    "jobs": "node dist/jobs.js",
+    "seed:demo": "ts-node --transpile-only src/testing/seed-demo.ts"
   },
   "engines": {
     "node": ">=22.12.0"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.25.0",
     "@prisma/adapter-pg": "^7.10.1",
     "@prisma/client": "^7.10.1",
-    "@sentry/node": "^11.10.0",
+    "@sentry/node": "^11.29.0",
     "cors": "^2.8.5",
     "express": "^4.21.2",
-    "jose": "^5.10.0"
+    "express-rate-limit": "^8.7.6",
+    "jose": "^5.10.0",
+    "read-excel-file": "^9.3.32",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

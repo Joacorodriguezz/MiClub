@@ -19,10 +19,14 @@ Carpetas:
 - `shared/` — components, hooks, api, utils, types realmente transversales.
 - `assets/` — estáticos.
 
-La raíz (`/`) es la pantalla de ingreso. Restaura la sesión de Supabase si existe,
-pide los clubes del usuario a `GET /session/organizaciones` (solo los del token), confirma
-la membresía con `GET /session` y muestra el panel con el club y el rol. `/ingresar`
-redirige a `/`.
-`/estado` es la pantalla técnica: consulta `GET /health` y `GET /ready` usando `VITE_API_URL`.
-Si `VITE_SUPABASE_URL` o `VITE_SUPABASE_ANON_KEY` están vacías o en el placeholder, la
-pantalla de ingreso muestra que el equipo no está configurado y no llama a Supabase.
+Hoy existen el panel del club (`app/AdminApp.tsx`) y la página pública `/pagar/:token`, que se
+descarga sin el código de administración. `/estado` muestra `/health` y `/ready`.
+
+- `app/index.css` tiene los tokens y lo que usa la página de pago; `app/admin.css`, lo del panel. Los
+  colores siguen las copias del talonario: verde cobrado, rosa vencido, amarillo por hacer.
+- La tipografía es Archivo (Omnibus-Type, licencia OFL), servida desde `assets/fonts/` y recortada al
+  español. Quien paga solo descarga la de titulares (9 kB).
+- Las acciones abren un `Dialog` (`shared/components/`) y las definitivas pasan por `Confirm`.
+- Los pedidos pasan por `useClub()` (con token y club) o por `request()` (públicos).
+- Los importes viajan en centavos enteros. `pesos()` y `parsePesos()` son la única conversión.
+- Sin `VITE_SUPABASE_URL` y `VITE_SUPABASE_ANON_KEY`, el ingreso avisa que falta configurarlo.

@@ -13,7 +13,7 @@ Tres modelos posibles:
 **Decisión: base compartida con `club_id` en toda tabla + Row Level Security en Postgres.**
 
 El punto clave: **el aislamiento se hace cumplir en la base, no en el código**.
-Un `WHERE club_id = ?` olvidado en un endpoint filtra datos de otro club. Una
+Un `WHERE organization_id = ?` olvidado en un endpoint filtra datos de otro club. Una
 política RLS mal escrita se testea una vez y protege todos los endpoints.
 
 Regla operativa: existe un test automatizado que, para cada tabla, intenta leer
@@ -84,6 +84,11 @@ Es **RLS + pooling de conexiones**. Los tres pueden filtrar datos entre clubes s
 contexto de tenant se setea mal o se reusa una conexión sucia. Presupuestá tiempo
 para resolver eso bien, sea cual sea la elección.
 
+> **⚠️ Revisión (2026-12-26) — hosting.** Se descartan Vercel, Render y Supabase. El
+> desarrollo es local y el destino es **Azure**, según el
+> [ADR 0001](architecture/adr/0001-nube-demo-y-produccion.md). Lo que sigue sobre
+> Vercel y Supabase es registro histórico de la evaluación.
+>
 > **⚠️ Revisión (2026-09-18) — D6 cambiado.** La decisión original de esta sección
 > (Next.js + Vercel + Supabase) fue revertida. El stack vigente es **React + Vite +
 > TypeScript** en el frontend y **Node.js + Express + Prisma + PostgreSQL** en el
@@ -203,6 +208,18 @@ de API externa sea un incidente contenido y no una reescritura.
 Esta separación tiene además una función académica: cada carpeta es el territorio de
 un módulo con dueño, lo que hace legible la contribución individual en el historial de
 Git. Ver [doc 10](10-entrega-academica.md).
+
+> **Cómo quedó construido (2026-12).** El diseño de arriba usa los nombres del stack original.
+> Hoy: `backend/src/modules/` (people, finance, payments, imports, ai, organizations, auth,
+> audit) y `backend/src/infrastructure/` (payments, jobs, crypto, database). Mercado Pago vive
+> solo en `infrastructure/payments/` y Claude solo en `modules/ai/`.
+>
+> - **Jobs:** tabla `jobs` en Postgres. Un worker dentro del proceso de la API los toma con
+>   `SKIP LOCKED`; `npm run jobs` los corre aparte. Tipos: `payments.sync`,
+>   `payments.reconcile`, `imports.analyze` y `transfers.suggest`.
+> - **Emisión:** es sincrónica, en una sola transacción. El test emite 502 cuentas.
+> - **Diferencias con la tabla de seguridad:** el link de pago va firmado pero no vence, para
+>   que el mensaje de WhatsApp viejo siga sirviendo; y no hay 2FA todavía.
 
 ## Dinero
 

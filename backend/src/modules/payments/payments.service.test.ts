@@ -60,10 +60,14 @@ describe('samePayment (reintento con la misma Idempotency-Key)', () => {
 });
 
 describe('recordManualPayment con Idempotency-Key reutilizada', () => {
-  /** tx mínimo: el lock es una query más, y `payment.findFirst` devuelve el pago guardado. */
+  /**
+   * tx mínimo: `account.findFirst` es la verificación de la cuenta, el lock es una
+   * query más, y `payment.findFirst` devuelve el pago guardado.
+   */
   function txWithExisting(existing: ReturnType<typeof stored>) {
     return {
       $queryRaw: async () => [],
+      account: { findFirst: async () => ({ id: ACCOUNT, organizationId: ORG }) },
       payment: {
         findFirst: async () => ({ ...existing, id: 'pago-1', organizationId: ORG, allocations: [] }),
       },

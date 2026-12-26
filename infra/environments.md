@@ -1,123 +1,29 @@
 # Registro de ambientes
 
-Registro de proyectos cloud para el **Checkpoint 01**. No versionar secretos ni pegar
-tokens reales en este archivo.
+No versionar secretos ni pegar tokens reales en este archivo.
 
-**Estado:** decisiones de despliegue cerradas (2026-09-28). URLs públicas: completar
-tras el sprint de provisión (~15 min) siguiendo [`README.md`](README.md).
+**Estado (2026-12-26):** el desarrollo es **local**. El destino es **Azure**
+([ADR 0001](../docs/architecture/adr/0001-nube-demo-y-produccion.md)). Vercel, Render y Supabase
+**no se usan**: se descartaron. Todavía no hay ambiente en la nube de este proyecto; cuando se
+aprovisione Azure se registra acá (servicio, región, URL, responsable, fecha).
 
-## Entorno inicial (checkpoint 01)
-
-| Componente | Proveedor | Proyecto / servicio | URL pública | Responsable | Fecha |
-|---|---|---|---|---|---|
-| Frontend (SPA) | Vercel | `miclub-frontend` | _(completar tras deploy)_ | M1 · Plataforma | |
-| API (`/health`) | Render | `miclub-api` (Web Service) | https://miclub-api-vf4m.onrender.com | M1 · Plataforma | 2026-11-21 |
-| PostgreSQL | Supabase | `miclub` | — | M1 · Plataforma | 2026-11-21 |
-| Auth + Storage | Supabase | _(mismo proyecto)_ | — | M1 · Plataforma | |
-
-**Rama de despliegue:** `development`  
-**Repositorio:** `Joacorodriguezz/MiClub`
-
-## Decisiones cerradas (sección 6.1 del doc cloud)
-
-### Proveedores y planes
-
-| Función | Proveedor | Plan inicial | Condiciones relevantes |
-|---|---|---|---|
-| Frontend estático | Vercel | Hobby (gratuito) | CDN global, previews por PR, build desde `frontend/` |
-| API Express | Render | Free Web Service | Cold start ~30–60 s; suficiente para CP1; upgrade a Starter si webhooks lo exigen (CP2) |
-| Postgres + Auth + Storage | Supabase | Free | 500 MB DB, 50k MAU Auth; pausa por inactividad tras 7 días sin uso |
-| Worker / Cron | Render | _(CP2)_ | No provisionado en CP1 |
-
-### Región y conectividad
-
-| Servicio | Región | Modo de conexión | Notas |
-|---|---|---|---|
-| Supabase (DB) | **South America (São Paulo)** | Connection string directa o pooler Supabase → Prisma | Menor latencia desde Argentina que US/EU |
-| Render (API) | **Oregon (US West)** | HTTPS público; Postgres vía TLS a Supabase | Free tier Render no ofrece SA; latencia API↔DB aceptable para CP1 |
-| Vercel (frontend) | **Edge global** (origen build US) | HTTPS; llama a API Render y Supabase Auth | Sin región fija; CDN distribuye assets estáticos |
-
-**Comprobación de conectividad (post-provisión):** desde Render, `DATABASE_URL` configurada y
-deploy en verde; `GET /health` responde sin depender de DB (CP1). Conexión Prisma→Postgres
-se valida en CP2 con schema y migraciones.
-
-### Capacidad y presupuesto
-
-| Supuesto | Valor |
-|---|---|
-| Clubes en CP1 | 0 (solo setup) |
-| Socios simulados CP2 | ≤ 500 |
-| Instancia API | 1 × Render Free (512 MB RAM) |
-| Conexiones DB | Pool Prisma ≤ 5 en free tier |
-| **Costo mensual estimado** | **USD 0** (planes gratuitos) |
-| **Fuente / fecha** | Pricing público Vercel, Render y Supabase; 2026-09-28 |
-| Upgrade previsto CP2 | Render Starter (~USD 7/mes) si cold start o uptime lo requieren |
-
-### Ambientes y operación
+## Ambientes
 
 | Ambiente | Propósito | Datos | Secretos |
 |---|---|---|---|
-| Local | Desarrollo | Docker Postgres o Supabase dev | `.env` / `.env.local` (gitignored) |
-| Preview | PR en Vercel | Aislado o compartido con dev | Variables en dashboard Vercel |
-| Dev cloud (CP1) | Evidencia de setup | Proyecto Supabase dedicado | Render + Vercel dashboards |
+| Local | Desarrollo y tests | PostgreSQL 16 local | `.env` / `.env.local` (gitignored) |
+| Azure (demo) | Demo educativa | _(a provisionar)_ | _(a definir en el ADR)_ |
 
-**Backup (CP1):** Supabase Free incluye backups diarios gestionados (retención limitada por
-plan). Política formal de RPO/RTO se define en CP2 al tener datos de negocio.
+## GitHub Actions
 
-### Secrets de GitHub Actions
+Los workflows no tienen secrets ni despliegan: solo verifican (lint, tipos, build, tests,
+migraciones en base efímera, drift, aislamiento, imagen). No hay `MIGRATION_DATABASE_URL`,
+`RENDER_DEPLOY_HOOK_URL` ni `VERCEL_*` que cargar. Si existen en el repo de GitHub, ya no los usa nadie
+y conviene borrarlos desde la configuración del repo.
 
-Nombres nada más. Los valores viven en GitHub → Settings → Secrets and variables →
-Actions. El procedimiento está en [`README.md`](README.md).
+## Historial (reemplazado por el ADR 0001)
 
-| Secret | Ambiente que toca | Estado |
-|---|---|---|
-| `MIGRATION_DATABASE_URL` | Base de `miclub-dev`, solo desde Actions | _(cargar)_ |
-| `RENDER_DEPLOY_HOOK_URL` | Servicio `miclub-api` | _(cargar)_ |
-| `VERCEL_TOKEN` | Proyecto `miclub-frontend` | _(cargar)_ |
-| `VERCEL_ORG_ID` | Proyecto `miclub-frontend` | _(cargar)_ |
-| `VERCEL_PROJECT_ID` | Proyecto `miclub-frontend` | _(cargar)_ |
-
-`main` no tiene secrets propios: no hay un segundo proyecto en este registro, y el
-pipeline no lo despliega.
-
-### Sentry
-
-No es un secret de GitHub Actions. `SENTRY_DSN` vive en Render. `VITE_SENTRY_DSN`
-vive en Vercel (Preview y Production). Los dos vacíos hasta que exista el proyecto.
-
-## Comprobaciones mínimas
-
-Ejecutar tras provisionar (o usar [`verify-setup.sh`](verify-setup.sh)):
-
-- [ ] Frontend responde por HTTPS (página estática o placeholder de Vite).
-- [ ] `GET {URL_API}/health` devuelve `{ "status": "ok" }`.
-- [ ] La API en Render tiene `DATABASE_URL` configurada (aunque aún no haya modelos).
-- [ ] Las variables del frontend apuntan a Supabase y a la URL de la API.
-
-## Región y plan (registro post-provisión)
-
-Completar la columna **Fecha** y las URLs de la primera tabla cuando existan los proyectos.
-
-| Servicio | Región elegida | Plan | Notas |
-|---|---|---|---|
-| Supabase | South America (São Paulo) | Free | Project ref: `bumoryhpbvwgoxjiqltt` |
-| Render API | Oregon (US West) | Free | Service ID: `srv-dc0vaj59fdbs7398qks0` |
-| Vercel | Edge global | Hobby | Project: _(completar)_ |
-
-## Decisión: este ambiente es el definitivo (2026-11-21)
-
-El proyecto no sale a producción real: el TPI se defiende sobre este ambiente. No hay
-ambiente separado de producción ni planes pagos.
-
-| Tema | Estado |
-|---|---|
-| Rama de despliegue | `development` (autodeploy en cada commit) |
-| Rol de la API | `miclub_runtime` (LOGIN, sin `BYPASSRLS`, miembro de `miclub_app`) |
-| `DATABASE_URL` | Session pooler de Supabase, puerto 5432 (`aws-0-sa-east-1.pooler.supabase.com`), usuario `miclub_runtime.<project-ref>`. La conexión directa `db.<ref>.supabase.co` no resuelve por IPv4 y no sirve desde Render |
-| Migraciones | Aplicadas y registradas en `_prisma_migrations` (`20261025000000_init_tenancy`) |
-| Backups | Sin point-in-time recovery (plan free). Limitación aceptada |
-| Cold start | Render free se duerme por inactividad: despertar con `GET /health` antes de una demo |
-| Pausa de Supabase | El plan free pausa el proyecto tras 7 días sin actividad: verificarlo antes de cada entrega |
-
-Pendiente: `CORS_ORIGIN` apunta a `http://localhost:5173` hasta que exista el frontend
-en Vercel.
+El checkpoint 01 (2026-09) registró Vercel (frontend), Render (API) y Supabase (Postgres, Auth, Storage)
+en planes gratuitos. Ese ambiente nunca llegó a recibir la versión actual de la API (la publicada seguía
+en la del checkpoint 1) y se abandona. Los identificadores de esos proyectos se omiten a propósito; si
+hace falta dar de baja algo en esas cuentas, se hace desde sus paneles, no desde este repo.

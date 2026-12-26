@@ -8,4 +8,6 @@ Autenticación de administradores con el access token de Supabase Auth.
 - Ese cliente tiene que ser un rol sin `SUPERUSER` ni `BYPASSRLS`. Si no lo es, `GET /session` responde 503.
 - `GET /session` devuelve `{ organizationId, role }`. No devuelve email.
 
-Login en el navegador, logout y refresh quedan para el frontend.
+`requireUser` valida la misma identidad sin exigir club: alta de club y lista de clubes propios.
+
+Ingreso, registro, recuperación y refresh los maneja el frontend con Supabase.
