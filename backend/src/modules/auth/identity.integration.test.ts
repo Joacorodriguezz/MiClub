@@ -1,11 +1,11 @@
-import { randomBytes, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import type { Express } from 'express';
 import { exportJWK, generateKeyPair, SignJWT } from 'jose';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../../app';
 import { readAuthEnv } from '../../config/auth';
-import { adminClient, deleteOrganizations, GENEROUS_LIMITS, cookieHeader, runtimeClient, TEST_AUTH_SECRET } from '../../testing/helpers';
+import { adminClient, deleteOrganizations, GENEROUS_LIMITS, cookieHeader, runtimeClient, TEST_AUTH_SECRET, randomSecret } from '../../testing/helpers';
 import { createIdentity, type Identity } from './identity';
 
 /**
@@ -14,8 +14,8 @@ import { createIdentity, type Identity } from './identity';
  */
 const db = adminClient();
 const runtime = runtimeClient();
-const NEW_PASSWORD = `t-${randomBytes(12).toString('hex')}`;
-const PASSWORD = `t-${randomBytes(12).toString('hex')}`;
+const NEW_PASSWORD = randomSecret();
+const PASSWORD = randomSecret();
 
 let identity: Identity;
 let app: Express;
@@ -172,7 +172,7 @@ describe('CSRF: el origen se valida en todo lo que cambia estado', () => {
     expect(attempt.headers['set-cookie']).toBeUndefined();
     const { session } = await login(user.email);
     const change = await request(app).post('/api/auth/change-password').set('Origin', EVIL).set('Cookie', session)
-      .send({ currentPassword: PASSWORD, newPassword: `t-${randomBytes(12).toString('hex')}` });
+      .send({ currentPassword: PASSWORD, newPassword: randomSecret() });
     expect(change.status).toBe(403);
     expect((await signIn(user.email)).status).toBe(200);
   });
@@ -323,7 +323,7 @@ describe('recuperar contraseña', () => {
     expect((await call()).status).toBe(401);
     expect((await signIn(user.email)).status).toBe(401);
     expect((await signIn(user.email, NEW_PASSWORD)).status).toBe(200);
-    const again = await request(app).post('/api/auth/reset-password').set('Origin', 'http://localhost:5173').send({ token, newPassword: `t-${randomBytes(12).toString('hex')}` });
+    const again = await request(app).post('/api/auth/reset-password').set('Origin', 'http://localhost:5173').send({ token, newPassword: randomSecret() });
     expect(again.status).toBeGreaterThanOrEqual(400);
   });
 });
@@ -344,7 +344,7 @@ describe('cambio de contraseña desde la sesión', () => {
     expect((await change(here.session, PASSWORD, 'corta')).status).toBe(400);
     expect((await otherCall()).status).toBe(200);
 
-    const next = `t-${randomBytes(12).toString('hex')}`;
+    const next = randomSecret();
     expect((await change(here.session, PASSWORD, next)).status).toBe(200);
     // Quien robó o dejó abierta otra sesión no sigue adentro después del cambio.
     expect((await otherCall()).status).toBe(401);

@@ -3,7 +3,7 @@ import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../../app';
 import { readAuthEnv, readAuthSecrets } from '../../config/auth';
-import { adminClient, cookieHeader, GENEROUS_LIMITS, runtimeClient } from '../../testing/helpers';
+import { adminClient, cookieHeader, GENEROUS_LIMITS, runtimeClient, randomSecret } from '../../testing/helpers';
 import { createIdentity, type Identity } from './identity';
 
 /**
@@ -14,7 +14,7 @@ import { createIdentity, type Identity } from './identity';
  */
 const db = adminClient();
 const runtime = runtimeClient();
-const PASSWORD = `t-${randomBytes(12).toString('hex')}`;
+const PASSWORD = randomSecret();
 const ORIGIN = 'http://localhost:5173';
 const OLD = randomBytes(32).toString('hex');
 const NEW = randomBytes(32).toString('hex');

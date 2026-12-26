@@ -1,10 +1,10 @@
-import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { Express } from 'express';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../../app';
 import { readAuthEnv } from '../../config/auth';
-import { adminClient, runtimeClient, TEST_AUTH_SECRET } from '../../testing/helpers';
+import { adminClient, runtimeClient, TEST_AUTH_SECRET, randomSecret } from '../../testing/helpers';
 import { createIdentity, readLimitOverrides, type Identity } from './identity';
 
 /**
@@ -13,7 +13,7 @@ import { createIdentity, readLimitOverrides, type Identity } from './identity';
  */
 const db = adminClient();
 const runtime = runtimeClient();
-const PASSWORD = `t-${randomBytes(12).toString('hex')}`;
+const PASSWORD = randomSecret();
 const ORIGIN = 'http://localhost:5173';
 const SPACING_MS = 120;
 const MAX_WAIT_MS = 360;
@@ -57,7 +57,7 @@ const newUser = async (name: string) => {
   await identities[0]!.createUser({ email, password: PASSWORD, name });
   return email;
 };
-const wrong = () => `t-${randomBytes(12).toString('hex')}`;
+const wrong = () => randomSecret();
 const signIn = (app: Express, email: string, ip: string, password = PASSWORD, cookie?: string) => {
   const req = request(app).post('/api/auth/sign-in/email').set('Origin', ORIGIN).set('X-Forwarded-For', ip);
   if (cookie) req.set('Cookie', cookie);

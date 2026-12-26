@@ -1,10 +1,10 @@
-import { randomBytes, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import type { Express } from 'express';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../../app';
 import { readAuthEnv } from '../../config/auth';
-import { adminClient, runtimeClient, TEST_AUTH_SECRET } from '../../testing/helpers';
+import { adminClient, runtimeClient, TEST_AUTH_SECRET, randomSecret } from '../../testing/helpers';
 import { createIdentity, type Identity } from './identity';
 
 /**
@@ -14,7 +14,7 @@ import { createIdentity, type Identity } from './identity';
  */
 const db = adminClient();
 const runtime = runtimeClient();
-const PASSWORD = `t-${randomBytes(12).toString('hex')}`;
+const PASSWORD = randomSecret();
 const ORIGIN = 'http://localhost:5173';
 const SPACING_MS = 80;
 
@@ -48,7 +48,7 @@ const newUser = async (name: string) => {
   await identity.createUser({ email, password: PASSWORD, name });
   return email;
 };
-const wrong = () => `t-${randomBytes(12).toString('hex')}`;
+const wrong = () => randomSecret();
 const signIn = (email: string, ip: string, password = PASSWORD) =>
   request(app).post('/api/auth/sign-in/email').set('Origin', ORIGIN).set('X-Forwarded-For', ip).send({ email, password });
 const askReset = (email: string, ip: string) =>
