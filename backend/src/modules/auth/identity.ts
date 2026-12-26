@@ -17,20 +17,40 @@ import { PASSWORD_MAX, PASSWORD_MIN, passwordProblem } from './password';
 
 export { AUTH_BASE_PATH, JWT_AUDIENCE, JWT_LIFETIME };
 
+interface Limit { window: number; max: number }
+/** Tope que no corta: pasado `max`, cada intento espera su turno (`spacingMs` entre uno y otro, hasta `maxWaitMs`). */
+interface SoftLimit extends Limit { spacingMs: number; maxWaitMs: number }
+
+/**
+ * Nadie puede dejar afuera a otra persona usando su mail. Por eso:
+ * - Solo cuentan las FALLAS de ingreso: un ingreso correcto no suma.
+ * - El tope que bloquea (429) es por cuenta + IP: quien se equivoca (o ataca) se bloquea a sí
+ *   mismo; la dueña del mail, desde su IP, no se entera.
+ * - El tope por IP (todas las cuentas) frena a quien prueba una clave en muchas cuentas.
+ * - El tope por cuenta (todas las IP) es alto y NO bloquea: demora cada intento. Con ese
+ *   tope, la fuerza bruta repartida entre muchas IP se vuelve lenta sin que la dueña quede afuera.
+ * La cuenta de cuánto cuesta atacar está en el README del módulo.
+ */
 export interface IdentityLimits {
-  /** Intentos de ingreso por IP real por ventana. */
-  signInPerIp: { window: number; max: number };
-  /** Intentos de ingreso por cuenta (mail) por ventana, sin importar desde qué IP. */
-  signInPerAccount: { window: number; max: number };
-  /** Pedidos de recuperación por cuenta. */
-  resetPerAccount: { window: number; max: number };
-  resetPerIp: { window: number; max: number };
+  /** Cualquier pedido a `/api/auth/*` por IP: tope general contra inundación (cuenta aciertos también). */
+  requestsPerIp: Limit;
+  signInPerAccountAndIp: Limit;
+  signInPerIp: Limit;
+  signInPerAccount: SoftLimit;
+  /** Pedidos de recuperación de una cuenta desde una misma IP (bloquea solo a esa IP). */
+  resetPerAccountAndIp: Limit;
+  /** Mails de recuperación por cuenta: pasado el tope sale a lo sumo uno por minuto, no cero. */
+  resetPerAccount: Limit;
+  resetPerIp: Limit;
 }
 
 export const DEFAULT_LIMITS: IdentityLimits = {
-  signInPerIp: { window: 60, max: 10 },
-  signInPerAccount: { window: 600, max: 10 },
-  resetPerAccount: { window: 3600, max: 5 },
+  requestsPerIp: { window: 60, max: 120 },
+  signInPerAccountAndIp: { window: 600, max: 10 },
+  signInPerIp: { window: 600, max: 40 },
+  signInPerAccount: { window: 3600, max: 100, spacingMs: 3000, maxWaitMs: 15_000 },
+  resetPerAccountAndIp: { window: 3600, max: 5 },
+  resetPerAccount: { window: 3600, max: 20 },
   resetPerIp: { window: 60, max: 5 },
 };
 
@@ -68,7 +88,36 @@ export function createIdentity({ env, limits: overrides, mailer: makeMailer }: I
     const { rows } = await pool.query<{ ok: boolean }>('SELECT auth.hit_attempt($1, $2, $3) AS ok', [key, windowSeconds, max]);
     return rows[0]?.ok === true;
   };
+  /** Devuelve un intento que no fue una falla (un ingreso correcto no suma). */
+  const refund = async (key: string, windowSeconds: number): Promise<void> => {
+    await pool.query(
+      `UPDATE auth.attempt_counter SET count = GREATEST(count - 1, 0)
+       WHERE key = $1 AND window_start > now() - make_interval(secs => $2)`,
+      [key, windowSeconds],
+    );
+  };
   const tooMany = () => new APIError('TOO_MANY_REQUESTS', { message: 'Demasiados intentos. Esperá unos minutos y probá de nuevo.' });
+
+  // Turnos del tope por cuenta (en memoria de esta réplica): demora, nunca corta.
+  const turns = new Map<string, number>();
+  const takeTurn = (key: string, { spacingMs, maxWaitMs }: SoftLimit): number => {
+    const now = Date.now();
+    if (turns.size > 5000) for (const [k, at] of turns) if (at < now) turns.delete(k);
+    const slot = Math.max(turns.get(key) ?? 0, now) + spacingMs;
+    // Cola llena: espera el máximo y no reserva más lugar (no crece sin límite, y no se rechaza a nadie).
+    if (slot - now > maxWaitMs) return maxWaitMs;
+    turns.set(key, slot);
+    return slot - now;
+  };
+  const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+  /** Cada intento de ingreso se cuenta de antemano (atómico) y se devuelve si no fue una falla. */
+  const signInCounters = (email: string, ip: string) => [
+    { key: `fail:ai:${sha(`${email}|${ip}`)}`, ...limits.signInPerAccountAndIp, strict: true },
+    { key: `fail:ip:${sha(ip)}`, ...limits.signInPerIp, strict: true },
+    { key: `fail:acct:${sha(email)}`, window: limits.signInPerAccount.window, max: limits.signInPerAccount.max, strict: false },
+  ];
+  const emailOf = (body: Record<string, unknown>) => (typeof body.email === 'string' ? body.email.trim().toLowerCase() : '');
+  const ipOf = (request?: Request) => request?.headers.get(CLIENT_IP_HEADER) ?? 'unknown';
 
   const auth = betterAuth({
     appName: 'MiClub',
@@ -93,6 +142,11 @@ export function createIdentity({ env, limits: overrides, mailer: makeMailer }: I
       resetPasswordTokenExpiresIn: 3600,
       // Sin await: que el mail exista o no no puede notarse en el tiempo de la respuesta.
       sendResetPassword: async ({ user, token }) => {
+        // Tope por cuenta (alto): pasado el tope no se corta, sale a lo sumo un mail por minuto.
+        // Se decide acá, con la cuenta ya existente, y la respuesta del pedido no cambia.
+        const account = sha(user.email.toLowerCase());
+        const { window, max } = limits.resetPerAccount;
+        if (!(await hit(`reset:acct:${account}`, window, max)) && !(await hit(`reset:slow:${account}`, 60, 1))) return;
         // El token va en el fragmento (#): no sale del navegador en ningún pedido ni queda en logs.
         const link = `${env.frontendUrl}/restablecer#${token}`;
         void mailer
@@ -107,10 +161,12 @@ export function createIdentity({ env, limits: overrides, mailer: makeMailer }: I
     rateLimit: {
       enabled: true,
       storage: 'database',
-      window: 60,
-      max: 120,
+      window: limits.requestsPerIp.window,
+      max: limits.requestsPerIp.max,
       customRules: {
-        '/sign-in/email': limits.signInPerIp,
+        // La librería limita el ingreso a 3 por 10 s por defecto y cuenta los aciertos: acá solo hay un tope general
+        // contra inundación (los topes de fallas están en los hooks).
+        '/sign-in/email': limits.requestsPerIp,
         '/request-password-reset': limits.resetPerIp,
         '/reset-password': { window: 60, max: 10 },
       },
@@ -118,13 +174,25 @@ export function createIdentity({ env, limits: overrides, mailer: makeMailer }: I
     hooks: {
       before: createAuthMiddleware(async (ctx) => {
         const body = (ctx.body ?? {}) as Record<string, unknown>;
-        if (ctx.path === '/sign-in/email' || ctx.path === '/request-password-reset') {
-          const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+        if (ctx.path === '/sign-in/email') {
+          const email = emailOf(body);
           if (email) {
-            const rule = ctx.path === '/sign-in/email' ? limits.signInPerAccount : limits.resetPerAccount;
-            // Por cuenta, desde cualquier IP, exista o no la cuenta: la respuesta es la misma.
-            if (!(await hit(`acct:${sha(`${ctx.path}|${email}`)}`, rule.window, rule.max))) throw tooMany();
+            // Las claves salen del mail escrito, exista o no la cuenta: la respuesta es la misma.
+            // El tope por cuenta va último y solo cuenta lo que pasó los estrictos: quien ya está
+            // bloqueado no puede inflarlo (y así no demora a la dueña del mail).
+            let slowDown = false;
+            for (const counter of signInCounters(email, ipOf(ctx.request))) {
+              if (await hit(counter.key, counter.window, counter.max)) continue;
+              if (counter.strict) throw tooMany();
+              slowDown = true;
+            }
+            if (slowDown) await pause(takeTurn(`acct:${sha(email)}`, limits.signInPerAccount));
           }
+        }
+        if (ctx.path === '/request-password-reset') {
+          const email = emailOf(body);
+          const { window, max } = limits.resetPerAccountAndIp;
+          if (email && !(await hit(`reset:ai:${sha(`${email}|${ipOf(ctx.request)}`)}`, window, max))) throw tooMany();
         }
         if (ctx.path === '/reset-password' || ctx.path === '/change-password') {
           const problem = passwordProblem(body.newPassword);
@@ -134,6 +202,15 @@ export function createIdentity({ env, limits: overrides, mailer: makeMailer }: I
         if (ctx.path === '/change-password') {
           return { context: { ...ctx, body: { ...body, revokeOtherSessions: true } } };
         }
+      }),
+      after: createAuthMiddleware(async (ctx) => {
+        if (ctx.path !== '/sign-in/email') return;
+        const email = emailOf((ctx.body ?? {}) as Record<string, unknown>);
+        if (!email) return;
+        // Solo cuentan las fallas de credenciales. Todo lo demás (ingreso correcto, pedido mal formado) devuelve el intento.
+        const returned = ctx.context.returned;
+        if (returned instanceof APIError && (returned.statusCode === 401 || returned.statusCode === 403)) return;
+        for (const counter of signInCounters(email, ipOf(ctx.request))) await refund(counter.key, counter.window);
       }),
     },
     plugins: [

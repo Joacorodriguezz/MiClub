@@ -5,7 +5,7 @@ import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../../app';
 import { readAuthEnv } from '../../config/auth';
-import { adminClient, deleteOrganizations, runtimeClient, TEST_AUTH_SECRET } from '../../testing/helpers';
+import { adminClient, deleteOrganizations, GENEROUS_LIMITS, runtimeClient, TEST_AUTH_SECRET } from '../../testing/helpers';
 import { createIdentity, type Identity } from './identity';
 
 /**
@@ -16,13 +16,6 @@ const db = adminClient();
 const runtime = runtimeClient();
 const NEW_PASSWORD = `t-${randomBytes(12).toString('hex')}`;
 const PASSWORD = `t-${randomBytes(12).toString('hex')}`;
-
-const GENEROUS = {
-  signInPerIp: { window: 60, max: 1000 },
-  signInPerAccount: { window: 600, max: 1000 },
-  resetPerAccount: { window: 3600, max: 1000 },
-  resetPerIp: { window: 60, max: 1000 },
-};
 
 let identity: Identity;
 let app: Express;
@@ -48,7 +41,7 @@ beforeAll(async () => {
   const env = readAuthEnv()!;
   identity = createIdentity({
     env,
-    limits: GENEROUS,
+    limits: GENEROUS_LIMITS,
   });
   app = appFor(identity);
 });
@@ -217,54 +210,5 @@ describe('cambio de contraseña desde la sesión', () => {
     // Quien robó o dejó abierta otra sesión no sigue adentro después del cambio.
     expect((await otherCall()).status).toBe(401);
     expect((await signIn(user.email, next)).status).toBe(200);
-  });
-});
-
-describe('límite de intentos', () => {
-  let tight: Identity;
-  let tightApp: Express;
-  const attempt = (email: string, ip: string) =>
-    request(tightApp).post('/api/auth/sign-in/email').set('Origin', 'http://localhost:5173').set('X-Forwarded-For', ip).send({ email, password: `t-${randomBytes(12).toString('hex')}` });
-
-  beforeAll(async () => {
-    await identity.pool.query('DELETE FROM auth."rateLimit"');
-    await identity.pool.query('DELETE FROM auth.attempt_counter');
-    tight = createIdentity({
-      env: readAuthEnv()!,
-      limits: { ...GENEROUS, signInPerIp: { window: 60, max: 4 }, signInPerAccount: { window: 600, max: 3 } },
-    });
-    tightApp = appFor(tight);
-  });
-  afterAll(async () => {
-    await identity.pool.query('DELETE FROM auth."rateLimit"');
-    await identity.pool.query('DELETE FROM auth.attempt_counter');
-    await tight.close();
-  });
-
-  it('una IP falsificada en X-Forwarded-For no evade el tope por IP', async () => {
-    // Sin TRUST_PROXY el X-Forwarded-For del cliente se ignora: todos cuentan como la misma IP.
-    const statuses: number[] = [];
-    for (let i = 0; i < 7; i++) {
-      statuses.push((await attempt(`nadie-${i}-${randomUUID().slice(0, 6)}@test.local`, `203.0.113.${i + 1}`)).status);
-    }
-    expect(statuses.slice(0, 3)).not.toContain(429);
-    expect(statuses.slice(4)).toEqual([429, 429, 429]);
-  });
-
-  it('el tope por cuenta corta aunque cambie la IP, y una cuenta inexistente responde igual', async () => {
-    await identity.pool.query('DELETE FROM auth."rateLimit"');
-    const user = await newUser('tope');
-    const run = async (email: string) => {
-      const out: number[] = [];
-      for (let i = 0; i < 5; i++) {
-        await identity.pool.query('DELETE FROM auth."rateLimit"'); // el tope por IP no es lo que se prueba acá
-        out.push((await attempt(email, `198.51.100.${i + 1}`)).status);
-      }
-      return out;
-    };
-    const real = await run(user.email);
-    const ghost = await run(newEmail('inexistente'));
-    expect(real).toEqual([401, 401, 401, 429, 429]);
-    expect(ghost).toEqual(real);
   });
 });

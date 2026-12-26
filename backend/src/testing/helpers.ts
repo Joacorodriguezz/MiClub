@@ -90,3 +90,14 @@ export function apiAs(app: Express, user: TestUser, organizationId?: string) {
     raw: (path: string) => send('post', path),
   };
 }
+
+/** Límites de intentos que no estorban: los tests que no prueban los límites ingresan muchas veces. */
+export const GENEROUS_LIMITS = {
+  requestsPerIp: { window: 60, max: 100000 },
+  signInPerAccountAndIp: { window: 60, max: 100000 },
+  signInPerIp: { window: 60, max: 100000 },
+  signInPerAccount: { window: 60, max: 100000, spacingMs: 1, maxWaitMs: 1 },
+  resetPerAccountAndIp: { window: 60, max: 100000 },
+  resetPerAccount: { window: 60, max: 100000 },
+  resetPerIp: { window: 60, max: 100000 },
+};

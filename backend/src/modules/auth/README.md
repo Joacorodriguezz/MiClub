@@ -15,6 +15,23 @@ Identidad propia de MiClub, dentro de la API (Better Auth 1.7.32, fijada). Ver e
 - `requireTenant`/`tenantGuard`: el club llega en `X-Organization-Id`; hace falta ser miembro activo. `requireUser`
   identifica sin exigir club. `requireMember` (rutas `/me/...`) exige un vínculo vigente con una persona del padrón.
 - `clientIp.ts`: la IP para los límites sale de `req.ip` según `TRUST_PROXY`; un `X-Forwarded-For` falsificado no cambia el conteo.
-- Límites de intentos en la base (`auth.hit_attempt`): por IP y por cuenta, exista o no el mail.
+- Límites de intentos en la base (`auth.attempt_counter`, compartidos por todas las réplicas). **Nadie puede dejar afuera a
+  otra persona usando su mail**, y la respuesta es la misma exista o no la cuenta:
+  - Cuentan **solo las fallas** de credenciales: cada intento se cuenta antes (atómico) y un ingreso correcto lo devuelve.
+  - Tope que **bloquea** (429): por **cuenta + IP** (10 fallas / 10 min). Quien prueba claves con el mail de otro se bloquea
+    a sí mismo; la dueña del mail, desde su IP, entra igual. Más un tope por IP (40 fallas / 10 min, todas las cuentas)
+    contra quien prueba una clave en muchas cuentas.
+  - Tope **por cuenta** (todas las IP, 100 fallas / hora): **no bloquea, demora**. Pasado el tope, cada intento espera su
+    turno (3 s entre uno y otro, hasta 15 s) y se resuelve igual. Quien ya está bloqueado por el tope estricto no suma a este.
+  - Recuperación de contraseña: 5 pedidos / hora por cuenta + IP (bloquea a esa IP) y un tope por cuenta de 20 mails / hora;
+    pasado ese tope sale a lo sumo **un mail por minuto**, no cero, así que quien inundó el buzón no deja sin recuperación a la dueña.
+  - **Cuánto cuesta atacar.** Con N IP el atacante hace a lo sumo 60·N intentos por hora contra una cuenta (10 cada 10 min por IP).
+    Para 10⁶ claves (la lista de las más comunes) son 16 700 horas-IP: 1 000 IP ≈ 17 h, 100 IP ≈ 7 días, 1 IP ≈ 1,9 años.
+    Para 10⁹ (una clave de ~30 bits) son 1,7·10⁷ horas-IP: con 1 000 IP, casi 2 años. Cada intento además cuesta
+    ~75 ms de scrypt en el servidor, y pasadas 100 fallas por hora cada uno espera 3–15 s con la conexión abierta: sostener
+    60 000 intentos por hora exige unas 250 conexiones simultáneas, a la vista en los logs. Es inviable contra una clave fuera
+    de la lista de comunes (la política las rechaza y exige 10 caracteres); **no** lo es contra una clave común: ahí manda la política.
+  - Los números salen de `DEFAULT_LIMITS` en `identity.ts`; el turno del tope por cuenta vive en la memoria de cada réplica
+    (con R réplicas el ritmo se multiplica por R), los contadores no.
 - Las queries del request pasan por `req.withTenant` (cliente de `RUNTIME_DATABASE_URL`, rol sin `SUPERUSER` ni `BYPASSRLS`).
 - `GET /session` devuelve `{ organizationId, role }`. No devuelve email.
