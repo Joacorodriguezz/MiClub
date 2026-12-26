@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { isStatement, pesos } from './statement.ts';
+import { dueDate, isStatement, pesos } from './statement.ts';
 
 const account = '00000000-0000-4000-8000-000000000001';
 const statement = {
@@ -23,6 +23,14 @@ test('rechaza otra cuenta, otra moneda, importes inválidos o movimientos incomp
 });
 
 test('conserva los centavos al mostrar montos grandes', () => {
-  assert.equal(pesos(1), '$ 0,01');
-  assert.equal(pesos(Number.MAX_SAFE_INTEGER), '$ 90.071.992.547.409,91');
+  // Intl separa el símbolo con espacio no separable (U+00A0).
+  assert.equal(pesos(1), '$\u00a00,01');
+  assert.equal(pesos(150050), '$\u00a01.500,50');
+  assert.equal(pesos(-95), '-$\u00a00,95');
+  assert.equal(pesos(Number.MAX_SAFE_INTEGER), '$\u00a090.071.992.547.409,91');
+});
+
+test('formatea el vencimiento en la fecha de Argentina sin correrse de día', () => {
+  assert.equal(dueDate('2026-10-15'), '15/10/2026');
+  assert.equal(dueDate('2026-01-01'), '01/01/2026');
 });
