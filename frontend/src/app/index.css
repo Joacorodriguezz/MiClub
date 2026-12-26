@@ -1,7 +1,25 @@
+/* Tokens de diseño. Cambiar un color acá cambia toda la app. */
 :root {
-  color: #1c1917;
-  background: #f6f3ee;
+  --color-ink: #1c1917;
+  --color-paper: #f6f3ee;
+  --color-surface: #fff;
+  --color-muted: #57534e;
+  --color-line: #d6d3d1;
+  --color-line-soft: #e4ddd2;
+  --color-ok-bg: #e5f6e8;
+  --color-ok-ink: #14532d;
+  --color-bad-bg: #fde8e8;
+  --color-bad-ink: #991b1b;
+  --focus-ring: #1c1917;
+
+  --font-base: 1.0625rem; /* 17px: texto base para lectura cómoda en celular */
+  --font-amount: 1.25rem;
+  --control-min-height: 44px;
+
+  color: var(--color-ink);
+  background: var(--color-paper);
   font-family: 'Segoe UI', system-ui, sans-serif;
+  font-size: var(--font-base);
   line-height: 1.5;
 }
 
@@ -26,8 +44,15 @@ h1 {
 
 h2 {
   margin: 0;
-  font-size: 1rem;
+  font-size: 1.125rem;
+}
+
+.card h2 {
   font-family: ui-monospace, monospace;
+}
+
+h2.club-name {
+  font-size: 1.5rem;
 }
 
 .lead,
@@ -38,8 +63,8 @@ h2 {
 }
 
 .hint {
-  color: #57534e;
-  font-size: 0.92rem;
+  color: var(--color-muted);
+  font-size: 1rem;
 }
 
 code {
@@ -48,16 +73,22 @@ code {
 }
 
 a {
-  color: #1c1917;
+  color: var(--color-ink);
+}
+
+:focus-visible {
+  outline: 3px solid var(--focus-ring);
+  outline-offset: 2px;
 }
 
 button {
+  min-height: var(--control-min-height);
   margin-top: 1rem;
-  padding: 0.45rem 0.8rem;
-  border: 1px solid #1c1917;
+  padding: 0.45rem 0.9rem;
+  border: 1px solid var(--color-ink);
   border-radius: 0.4rem;
-  background: #1c1917;
-  color: #f6f3ee;
+  background: var(--color-ink);
+  color: var(--color-paper);
   font: inherit;
   cursor: pointer;
 }
@@ -70,7 +101,7 @@ button:disabled {
 button.secondary {
   margin-left: 0.5rem;
   background: transparent;
-  color: #1c1917;
+  color: var(--color-ink);
 }
 
 .form {
@@ -82,16 +113,17 @@ button.secondary {
 .form label {
   display: grid;
   gap: 0.25rem;
-  font-size: 0.92rem;
+  font-size: 1rem;
 }
 
 .form input {
+  min-height: var(--control-min-height);
   padding: 0.45rem 0.6rem;
-  border: 1px solid #d6d3d1;
+  border: 1px solid var(--color-line);
   border-radius: 0.4rem;
   font: inherit;
   color: inherit;
-  background: #fff;
+  background: var(--color-surface);
 }
 
 .checks {
@@ -102,9 +134,20 @@ button.secondary {
 
 .card {
   padding: 1rem;
-  border: 1px solid #e4ddd2;
+  border: 1px solid var(--color-line-soft);
   border-radius: 0.6rem;
-  background: #fff;
+  background: var(--color-surface);
+}
+
+.movement + .movement {
+  margin-top: 0.75rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--color-line-soft);
+}
+
+.amount {
+  font-size: var(--font-amount);
+  font-variant-numeric: tabular-nums;
 }
 
 .pill {
@@ -112,42 +155,94 @@ button.secondary {
   margin: 0.6rem 0 0;
   padding: 0.15rem 0.5rem;
   border-radius: 999px;
-  font-size: 0.9rem;
+  font-size: 1rem;
 }
 
 .pill.ok {
-  background: #e5f6e8;
-  color: #14532d;
+  background: var(--color-ok-bg);
+  color: var(--color-ok-ink);
 }
 
 .pill.bad {
-  background: #fde8e8;
-  color: #991b1b;
+  background: var(--color-bad-bg);
+  color: var(--color-bad-ink);
 }
 
 .banner {
   margin-top: 1rem;
   padding: 0.8rem 1rem;
   border-radius: 0.6rem;
-  background: #fde8e8;
-  color: #991b1b;
+  background: var(--color-bad-bg);
+  color: var(--color-bad-ink);
+}
+
+.club-list {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0.75rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.club-option {
+  display: flex;
+  width: 100%;
+  flex-direction: column;
+  align-items: flex-start;
+  margin-top: 0;
+  padding: 0.7rem 0.9rem;
+  text-align: left;
+}
+
+.club-role {
+  font-size: 1rem;
+  opacity: 0.85;
+}
+
+.session-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  margin-top: 1.25rem;
+  padding: 1rem;
+  border: 1px solid var(--color-line-soft);
+  border-radius: 0.6rem;
+  background: var(--color-surface);
+}
+
+.session-bar p {
+  margin: 0;
+}
+
+.session-bar button {
+  margin-top: 0;
+}
+
+.session-bar .secondary {
+  margin-left: 0;
 }
 
 dl {
   display: grid;
-  grid-template-columns: 6rem 1fr;
+  grid-template-columns: 6.5rem 1fr;
   gap: 0.2rem 0.75rem;
   margin: 0.75rem 0 0;
 }
 
 dt {
-  color: #57534e;
+  color: var(--color-muted);
 }
 
 dd {
   margin: 0;
   font-family: ui-monospace, monospace;
-  font-size: 0.9rem;
+  font-size: 1rem;
+}
+
+dd.amount {
+  font-family: inherit;
 }
 
 @media (max-width: 40rem) {
