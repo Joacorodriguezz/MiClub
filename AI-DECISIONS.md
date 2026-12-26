@@ -1149,6 +1149,7 @@ Claude Code (agente implementador, modelo Sonnet 5.5), con el encargo del coordi
 - **Base:** migración con permisos por columna: el socio ya no lee `notes`, `recorded_by_user_id` ni `request_id` de `payments`; su estado de cuenta pide columnas con `select`.
 - **Mails y entorno:** el outbox solo con `MAIL_TRANSPORT=outbox` explícito; sin transporte no se guarda ningún link y las invitaciones dan 503. Un `NODE_ENV` ausente
   o mal escrito se trata como producción en todo lo que sea de seguridad.
+- **Revisión (cola y NAT):** el turno por cuenta pasó de memoria a la base (`auth.take_turn`): con la cola llena el que no ingresó bien antes recibe 429 en vez de esperar todos `maxWaitMs` juntos; el tope por IP no cuenta a quien ya ingresó bien desde esa IP o dispositivo (`auth.trusted_login`, solo hashes). Costo del rociado: ≈4 veces más intentos por IP (README de auth).
 - **Mantenimiento:** limpieza periódica de `auth.attempt_counter`; tests del 401/503 de `/me/organizations`; receta de rotación de `BETTER_AUTH_SECRET` con `BETTER_AUTH_SECRETS`, probada.
 
 **Validación y corrección humana**
