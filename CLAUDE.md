@@ -34,6 +34,7 @@ Decidido hasta ahora:
 | [docs/08-descubrimiento-club.md](docs/08-descubrimiento-club.md) | Guion de entrevista para hablar con clubes candidatos |
 | [docs/09-ia-en-el-producto.md](docs/09-ia-en-el-producto.md) | La IA **dentro del producto**: qué hace, cómo se integra, cómo degrada |
 | [docs/10-entrega-academica.md](docs/10-entrega-academica.md) | Requisitos del TPI: hitos, Git, PRs, kanban, CI/CD, defensa |
+| [docs/11-traspaso-revision-development.md](docs/11-traspaso-revision-development.md) | Traspaso de sesión y revisión de `development` (seguridad, UX, cloud, código, brecha a producción) |
 | [ONE-PAGER.md](ONE-PAGER.md) | Entregable de la Clase 1 |
 | [AI-DECISIONS.md](AI-DECISIONS.md) | Log de auditoría del uso de IA **para desarrollar**. Obligatorio |
 
