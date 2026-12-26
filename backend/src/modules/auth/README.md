@@ -66,4 +66,4 @@ descifrar la clave guardada y **no emite ningún token**. Better Auth admite var
    Retirarlo **antes** del paso 3 rompe la emisión de tokens (lo prueba el test): ahí se vuelve al paso 2 y se sigue.
 5. Guardar el nuevo en el gestor de secretos de la nube (en Azure, el secreto de la Container App / Key Vault) y borrar el viejo de ahí y del historial de la terminal.
 
-No hay otros datos cifrados con este secreto: las claves de cada club para Mercado Pago usan `ENCRYPTION_KEY`, que se rota aparte.
+No hay otros datos cifrados con este secreto: las claves de cada club para Mercado Pago usan `APP_ENCRYPTION_KEY`, que se rota aparte.
