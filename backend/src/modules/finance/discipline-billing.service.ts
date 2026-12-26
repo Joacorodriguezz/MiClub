@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { BillingPeriod } from '@prisma/client';
+import { analyzeAfterBulk } from '../../infrastructure/database/stats';
 import type { TenantTransaction } from '../../infrastructure/database/tenant';
 import { conflict, notFound } from '../../shared/errors/http-error';
 import { formatDateOnly } from '../../shared/utils/dates';
@@ -177,11 +178,21 @@ export async function planDisciplineFees(
       disciplineId: null, disciplineName: null, enrollmentId: null,
     });
   }
-  for (const e of enrollments) {
+  // Una persona paga UNA cuota por disciplina y mes. Si se dio de baja y volvió a inscribirse en la misma
+  // disciplina dentro del mes, hay dos inscripciones vigentes ese mes (el índice único es por inscripción):
+  // se cobra una sola, la más reciente, y ninguna si el mes ya se emitió con la anterior.
+  const billedPersonDiscipline = new Set(
+    existing.filter((c) => c.enrollmentId && c.disciplineId).map((c) => `${c.personId}|${c.disciplineId}`),
+  );
+  const latestFirst = [...enrollments].sort((x, y) => y.startedOn.getTime() - x.startedOn.getTime() || x.id.localeCompare(y.id));
+  for (const e of latestFirst) {
     const person = personById.get(e.personId);
     if (!person || !isEnrolledIn({ startedOn: formatDateOnly(e.startedOn), endedOn: e.endedOn && formatDateOnly(e.endedOn) }, period.year, period.month)) {
       continue;
     }
+    const slot = `${e.personId}|${e.disciplineId}`;
+    if (billedPersonDiscipline.has(slot) && !issuedKeys.has(`e:${e.id}`)) continue;
+    billedPersonDiscipline.add(slot);
     consider(person, `e:${e.id}`, priceOf.get(`${e.disciplineId}|${person.categoryId}`), `${e.discipline.name} · ${person.category.name}`, {
       disciplineId: e.disciplineId, disciplineName: e.discipline.name, enrollmentId: e.id,
     });
@@ -301,6 +312,9 @@ export async function issueDisciplineFees(
     ? await tx.billingPeriod.update({ where: { id: period.id, organizationId }, data: { status: 'ISSUED', issuedAt: new Date(), issuedByUserId: userId } })
     : period;
   const allocations = await allocateOpenBalances(tx, organizationId, await accountsWithCredit(tx, organizationId, accountIds));
+
+  // Una emisión masiva deja las tablas sin estadísticas: la consulta de deudores no tiene que pagarlo.
+  await analyzeAfterBulk(tx, created.size + adjustments.length);
 
   const createdItems = plan.items.filter((i) => created.has(ids.get(i.key)!));
   const result = {

@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { PrismaClient } from '@prisma/client';
+import { analyzeAfterBulk } from '../infrastructure/database/stats';
 import { withTenant } from '../infrastructure/database/tenant';
 import { createBillingPeriod } from '../modules/finance/billing-periods.service';
 import { issueDisciplineFees } from '../modules/finance/discipline-billing.service';
@@ -28,6 +29,8 @@ export interface LargeSeedOptions {
   today?: string;
   /** Meses emitidos hacia atrás desde hoy, incluido el actual. Por defecto 4. */
   months?: number;
+  /** Corre ANALYZE al terminar (por defecto sí). Apagado, deja las tablas sin estadísticas: sirve para medir ese caso. */
+  analyze?: boolean;
 }
 
 export interface LargeSeedResult {
@@ -266,6 +269,9 @@ export async function seedLargeClub(
     const accountIds = payments.map((p) => p.accountId);
     for (let i = 0; i < accountIds.length; i += 500) await allocateOpenBalances(tx, organizationId, accountIds.slice(i, i + 500));
   });
+
+  // El seed deja las tablas sin estadísticas: sin esto, la primera consulta de deudores de la demo puede tardar minutos.
+  if (options.analyze !== false) await run((tx) => analyzeAfterBulk(tx, Number.MAX_SAFE_INTEGER));
 
   return {
     skipped: false, members: people.length, accounts: accounts.length, enrollments: enrollments.length, charges,

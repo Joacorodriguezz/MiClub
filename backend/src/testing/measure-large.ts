@@ -23,12 +23,11 @@ async function main(): Promise<void> {
       await admin.organizationMembership.create({ data: { organizationId: org.id, userId: user.id, role: 'OWNER' } });
       try {
         const started = Date.now();
-        const seeded = await seedLargeClub(runtime, org.id, user.id, { members, today });
+        const seeded = await seedLargeClub(runtime, org.id, user.id, { members, today, analyze: process.env.NO_ANALYZE !== '1' });
         console.log(`\n== ${members} socios (${seeded.accounts} cuentas, ${seeded.enrollments} inscripciones, ${seeded.charges} cargos) — seed ${Date.now() - started} ms`);
         console.log(`emisión por período (ms): ${seeded.issueMs.join(', ')}`);
         // Después de una carga masiva el planificador no tiene estadísticas hasta que corre el autovacuum
-        // (~1 min). Con NO_ANALYZE=1 se mide ese caso, sin esperar.
-        if (process.env.NO_ANALYZE !== '1') await admin.$executeRawUnsafe('ANALYZE');
+        // (~1 min). Con NO_ANALYZE=1 el seed no corre ANALYZE y se mide ese caso, sin esperar.
         const time = async <T>(label: string, fn: () => Promise<T>) => {
           const runs: number[] = [];
           let last!: T;

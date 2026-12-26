@@ -52,7 +52,10 @@ export interface DebtorRow {
   enrollments: { id: string; disciplineName: string; leagueName: string; category: string | null; active: boolean }[];
 }
 
-/** Lo que falta de cada cargo con socio, derivado del ledger. */
+/**
+ * Lo que falta de cada cargo con socio, derivado del ledger. Ajustes y aplicaciones se agregan UNA vez por
+ * club y se unen por cargo (hash join). Ver `withHashJoins`.
+ */
 const outstandingCharges = (organizationId: string, extra: Prisma.Sql) => Prisma.sql`
   SELECT c.person_id, c.enrollment_id, c.billing_period_id, c.due_date,
          c.amount_cents - COALESCE(d.total, 0) - COALESCE(a.total, 0) AS outstanding
@@ -64,6 +67,24 @@ const outstandingCharges = (organizationId: string, extra: Prisma.Sql) => Prisma
                AND NOT EXISTS (SELECT 1 FROM payment_reversals r WHERE r.payment_id = pa.payment_id)
              GROUP BY pa.charge_id) a ON a.charge_id = c.id
   WHERE c.organization_id = ${organizationId}::uuid AND c.person_id IS NOT NULL ${extra}`;
+
+/**
+ * Corre `fn` sin loops anidados. Estas consultas cruzan agregados de todo el club contra los cargos: con las
+ * estadísticas al día el planificador usa hash joins (decenas de ms), pero justo después de una importación, de
+ * una emisión masiva o del seed no hay estadísticas, estima 1 fila de cada lado, elige un loop anidado y
+ * recalcula el agregado completo por cada cargo: segundos con 1.800 socios y minutos con 5.000. Apagar el loop
+ * anidado hace que el plan sea el bueno con o sin estadísticas. Vale para el resto de la transacción de la
+ * consulta (la API abre una por pedido); se vuelve a prender al terminar.
+ */
+async function withHashJoins<T>(tx: TenantTransaction, fn: () => Promise<T>): Promise<T> {
+  await tx.$executeRaw`SET LOCAL enable_nestloop = off`;
+  try {
+    return await fn();
+  } finally {
+    // Si la consulta abortó la transacción este SET también falla: no tiene que tapar el error original.
+    await tx.$executeRaw`SET LOCAL enable_nestloop = on`.catch(() => undefined);
+  }
+}
 
 /** Categoría deportiva de una inscripción en una temporada: la excepción manual, o la derivada del año de nacimiento. */
 const derivedCategory = (seasonId: string | null) =>
@@ -99,11 +120,18 @@ const encodeCursor = (c: Cursor) => Buffer.from(JSON.stringify(c)).toString('bas
 
 const MAX_LIMIT = 200;
 
-export async function listDebtors(
+export const listDebtors = (
   tx: TenantTransaction,
   organizationId: string,
   filter: DebtorFilter = {},
   today: string = todayInArgentina(),
+) => withHashJoins(tx, () => debtorsPage(tx, organizationId, filter, today));
+
+async function debtorsPage(
+  tx: TenantTransaction,
+  organizationId: string,
+  filter: DebtorFilter,
+  today: string,
 ): Promise<{ total: number; seasonId: string | null; debtors: DebtorRow[]; nextCursor: string | null }> {
   const limit = Math.min(Math.max(filter.limit ?? 50, 1), MAX_LIMIT);
   const sort: DebtorSort = filter.sort ?? 'debt';
@@ -118,7 +146,7 @@ export async function listDebtors(
   if (filter.disciplineId) enrWhere.push(Prisma.sql`e.discipline_id = ${filter.disciplineId}::uuid`);
   if (filter.leagueId) enrWhere.push(Prisma.sql`e.league_id = ${filter.leagueId}::uuid`);
   const enrCte = byEnrollment
-    ? Prisma.sql`enr AS (
+    ? Prisma.sql`enr AS MATERIALIZED (
         SELECT e.id FROM enrollments e
         JOIN people p ON p.organization_id = e.organization_id AND p.id = e.person_id
         WHERE ${Prisma.join(enrWhere, ' AND ')}
@@ -151,8 +179,8 @@ export async function listDebtors(
     sort_key: string; total: number;
   }[]>`
     WITH ${enrCte}
-    oc AS (${outstandingCharges(organizationId, chargeScope.length > 0 ? Prisma.join(chargeScope, ' ') : Prisma.empty)}),
-    agg AS (
+    oc AS MATERIALIZED (${outstandingCharges(organizationId, chargeScope.length > 0 ? Prisma.join(chargeScope, ' ') : Prisma.empty)}),
+    agg AS MATERIALIZED (
       SELECT person_id,
              (SUM(outstanding) FILTER (WHERE outstanding > 0))::bigint AS debt,
              (SUM(outstanding) FILTER (WHERE outstanding > 0 AND due_date < ${today}::date))::bigint AS overdue,
@@ -226,50 +254,67 @@ export interface DisciplineSummaryRow {
  * Resumen para el panel: por disciplina, liga y categoría deportiva, cuántos socios hay inscriptos,
  * cuántos deben algo vencido y cuánto. La deuda de una inscripción dada de baja sigue contando.
  */
-export async function disciplineSummary(
+export const disciplineSummary = (
   tx: TenantTransaction,
   organizationId: string,
   options: { seasonId?: string; today?: string } = {},
+) => withHashJoins(tx, () => summaryByDiscipline(tx, organizationId, options));
+
+async function summaryByDiscipline(
+  tx: TenantTransaction,
+  organizationId: string,
+  options: { seasonId?: string; today?: string },
 ) {
   const today = options.today ?? todayInArgentina();
   const seasonId = options.seasonId ?? (await currentSeason(tx, organizationId, today))?.id ?? null;
-  const rows = await tx.$queryRaw<{
-    discipline_id: string; discipline_name: string; league_id: string; league_name: string; category: string | null;
-    enrolled: number; debtors: number; overdue: bigint; debt: bigint;
-  }[]>`
-    WITH enr AS (
-      SELECT e.id, e.person_id, e.discipline_id, e.league_id, e.started_on, e.ended_on, ${derivedCategory(seasonId)} AS category
-      FROM enrollments e JOIN people p ON p.organization_id = e.organization_id AND p.id = e.person_id
-      WHERE e.organization_id = ${organizationId}::uuid),
-    oc AS (${outstandingCharges(organizationId, Prisma.sql`AND c.enrollment_id IS NOT NULL`)}),
-    per_enr AS (
-      SELECT enrollment_id, person_id,
+  // Dos consultas simples y el armado en memoria, en vez de un join entre el padrón y el ledger agregado:
+  // ninguna consulta cruza dos conjuntos grandes (y corren sin loops anidados, ver `withHashJoins`).
+  const [enrollments, perEnrollment] = await Promise.all([
+    tx.$queryRaw<{
+      id: string; person_id: string; discipline_id: string; discipline_name: string; league_id: string; league_name: string;
+      category: string | null; active: boolean;
+    }[]>`
+      SELECT e.id, e.person_id, e.discipline_id, d.name AS discipline_name, e.league_id, l.name AS league_name,
+             ${derivedCategory(seasonId)} AS category,
+             (e.started_on <= ${today}::date AND (e.ended_on IS NULL OR e.ended_on >= ${today}::date)) AS active
+      FROM enrollments e
+      JOIN people p ON p.organization_id = e.organization_id AND p.id = e.person_id
+      JOIN disciplines d ON d.organization_id = e.organization_id AND d.id = e.discipline_id
+      JOIN leagues l ON l.organization_id = e.organization_id AND l.id = e.league_id
+      WHERE e.organization_id = ${organizationId}::uuid
+      ORDER BY d.name, l.name, 7 NULLS LAST`,
+    tx.$queryRaw<{ enrollment_id: string; debt: bigint; overdue: bigint }[]>`
+      WITH oc AS MATERIALIZED (${outstandingCharges(organizationId, Prisma.sql`AND c.enrollment_id IS NOT NULL`)})
+      SELECT enrollment_id,
              COALESCE(SUM(outstanding) FILTER (WHERE outstanding > 0), 0)::bigint AS debt,
              COALESCE(SUM(outstanding) FILTER (WHERE outstanding > 0 AND due_date < ${today}::date), 0)::bigint AS overdue
-      FROM oc GROUP BY enrollment_id, person_id)
-    SELECT d.id AS discipline_id, d.name AS discipline_name, l.id AS league_id, l.name AS league_name,
-           e.category,
-           (count(DISTINCT e.id) FILTER (WHERE e.started_on <= ${today}::date AND (e.ended_on IS NULL OR e.ended_on >= ${today}::date)))::int AS enrolled,
-           (count(DISTINCT e.person_id) FILTER (WHERE pe.overdue > 0))::int AS debtors,
-           COALESCE(SUM(pe.overdue), 0)::bigint AS overdue, COALESCE(SUM(pe.debt), 0)::bigint AS debt
-    FROM enr e
-    JOIN disciplines d ON d.organization_id = ${organizationId}::uuid AND d.id = e.discipline_id
-    JOIN leagues l ON l.organization_id = ${organizationId}::uuid AND l.id = e.league_id
-    LEFT JOIN per_enr pe ON pe.enrollment_id = e.id
-    GROUP BY d.id, d.name, l.id, l.name, e.category
-    ORDER BY d.name, l.name, e.category NULLS LAST`;
+      FROM oc GROUP BY enrollment_id`,
+  ]);
+  const owed = new Map(perEnrollment.map((r) => [r.enrollment_id, r]));
+  const groups = new Map<string, DisciplineSummaryRow & { people: Set<string> }>();
+  for (const e of enrollments) {
+    const key = `${e.discipline_id}|${e.league_id}|${e.category ?? ''}`;
+    const group = groups.get(key) ?? {
+      disciplineId: e.discipline_id, disciplineName: e.discipline_name, leagueId: e.league_id, leagueName: e.league_name,
+      category: e.category, enrolled: 0, debtors: 0, overdueCents: 0n, debtCents: 0n, people: new Set<string>(),
+    };
+    const debt = owed.get(e.id);
+    if (e.active) group.enrolled += 1;
+    if (debt && debt.overdue > 0n) group.people.add(e.person_id);
+    group.overdueCents += debt?.overdue ?? 0n;
+    group.debtCents += debt?.debt ?? 0n;
+    groups.set(key, group);
+  }
+  const rows = [...groups.values()].map(({ people, ...row }) => ({ ...row, debtors: people.size }));
 
   const [social] = await tx.$queryRaw<{ debtors: number; overdue: bigint; debt: bigint }[]>`
-    WITH oc AS (${outstandingCharges(organizationId, Prisma.sql`AND c.enrollment_id IS NULL`)})
+    WITH oc AS MATERIALIZED (${outstandingCharges(organizationId, Prisma.sql`AND c.enrollment_id IS NULL`)})
     SELECT (count(DISTINCT person_id) FILTER (WHERE outstanding > 0 AND due_date < ${today}::date))::int AS debtors,
            COALESCE(SUM(outstanding) FILTER (WHERE outstanding > 0 AND due_date < ${today}::date), 0)::bigint AS overdue,
            COALESCE(SUM(outstanding) FILTER (WHERE outstanding > 0), 0)::bigint AS debt
     FROM oc`;
 
-  const categories: DisciplineSummaryRow[] = rows.map((r) => ({
-    disciplineId: r.discipline_id, disciplineName: r.discipline_name, leagueId: r.league_id, leagueName: r.league_name,
-    category: r.category, enrolled: r.enrolled, debtors: r.debtors, overdueCents: r.overdue, debtCents: r.debt,
-  }));
+  const categories: DisciplineSummaryRow[] = rows;
   const byDiscipline = new Map<string, { disciplineId: string; disciplineName: string; enrolled: number; overdueCents: bigint; debtCents: bigint }>();
   for (const r of categories) {
     const total = byDiscipline.get(r.disciplineId)
