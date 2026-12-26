@@ -342,6 +342,50 @@ describe('cuenta del socio', () => {
     await expect(withMember(clubA.id, 'no-es-uuid', async () => 1, runtime)).rejects.toThrow();
   });
 
+  it('en la base, el socio no lee las notas, el autor ni el request_id de un pago, pero sí lo demás', async () => {
+    const user = await db.user.findFirstOrThrow({ where: { authUserId: socio.authUserId } });
+    const treasurer = await db.user.findFirstOrThrow({ where: { authUserId: ownerA.authUserId } });
+    const secretNote = `nota interna ${randomUUID()}`;
+    const payment = await db.payment.create({
+      data: {
+        organizationId: clubA.id, accountId: clubA.family.accountId, amountCents: 500_000n, method: 'CASH', paidAt: new Date(),
+        notes: secretNote, recordedByUserId: treasurer.id, requestId: randomUUID(),
+      },
+    });
+    try {
+      const asMember = <T>(fn: (tx: Parameters<Parameters<typeof withMember>[2]>[0]) => Promise<T>) => withMember(clubA.id, user.id, fn, runtime);
+      for (const column of ['notes', 'recorded_by_user_id', 'request_id']) {
+        await expect(asMember((tx) => tx.$queryRawUnsafe(`SELECT ${column} FROM payments`)), column).rejects.toThrow(/permission denied/);
+        await expect(asMember((tx) => tx.$queryRawUnsafe(`SELECT id FROM payments WHERE ${column} IS NOT NULL`)), `WHERE ${column}`).rejects.toThrow(/permission denied/);
+      }
+      await expect(asMember((tx) => tx.$queryRaw`SELECT * FROM payments`)).rejects.toThrow(/permission denied/);
+      await expect(asMember((tx) => tx.payment.findMany())).rejects.toThrow(/permission denied/);
+
+      // Lo que sí ve: lo de su pantalla.
+      const rows = await asMember((tx) => tx.payment.findMany({
+        select: { id: true, amountCents: true, currency: true, method: true, paidAt: true, externalReference: true, createdAt: true, accountId: true },
+        orderBy: [{ paidAt: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
+      }));
+      expect(rows.map((r) => r.id)).toEqual([payment.id]);
+
+      // Y la pantalla sigue andando, sin ninguno de los tres datos.
+      const listed = await as(socio, clubA.id).get(`/me/accounts/${clubA.family.accountId}/payments`);
+      expect(listed.status, JSON.stringify(listed.body)).toBe(200);
+      expect(listed.body.payments).toHaveLength(1);
+      expect(JSON.stringify(listed.body)).not.toContain(secretNote);
+      expect(JSON.stringify(listed.body)).not.toContain(treasurer.id);
+      const statement = await as(socio, clubA.id).get(`/me/accounts/${clubA.family.accountId}/statement`);
+      expect(statement.status).toBe(200);
+      expect(statement.body.payments).toHaveLength(1);
+    } finally {
+      // El ledger no se borra ni como dueño: la limpieza del test desactiva los triggers en su transacción.
+      await db.$transaction(async (tx) => {
+        await tx.$executeRawUnsafe('SET LOCAL session_replication_role = replica');
+        await tx.$executeRawUnsafe('DELETE FROM payments WHERE id = $1::uuid', payment.id);
+      });
+    }
+  });
+
   it('inicia el pago de su cuenta con el flujo existente, y el link de pago sigue andando', async () => {
     const res = await as(socio, clubA.id).post(`/me/accounts/${clubA.family.accountId}/checkout`, { chargeIds: [clubA.family.chargeId] });
     expect(res.status, JSON.stringify(res.body)).toBe(200);
