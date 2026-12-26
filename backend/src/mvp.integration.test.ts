@@ -449,7 +449,19 @@ describe('aislamiento de todas las tablas', () => {
       SELECT c.relname AS name, (c.relrowsecurity AND c.relforcerowsecurity) AS forced
       FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid AND a.attname = 'organization_id'
       WHERE c.relnamespace = 'public'::regnamespace AND c.relkind = 'r'`;
-    expect(tables.length).toBeGreaterThanOrEqual(22);
+    expect(tables.length).toBeGreaterThanOrEqual(25);
+    // Invitaciones y vínculos de socios (cuenta del socio): un caso por tabla nueva.
+    const owner = await db.user.findFirstOrThrow({ where: { memberships: { some: { organizationId: orgA } } } });
+    const person = await db.person.findFirstOrThrow({ where: { organizationId: orgA } });
+    await db.membershipInvitation.create({
+      data: { organizationId: orgA, email: 'invitado-staff@example.com', tokenHash: randomBytes(32), expiresAt: new Date(Date.now() + 86400_000), createdByUserId: owner.id },
+    });
+    const invitation = await db.personInvitation.create({
+      data: { organizationId: orgA, personId: person.id, invitedEmail: 'invitado-socio@example.com', tokenHash: randomBytes(32), expiresAt: new Date(Date.now() + 86400_000), createdByUserId: owner.id },
+    });
+    await db.personUserLink.create({
+      data: { organizationId: orgA, personId: person.id, userId: owner.id, relation: 'TITULAR', invitationId: invitation.id },
+    });
     for (const { name, forced } of tables) {
       expect(forced, name).toBe(true);
       const count = (org: string) => withTenant(org, async (tx) => {

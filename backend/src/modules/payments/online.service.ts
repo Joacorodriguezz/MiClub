@@ -234,10 +234,26 @@ export async function publicStatement(services: Services, token: string, intentI
   }, services.client);
 }
 
+/** Pago desde el link público de la cuenta. */
 export async function startCheckout(services: Services, token: string, chosen: string[] | undefined) {
-  const online = requireOnline(services);
-  const { client, payments, frontendUrl } = online;
   const { organizationId, accountId } = await resolveLink(services, token);
+  return startAccountCheckout(services, organizationId, accountId, chosen, (intentId) => `${services.frontendUrl}/pagar/${token}?volver=${intentId}`);
+}
+
+/**
+ * Inicia el pago de una cuenta. Lo comparten el link público y la cuenta del socio: quien
+ * llama ya comprobó que la persona puede pagar esa cuenta (el link firmado, o el vínculo
+ * con RLS del socio). Esta función solo escribe la intención de pago, nunca el ledger.
+ */
+export async function startAccountCheckout(
+  services: Services,
+  organizationId: string,
+  accountId: string,
+  chosen: string[] | undefined,
+  returnUrl: (intentId: string) => string,
+) {
+  const online = requireOnline(services);
+  const { client, payments } = online;
 
   const intent = await withTenant(organizationId, async (tx) => {
     const { charges } = await getAccountStatement(tx, organizationId, accountId);
@@ -266,7 +282,7 @@ export async function startCheckout(services: Services, token: string, chosen: s
   const checkout = await withAccessToken(online, organizationId, (accessToken) =>
     payments.createCheckout(accessToken, {
       intentId: intent.id, title: intent.title, amountCents: intent.amountCents, expiresAt: intent.expiresAt,
-      returnUrl: `${frontendUrl}/pagar/${token}?volver=${intent.id}`,
+      returnUrl: returnUrl(intent.id),
     }),
   ).catch(() => {
     throw new HttpError(502, 'Mercado Pago no respondió. Probá de nuevo en unos minutos');

@@ -21,7 +21,7 @@ export function createSessionRouter(auth?: SessionAuth): Router {
     return router;
   }
 
-  router.get('/session', requireTenant(auth.runtimeClient, auth.keys), async (req, res) => {
+  router.get('/session', requireTenant(auth), async (req, res) => {
     const organizationId = req.auth?.organizationId;
     const run = req.withTenant;
     if (!organizationId || !run || !req.auth) {

@@ -8,7 +8,9 @@ import { createRuntimeClient } from './infrastructure/database/runtimeClient';
 import { assertDatabaseUtc } from './infrastructure/database/timezone';
 import { log } from './infrastructure/logging/logger';
 import { initSentry } from './infrastructure/observability/sentry';
-import { readAuthConfig } from './modules/auth/accessToken';
+import { readAuthEnv, validateAuthProductionEnv } from './config/auth';
+import { createIdentity, type Identity } from './modules/auth/identity';
+import type { SessionAuth } from './shared/types/session-auth';
 
 /**
  * Punto de entrada del proceso. Levanta el servidor HTTP.
@@ -21,6 +23,12 @@ if (!initSentry()) {
 const productionEnvError = validateProductionEnv();
 if (productionEnvError) {
   log({ level: 'error', msg: productionEnvError });
+  process.exit(1);
+}
+
+const authEnvError = validateAuthProductionEnv();
+if (authEnvError) {
+  log({ level: 'error', msg: authEnvError });
   process.exit(1);
 }
 
@@ -55,16 +63,26 @@ function createConfiguredServices() {
   }
 }
 
-function createAuth(): { runtimeClient: ReturnType<typeof createRuntimeClient> } | undefined {
+let identity: Identity | null = null;
+
+function createAuth(): SessionAuth | undefined {
   const databaseUrl = process.env.RUNTIME_DATABASE_URL?.trim();
-  if (!databaseUrl || !readAuthConfig()) {
+  const authEnv = readAuthEnv();
+  if (!databaseUrl || !authEnv) {
     log({
       level: 'error',
-      msg: 'Auth deshabilitada: faltan RUNTIME_DATABASE_URL o SUPABASE_URL.',
+      msg: 'Auth deshabilitada: faltan RUNTIME_DATABASE_URL, AUTH_BASE_URL, AUTH_DATABASE_URL o BETTER_AUTH_SECRET.',
     });
     return undefined;
   }
-  return { runtimeClient: createRuntimeClient(databaseUrl) };
+  identity = createIdentity({ env: authEnv });
+  return {
+    runtimeClient: createRuntimeClient(databaseUrl),
+    keys: identity.keys,
+    sessionAlive: (sessionId) => identity!.sessionAlive(sessionId),
+    identity,
+    frontendUrl: authEnv.frontendUrl,
+  };
 }
 
 /**
@@ -88,6 +106,7 @@ async function start(): Promise<void> {
   // Con auth, /ready prueba el rol de runtime: es la conexión de todo el tráfico autenticado.
   const app = createApp({
     auth,
+    identityHandler: identity?.handler,
     services,
     readinessProbe: auth ? () => checkRuntimeDatabase(auth.runtimeClient) : undefined,
   });
@@ -100,7 +119,7 @@ async function start(): Promise<void> {
   process.once('SIGTERM', () => {
     server.close();
     void Promise.resolve(worker?.stop())
-      .then(() => auth?.runtimeClient.$disconnect())
+      .then(() => Promise.all([auth?.runtimeClient.$disconnect(), identity?.close()]))
       .finally(() => process.exit(0));
   });
 }

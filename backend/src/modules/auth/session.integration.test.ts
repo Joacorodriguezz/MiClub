@@ -12,8 +12,8 @@ import { createPrismaClient } from '../../infrastructure/database/prismaClient';
  * Si el cliente de la API es el de migraciones, el test del rol falla y
  * `GET /session` responde 503 sin leer datos del club.
  */
-const SUPABASE_URL = 'http://127.0.0.1:54321';
-const ISSUER = `${SUPABASE_URL}/auth/v1`;
+const AUTH_BASE_URL = 'http://127.0.0.1:3100';
+const ISSUER = `${AUTH_BASE_URL}/api/auth`;
 
 function requiredUrl(name: string): string {
   const value = process.env[name];
@@ -39,16 +39,16 @@ let privateKey: KeyLike;
 let keys: JWTVerifyGetKey;
 
 async function sign(authUserId: string, email = `persona-${suffix}@test.local`): Promise<string> {
-  return new SignJWT({ sub: authUserId, role: 'authenticated', email })
+  return new SignJWT({ sub: authUserId, email })
     .setProtectedHeader({ alg: 'ES256', kid: 'test-key' })
     .setIssuer(ISSUER)
-    .setAudience('authenticated')
+    .setAudience('miclub-api')
     .setExpirationTime('1h')
     .sign(privateKey);
 }
 
 beforeAll(async () => {
-  process.env.SUPABASE_URL = SUPABASE_URL;
+  process.env.AUTH_BASE_URL = AUTH_BASE_URL;
   const pair = await generateKeyPair('ES256');
   privateKey = pair.privateKey;
   keys = createLocalJWKSet({ keys: [{ ...(await exportJWK(pair.publicKey)), kid: 'test-key', alg: 'ES256' }] });

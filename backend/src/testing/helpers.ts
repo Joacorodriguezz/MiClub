@@ -7,7 +7,10 @@ import { createPrismaClient } from '../infrastructure/database/prismaClient';
 
 /** Utilidades de los tests de integración. No entran en el build. */
 
-const SUPABASE_URL = 'http://127.0.0.1:54321';
+const AUTH_BASE_URL = 'http://127.0.0.1:3100';
+/** Contrato del token de la identidad propia (ver `modules/auth/identityConstants`). */
+const ISSUER = `${AUTH_BASE_URL}/api/auth`;
+const AUDIENCE = 'miclub-api';
 
 function url(name: 'DATABASE_URL' | 'RUNTIME_DATABASE_URL'): string {
   const value = process.env[name];
@@ -37,18 +40,18 @@ export async function deleteOrganizations(db: PrismaClient, ids: string[]): Prom
   });
 }
 
-/** Firma tokens como los de Supabase Auth, con una clave local. */
+/** Firma tokens como los de la identidad propia (ES256, emisor y audiencia de MiClub), con una clave local. */
 export async function createTokens() {
-  process.env.SUPABASE_URL = SUPABASE_URL;
+  process.env.AUTH_BASE_URL = AUTH_BASE_URL;
   const pair = await generateKeyPair('ES256');
   const keys = createLocalJWKSet({ keys: [{ ...(await exportJWK(pair.publicKey)), kid: 'test', alg: 'ES256' }] });
   return {
     keys,
     sign: (sub: string, email?: string) =>
-      new SignJWT({ sub, role: 'authenticated', ...(email ? { email } : {}) })
+      new SignJWT({ sub, ...(email ? { email } : {}) })
         .setProtectedHeader({ alg: 'ES256', kid: 'test' })
-        .setIssuer(`${SUPABASE_URL}/auth/v1`)
-        .setAudience('authenticated')
+        .setIssuer(ISSUER)
+        .setAudience(AUDIENCE)
         .setExpirationTime('1h')
         .sign(pair.privateKey),
   };
