@@ -391,7 +391,7 @@ Verificación hecha durante la sesión, contra Postgres 16 local:
   - Revisar que nombrar el código en inglés (en lugar del español del CLAUDE.md
     original) sea la decisión del equipo.
 
-## AID-019 · Ledger de cobranza: períodos, cargos, pagos y cuenta corriente
+## AID-023 · Ledger de cobranza: períodos, cargos, pagos y cuenta corriente
 
 **Fecha:** 2026-10-29 · **Responsable:** Joaquín · **Herramienta:** Claude Opus 5.5 vía Claude Code
 
@@ -840,6 +840,40 @@ Claude Code: resolver el conflicto de `backend/src/app.ts` con `development` y a
 **Salida de la IA.** Tras el ingreso en `/ingresar`, la pantalla consulta por UUID de cuenta. Cada consulta usa el token de la sesión y el club validado por `/session` (`Authorization` + `X-Organization-Id`). El cliente valida la forma de la respuesta del servidor y muestra los importes en centavos enteros, sin float. Los totales, cargos y pagos provienen del ledger. La pantalla no establece el vínculo de la cuenta con socios o familias.
 
 **Validación y corrección humana.** Pendiente. Verificar con tesorería una cuenta con pagos parciales, una sin movimientos y el rechazo de acceso entre clubes.
+
+---
+
+## AID-025 · Roadmap a producción con hallazgos de las revisiones
+
+**Fecha:** 2026-12-26 · **Responsable:** Joaquín Rodríguez
+
+**Problema abordado.** Las revisiones de `development` (seguridad, UX, calidad, testing, asistente, producto) dejaron hallazgos dispersos. Hacía falta un camino ordenado de hoy a producción en nube, con hitos y decisiones que bloquean.
+
+**Prompt / Herramienta.** Claude Code (Haiku 5.5) como orquestador. Pedido: un roadmap que una cada hallazgo con una fase, sin reescribir el doc 07.
+
+**Salida de la IA.** `docs/15-roadmap-a-produccion.md` (PR #25): hitos H1 a H4, fases A a G, tabla hallazgo → fase, y cinco decisiones que bloquean. Las fechas son estimaciones.
+
+**Validación y corrección humana.**
+- **Aceptado:** la estructura por hitos y la separación entre demo en Azure y producción posterior, según la decisión de nube ya registrada.
+- **Pendiente:** el monto de créditos de Azure y la elegibilidad de Claude en Foundry no están verificados; las cifras de costo son aproximadas.
+- **Pendiente:** el balanceador de carga y el agente de arquitectura no se lanzaron; el roadmap es provisional en esas partes.
+
+---
+
+## AID-026 · Etiquetas de rol: el owner administra, no ADMIN = tesorero
+
+**Fecha:** 2026-12-26 · **Responsable:** Joaquín Rodríguez
+
+**Problema abordado.** El PR #19 mostraba OWNER como "Administrador" y ADMIN como "Tesorero". Eso fija un rol administrativo concreto, cuando el modelo acordado es que el owner del club asigna permisos a roles administrativos (tesorero, cobrador).
+
+**Prompt / Herramienta.** Claude Code (Haiku 5.5) como orquestador. Una tarea acotada se delegó a un agente Sonnet (implementación) y después se revisa con otro agente Sonnet.
+
+**Salida de la IA.** Propuesta de etiquetas neutrales: OWNER como "Administrador del club" y ADMIN como "Rol administrativo". Sin cambios de lógica de permisos. Un modelo granular de permisos queda como tarea aparte (Trello, Seguridad).
+
+**Validación y corrección humana.**
+- **Aceptado:** el criterio de producto (owner asigna permisos), tomado del dueño del proyecto.
+- **Corregido:** la etiqueta "Tesorero" fijada por la UX del PR #19.
+- **Pendiente:** el PR #24 todavía usa `requireRole(OWNER, ADMIN)`; el modelo granular queda pendiente.
 
 ---
 
