@@ -386,6 +386,49 @@ describe('cuenta del socio', () => {
     }
   });
 
+  it('en la base, el socio no lee quién emitió un período, quién ajustó un cargo ni quién creó o revocó un vínculo', async () => {
+    const user = await db.user.findFirstOrThrow({ where: { authUserId: socio.authUserId } });
+    const treasurer = await db.user.findFirstOrThrow({ where: { authUserId: ownerA.authUserId } });
+    const reason = `ajuste ${randomUUID()}`;
+    const adjustment = await db.chargeAdjustment.create({
+      data: { organizationId: clubA.id, chargeId: clubA.family.chargeId, type: 'DISCOUNT', amountCents: 100_000n, reason, userId: treasurer.id },
+    });
+    try {
+      const asMember = <T>(fn: (tx: Parameters<Parameters<typeof withMember>[2]>[0]) => Promise<T>) => withMember(clubA.id, user.id, fn, runtime);
+      const hidden: [table: string, column: string][] = [
+        ['charge_adjustments', 'user_id'],
+        ['billing_periods', 'issued_by_user_id'],
+        ['person_user_links', 'created_by_user_id'],
+        ['person_user_links', 'revoked_by_user_id'],
+        ['person_user_links', 'invitation_id'],
+      ];
+      for (const [table, column] of hidden) {
+        await expect(asMember((tx) => tx.$queryRawUnsafe(`SELECT ${column} FROM ${table}`)), `${table}.${column}`).rejects.toThrow(/permission denied/);
+        await expect(asMember((tx) => tx.$queryRawUnsafe(`SELECT 1 FROM ${table} WHERE ${column} IS NOT NULL`)), `WHERE ${table}.${column}`).rejects.toThrow(/permission denied/);
+        await expect(asMember((tx) => tx.$queryRawUnsafe(`SELECT * FROM ${table}`)), `* ${table}`).rejects.toThrow(/permission denied/);
+      }
+
+      // Lo que sí ve: lo de su pantalla.
+      const periods = await asMember((tx) => tx.billingPeriod.findMany({ select: { year: true, month: true, dueDate: true, status: true } }));
+      expect(periods.length).toBeGreaterThan(0);
+      const links = await asMember((tx) => tx.personUserLink.findMany({ where: { revokedAt: null }, select: { relation: true, personId: true } }));
+      expect(links.length).toBeGreaterThan(0);
+
+      // Y la pantalla sigue andando, con el ajuste pero sin quién lo hizo.
+      const statement = await as(socio, clubA.id).get(`/me/accounts/${clubA.family.accountId}/statement`);
+      expect(statement.status, JSON.stringify(statement.body)).toBe(200);
+      expect(JSON.stringify(statement.body)).toContain(reason);
+      expect(JSON.stringify(statement.body)).not.toContain(treasurer.id);
+      expect((await as(socio, clubA.id).get('/me/people')).status).toBe(200);
+    } finally {
+      // El ledger no se borra ni como dueño: la limpieza del test desactiva los triggers en su transacción.
+      await db.$transaction(async (tx) => {
+        await tx.$executeRawUnsafe('SET LOCAL session_replication_role = replica');
+        await tx.$executeRawUnsafe('DELETE FROM charge_adjustments WHERE id = $1::uuid', adjustment.id);
+      });
+    }
+  });
+
   it('inicia el pago de su cuenta con el flujo existente, y el link de pago sigue andando', async () => {
     const res = await as(socio, clubA.id).post(`/me/accounts/${clubA.family.accountId}/checkout`, { chargeIds: [clubA.family.chargeId] });
     expect(res.status, JSON.stringify(res.body)).toBe(200);
