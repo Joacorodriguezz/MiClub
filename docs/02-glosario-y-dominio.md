@@ -196,7 +196,8 @@ categoría de una inscripción en una temporada =
 - **Historia.** Como las tablas viejas no se tocan, se puede saber en qué categoría estaba
   una inscripción en cada temporada.
 - **Filtrar por año de nacimiento** ("la 2012") sale directo de `socios.fecha_nacimiento` y
-  anda siempre, sin importar la liga. Requiere fecha de nacimiento en quienes se inscriben.
+  anda siempre, sin importar la liga. **Quien se inscribe en una disciplina necesita fecha de nacimiento** (hoy `Person.birthDate`
+  es opcional en el código).
 - **Deja de existir** `categorias_deportivas` con años fijos: el rango vive en la
   equivalencia por liga y temporada.
 
@@ -219,6 +220,19 @@ en `backend/src/modules/finance/ledger.service.ts` (`allocateOpenBalances`, hoy 
   autor. **Nunca cambian el precio base** ni el monto congelado del cargo.
 - Los aplica cualquier administrativo con el permiso de descuentos y becas, **sin segunda
   aprobación**, y quedan auditados.
+- **Configurables por club:** cada descuento es **porcentaje o monto fijo**, y el club elige si
+  los descuentos **se acumulan** o se aplica **solo el mayor**. **Por defecto no se
+  acumulan** (valor propuesto por la IA, no decidido por el dueño; el club puede cambiarlo).
+- **Precio hermano:** el club configura si vale para **toda la familia** (la cuenta) o **solo
+  entre hermanos de la misma disciplina**.
+- **Auditoría de reglas:** todo cambio de estas reglas queda auditado y **no toca cargos ya
+  emitidos** (los cargos conservan su foto y sus ajustes; el cambio rige para emisiones futuras).
+
+### Temporada
+
+La temporada suele ir de **marzo a diciembre**. Las fechas son **configurables por club o por
+liga**, con marzo a diciembre por defecto. La tabla de equivalencias se confirma al
+empezar la temporada. Los cambios de fechas quedan auditados y no tocan cargos ya emitidos.
 
 ### Cuentas y permisos
 
@@ -265,12 +279,7 @@ Cada una es configurable por club, pero necesitamos el **default correcto**:
 
 ## Preguntas abiertas sobre disciplinas
 
-Quedan tres. Cada una condiciona el schema o la emisión:
+Queda una:
 
-- [ ] **Descuentos: monto o porcentaje, y si se acumulan.** ¿El descuento por dos
-      disciplinas, el precio hermano y las becas parciales son monto fijo o porcentaje?
-      ¿Se pueden sumar sobre un mismo cargo?
-- [ ] **Precio hermano: ¿por familia o por disciplina?** ¿Se calcula sobre el total de la
-      cuenta o disciplina por disciplina?
-- [ ] **Temporada vs. año calendario.** ¿La temporada coincide con el año calendario? Define
-      cuándo se confirma la tabla de equivalencias y qué categoría se deriva en el medio.
+- [ ] **Enero y febrero.** Como la temporada va de marzo a diciembre, ¿se cobra cuota en
+      enero y febrero? Condiciona la emisión y el prorrateo.
