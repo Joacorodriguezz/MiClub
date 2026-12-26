@@ -1,4 +1,5 @@
-import { PrismaClient } from '@prisma/client';
+import type { PrismaClient } from '@prisma/client';
+import { createPrismaClient } from './prismaClient';
 
 /** La conexión no es un rol de runtime: es superuser o tiene BYPASSRLS. */
 export class RuntimeRoleRejected extends Error {
@@ -12,7 +13,7 @@ export class RuntimeRoleRejected extends Error {
  * Recibe la URL ya resuelta: no lee `DATABASE_URL` ni cae al rol de migraciones.
  */
 export function createRuntimeClient(databaseUrl: string): PrismaClient {
-  return new PrismaClient({ datasourceUrl: databaseUrl });
+  return createPrismaClient(databaseUrl);
 }
 
 const acceptedClients = new WeakSet<PrismaClient>();

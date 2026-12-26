@@ -60,7 +60,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
           cache-dependency-path: backend/package-lock.json
 
@@ -87,10 +87,10 @@ jobs:
       - name: Verificar que schema.prisma y las migraciones coincidan
         run: |
           psql "postgresql://postgres@localhost:5432/postgres" -c "CREATE DATABASE miclub_shadow"
+          # Prisma 7: la shadow database sale de prisma.config.ts (SHADOW_DATABASE_URL).
           npx prisma migrate diff \
             --from-migrations prisma/migrations \
-            --to-schema-datamodel prisma/schema.prisma \
-            --shadow-database-url "$SHADOW_DATABASE_URL" \
+            --to-schema prisma/schema.prisma \
             --exit-code
 
       - name: Crear el rol de runtime de la API
@@ -117,7 +117,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
           cache-dependency-path: backend/package-lock.json
 

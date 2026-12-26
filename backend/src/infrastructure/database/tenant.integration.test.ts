@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { PrismaClient } from '@prisma/client';
+import { createPrismaClient } from './prismaClient';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { withTenant } from './tenant';
 
@@ -28,8 +28,8 @@ function requiredUrl(name: string): URL {
 const runtimeUrl = requiredUrl('RUNTIME_DATABASE_URL');
 runtimeUrl.searchParams.set('connection_limit', '1');
 
-const admin = new PrismaClient({ datasourceUrl: requiredUrl('DATABASE_URL').toString() });
-const app = new PrismaClient({ datasourceUrl: runtimeUrl.toString() });
+const admin = createPrismaClient(requiredUrl('DATABASE_URL').toString());
+const app = createPrismaClient(runtimeUrl.toString(), { maxConnections: 1 });
 
 const suffix = randomUUID().slice(0, 8);
 let orgA: string;
