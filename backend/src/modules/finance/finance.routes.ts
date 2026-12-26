@@ -4,16 +4,13 @@ import { z } from 'zod';
 import { badRequest, conflict } from '../../shared/errors/http-error';
 import { tenantRoute } from '../../shared/http/routes';
 import { formatDateOnly, parseDateOnly } from '../../shared/utils/dates';
-import { parseAmountCents } from '../../shared/utils/money';
 import { cents, dateOnly, parseWith, text } from '../../shared/validation/body';
 import { parseUuid } from '../../shared/validation/ids';
 import { audit } from '../audit/audit.service';
 import type { SessionAuth } from '../../shared/types/session-auth';
 import { getDashboard } from './balances.service';
 import {
-  type ChargeToIssue,
   createBillingPeriod,
-  defaultChargeConcept,
   issueBillingPeriod,
   listBillingPeriods,
   PERIOD_YEAR_MAX,
@@ -35,8 +32,6 @@ const adjustment = z.object({
   reason: text(1000),
 });
 
-const MAX_CHARGES_PER_ISSUE = 5000;
-const MAX_CONCEPT_LENGTH = 200;
 /**
  * La emisión escribe muchos cargos y aplicaciones en una sola transacción. Con
  * el timeout por defecto de Prisma (5 s) un club grande se cortaría a mitad de
@@ -63,39 +58,6 @@ export function parsePeriodInput(raw: Record<string, unknown>) {
     throw badRequest(`dueDate tiene que caer en el mes del período (${periodMonth})`);
   }
   return { year, month, dueDate };
-}
-
-/**
- * Valida una lista de cuotas explícitas (`accountId`, `amountCents`, `concept`).
- * La ruta de emisión ya no la usa: los montos salen del padrón, nunca del cliente
- * (`previewFees`). Se conserva con su test de contrato porque fija el límite de
- * 200 caracteres del concepto y el concepto por defecto "Cuota MM/YYYY".
- */
-export function parseChargesToIssue(raw: unknown, period: { year: number; month: number } | null): ChargeToIssue[] {
-  if (!Array.isArray(raw) || raw.length === 0 || raw.length > MAX_CHARGES_PER_ISSUE) {
-    throw badRequest(`charges tiene que ser una lista de 1 a ${MAX_CHARGES_PER_ISSUE} cuotas`);
-  }
-  const seen = new Set<string>();
-  return raw.map((item: unknown, index: number) => {
-    const entry = typeof item === 'object' && item !== null ? (item as Record<string, unknown>) : {};
-    const accountId = parseUuid(entry.accountId, `charges[${index}].accountId`);
-    if (seen.has(accountId)) {
-      throw badRequest(`La cuenta ${accountId} aparece dos veces`);
-    }
-    seen.add(accountId);
-    if (typeof entry.concept === 'string' && entry.concept.length > MAX_CONCEPT_LENGTH) {
-      throw badRequest(`charges[${index}].concept tiene que tener hasta ${MAX_CONCEPT_LENGTH} caracteres`);
-    }
-    const concept =
-      typeof entry.concept === 'string' && entry.concept.trim() !== ''
-        ? entry.concept.trim()
-        : defaultChargeConcept(period);
-    return {
-      accountId,
-      amountCents: parseAmountCents(entry.amountCents, `charges[${index}].amountCents`),
-      concept,
-    };
-  });
 }
 
 export function serializeBillingPeriod(p: BillingPeriod) {
