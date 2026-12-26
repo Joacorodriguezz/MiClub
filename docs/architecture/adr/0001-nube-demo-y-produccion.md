@@ -24,23 +24,33 @@ contractual claro.
 ## Decisión propuesta
 
 1. **Demo educativa en Azure**, con créditos de estudiante, para cómputo de la API y
-   el worker. Es un entorno descartable: sin clientes reales ni datos reales.
+   el worker. **La demo se muda a Azure antes de la muestra de febrero de 2027.** Es un
+   entorno descartable: sin clientes reales y con datos **100 % inventados**.
 2. **Producción después, en una suscripción paga a nombre del responsable** (persona
    o entidad que firma los términos con los clubes), no en una cuenta de estudiante.
-3. **La IA llama directo a la API de Anthropic**, solo desde el módulo `ia/`. No se
-   usa Bedrock, Vertex AI ni Foundry para el modelo.
+3. **La IA de la demo prueba primero un modelo barato** (DeepSeek como primer
+   candidato) detrás de la interfaz del módulo `ia/`, con el **proveedor elegible por
+   configuración**. Si el rendimiento no alcanza, se pasa a un modelo mejor, como Claude
+   por la API directa de Anthropic. No se usa Bedrock, Vertex AI ni Foundry para el modelo.
+   - **Criterio de pasaje:** correr ambos modelos sobre el **mismo conjunto de casos
+     inventados** y medir **acierto** y **costo**. Se elige con esos números, no por intuición.
+4. **La IA de la muestra son IA-1 (importador de padrón) e IA-2 (conciliación de pagos).**
+   El asistente de consultas queda para el futuro.
 
 ### Justificación
 
 | Criterio | Razonamiento |
 |---|---|
-| **Costo** | Los créditos de estudiante bajan a cero el costo de la demo. En producción el costo es por consumo en una cuenta paga; no se estima acá (verificar en calculadora oficial de cada proveedor). La API directa de Anthropic evita un intermediario entre el uso y la facturación del modelo. |
-| **Portabilidad** | El backend es un proceso Express en contenedor y la base es Postgres estándar: corre igual en Azure, Render o cualquier otra nube. Llamar a Anthropic directo desde `ia/` evita acoplar el modelo a una nube, así que cambiar de hosting no obliga a cambiar de IA, ni al revés. |
-| **Cumplimiento** | Separar demo (sin datos reales) de producción (cuenta propia del responsable) evita que datos de clubes queden en una cuenta con créditos que vencen o que pertenece a una institución educativa. La API directa deja un único tercero adicional para datos personales (Anthropic) en vez de dos (nube + modelo). Ver riesgo R3. |
+| **Costo** | Los créditos de estudiante bajan el costo de la demo (monto y vigencia: ver R1). Un modelo barato primero reduce el gasto de IA durante las pruebas. En producción el costo es por consumo en una cuenta paga; no se estima acá (verificar en calculadora oficial de cada proveedor). |
+| **Portabilidad** | El backend es un proceso Express en contenedor y la base es Postgres estándar: corre igual en Azure, Render o cualquier otra nube. Con el proveedor de IA elegible por configuración detrás de la interfaz de `ia/`, cambiar de modelo o de hosting no obliga a tocar el resto del código. |
+| **Cumplimiento** | Separar demo (datos inventados) de producción (cuenta propia del responsable) evita que datos de clubes queden en una cuenta con créditos que vencen o que pertenece a una institución educativa. Cada proveedor de IA suma un tercero para datos personales y, según dónde procese, una transferencia internacional. Ver R3 y R6. |
 
 ## Alternativas consideradas
 
 Precios: **no se citan**. Donde corresponde, "verificar en calculadora oficial".
+Las alternativas A–C son formas de **alojar Claude** en otra nube; solo aplican si la demo
+pasa a Claude. Para el primer candidato (DeepSeek) no hay equivalente en estas nubes
+que se haya evaluado.
 
 ### A. AWS (Claude vía Bedrock)
 
@@ -78,7 +88,9 @@ Hasta que este ADR pase a Aceptado **no cambia nada**:
 - El cómputo de la API y el worker de la demo pasa a Azure (servicio concreto a definir en el despliegue; no se elige acá).
 - `infra/` y `infra/environments.md` suman el entorno Azure; se actualiza el diagrama del checkpoint 01.
 - Se crea la suscripción paga de producción a nombre del responsable, con un plan de migración demo → producción (datos de demo no se migran).
-- La implementación de `ia/` usa la API de Anthropic con una clave por entorno, guardada como secreto.
+- `ia/` expone una interfaz única con **proveedor elegible por configuración** (DeepSeek primero, Claude por la API de Anthropic como reemplazo), con una clave por proveedor y entorno, guardada como secreto.
+- Se arma un conjunto de casos inventados para IA-1 e IA-2 y se compara acierto y costo de ambos modelos.
+- El asistente de consultas no entra en esta decisión: queda para el futuro.
 - Se anota el cambio en D6 (doc 05 y doc 06) y en [AI-DECISIONS.md](../../../AI-DECISIONS.md).
 - Qué hacer con Supabase en producción (seguir o migrar) **no se decide acá**; requiere un ADR aparte.
 
@@ -86,21 +98,31 @@ Hasta que este ADR pase a Aceptado **no cambia nada**:
 
 | # | Supuesto o riesgo | Estado | Cómo verificarlo |
 |---|---|---|---|
-| R1 | Monto y vigencia de los créditos de Azure para estudiantes alcanzan para la demo hasta la defensa | **No verificado** | Consultar el portal de la cuenta de estudiante y las condiciones del programa; registrar monto, fecha de vencimiento y servicios elegibles |
+| R1 | Monto y vigencia de los créditos de Azure para estudiantes alcanzan para la demo hasta la muestra de febrero de 2027 | **No verificado** | La página pública (https://azure.microsoft.com/free/students/, consultada 2026-12-26) dice: "$100 credit" para usar "within 12 months", solo para estudiantes universitarios de tiempo completo, con renovación anual; al agotarse los créditos Microsoft ofrece pasar a pago por uso y, si se rechaza, la suscripción se deshabilita. El dueño informa que Microsoft publica hoy montos y vigencias distintos, con vencimientos que pueden ser de 90 días: **el valor real se confirma en el portal del dueño** (monto, fecha de vencimiento, servicios elegibles) y se registra acá |
 | R2 | Una suscripción de estudiante puede usar Claude en Azure Foundry | **No verificado** | Intentar el despliegue en la suscripción real o consultar la documentación oficial. Solo afecta a la alternativa C; la decisión propuesta no depende de esto |
-| R3 | Enviar datos personales de socios a un proveedor de IA (transferencia a un tercero, potencialmente fuera de Argentina) es compatible con la Ley 25.326 (art. 12, transferencia internacional) | **Requiere revisión legal** | Revisión por una persona habilitada; confirmar si el país destino ofrece nivel adecuado o si corresponde contrato/consentimiento. Hasta entonces se mantiene la ofuscación y minimización de [doc 09](../../09-ia-en-el-producto.md) y la IA no se activa con datos reales |
+| R3 | Enviar datos personales de socios a un proveedor de IA (transferencia a un tercero, potencialmente fuera de Argentina) es compatible con la Ley 25.326 (art. 12, transferencia internacional) | **Requiere revisión legal** | Revisión por una persona habilitada; confirmar si el país destino ofrece nivel adecuado o si corresponde contrato/consentimiento. **No bloquea la demo** (datos 100 % inventados). **Sí bloquea activar la IA con datos reales.** Hasta entonces se mantiene la ofuscación y minimización de [doc 09](../../09-ia-en-el-producto.md) |
 | R4 | La cuenta paga de producción exige un titular con capacidad contractual para firmar con los clubes | Supuesto | Definir quién es el responsable (ver preguntas abiertas) |
+| R6 | Con DeepSeek, los datos se procesan en una jurisdicción y bajo términos que hay que conocer | **No verificado** | Antes de usarlo con datos reales, revisar dónde se procesan y retienen los datos y sus términos de uso; entra en el dictamen de R3. En la demo no aplica (datos inventados) |
+| R7 | El modelo barato alcanza para IA-1 e IA-2 | **No medido** | Comparar con el modelo mejor sobre el mismo conjunto de casos inventados, midiendo acierto y costo |
 | R5 | Los costos de producción son tolerables para el modelo de negocio | **No estimado** | Calculadora oficial de cada proveedor con el volumen esperado de [doc 01](../../01-vision-y-negocio.md) |
 
 ## Condiciones de aceptación
 
-Para pasar a **Aceptado** se necesita:
+El ADR sigue en **Propuesto**. Se separa lo que habilita la demo de lo que habilita producción.
 
-1. Monto, vigencia y servicios elegibles de los créditos de Azure, con captura o enlace (R1).
-2. Si se quiere considerar la alternativa C: confirmación de que Foundry para Claude está disponible en la suscripción de estudiante (R2). Si no, se descarta explícitamente.
-3. Dictamen legal sobre R3 (Ley 25.326 art. 12) y cláusula resultante para los términos con los clubes.
-4. Nombre del responsable titular de la suscripción de producción y acuerdo de las personas del equipo (R4).
-5. Estimación de costo de producción con calculadora oficial para el volumen esperado (R5).
-6. Acuerdo del equipo sobre el servicio de cómputo en Azure para la demo y fecha límite de migración desde Render, si corresponde.
+### Para aceptar la demo en Azure (antes de la muestra de febrero de 2027)
 
-Si el punto 1 o el 3 fallan, el ADR pasa a **Rechazado** o se reformula, y se sigue con la alternativa D.
+1. Monto, vigencia y servicios elegibles de los créditos de Azure, confirmados en el portal del dueño, con captura o enlace (R1). Debe alcanzar hasta la muestra.
+2. Acuerdo del equipo sobre el servicio de cómputo en Azure para la demo y fecha de migración desde Render, anterior a la muestra.
+3. Conjunto de casos inventados y comparación de acierto y costo entre DeepSeek y el modelo mejor (R7), para decidir con cuál queda la demo.
+4. Confirmación de que la demo usa solo datos inventados. Con eso la revisión legal (R3) **no** la bloquea.
+5. Si se quiere considerar la alternativa C: confirmar que Foundry para Claude está disponible en la suscripción de estudiante (R2). Si no, se descarta explícitamente.
+
+### Para aceptar producción y activar la IA con datos reales
+
+1. Dictamen legal sobre R3 (Ley 25.326 art. 12) y cláusula resultante para los términos con los clubes; si el proveedor es DeepSeek, incluye dónde procesa los datos (R6).
+2. Nombre del responsable titular de la suscripción paga de producción y acuerdo de las personas del equipo (R4).
+3. Estimación de costo de producción con calculadora oficial para el volumen esperado (R5).
+4. Decisión sobre Supabase en producción, en un ADR aparte.
+
+Si falla el punto 1 de demo, se sigue en la alternativa D. Si falla el dictamen legal, la IA no se activa con datos reales, pero la demo con datos inventados no se ve afectada.
