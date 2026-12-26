@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { normalizeText } from '../../shared/utils/text';
 import { cleanUntrusted, looksLikeInstruction } from '../ai/untrusted';
 import { type CandidateAccount, prepareTransferReview } from './transfer-review';
 
@@ -31,6 +32,21 @@ Recibís la descripción del movimiento, el monto y hasta cinco cuentas candidat
 
 export type AccountForSuggestion = CandidateAccount & { name: string };
 
+const NAME_STOPWORDS = new Set(['del', 'los', 'las', 'van', 'von', 'san', 'dos', 'por', 'con']);
+
+/**
+ * Cuántas palabras distintas del nombre de un integrante aparecen en la descripción (el
+ * máximo entre los integrantes). Sin importar acentos, mayúsculas ni el orden apellido/nombre.
+ */
+function fullNameMatches(descriptionWords: ReadonlySet<string>, names: readonly string[]): number {
+  let best = 0;
+  for (const name of names) {
+    const tokens = new Set(normalizeText(name).split(' ').filter((w) => w.length >= 3 && !NAME_STOPWORDS.has(w)));
+    best = Math.max(best, [...tokens].filter((w) => descriptionWords.has(w)).length);
+  }
+  return best;
+}
+
 /** Lo único que se manda al modelo: descripción, monto y, por candidato, nombres y deuda. Sin DNI, contacto ni ids. */
 export function rankingInput(
   transfer: { description: string; amountCents: bigint },
@@ -38,7 +54,8 @@ export function rankingInput(
   membersOf: (accountId: string) => readonly string[],
 ) {
   return {
-    description: cleanUntrusted(transfer.description, 200),
+    // Números largos (DNI, CUIT, CBU): la forma, no el dato. El modelo no los necesita.
+    description: cleanUntrusted(transfer.description, 200).replace(/\d[\d.\-/]{4,}\d/g, (m) => m.replace(/\d/g, '9')),
     amountArs: Number(transfer.amountCents) / 100,
     candidates: candidates.map((c, number) => ({
       number, account: c.name, members: membersOf(c.accountId), debtArs: c.debtCents / 100,
@@ -81,6 +98,16 @@ export async function suggestFor(
   };
   // Una descripción que le habla al asistente no es un movimiento normal: no se consulta al modelo.
   if ((options.instructionGuard ?? true) && looksLikeInstruction(transfer.description)) return suggestion;
+
+  // Nombre completo de una sola cuenta: alcanza con las reglas y no se paga al modelo.
+  const words = new Set(normalizeText(transfer.description).split(' '));
+  const strong = candidates.filter((c) => fullNameMatches(words, byId.get(c.accountId)!.names) >= 2);
+  if (strong.length === 1) {
+    return {
+      source: 'rules', accountId: strong[0]!.accountId, confidence: 'medium',
+      reason: 'El nombre completo de un integrante coincide con esta cuenta y con ninguna otra', candidates,
+    };
+  }
 
   const ranking = await rank(rankingInput(transfer, candidates, (id) => byId.get(id)!.names));
   const chosen = ranking ? candidates[ranking.candidate] : undefined;

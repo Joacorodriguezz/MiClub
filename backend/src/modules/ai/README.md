@@ -48,6 +48,14 @@ dólar (entero)**, intentos, latencia y el hash del pedido. No guarda el texto e
 se guarda como caché solo en `import-plan`; la de `transfer-ranking` puede nombrar a un socio y no
 se guarda.
 
+## Piso de las reglas (sin IA)
+
+Sobre los casos v1: planillas exactas 10/12 y transferencias 78 % (28 correctas, 19 "no sé"
+correctos, 0 falsos positivos). La conciliación sugiere por reglas cuando el nombre completo de
+un integrante (dos palabras distintas, sin importar acentos ni el orden apellido/nombre) coincide
+con una sola cuenta; en ese caso no se consulta al modelo. Los DNI/CUIT de la descripción viajan
+enmascarados.
+
 ## Evaluación comparativa
 
 ```bash

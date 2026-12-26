@@ -406,7 +406,7 @@ describe('conciliación de transferencias', () => {
 
   it('la IA sugiere, una persona confirma y la próxima vez no hace falta la IA', async () => {
     aiValue = { candidate: 0, confidence: 'high', reason: 'Coincide el apellido.' };
-    const transfer = await add('TRANSF DE EVA RUIZ', 'T1');
+    const transfer = await add('TRANSF DE RUIZ', 'T1');
     expect(transfer.suggestion).toMatchObject({ source: 'ai', confidence: 'high' });
     const { accountId } = transfer.suggestion;
     // Sugerir no mueve plata.
@@ -416,10 +416,19 @@ describe('conciliación de transferencias', () => {
     expect((await ok(club.get(`/accounts/${accountId}/statement`))).totals.debtCents).toBe(710_000);
 
     const calls = aiInputs.length;
-    const next = await add('Transf. de Eva Ruíz', 'T2');
+    const next = await add('Transf. de Ruíz', 'T2');
     expect(next.suggestion).toMatchObject({ source: 'alias', accountId });
     expect(aiInputs.length).toBe(calls);
     await ok(club.post(`/transfers/${next.id}/discard`));
+  });
+
+  it('con el nombre completo de una sola cuenta, las reglas sugieren y no se llama a la IA', async () => {
+    const calls = aiInputs.length;
+    const transfer = await add('TRANSFERENCIA EVA RUIZ', 'T0');
+    expect(transfer.suggestion).toMatchObject({ source: 'rules', confidence: 'medium' });
+    expect(transfer.suggestion.accountId).not.toBeNull();
+    expect(aiInputs.length).toBe(calls);
+    await ok(club.post(`/transfers/${transfer.id}/discard`));
   });
 
   it('con baja confianza no sugiere, y repetir la referencia no duplica', async () => {

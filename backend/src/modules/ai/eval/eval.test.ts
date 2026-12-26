@@ -61,8 +61,9 @@ describe('evaluación', () => {
     expect(report.ai.calls).toBe(0);
     expect(report.transfers.falsePositives).toBe(0);
     expect(report.transfers.cases).toBe(60);
-    // Las reglas resuelven los alias y se abstienen del resto: no es un número a mejorar, es el piso.
-    expect(report.transfers.correct).toBe(4);
+    // Piso sin IA: alias (4) y nombre completo de una sola cuenta (24). Cada caso ambiguo sigue en "no sé".
+    expect(report.transfers.correct).toBe(28);
+    expect(report.transfers.abstainedOk).toBe(19);
     expect(report.imports.cases).toBe(12);
     expect(report.imports.exact).toBeLessThan(12);
     expect(report.imports.exact).toBeGreaterThan(0);
