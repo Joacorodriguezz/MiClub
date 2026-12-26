@@ -632,13 +632,20 @@ model AiCall {
   id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   organizationId String   @map("organization_id") @db.Uuid
   task           String
+  /// Proveedor que atendió la llamada: deepseek o claude.
+  provider       String   @default("claude")
   model          String
   inputHash      String   @map("input_hash")
   /// OK, INVALID (no cumple el esquema) o ERROR.
   outcome        String
   inputTokens    Int      @map("input_tokens")
   outputTokens   Int      @map("output_tokens")
+  /// Costo estimado en millonésimas de dólar (entero), por la tabla de precios del módulo ai.
+  costMicroUsd   Int      @default(0) @map("cost_micro_usd")
+  /// Pedidos al proveedor: 2 si hubo un reintento con la salida inválida.
+  attempts       Int      @default(1)
   latencyMs      Int      @map("latency_ms")
+  /// Respuesta del modelo guardada como caché. No se guarda si pudiera nombrar a una persona.
   result         Json?
   createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
 
