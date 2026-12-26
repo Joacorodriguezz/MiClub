@@ -34,7 +34,9 @@ export const errorHandler: ErrorRequestHandler = (
   ) {
     message = err.message;
   }
-  const body: { error: string; stack?: string } = { error: message };
+  const body: { error: string; permission?: unknown; stack?: string } = { error: message };
+  // El 403 por un permiso que falta dice cuál: la pantalla lo muestra.
+  if (status === 403 && typeof err === 'object' && err !== null && 'permission' in err) body.permission = err.permission;
 
   if (
     process.env.NODE_ENV !== 'production' &&

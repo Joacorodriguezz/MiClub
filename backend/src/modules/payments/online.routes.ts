@@ -31,7 +31,7 @@ export function createCollectionRouter(services: Services | undefined, auth?: Se
 
   router.get(
     '/mercado-pago',
-    tenantRoute(auth, ({ organizationId, run }) =>
+    tenantRoute(auth, 'finance.view', ({ organizationId, run }) =>
       run(async (tx) => {
         const integration = await tx.paymentIntegration.findFirst({
           where: { organizationId }, select: { status: true, providerUserId: true, connectedAt: true },
@@ -52,31 +52,27 @@ export function createCollectionRouter(services: Services | undefined, auth?: Se
   );
   router.post(
     '/mercado-pago/connect',
-    tenantRoute(auth, async ({ organizationId, authUserId }) => ({ url: connectUrl(deps(), organizationId, authUserId) }), {
-      owner: true,
-    }),
+    tenantRoute(auth, 'owner', async ({ organizationId, authUserId }) => ({ url: connectUrl(deps(), organizationId, authUserId) })),
   );
   router.post(
     '/mercado-pago/callback',
     tenantRoute(
-      auth,
+      auth, 'owner',
       ({ req, organizationId, authUserId, run, userId }) =>
         connectAccount(deps(), organizationId, authUserId, parseWith(callback, req.body), run, userId),
-      { owner: true },
     ),
   );
   router.delete(
     '/mercado-pago',
     tenantRoute(
-      auth,
+      auth, 'owner',
       ({ organizationId, run, userId }) => run(async (tx) => disconnectAccount(tx, organizationId, await userId(tx))),
-      { owner: true },
     ),
   );
   router.post(
     '/mercado-pago/reconcile',
     tenantRoute(
-      auth,
+      auth, 'transfers.reconcile',
       async ({ organizationId, run }) => {
         requireOnline(deps());
         // Una a pedido por minuto alcanza.
@@ -93,7 +89,7 @@ export function createCollectionRouter(services: Services | undefined, auth?: Se
   // Mensajes de WhatsApp con el link de cada cuenta. Los envía una persona, uno por uno.
   router.post(
     '/collection-messages',
-    tenantRoute(auth, ({ req, organizationId, run }) => {
+    tenantRoute(auth, 'debtors.notify', ({ req, organizationId, run }) => {
       const { accountIds } = parseWith(collection, req.body);
       return run(async (tx) => {
         const organization = await tx.organization.findFirstOrThrow({ where: { id: organizationId }, select: { name: true } });

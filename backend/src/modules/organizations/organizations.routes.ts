@@ -11,6 +11,7 @@ import { parseUuid } from '../../shared/validation/ids';
 import { audit } from '../audit/audit.service';
 import { getUser, requireUser } from '../auth/requireUser';
 import type { SessionAuth } from '../../shared/types/session-auth';
+import { PERMISSION_KEYS } from '../memberships/permissions';
 
 const color = z.string().trim().toLowerCase().regex(/^#[0-9a-f]{6}$/, 'El color no es válido');
 const newOrganization = z.object({ name: text(120), color: color.optional() });
@@ -54,7 +55,7 @@ export function createOrganizationsRouter(auth?: SessionAuth): Router {
 
   router.get(
     '/organization',
-    tenantRoute(auth, ({ organizationId, run }) =>
+    tenantRoute(auth, 'staff', ({ organizationId, run }) =>
       run((tx) =>
         tx.organization.findFirstOrThrow({
           where: { id: organizationId },
@@ -67,7 +68,7 @@ export function createOrganizationsRouter(auth?: SessionAuth): Router {
   router.patch(
     '/organization',
     tenantRoute(
-      auth,
+      auth, 'club.settings',
       ({ req, organizationId, run, userId }) => {
         const data = parseWith(settings, req.body);
         return run(async (tx) => {
@@ -80,20 +81,26 @@ export function createOrganizationsRouter(auth?: SessionAuth): Router {
           return after;
         });
       },
-      { owner: true },
     ),
   );
 
   router.get(
     '/members',
-    tenantRoute(auth, async ({ organizationId, run }) => ({
+    tenantRoute(auth, 'owner', async ({ organizationId, authUserId, run }) => ({
       members: await run(async (tx) => {
         const rows = await tx.organizationMembership.findMany({
           where: { organizationId, deletedAt: null },
           orderBy: { createdAt: 'asc' },
-          select: { id: true, role: true, user: { select: { email: true } } },
+          select: {
+            id: true, role: true, user: { select: { email: true, authUserId: true } },
+            permissions: { where: { revokedAt: null }, select: { permission: true } },
+          },
         });
-        return rows.map((m) => ({ id: m.id, role: m.role, email: m.user.email }));
+        // El dueño tiene todo siempre: no se lista por casillas.
+        return rows.map((m) => ({
+          id: m.id, role: m.role, email: m.user.email, self: m.user.authUserId === authUserId,
+          permissions: m.role === 'OWNER' ? [...PERMISSION_KEYS] : m.permissions.map((p) => p.permission).sort(),
+        }));
       }),
     })),
   );
@@ -101,7 +108,7 @@ export function createOrganizationsRouter(auth?: SessionAuth): Router {
   router.post(
     '/members',
     tenantRoute(
-      auth,
+      auth, 'owner',
       async ({ req, organizationId, authUserId, run, userId }) => {
         const { email, role } = parseWith(newMember, req.body);
         await run(async (tx) => {
@@ -118,14 +125,14 @@ export function createOrganizationsRouter(auth?: SessionAuth): Router {
           });
         });
       },
-      { owner: true, status: 201 },
+      { status: 201 },
     ),
   );
 
   router.delete(
     '/members/:id',
     tenantRoute(
-      auth,
+      auth, 'owner',
       ({ req, organizationId, authUserId, run, userId }) => {
         const id = parseUuid(req.params.id, 'id');
         return run(async (tx) => {
@@ -138,13 +145,12 @@ export function createOrganizationsRouter(auth?: SessionAuth): Router {
           await audit(tx, organizationId, { userId: await userId(tx), entity: 'membership', entityId: id, action: 'remove' });
         });
       },
-      { owner: true },
     ),
   );
 
   router.get(
     '/audit-logs',
-    tenantRoute(auth, async ({ organizationId, run }) => ({
+    tenantRoute(auth, ['club.settings', 'finance.view'], async ({ organizationId, run }) => ({
       entries: await run(async (tx) => {
         const rows = await tx.auditLog.findMany({
           where: { organizationId },

@@ -370,3 +370,9 @@ dl.history { margin-top: var(--e2); }
 .member-nav a.active { text-decoration: underline; text-underline-offset: 0.3em; }
 .invite-link { display: grid; gap: var(--e3); margin-top: var(--e3); }
 .invite-link input { width: 100%; }
+
+/* Permisos: una casilla por fila, con su explicación debajo. Se lee igual en el celular. */
+.permissions .segments { margin-bottom: var(--e3); }
+.checks-list { display: grid; gap: var(--e1); }
+.check { display: flex; gap: var(--e3); align-items: flex-start; min-height: 2.75rem; padding: var(--e2) 0; cursor: pointer; }
+.check small { display: block; color: var(--tinta-suave, inherit); opacity: 0.75; }

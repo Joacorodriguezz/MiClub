@@ -44,11 +44,11 @@ const serializeEnrollment = (e: {
 export function createSportsRouter(auth?: SessionAuth): Router {
   const router = Router();
 
-  router.get('/disciplines', tenantRoute(auth, async ({ organizationId, run }) => ({
+  router.get('/disciplines', tenantRoute(auth, 'members.view', async ({ organizationId, run }) => ({
     disciplines: await run((tx) => listDisciplines(tx, organizationId)),
   })));
 
-  router.post('/disciplines', tenantRoute(auth, ({ req, organizationId, run, userId }) => {
+  router.post('/disciplines', tenantRoute(auth, 'pricing.manage', ({ req, organizationId, run, userId }) => {
     const { name } = parseWith(nameInput, req.body);
     return run(async (tx) => {
       const d = await createDiscipline(tx, organizationId, name, await userId(tx));
@@ -56,7 +56,7 @@ export function createSportsRouter(auth?: SessionAuth): Router {
     });
   }, { status: 201 }));
 
-  router.patch('/disciplines/:id', tenantRoute(auth, ({ req, organizationId, run, userId }) => {
+  router.patch('/disciplines/:id', tenantRoute(auth, 'pricing.manage', ({ req, organizationId, run, userId }) => {
     const id = parseUuid(req.params.id, 'id');
     const input = parseWith(changes, req.body);
     return run(async (tx) => {
@@ -65,7 +65,7 @@ export function createSportsRouter(auth?: SessionAuth): Router {
     });
   }));
 
-  router.post('/disciplines/:id/leagues', tenantRoute(auth, ({ req, organizationId, run, userId }) => {
+  router.post('/disciplines/:id/leagues', tenantRoute(auth, 'pricing.manage', ({ req, organizationId, run, userId }) => {
     const id = parseUuid(req.params.id, 'id');
     const { name } = parseWith(nameInput, req.body);
     return run(async (tx) => {
@@ -74,7 +74,7 @@ export function createSportsRouter(auth?: SessionAuth): Router {
     });
   }, { status: 201 }));
 
-  router.patch('/leagues/:id', tenantRoute(auth, ({ req, organizationId, run, userId }) => {
+  router.patch('/leagues/:id', tenantRoute(auth, 'pricing.manage', ({ req, organizationId, run, userId }) => {
     const id = parseUuid(req.params.id, 'id');
     const input = parseWith(changes, req.body);
     return run(async (tx) => {
@@ -83,90 +83,90 @@ export function createSportsRouter(auth?: SessionAuth): Router {
     });
   }));
 
-  router.get('/seasons', tenantRoute(auth, async ({ organizationId, run }) => ({
+  router.get('/seasons', tenantRoute(auth, 'members.view', async ({ organizationId, run }) => ({
     seasons: await run((tx) => listSeasons(tx, organizationId)),
   })));
 
-  router.post('/seasons', tenantRoute(auth, ({ req, organizationId, run, userId }) => {
+  router.post('/seasons', tenantRoute(auth, 'pricing.manage', ({ req, organizationId, run, userId }) => {
     const input = parseWith(season, req.body);
     return run(async (tx) => createSeason(tx, organizationId, input, await userId(tx)));
   }, { status: 201 }));
 
-  router.patch('/seasons/:id', tenantRoute(auth, ({ req, organizationId, run, userId }) => {
+  router.patch('/seasons/:id', tenantRoute(auth, 'pricing.manage', ({ req, organizationId, run, userId }) => {
     const id = parseUuid(req.params.id, 'id');
     const input = parseWith(seasonChanges, req.body);
     return run(async (tx) => updateSeason(tx, organizationId, id, { startsOn: input.startsOn ?? undefined, endsOn: input.endsOn ?? undefined }, await userId(tx)));
   }));
 
   // Tabla de equivalencias de una liga en una temporada.
-  router.get('/leagues/:id/equivalences', tenantRoute(auth, ({ req, organizationId, run }) => {
+  router.get('/leagues/:id/equivalences', tenantRoute(auth, 'members.view', ({ req, organizationId, run }) => {
     const id = parseUuid(req.params.id, 'id');
     const { seasonId } = parseWith(seasonRef, req.query);
     return run((tx) => listEquivalences(tx, organizationId, id, seasonId));
   }));
 
-  router.post('/leagues/:id/equivalences', tenantRoute(auth, ({ req, organizationId, run, userId }) => {
+  router.post('/leagues/:id/equivalences', tenantRoute(auth, 'pricing.manage', ({ req, organizationId, run, userId }) => {
     const id = parseUuid(req.params.id, 'id');
     const { seasonId, ...input } = parseWith(equivalence, req.body);
     return run(async (tx) => addEquivalence(tx, organizationId, id, seasonId, input, await userId(tx)));
   }, { status: 201 }));
 
   // Cambio de temporada: la tabla anterior corrida un año, como borrador para revisar y confirmar.
-  router.post('/leagues/:id/equivalences/copy', tenantRoute(auth, ({ req, organizationId, run, userId }) => {
+  router.post('/leagues/:id/equivalences/copy', tenantRoute(auth, 'pricing.manage', ({ req, organizationId, run, userId }) => {
     const id = parseUuid(req.params.id, 'id');
     const input = parseWith(copy, req.body);
     return run(async (tx) => copyEquivalences(tx, organizationId, id, input, await userId(tx)));
   }, { status: 201 }));
 
-  router.post('/leagues/:id/equivalences/confirm', tenantRoute(auth, ({ req, organizationId, run, userId }) => {
+  router.post('/leagues/:id/equivalences/confirm', tenantRoute(auth, 'pricing.manage', ({ req, organizationId, run, userId }) => {
     const id = parseUuid(req.params.id, 'id');
     const { seasonId } = parseWith(seasonRef, req.body);
     return run(async (tx) => confirmEquivalences(tx, organizationId, id, seasonId, await userId(tx)));
   }));
 
-  router.post('/leagues/:id/equivalences/reopen', tenantRoute(auth, ({ req, organizationId, run, userId }) => {
+  router.post('/leagues/:id/equivalences/reopen', tenantRoute(auth, 'pricing.manage', ({ req, organizationId, run, userId }) => {
     const id = parseUuid(req.params.id, 'id');
     const { seasonId } = parseWith(seasonRef, req.body);
     return run(async (tx) => reopenEquivalences(tx, organizationId, id, seasonId, await userId(tx)));
   }));
 
-  router.patch('/equivalences/:id', tenantRoute(auth, ({ req, organizationId, run, userId }) => {
+  router.patch('/equivalences/:id', tenantRoute(auth, 'pricing.manage', ({ req, organizationId, run, userId }) => {
     const id = parseUuid(req.params.id, 'id');
     const input = parseWith(equivalenceChanges, req.body);
     return run(async (tx) => updateEquivalence(tx, organizationId, id, input, await userId(tx)));
   }));
 
-  router.delete('/equivalences/:id', tenantRoute(auth, ({ req, organizationId, run, userId }) => {
+  router.delete('/equivalences/:id', tenantRoute(auth, 'pricing.manage', ({ req, organizationId, run, userId }) => {
     const id = parseUuid(req.params.id, 'id');
     return run(async (tx) => removeEquivalence(tx, organizationId, id, await userId(tx)));
   }));
 
   // Inscripciones.
-  router.get('/people/:id/enrollments', tenantRoute(auth, ({ req, organizationId, run }) => {
+  router.get('/people/:id/enrollments', tenantRoute(auth, 'members.view', ({ req, organizationId, run }) => {
     const id = parseUuid(req.params.id, 'id');
     const { seasonId } = parseWith(z.object({ seasonId: uuid.optional() }), req.query);
     return run((tx) => listPersonEnrollments(tx, organizationId, id, seasonId));
   }));
 
-  router.post('/people/:id/enrollments', tenantRoute(auth, ({ req, organizationId, run, userId }) => {
+  router.post('/people/:id/enrollments', tenantRoute(auth, 'members.edit', ({ req, organizationId, run, userId }) => {
     const id = parseUuid(req.params.id, 'id');
     const input = parseWith(enrollment, req.body);
     return run(async (tx) => serializeEnrollment(await enroll(tx, organizationId, id, input, await userId(tx))));
   }, { status: 201 }));
 
-  router.post('/enrollments/:id/end', tenantRoute(auth, ({ req, organizationId, run, userId }) => {
+  router.post('/enrollments/:id/end', tenantRoute(auth, 'members.edit', ({ req, organizationId, run, userId }) => {
     const id = parseUuid(req.params.id, 'id');
     const { endedOn } = parseWith(end, req.body);
     return run(async (tx) => serializeEnrollment(await endEnrollment(tx, organizationId, id, endedOn ?? null, await userId(tx))));
   }));
 
-  router.put('/enrollments/:id/category-exception', tenantRoute(auth, ({ req, organizationId, run, userId }) => {
+  router.put('/enrollments/:id/category-exception', tenantRoute(auth, 'members.edit', ({ req, organizationId, run, userId }) => {
     const id = parseUuid(req.params.id, 'id');
     const input = parseWith(exception, req.body);
     return run(async (tx) => serializeEnrollment(await setCategoryException(tx, organizationId, id, input, await userId(tx))));
   }));
 
-  router.delete('/enrollments/:id/category-exception', tenantRoute(auth, ({ req, organizationId, run, userId }) => {
+  router.delete('/enrollments/:id/category-exception', tenantRoute(auth, 'members.edit', ({ req, organizationId, run, userId }) => {
     const id = parseUuid(req.params.id, 'id');
     return run(async (tx) => serializeEnrollment(await clearCategoryException(tx, organizationId, id, await userId(tx))));
   }));

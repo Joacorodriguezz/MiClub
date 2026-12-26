@@ -91,6 +91,24 @@ describe('seed de demostración', () => {
     expect(partial.found).toBe(true);
   }, 120_000);
 
+  it('el tesorero y el cobrador de la demo tienen permisos distintos, y el seed no pisa los que el dueño cambió', async () => {
+    const permissionsOf = async (email: string) => (await db.membershipPermission.findMany({
+      where: { revokedAt: null, membership: { user: { email } } }, select: { permission: true },
+    })).map((p) => p.permission).sort();
+    const treasurer = await permissionsOf(DEMO_USERS.adminAlerces.email);
+    const collector = await permissionsOf(DEMO_USERS.collectorAlerces.email);
+    expect(treasurer).toEqual(expect.arrayContaining(['payments.void', 'billing.issue', 'transfers.reconcile']));
+    expect(collector).toEqual(['debtors.notify', 'finance.view', 'members.view', 'payments.record']);
+    expect(treasurer).not.toEqual(collector);
+    const log = await db.auditLog.count({ where: { entity: 'membership_permissions', action: 'update', organization: { slug: { endsWith: '-demo' } } } });
+    expect(log).toBe(2);
+    // Un dueño le saca uno; volver a correr el seed no lo devuelve.
+    const membership = await db.organizationMembership.findFirstOrThrow({ where: { user: { email: DEMO_USERS.collectorAlerces.email } } });
+    await db.membershipPermission.updateMany({ where: { membershipId: membership.id, permission: 'debtors.notify' }, data: { revokedAt: new Date() } });
+    await seedDemo({ runtime, identity, password: PASSWORD, encryptionKey: Buffer.alloc(32, 7).toString('base64') });
+    expect(await permissionsOf(DEMO_USERS.collectorAlerces.email)).toEqual(['finance.view', 'members.view', 'payments.record']);
+  }, 120_000);
+
   it('las credenciales de demo ingresan', async () => {
     const { api } = identity;
     const signed = await api.signInEmail({ body: { email: DEMO_USERS.family.email, password: PASSWORD } });

@@ -159,8 +159,9 @@ describe('personal administrativo: lo invita el dueño', () => {
     const stranger = await newAccount('curioso');
     expect((await as(stranger, clubA.id).post('/members/invitations', { email: to })).status).toBe(403);
 
-    const res = await as(ownerA, clubA.id).post('/members/invitations', { email: to });
+    const res = await as(ownerA, clubA.id).post('/members/invitations', { email: to, permissions: ['members.view', 'people.invite'] });
     expect(res.status, JSON.stringify(res.body)).toBe(201);
+    expect(res.body.permissions).toEqual(['members.view', 'people.invite']);
     expect(res.body.link).toContain('/invitacion#');
     const token = res.body.link.split('#')[1] as string;
     const row = await db.membershipInvitation.findUniqueOrThrow({ where: { id: res.body.id } });
@@ -181,6 +182,8 @@ describe('personal administrativo: lo invita el dueño', () => {
     expect(done.status, JSON.stringify(done.body)).toBe(201);
     expect(done.body).toMatchObject({ kind: 'STAFF', organizationId: clubA.id, accountCreated: true });
     adminA = await login(to);
+    // Entra con lo que el dueño tildó al invitar, y nada más.
+    expect((await as(adminA, clubA.id).get('/access')).body).toMatchObject({ role: 'ADMIN', permissions: ['members.view', 'people.invite'] });
   });
 
   it('el link sirve una sola vez', async () => {
@@ -372,7 +375,7 @@ describe('cuenta del socio', () => {
     expect((await as(socio, clubB.id).get('/me/accounts')).body.accounts.map((a: { id: string }) => a.id)).toEqual([clubB.family.accountId]);
 
     // Además staff del club B.
-    const staff = await as(ownerB, clubB.id).post('/members/invitations', { email: socio.email });
+    const staff = await as(ownerB, clubB.id).post('/members/invitations', { email: socio.email, permissions: ['members.view'] });
     expect((await accept(staff.body.link.split('#')[1], undefined, socio)).status).toBe(201);
     expect((await as(socio, clubB.id).get('/accounts')).status).toBe(200);
     expect((await as(socio, clubA.id).get('/accounts')).status).toBe(403);

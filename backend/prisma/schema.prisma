@@ -54,6 +54,7 @@ model Organization {
   importBatches         ImportBatch[]
   aiCalls               AiCall[]
   membershipInvitations MembershipInvitation[]
+  membershipPermissions MembershipPermission[]
   personInvitations     PersonInvitation[]
   personUserLinks       PersonUserLink[]
   disciplines           Discipline[]
@@ -86,6 +87,8 @@ model User {
   chargeAdjustments    ChargeAdjustment[]
   auditLogs            AuditLog[]
   personLinks          PersonUserLink[]
+  grantedPermissions   MembershipPermission[]   @relation("PermissionGrantedBy")
+  revokedPermissions   MembershipPermission[]   @relation("PermissionRevokedBy")
 
   @@map("users")
 }
@@ -104,10 +107,35 @@ model OrganizationMembership {
   user         User         @relation(fields: [userId], references: [id])
 
   paymentReversals PaymentReversal[]
+  permissions      MembershipPermission[]
 
   @@unique([organizationId, userId])
+  @@unique([id, organizationId])
   @@index([userId])
   @@map("organization_memberships")
+}
+
+/// Permiso que el OWNER le dio a una persona del equipo. El OWNER no tiene filas: lo tiene todo.
+/// Solo se escribe con `app_set_member_permissions` (el rol de runtime solo lee). Quitar un permiso
+/// lo revoca; la historia queda acá y en `audit_logs`. El catálogo está en `app_permission_catalog()`.
+model MembershipPermission {
+  id              String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId  String    @map("organization_id") @db.Uuid
+  membershipId    String    @map("membership_id") @db.Uuid
+  permission      String
+  grantedByUserId String?   @map("granted_by_user_id") @db.Uuid
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  revokedAt       DateTime? @map("revoked_at") @db.Timestamptz(6)
+  revokedByUserId String?   @map("revoked_by_user_id") @db.Uuid
+
+  organization Organization           @relation(fields: [organizationId], references: [id])
+  membership   OrganizationMembership @relation(fields: [membershipId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  grantedBy    User?                  @relation("PermissionGrantedBy", fields: [grantedByUserId], references: [id], onDelete: SetNull)
+  revokedBy    User?                  @relation("PermissionRevokedBy", fields: [revokedByUserId], references: [id], onDelete: SetNull)
+
+  @@index([membershipId])
+  @@index([organizationId])
+  @@map("membership_permissions")
 }
 
 // ---------------------------------------------------------------------------
@@ -732,6 +760,8 @@ model MembershipInvitation {
   /// Email invitado, en minúsculas. La cuenta que acepta tiene que ser esta.
   email           String
   role            MembershipRole @default(ADMIN)
+  /// Permisos que recibe quien acepta (claves del catálogo).
+  permissions     String[]       @default([])
   tokenHash       Bytes          @unique @map("token_hash")
   expiresAt       DateTime       @map("expires_at") @db.Timestamptz(6)
   usedAt          DateTime?      @map("used_at") @db.Timestamptz(6)

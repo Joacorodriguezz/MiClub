@@ -1,5 +1,8 @@
 import { Link, Route, Routes } from 'react-router-dom';
+import type { ReactNode } from 'react';
+import { PageHeader } from '../shared/components/layout';
 import { AuthProvider } from '../features/auth/AuthContext';
+import { Needs, useAccess } from '../features/permissions/AccessContext';
 import { MemberLayout } from '../layouts/MemberLayout/MemberLayout';
 import { OrganizationLayout } from '../layouts/OrganizationLayout/OrganizationLayout';
 import { AccountPage } from '../pages/AccountPage';
@@ -22,6 +25,19 @@ import { StatusPage } from '../pages/StatusPage';
 import { TransfersPage } from '../pages/TransfersPage';
 import './admin.css';
 
+/** Inicio de quien no ve la plata: lo que puede hacer, sin un resumen que no le corresponde. */
+function Welcome(): ReactNode {
+  const { permissions, label } = useAccess();
+  return (
+    <>
+      <PageHeader title="Inicio"><p>Estas son las cosas que podés hacer en el club.</p></PageHeader>
+      <div className="sheet">
+        {permissions.length === 0 ? <p>Todavía no tenés permisos. Pedíselos al dueño del club.</p> : <ul className="plain">{permissions.map((p) => <li key={p}>{label(p)}</li>)}</ul>}
+      </div>
+    </>
+  );
+}
+
 export default function AdminApp() {
   return (
     <AuthProvider>
@@ -36,17 +52,17 @@ export default function AdminApp() {
           <Route path="pagos" element={<MemberPaymentsPage />} />
         </Route>
         <Route element={<OrganizationLayout />}>
-          <Route index element={<DashboardPage />} />
-          <Route path="cuentas" element={<AccountsPage />} />
-          <Route path="cuentas/:id" element={<AccountPage />} />
-          <Route path="importar/:id?" element={<ImportPage />} />
-          <Route path="cuotas" element={<PeriodsPage />} />
-          <Route path="cobranza" element={<CollectionPage />} />
-          <Route path="transferencias" element={<TransfersPage />} />
-          <Route path="categorias" element={<CategoriesPage />} />
+          <Route index element={<Needs permission="finance.view" fallback={<Welcome />}><DashboardPage /></Needs>} />
+          <Route path="cuentas" element={<Needs permission="members.view"><AccountsPage /></Needs>} />
+          <Route path="cuentas/:id" element={<Needs permission="members.view"><AccountPage /></Needs>} />
+          <Route path="importar/:id?" element={<Needs permission="members.edit"><ImportPage /></Needs>} />
+          <Route path="cuotas" element={<Needs permission="billing.issue"><PeriodsPage /></Needs>} />
+          <Route path="cobranza" element={<Needs permission="debtors.notify"><CollectionPage /></Needs>} />
+          <Route path="transferencias" element={<Needs permission="transfers.reconcile"><TransfersPage /></Needs>} />
+          <Route path="categorias" element={<Needs permission="members.view"><CategoriesPage /></Needs>} />
           <Route path="club" element={<SettingsPage />} />
           <Route path="mercado-pago/conectar" element={<ConnectPage />} />
-          <Route path="pagos/:id/constancia" element={<ReceiptPage />} />
+          <Route path="pagos/:id/constancia" element={<Needs permission="finance.view"><ReceiptPage /></Needs>} />
         </Route>
         <Route path="*" element={
           <main className="narrow">

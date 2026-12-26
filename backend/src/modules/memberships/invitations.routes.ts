@@ -11,9 +11,11 @@ import { parseUuid } from '../../shared/validation/ids';
 import { passwordProblem } from '../auth/password';
 import { authenticate } from '../auth/authenticate';
 import { hashInvitationToken, invitationLink, newInvitationToken } from './invitation-tokens';
+import { permissionList } from './permissions.routes';
+import { withRequirements } from './permissions';
 
 const email = z.string('tiene que ser un texto').trim().toLowerCase().max(200).regex(/^[^@\s]+@[^@\s]+\.[^@\s]+$/, 'no es un email válido');
-const staffInvitation = z.object({ email, role: z.enum(['ADMIN']).default('ADMIN') });
+const staffInvitation = z.object({ email, role: z.enum(['ADMIN']).default('ADMIN'), permissions: permissionList.default([]) });
 const memberInvitation = z.object({ email, relation: z.enum(['TITULAR', 'FAMILIAR', 'TUTOR']).default('TITULAR') });
 const tokenBody = z.object({ token: z.string().trim().min(20).max(200) });
 const acceptBody = tokenBody.extend({
@@ -47,17 +49,19 @@ export function createInvitationsRouter(services: Services | undefined, auth?: S
   router.post(
     '/members/invitations',
     tenantRoute(
-      auth,
+      auth, 'owner',
       async ({ req, organizationId, authUserId, run, userId }) => {
         const input = parseWith(staffInvitation, req.body);
+        const permissions = withRequirements(input.permissions);
         const { token, hash, expiresAt } = newInvitationToken();
         const result = await run(async (tx) => {
           const [row] = await tx.$queryRaw<InvitationResult[]>`
             SELECT status, id FROM app_create_membership_invitation(
-              ${authUserId}::uuid, ${organizationId}::uuid, ${input.email}, ${input.role}, ${hash}, ${expiresAt})`;
+              ${authUserId}::uuid, ${organizationId}::uuid, ${input.email}, ${input.role}, ${hash}, ${expiresAt}, ${permissions}::text[])`;
           return { ...row!, createdBy: await userId(tx), orgName: (await tx.organization.findFirstOrThrow({ where: { id: organizationId }, select: { name: true } })).name };
         });
         if (result.status === 'forbidden') throw new HttpError(403, 'Solo el dueño del club puede hacer esto');
+        if (result.status === 'invalid_permission') throw new HttpError(400, 'Permiso desconocido');
         if (result.status === 'already_member') throw conflict('Esa persona ya es parte del club');
         const link = invitationLink(frontendUrl(), token);
         await identity().mailer.send({
@@ -65,51 +69,48 @@ export function createInvitationsRouter(services: Services | undefined, auth?: S
           subject: `Te invitaron a administrar ${result.orgName} en MiClub`,
           body: `Te invitaron a sumarte al equipo de ${result.orgName} en MiClub. Abrí este link para elegir tu contraseña (vence en 7 días y sirve una sola vez): ${link}`,
         });
-        return { id: result.id, email: input.email, role: input.role, expiresAt, link: identity().mailer.exposesLinks ? link : null };
+        return { id: result.id, email: input.email, role: input.role, permissions, expiresAt, link: identity().mailer.exposesLinks ? link : null };
       },
-      { owner: true, status: 201 },
+      { status: 201 },
     ),
   );
 
   router.get(
     '/members/invitations',
     tenantRoute(
-      auth,
+      auth, 'owner',
       ({ organizationId, run }) =>
         run(async (tx) => ({
           invitations: await tx.membershipInvitation.findMany({
             where: { organizationId, usedAt: null, revokedAt: null, expiresAt: { gt: new Date() } },
             orderBy: { createdAt: 'desc' },
-            select: { id: true, email: true, role: true, expiresAt: true, createdAt: true },
+            select: { id: true, email: true, role: true, permissions: true, expiresAt: true, createdAt: true },
           }),
         })),
-      { owner: true },
     ),
   );
 
   router.get(
     '/members/invitations/:id/link',
     tenantRoute(
-      auth,
+      auth, 'owner',
       ({ req, organizationId, run, userId }) => invitationLinkFor(
         identity(), organizationId, parseUuid(req.params.id, 'id'), run, userId,
         (tx, id) => tx.membershipInvitation.findFirst({ where: { organizationId, id, usedAt: null, revokedAt: null, expiresAt: { gt: new Date() } }, select: { createdByUserId: true } }),
       ),
-      { owner: true },
     ),
   );
 
   router.delete(
     '/members/invitations/:id',
     tenantRoute(
-      auth,
+      auth, 'owner',
       async ({ req, organizationId, authUserId, run }) => {
         const id = parseUuid(req.params.id, 'id');
         const [row] = await run((tx) => tx.$queryRaw<{ ok: boolean }[]>`
           SELECT app_revoke_invitation(${authUserId}::uuid, ${organizationId}::uuid, 'STAFF', ${id}::uuid) AS ok`);
         if (!row?.ok) throw notFound('Invitación inexistente');
       },
-      { owner: true },
     ),
   );
 
@@ -118,7 +119,7 @@ export function createInvitationsRouter(services: Services | undefined, auth?: S
   router.post(
     '/people/:personId/invitations',
     tenantRoute(
-      auth,
+      auth, 'people.invite',
       async ({ req, organizationId, authUserId, run, userId }) => {
         const personId = parseUuid(req.params.personId, 'personId');
         const input = parseWith(memberInvitation, req.body);
@@ -148,7 +149,7 @@ export function createInvitationsRouter(services: Services | undefined, auth?: S
 
   router.get(
     '/people/:personId/access',
-    tenantRoute(auth, ({ req, organizationId, run }) => {
+    tenantRoute(auth, 'people.invite', ({ req, organizationId, run }) => {
       const personId = parseUuid(req.params.personId, 'personId');
       return run(async (tx) => {
         const [links, invitations] = await Promise.all([
@@ -173,7 +174,7 @@ export function createInvitationsRouter(services: Services | undefined, auth?: S
 
   router.get(
     '/person-invitations/:id/link',
-    tenantRoute(auth, ({ req, organizationId, run, userId }) =>
+    tenantRoute(auth, 'people.invite', ({ req, organizationId, run, userId }) =>
       invitationLinkFor(
         identity(), organizationId, parseUuid(req.params.id, 'id'), run, userId,
         (tx, id) => tx.personInvitation.findFirst({ where: { organizationId, id, usedAt: null, revokedAt: null, expiresAt: { gt: new Date() } }, select: { createdByUserId: true } }),
@@ -183,7 +184,7 @@ export function createInvitationsRouter(services: Services | undefined, auth?: S
 
   router.delete(
     '/person-invitations/:id',
-    tenantRoute(auth, async ({ req, organizationId, authUserId, run }) => {
+    tenantRoute(auth, 'people.invite', async ({ req, organizationId, authUserId, run }) => {
       const id = parseUuid(req.params.id, 'id');
       const [row] = await run((tx) => tx.$queryRaw<{ ok: boolean }[]>`
         SELECT app_revoke_invitation(${authUserId}::uuid, ${organizationId}::uuid, 'MEMBER', ${id}::uuid) AS ok`);
@@ -193,7 +194,7 @@ export function createInvitationsRouter(services: Services | undefined, auth?: S
 
   router.delete(
     '/person-links/:id',
-    tenantRoute(auth, async ({ req, organizationId, authUserId, run }) => {
+    tenantRoute(auth, 'people.invite', async ({ req, organizationId, authUserId, run }) => {
       const id = parseUuid(req.params.id, 'id');
       const [row] = await run((tx) => tx.$queryRaw<{ ok: boolean }[]>`
         SELECT app_revoke_person_link(${authUserId}::uuid, ${organizationId}::uuid, ${id}::uuid) AS ok`);
