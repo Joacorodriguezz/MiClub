@@ -16,6 +16,12 @@ export interface AuthEnv {
   /** Conexión del rol `miclub_auth`: solo ve el esquema `auth`. */
   databaseUrl: string;
   secret: string;
+  /**
+   * Rotación de `BETTER_AUTH_SECRET`: `BETTER_AUTH_SECRETS="2:NUEVO,1:VIEJO"`. El primero cifra (y firma); todos
+   * descifran. Lo que se guardó con el secreto simple (sin versión) se descifra con `BETTER_AUTH_SECRET`.
+   * Ver el README del módulo. Sin la variable, undefined: un solo secreto.
+   */
+  secrets?: { version: number; value: string }[];
   frontendUrl: string;
   /** Orígenes del navegador que pueden llamar a la API. */
   trustedOrigins: string[];
@@ -33,6 +39,27 @@ export function readTrustedOrigins(env: NodeJS.ProcessEnv = process.env): string
   return [...new Set([frontendUrl, ...origins])];
 }
 
+/**
+ * `BETTER_AUTH_SECRETS="2:nuevo,1:viejo"` (versión:secreto, el primero es el vigente). Lanza si está mal formada:
+ * un secreto mal leído dejaría las claves guardadas sin poder descifrarse, y mejor que la API no arranque.
+ */
+export function readAuthSecrets(env: NodeJS.ProcessEnv = process.env): { version: number; value: string }[] | undefined {
+  const raw = env.BETTER_AUTH_SECRETS?.trim();
+  if (!raw) return undefined;
+  const seen = new Set<number>();
+  return raw.split(',').map((entry, index) => {
+    const at = entry.indexOf(':');
+    const version = Number(entry.slice(0, at).trim());
+    const value = entry.slice(at + 1).trim();
+    if (at < 1 || !Number.isInteger(version) || version < 0 || !value) {
+      throw new Error(`BETTER_AUTH_SECRETS: la entrada ${index + 1} no tiene el formato "<versión>:<secreto>".`);
+    }
+    if (seen.has(version)) throw new Error(`BETTER_AUTH_SECRETS: la versión ${version} está repetida.`);
+    seen.add(version);
+    return { version, value };
+  });
+}
+
 /** Null si falta algo de la identidad: sin identidad no hay auth (la API responde 503). */
 export function readAuthEnv(env: NodeJS.ProcessEnv = process.env): AuthEnv | null {
   const baseUrl = stripSlash(env.AUTH_BASE_URL ?? '');
@@ -42,7 +69,7 @@ export function readAuthEnv(env: NodeJS.ProcessEnv = process.env): AuthEnv | nul
   const frontendUrl = stripSlash(env.FRONTEND_URL || 'http://localhost:5173');
   const hours = Number(env.AUTH_SESSION_HOURS ?? 12);
   return {
-    baseUrl, databaseUrl, secret, frontendUrl,
+    baseUrl, databaseUrl, secret, frontendUrl, secrets: readAuthSecrets(env),
     trustedOrigins: readTrustedOrigins(env),
     sessionHours: Number.isFinite(hours) && hours > 0 ? hours : 12,
     mailTransport: readMailTransport(env),
@@ -60,6 +87,15 @@ export function validateAuthProductionEnv(env: NodeJS.ProcessEnv = process.env):
   if (!env.BETTER_AUTH_SECRET?.trim()) return 'BETTER_AUTH_SECRET es obligatorio fuera de development y test (y sin NODE_ENV).';
   if (sha256(env.BETTER_AUTH_SECRET.trim()) === RETIRED_PUBLIC_SECRET_SHA256 || env.BETTER_AUTH_SECRET.trim().length < 32) {
     return 'BETTER_AUTH_SECRET es un valor público de desarrollo o tiene menos de 32 caracteres: no puede usarse en producción.';
+  }
+  const rotating = env.BETTER_AUTH_SECRETS?.trim();
+  if (rotating) {
+    try {
+      const weak = readAuthSecrets(env)!.find((s) => s.value.length < 32 || sha256(s.value) === RETIRED_PUBLIC_SECRET_SHA256);
+      if (weak) return `BETTER_AUTH_SECRETS: el secreto de la versión ${weak.version} es público o tiene menos de 32 caracteres.`;
+    } catch (error) {
+      return (error as Error).message;
+    }
   }
   if (env.PAYMENTS_PROVIDER?.trim().toLowerCase() === 'fake') {
     return 'PAYMENTS_PROVIDER=fake no puede usarse en producción.';

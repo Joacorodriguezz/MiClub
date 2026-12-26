@@ -1126,6 +1126,40 @@ base, `docker compose` con seed, y recorrido en el navegador a 390 px.
 
 ---
 
+## AID-038 · Endurecimiento de la autenticación (revisión de seguridad)
+
+**Fecha:** 2026-12-26 · **Responsable:** Joaquín (revisión pendiente)
+
+**Problema abordado**
+Siete puntos de una revisión de seguridad de la identidad propia (AID-035): el límite de intentos permitía bloquear a un tercero a propósito, el JWT vivía
+en `localStorage`, faltaban CSP y encabezados, el rol del socio leía columnas internas de `payments`, el outbox de mails se activaba por falta de
+configuración, los contadores de intentos nunca se limpiaban y no estaba escrito cómo rotar el secreto.
+
+**Prompt / Herramienta**
+Claude Code (agente implementador, modelo Sonnet 5.5), con el encargo del coordinador: un commit por punto y, en cada uno, un test que falle antes y pase después.
+
+**Salida de la IA**
+- **Intentos:** se cuentan solo las fallas; el tope estricto es por cuenta + IP (10 en 10 min) y por IP, de modo que quien tipea mal el mail de otra persona se
+  bloquea a sí mismo y nada más. El tope por cuenta (alto, 100/h) demora en vez de bloquear; la respuesta no distingue cuentas que existen. Un ingreso correcto no suma.
+  La cuenta de costo del ataque distribuido y su límite honesto (una contraseña común sigue siendo débil) quedan en el README del módulo.
+- **Sesión:** cookie HttpOnly + SameSite=Lax (Secure fuera de development/test), JWT solo en memoria; web y API comparten origen por el proxy `/api` (nginx y Vite).
+  CSRF: todo pedido que cambia estado exige un `Origin` de confianza (sin `Origin` solo pasa si el navegador no declara `Sec-Fetch-Site: cross-site`).
+- **CSP y encabezados** en nginx (sin `unsafe-inline` en scripts, `frame-ancestors 'none'`, `base-uri 'none'`, nosniff, Referrer-Policy); el host de Sentry sale del DSN.
+  Qué repetir en Azure queda en `infra/README.md`.
+- **Base:** migración con permisos por columna: el socio ya no lee `notes`, `recorded_by_user_id` ni `request_id` de `payments`; su estado de cuenta pide columnas con `select`.
+- **Mails y entorno:** el outbox solo con `MAIL_TRANSPORT=outbox` explícito; sin transporte no se guarda ningún link y las invitaciones dan 503. Un `NODE_ENV` ausente
+  o mal escrito se trata como producción en todo lo que sea de seguridad.
+- **Mantenimiento:** limpieza periódica de `auth.attempt_counter`; tests del 401/503 de `/me/organizations`; receta de rotación de `BETTER_AUTH_SECRET` con `BETTER_AUTH_SECRETS`, probada.
+
+**Validación y corrección humana**
+- **Aceptado:** pendiente de revisión humana del PR. Verificado por la IA con tests de integración sobre Postgres real, tests unitarios y un recorrido en navegador a 390 px.
+- **Corregido durante el desarrollo (detectado por las pruebas):** el límite propio de Better Auth (3 intentos cada 10 s) pisaba al nuestro; los intentos bloqueados
+  inflaban el contador por cuenta; el `.envsh` de nginx necesitaba permiso de ejecución y fin de línea LF.
+- **Descartado:** bloquear la cuenta tras N fallas (permite el bloqueo a terceros); guardar el JWT en `sessionStorage` (sigue legible por JavaScript).
+- **Pendiente humano:** repetir CSP, TRUST_PROXY y la rotación del secreto en Azure; revisar que el dominio final comparta origen entre web y API; elegir un transporte de mail real.
+  Las sesiones abiertas se cierran al rotar el secreto. El socio sigue leyendo otras columnas de `payment_reversals` (p. ej. el autor de una reversa): queda fuera de este PR.
+
+
 ---
 
 ## Plantilla para nuevas entradas

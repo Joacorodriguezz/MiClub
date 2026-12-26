@@ -40,3 +40,30 @@ Identidad propia de MiClub, dentro de la API (Better Auth 1.7.32, fijada). Ver e
     (con R réplicas el ritmo se multiplica por R), los contadores no.
 - Las queries del request pasan por `req.withTenant` (cliente de `RUNTIME_DATABASE_URL`, rol sin `SUPERUSER` ni `BYPASSRLS`).
 - `GET /session` devuelve `{ organizationId, role }`. No devuelve email.
+
+## Rotar `BETTER_AUTH_SECRET`
+
+El secreto cifra la clave privada de firma de los JWT (`auth.jwks`) y firma la cookie de sesión. Si se cambia sin más, la API no puede
+descifrar la clave guardada y **no emite ningún token**. Better Auth admite varias versiones del secreto; la receta, probada en
+`secret-rotation.integration.test.ts` (contra Postgres real, con secretos al azar):
+
+1. **Generar** el nuevo: `openssl rand -hex 32` (mínimo 32 caracteres; la API se niega a arrancar en producción con menos).
+2. **Desplegar con las dos versiones**, el nuevo primero. `BETTER_AUTH_SECRET` queda con el VIEJO: es con el que se descifra lo guardado sin versión.
+   ```
+   BETTER_AUTH_SECRET=<VIEJO>
+   BETTER_AUTH_SECRETS="2:<NUEVO>,1:<VIEJO>"
+   ```
+   Desde acá, lo que se cifra y se firma sale con la versión 2. **Las sesiones abiertas se cierran** (la cookie estaba firmada con el viejo): cada persona vuelve
+   a ingresar una vez. Una réplica que todavía corre con el viejo solo sigue verificando los JWT nuevos: se puede desplegar de a una.
+3. **Reemplazar la clave guardada:** `DELETE FROM auth.jwks;` (con el rol dueño). La próxima emisión genera una clave nueva ya cifrada como `$ba$2$…`. Los JWT en
+   vuelo (5 minutos) dejan de verificar; el navegador pide uno nuevo con su cookie sin que nadie lo note.
+   Comprobación: `SELECT left("privateKey", 8) FROM auth.jwks;` debe mostrar `"$ba$2$`.
+4. **Retirar el viejo**, recién ahora:
+   ```
+   BETTER_AUTH_SECRET=<NUEVO>
+   BETTER_AUTH_SECRETS="2:<NUEVO>"
+   ```
+   Retirarlo **antes** del paso 3 rompe la emisión de tokens (lo prueba el test): ahí se vuelve al paso 2 y se sigue.
+5. Guardar el nuevo en el gestor de secretos de la nube (en Azure, el secreto de la Container App / Key Vault) y borrar el viejo de ahí y del historial de la terminal.
+
+No hay otros datos cifrados con este secreto: las claves de cada club para Mercado Pago usan `ENCRYPTION_KEY`, que se rota aparte.

@@ -160,6 +160,8 @@ export function createIdentity({ env, limits: overrides, mailer: makeMailer, sec
     baseURL: env.baseUrl,
     basePath: AUTH_BASE_PATH,
     secret: env.secret,
+    // Con `secrets` (rotación) cifra con el primero y descifra con todos; `secret` queda para lo guardado sin versión.
+    ...(env.secrets ? { secrets: env.secrets } : {}),
     database: pool,
     telemetry: { enabled: false },
     trustedOrigins: env.trustedOrigins,
