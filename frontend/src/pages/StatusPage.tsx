@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { getApiCheck, readApiUrl, type ApiCheck } from '../shared/api/client';
+import { Button, Card, Notice, StatusBadge } from '../shared/components';
 
 type CheckState =
   | { kind: 'loading' }
@@ -38,30 +39,32 @@ export function StatusPage() {
 
   return (
     <main className="page">
-      <h1>MiClub</h1>
+      <h1 className="brand">MiClub</h1>
       <p className="lead">Estado técnico de la API. Esta pantalla no pide datos de socios.</p>
-      <p className="nav">
+      <p>
         <Link to="/">Volver al inicio</Link>
       </p>
 
       {apiUrl ? (
         <>
-          <p className="api-url">
+          <p>
             API: <code>{apiUrl}</code>
           </p>
-          <button type="button" onClick={() => void load()} disabled={health.kind === 'loading'}>
-            Consultar de nuevo
-          </button>
-          <section className="checks" aria-live="polite">
+          <div className="actions">
+            <Button variant="secondary" onClick={() => void load()} disabled={health.kind === 'loading'}>
+              Consultar de nuevo
+            </Button>
+          </div>
+          <section className="stack" aria-live="polite">
             <CheckCard title="/health" state={health} />
             <CheckCard title="/ready" state={ready} />
           </section>
         </>
       ) : (
-        <p className="banner" role="alert">
+        <Notice>
           Falta <code>VITE_API_URL</code> o no es una URL http(s). Copiá{' '}
           <code>.env.example</code> a <code>.env.local</code> y completá la URL de la API.
-        </p>
+        </Notice>
       )}
     </main>
   );
@@ -77,19 +80,17 @@ function toCheckState(result: PromiseSettledResult<ApiCheck>, path: string): Che
 function CheckCard({ title, state }: { title: string; state: CheckState }) {
   if (state.kind === 'loading') {
     return (
-      <article className="card">
-        <h2>{title}</h2>
-        <p>Consultando…</p>
-      </article>
+      <Card title={<code>{title}</code>} level={2}>
+        <p className="lead">Consultando…</p>
+      </Card>
     );
   }
 
   if (state.kind === 'error') {
     return (
-      <article className="card">
-        <h2>{title}</h2>
-        <p className="pill bad">{state.message}</p>
-      </article>
+      <Card title={<code>{title}</code>} level={2}>
+        <StatusBadge tone="bad">{state.message}</StatusBadge>
+      </Card>
     );
   }
 
@@ -98,14 +99,10 @@ function CheckCard({ title, state }: { title: string; state: CheckState }) {
   const healthy = httpStatus >= 200 && httpStatus < 300;
 
   return (
-    <article className="card">
-      <h2>{title}</h2>
-      <p className={healthy ? 'pill ok' : 'pill bad'}>
-        HTTP {httpStatus}
-        {apiStatus ? ` · ${apiStatus}` : ''}
-      </p>
+    <Card title={<code>{title}</code>} level={2}>
+      <StatusBadge tone={healthy ? 'ok' : 'bad'}>{`HTTP ${httpStatus}${apiStatus ? ` · ${apiStatus}` : ''}`}</StatusBadge>
       <Detail body={body} />
-    </article>
+    </Card>
   );
 }
 
@@ -130,7 +127,7 @@ function Detail({ body }: { body: unknown }) {
   }
 
   return (
-    <dl>
+    <dl className="check-detail">
       {uptime !== null ? (
         <>
           <dt>uptime</dt>

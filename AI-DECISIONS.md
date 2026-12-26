@@ -877,6 +877,23 @@ Claude Code: resolver el conflicto de `backend/src/app.ts` con `development` y a
 
 ---
 
+## AID-027 · Design system mínimo del frontend
+
+**Fecha:** 2026-12-26 · **Responsable:** Joaquín Rodríguez
+
+**Problema abordado.** La interfaz funcionaba pero se veía genérica, sin identidad, y cada pantalla resolvía sus estilos por separado. Hacía falta un lenguaje visual propio y reutilizable sin tocar lógica de negocio ni llamadas a la API.
+
+**Prompt / Herramienta.** Claude Code: un agente implementador (Opus 5.5) en un worktree aislado, a pedido de un orquestador. Pedido: tokens como variables CSS, componentes chicos (botón, campo, tarjeta, tabla, badge de estado, estado vacío, aviso de error), aplicarlos a ingreso, selección de club y cuenta corriente, accesibilidad AA y documentación en `docs/16-design-system.md`. Después, un agente revisor (Opus) pidió cambios.
+
+**Salida de la IA.** Rama `feat/ux-design-system`: paleta "cancha de barrio" (azul de club `#1b3a6b`, franja amarilla `#e8b10a`, fondo `#edf0ea`, estados al día / en mora con color, marca y texto), tipografía display condensada del sistema, siete componentes en `shared/components`, resumen de cuenta corriente como marcador y cargos/pagos en tablas que se apilan en celular. Contrastes calculados con la fórmula de WCAG. Verificación con capturas en Chrome headless a 390 y 1280 px usando datos simulados que no se commitearon.
+
+**Validación y corrección humana.**
+- **Corregido (revisión de agente):** faltaban roles ARIA en la tabla apilada; el anillo de foco no se veía sobre la barra azul y se perdía en campos con error por especificidad; `Card` decía usar `aria-labelledby` y no lo hacía; el badge podía desbordar a 320 px; el doc 16 subestimaba los usos de la franja; faltaba la fuente condensada de Android. Todo aplicado en la misma rama.
+- **Corregido (por el propio agente):** el borde de los campos tenía 1.6:1 y no cumplía WCAG 1.4.11; se agregó `--color-line-strong` (4.0:1).
+- **Pendiente:** validación de una persona del equipo (esta sección la redactó la IA a partir de la revisión de agente; según la regla del log, no cuenta hasta que una persona la confirme). Sin probar con lector de pantalla real, en Safari/iOS ni contra el backend real.
+
+---
+
 ## Plantilla para nuevas entradas
 
 ```markdown

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { isOrganizationId, readApiUrl } from '../../shared/api/client';
+import { Button, Card, DataTable, EmptyState, Field, Notice, StatusBadge, type Column, type StatusTone } from '../../shared/components';
 import { dueDate, isStatement, methods, pesos, type Statement } from './statement';
 
 const paymentDate = new Intl.DateTimeFormat('es-AR', { timeZone: 'America/Argentina/Buenos_Aires' });
@@ -62,45 +63,94 @@ export function AccountStatement({ club, userId, auth }: { club: string; userId:
   // el estado "vencido" lo decide el servidor (`overdue`).
   const charges = statement ? [...statement.charges].sort((a, b) => a.dueDate.localeCompare(b.dueDate)) : [];
 
-  return <section className="checks" aria-labelledby="cuenta-title">
-    <h2 id="cuenta-title">Cuenta corriente</h2>
-    <form className="form" onSubmit={search}>
-      <label>Identificador de la cuenta
-        <input value={account} required autoComplete="off" spellCheck={false}
-          aria-invalid={error ? true : undefined}
-          aria-describedby={error ? ERROR_ID : undefined}
+  const empty = statement !== null && statement.charges.length === 0 && statement.payments.length === 0;
+  const tone: StatusTone = !statement || empty ? 'neutral' : statement.status === 'UP_TO_DATE' ? 'ok' : 'bad';
+
+  return (
+    <section className="stack" aria-labelledby="cuenta-title">
+      <h2 id="cuenta-title" className="section-title">Cuenta corriente</h2>
+      <form className="lookup" onSubmit={search}>
+        <Field
+          label="Identificador de la cuenta"
+          value={account}
+          required
+          autoComplete="off"
+          spellCheck={false}
+          errorId={error ? ERROR_ID : undefined}
           onChange={event => {
             active.current?.abort();
             setLoading(false);
             setError('');
             setStatement(null);
             setAccount(event.target.value);
-          }} />
-      </label>
-      <button disabled={loading}>Consultar cuenta</button>
-    </form>
-    <p role="status">{loading ? 'Consultando la cuenta…' : ''}</p>
-    {error && <p id={ERROR_ID} className="banner" role="alert">{error}</p>}
-    {statement && <div className="checks">
-      <div className="card">
-        <h3>{statement.charges.length === 0 && statement.payments.length === 0
-          ? 'Sin movimientos para esta cuenta' : statement.status === 'UP_TO_DATE' ? 'Al día' : 'En mora'}</h3>
-        <p>Importes en pesos argentinos (ARS)</p>
-        <dl><dt>Deuda total</dt><dd className="amount">{pesos(statement.totals.debtCents)}</dd>
-          <dt>Vencido</dt><dd className="amount">{pesos(statement.totals.overdueCents)}</dd>
-          <dt>Saldo a favor</dt><dd className="amount">{pesos(statement.totals.creditCents)}</dd></dl>
-      </div>
-      <div className="card"><h3>Cargos</h3>
-        {!charges.length && <p>Sin cargos registrados.</p>}
-        {charges.map(c => <div key={c.id} className="movement"><h4>{c.concept}</h4>
-          <p>Vencimiento {dueDate(c.dueDate)} {c.overdue && <span className="pill bad">Vencido</span>}</p>
-          <p>Importe <span className="amount">{pesos(c.amountCents)}</span> · Pendiente <span className="amount">{pesos(c.outstandingCents)}</span></p></div>)}
-      </div>
-      <div className="card"><h3>Pagos</h3>
-        {!statement.payments.length && <p>Sin pagos registrados.</p>}
-        {statement.payments.map(p => <div key={p.id} className="movement"><h4>{methods[p.method]} · {paymentDate.format(new Date(p.paidAt))}</h4>
-          <p>Recibido <span className="amount">{pesos(p.amountCents)}</span> · Aplicado <span className="amount">{pesos(p.appliedCents)}</span></p></div>)}
-      </div>
-    </div>}
-  </section>;
+          }}
+        />
+        <Button type="submit" disabled={loading}>Consultar cuenta</Button>
+      </form>
+      <p className="status-line" role="status">{loading ? 'Consultando la cuenta…' : ''}</p>
+      {error && <Notice id={ERROR_ID}>{error}</Notice>}
+      {statement && (
+        <div className="stack">
+          <section className={`marcador marcador--${tone}`} aria-labelledby="cuenta-estado">
+            <div className="marcador__head">
+              <h3 id="cuenta-estado">
+                <StatusBadge tone={tone}>
+                  {empty ? 'Sin movimientos para esta cuenta' : statement.status === 'UP_TO_DATE' ? 'Al día' : 'En mora'}
+                </StatusBadge>
+              </h3>
+              <p className="marcador__currency">Importes en pesos argentinos (ARS)</p>
+            </div>
+            <dl className="marcador__totals">
+              <div className="marcador__main">
+                <dt>Deuda total</dt>
+                <dd className="amount">{pesos(statement.totals.debtCents)}</dd>
+              </div>
+              <div>
+                <dt>Vencido</dt>
+                <dd className="amount">{pesos(statement.totals.overdueCents)}</dd>
+              </div>
+              <div>
+                <dt>Saldo a favor</dt>
+                <dd className="amount">{pesos(statement.totals.creditCents)}</dd>
+              </div>
+            </dl>
+          </section>
+          <Card title="Cargos">
+            {charges.length === 0 ? (
+              <EmptyState>Sin cargos registrados.</EmptyState>
+            ) : (
+              <DataTable caption="Cargos de la cuenta" columns={chargeColumns} rows={charges}
+                rowKey={c => c.id} rowTone={c => (c.overdue ? 'bad' : undefined)} />
+            )}
+          </Card>
+          <Card title="Pagos">
+            {statement.payments.length === 0 ? (
+              <EmptyState>Sin pagos registrados.</EmptyState>
+            ) : (
+              <DataTable caption="Pagos de la cuenta" columns={paymentColumns} rows={statement.payments}
+                rowKey={p => p.id} />
+            )}
+          </Card>
+        </div>
+      )}
+    </section>
+  );
 }
+
+type Charge = Statement['charges'][number];
+type Payment = Statement['payments'][number];
+
+const chargeColumns: Column<Charge>[] = [
+  { key: 'concepto', header: 'Concepto', render: c => c.concept },
+  { key: 'vencimiento', header: 'Vencimiento', render: c => <span className="tabular">{dueDate(c.dueDate)}</span> },
+  { key: 'estado', header: 'Estado', render: c => (c.overdue ? <StatusBadge tone="bad">Vencido</StatusBadge> : null) },
+  { key: 'importe', header: 'Importe', align: 'end', render: c => <span className="amount">{pesos(c.amountCents)}</span> },
+  { key: 'pendiente', header: 'Pendiente', align: 'end', render: c => <span className="amount">{pesos(c.outstandingCents)}</span> },
+];
+
+const paymentColumns: Column<Payment>[] = [
+  { key: 'medio', header: 'Medio', render: p => methods[p.method] },
+  { key: 'fecha', header: 'Fecha', render: p => <span className="tabular">{paymentDate.format(new Date(p.paidAt))}</span> },
+  { key: 'recibido', header: 'Recibido', align: 'end', render: p => <span className="amount">{pesos(p.amountCents)}</span> },
+  { key: 'aplicado', header: 'Aplicado', align: 'end', render: p => <span className="amount">{pesos(p.appliedCents)}</span> },
+];

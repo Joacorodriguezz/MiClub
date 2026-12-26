@@ -3,6 +3,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { AccountStatement } from '../features/finance/AccountStatement';
 import { createSupabase, readSupabaseConfig } from '../features/auth/supabase';
 import { roleLabel } from '../features/organizations/roles';
+import { Button, Field, Notice } from '../shared/components';
 import {
   getOrganizations,
   getSession,
@@ -122,61 +123,55 @@ export function LoginPage() {
   const showAlert = message !== '' && stage.kind !== 'checking';
 
   return (
-    <main className="page">
-      <h1>MiClub</h1>
+    <main className={stage.kind === 'in' ? 'page page--wide' : 'page'}>
+      <h1 className="brand">MiClub</h1>
 
-      {stage.kind === 'checking' ? <p role="status">Verificando tu sesión…</p> : null}
+      {stage.kind === 'checking' ? (
+        <p className="lead" role="status">
+          Verificando tu sesión…
+        </p>
+      ) : null}
 
       {!configured && stage.kind !== 'checking' ? (
-        <p className="banner" role="alert">
-          MiClub no está configurado en este equipo todavía. Avisá al equipo técnico.
-        </p>
+        <Notice>MiClub no está configurado en este equipo todavía. Avisá al equipo técnico.</Notice>
       ) : null}
 
-      {showAlert ? (
-        <p id={MESSAGE_ID} className="banner" role="alert">
-          {message}
-        </p>
-      ) : null}
+      {showAlert ? <Notice id={MESSAGE_ID}>{message}</Notice> : null}
 
       {configured && stage.kind === 'form' ? (
         <>
           <p className="lead">Entrada de administradores. El socio no inicia sesión.</p>
           <form className="form" onSubmit={(event) => void onSubmit(event)}>
-            <label>
-              Email
-              <input
-                type="email"
-                autoComplete="username"
-                value={email}
-                onChange={(event) => setEmail(event.target.value)}
-                aria-invalid={showAlert ? true : undefined}
-                aria-describedby={showAlert ? MESSAGE_ID : undefined}
-                required
-              />
-            </label>
-            <label>
-              Contraseña
-              <input
-                type="password"
-                autoComplete="current-password"
-                value={password}
-                onChange={(event) => setPassword(event.target.value)}
-                aria-invalid={showAlert ? true : undefined}
-                aria-describedby={showAlert ? MESSAGE_ID : undefined}
-                required
-              />
-            </label>
-            <button type="submit" disabled={busy}>
+            <Field
+              label="Email"
+              type="email"
+              autoComplete="username"
+              value={email}
+              onChange={(event) => setEmail(event.target.value)}
+              errorId={showAlert ? MESSAGE_ID : undefined}
+              required
+            />
+            <Field
+              label="Contraseña"
+              type="password"
+              autoComplete="current-password"
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
+              errorId={showAlert ? MESSAGE_ID : undefined}
+              required
+            />
+            <Button type="submit" block disabled={busy}>
               {busy ? 'Entrando…' : 'Entrar'}
-            </button>
+            </Button>
           </form>
         </>
       ) : null}
 
       {configured && stage.kind === 'choosing' && supabase ? (
-        <section className="checks" aria-labelledby="elegir-club">
-          <h2 id="elegir-club">Elegí el club</h2>
+        <section className="stack" aria-labelledby="elegir-club">
+          <h2 id="elegir-club" className="section-title">
+            Elegí el club
+          </h2>
           <ul className="club-list">
             {stage.organizations.map((club) => (
               <li key={club.id}>
@@ -186,29 +181,31 @@ export function LoginPage() {
                   disabled={busy}
                   onClick={() => void chooseClub(club, stage.userId)}
                 >
-                  {club.name}
+                  <span className="club-option__name">{club.name}</span>
                   <span className="club-role">{roleLabel(club.role)}</span>
                 </button>
               </li>
             ))}
           </ul>
-          <button type="button" className="secondary" onClick={() => void signOut()}>
-            Salir
-          </button>
+          <div className="actions">
+            <Button variant="secondary" onClick={() => void signOut()}>
+              Salir
+            </Button>
+          </div>
         </section>
       ) : null}
 
       {configured && stage.kind === 'in' && supabase ? (
-        <>
-          <header className="session-bar">
+        <div className="stack">
+          <header className="club-bar">
             <div>
-              <p className="lead">Club</p>
+              <p className="club-bar__context">Club</p>
               <h2 className="club-name">{stage.club.name}</h2>
               <p className="club-role">{roleLabel(stage.club.role)}</p>
             </div>
-            <button type="button" className="secondary" onClick={() => void signOut()}>
+            <Button variant="secondary" onClick={() => void signOut()}>
               Salir
-            </button>
+            </Button>
           </header>
           <AccountStatement
             key={stage.club.id + stage.userId}
@@ -216,7 +213,7 @@ export function LoginPage() {
             userId={stage.userId}
             auth={supabase}
           />
-        </>
+        </div>
       ) : null}
     </main>
   );
