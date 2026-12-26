@@ -107,11 +107,6 @@
   line-height: var(--leading-tight);
 }
 
-.card__aside {
-  color: var(--color-muted);
-  font-size: var(--text-sm);
-}
-
 /* ---------- Badge de estado ---------- */
 .badge {
   display: inline-flex;
