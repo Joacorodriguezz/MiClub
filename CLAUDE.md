@@ -37,6 +37,7 @@ Decidido hasta ahora:
 | [docs/08-descubrimiento-club.md](docs/08-descubrimiento-club.md) | Guion de entrevista para hablar con clubes candidatos |
 | [docs/09-ia-en-el-producto.md](docs/09-ia-en-el-producto.md) | La IA **dentro del producto**: qué hace, cómo se integra, cómo degrada |
 | [docs/10-entrega-academica.md](docs/10-entrega-academica.md) | Requisitos del TPI: hitos, Git, PRs, kanban, CI/CD, defensa |
+| [docs/15-roadmap-a-produccion.md](docs/15-roadmap-a-produccion.md) | Roadmap de hoy a producción en nube: fases, hitos y hallazgos de las revisiones |
 | [ONE-PAGER.md](ONE-PAGER.md) | Entregable de la Clase 1 |
 | [docs/architecture/01-cloud-checkpoint-01.md](docs/architecture/01-cloud-checkpoint-01.md) | Propuesta cloud del checkpoint 01, estado real y requisitos de entrega |
 | [AI-DECISIONS.md](AI-DECISIONS.md) | Log de auditoría del uso de IA **para desarrollar**. Obligatorio |
