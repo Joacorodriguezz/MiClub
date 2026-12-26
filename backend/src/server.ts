@@ -10,7 +10,7 @@ import { log } from './infrastructure/logging/logger';
 import { initSentry } from './infrastructure/observability/sentry';
 import { readAuthEnv, validateAuthProductionEnv } from './config/auth';
 import { isProductionLike } from './config/environment';
-import { createIdentity, type Identity } from './modules/auth/identity';
+import { createIdentity, readLimitOverrides, type Identity } from './modules/auth/identity';
 import type { SessionAuth } from './shared/types/session-auth';
 
 /**
@@ -76,7 +76,7 @@ function createAuth(): SessionAuth | undefined {
     });
     return undefined;
   }
-  identity = createIdentity({ env: authEnv });
+  identity = createIdentity({ env: authEnv, limits: readLimitOverrides() });
   // Los contadores de intentos vencidos se borran cada 10 minutos.
   identity.startCleanup();
   return {

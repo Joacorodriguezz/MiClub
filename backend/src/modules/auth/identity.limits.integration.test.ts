@@ -31,9 +31,12 @@ const LIMITS = {
 let identity: Identity;
 let app: Express;
 const emails: string[] = [];
-let nextIp = 1;
+// Los contadores viven en la base: cada corrida usa un rango de IP propio, al azar, para no heredar los de la anterior.
+const runBase = 1 + Math.floor(Math.random() * 200);
+const runSub = Math.floor(Math.random() * 250);
+let nextIp = 0;
 /** Cada llamada es una IP distinta (el servidor confía en un proxy: `TRUST_PROXY=1`). */
-const freshIp = () => `203.0.113.${nextIp++}`;
+const freshIp = () => `172.${runBase % 16 + 16}.${runSub + Math.floor(nextIp / 250)}.${(nextIp++ % 250) + 1}`;
 
 const newEmail = (name: string) => {
   const email = `${name}-${randomUUID().slice(0, 8)}@test.local`;
@@ -125,7 +128,7 @@ describe('ingreso', () => {
     expect(elapsed).toBeGreaterThanOrEqual(SPACING_MS);
   });
 
-  it('una cuenta inexistente se comporta igual que una real, y el tope no revela cuál existe', async () => {
+  it('una cuenta inexistente se comporta igual que una real, y el tope no revela cuál existe', { timeout: 30_000 }, async () => {
     const real = await newUser('real');
     const ghost = newEmail('fantasma');
     const run = async (email: string) => {
