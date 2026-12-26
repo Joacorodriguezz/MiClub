@@ -10,7 +10,10 @@ que no está acá, o la usa con otro sentido, el código está mal.
 | **Club** | El tenant. Toda fila del sistema pertenece a uno. | — |
 | **Socio** | Persona física con vínculo asociativo al club. | No es un usuario del sistema. La mayoría de los socios nunca se loguea. |
 | **Usuario** | Cuenta con credenciales que opera el sistema. | Un usuario puede administrar varios clubes. Un socio puede no tener usuario. |
-| **Categoría** | Clasificación que determina el precio (activo, cadete, vitalicio, adherente, jubilado). | El precio **no** vive en la categoría, vive en el historial de precios. |
+| **Categoría** (de socio) | Tipo de socio: clasificación del vínculo con el club (activo, cadete, vitalicio, adherente, jubilado). Junto con la disciplina determina el precio. | **No es la categoría deportiva.** "Categoría" a secas siempre es el tipo de socio. El precio **no** vive en la categoría, vive en el historial de precios. |
+| **Disciplina** | Actividad deportiva o social que ofrece el club (fútbol, vóley, natación). Un club tiene una o varias. Cada disciplina genera sus propios cargos. | No es la categoría. Un socio puede practicar varias disciplinas a la vez. |
+| **Categoría deportiva** | Subdivisión de una **disciplina** por edad o año de nacimiento (fútbol infantil, fútbol 2012). Pertenece a la disciplina y sirve para filtrar y armar planteles. | No es la categoría de socio: un cadete (tipo de socio) puede estar en la categoría deportiva "infantil 2012". No determina el precio por sí sola. |
+| **Inscripción** | Vínculo socio ↔ disciplina (y su categoría deportiva), con fechas de alta y baja. | No es el alta en el club: se puede ser socio sin ninguna inscripción. |
 | **Cuenta corriente** | Unidad de facturación. Contra ella se emiten cargos y se aplican pagos. | **No es lo mismo que socio.** Un grupo familiar es una sola cuenta con varios socios. |
 | **Período** | Mes de devengamiento (`2026-08`). Tiene estado propio. | No es "la fecha del pago". |
 | **Cargo** | Deuda generada: qué se debe, por qué, cuándo vence. Inmutable. | ≠ cuota. La cuota mensual es *un tipo* de cargo. |
@@ -50,7 +53,9 @@ Un socio individual = una cuenta con un solo socio. Modelo uniforme, sin casos e
 
 En Argentina la cuota cambia varias veces al año. Se necesitan **las dos cosas**:
 
-- `precios_categoria (categoria_id, monto, vigente_desde)` — para saber qué cobrar al emitir.
+- `precios_categoria (club_id, categoria_id, disciplina_id, monto, vigente_desde)` — para saber qué cobrar al emitir.
+  El precio depende del **tipo de socio y de la disciplina**: el cadete de fútbol y el
+  cadete de vóley pueden pagar distinto.
 - `cargo.monto` congelado al momento de la emisión — para que un cargo de marzo
   siga diciendo lo que decía en marzo, aunque el precio haya cambiado cinco veces.
 
@@ -81,11 +86,14 @@ podría explicar por qué.
 clubes
   └─ configuracion_club        (día de vencimiento, política de mora, prorrateo, moneda)
   └─ usuarios_club             (usuario × club × rol)
-  └─ categorias                (activo, cadete, vitalicio…)
-       └─ precios_categoria    (monto, vigente_desde)   ← historial
+  └─ categorias                (tipo de socio: activo, cadete, vitalicio…)
+  └─ disciplinas               (club_id, nombre, activa)
+       └─ categorias_deportivas (club_id, disciplina_id, nombre, anio_nacimiento_desde, anio_nacimiento_hasta)
+       └─ precios_categoria    (club_id, categoria_id, disciplina_id, monto, vigente_desde)   ← historial
   └─ cuentas                   (unidad de facturación; titular_socio_id)
        └─ socios               (persona; categoria_id, estado, fecha_alta, fecha_baja)
-       └─ cargos               (periodo, tipo, concepto, monto, vencimiento, estado)
+            └─ inscripciones   (socio_id, disciplina_id, categoria_deportiva_id, desde, hasta)  ← un socio, N disciplinas
+       └─ cargos               (periodo, tipo, disciplina_id, concepto, monto, vencimiento, estado)
        └─ pagos                (monto, medio, fecha, referencia_externa, estado)
             └─ aplicaciones_pago (pago_id, cargo_id, monto)
   └─ periodos                  (anio, mes, estado, emitido_por, emitido_at)
@@ -128,7 +136,34 @@ abierto ──► emitido ──► cerrado
 ```
 `emitido` es irreversible: si se emitió mal, se anulan los cargos, no el período.
 La emisión debe ser **idempotente** — reintentar no puede duplicar cargos.
-Clave única sugerida: `(cuenta_id, periodo_id, tipo)` para el cargo de cuota.
+Clave única sugerida: `(cuenta_id, periodo_id, tipo, socio_id, disciplina_id)` para el cargo de cuota
+(sin `disciplina_id` la emisión de la segunda disciplina chocaría con la primera).
+
+## Disciplinas: reglas del modelo
+
+Decisiones del dueño del producto (2026-12-26):
+
+1. **Un club tiene una o varias disciplinas.** Un club de una sola disciplina tiene
+   igualmente una fila en `disciplinas`: modelo uniforme, sin casos especiales.
+2. **Un socio puede inscribirse en varias disciplinas** en el mismo período.
+3. **Cada inscripción genera su propio cargo por período.** El socio en fútbol y vóley
+   recibe dos cargos de cuota, cada uno con su `disciplina_id`, su monto congelado y su
+   estado. No se suman en un solo cargo (se perdería qué disciplina está en deuda).
+   Siguen cobrándose en una sola cuenta (un link, un comprobante) porque la unidad de
+   cobro es la cuenta.
+4. **El precio = f(tipo de socio, disciplina)**, con historial y foto en el cargo (sutileza 2).
+5. **Filtros en cascada:** primero disciplina, después categoría deportiva dentro de esa
+   disciplina. "Deudores de fútbol infantil 2012" = disciplina fútbol + categoría
+   deportiva infantil 2012 + estado de deuda derivado. La lista de categorías
+   deportivas ofrecida depende de la disciplina elegida.
+6. **La deuda por disciplina es derivada**, igual que el estado general (regla 5 de
+   CLAUDE.md): se calcula desde cargos − aplicaciones filtrando por `disciplina_id`.
+7. **Todo con `club_id`** (regla 3 de CLAUDE.md): `disciplinas`, `categorias_deportivas`,
+   `inscripciones` y `precios_categoria` llevan `club_id` y política RLS propia. Las FK
+   compuestas deben impedir que una inscripción apunte a una disciplina de otro club.
+8. **Nada se borra** (regla 6): disciplinas y categorías deportivas se desactivan
+   (`activa`); las inscripciones se cierran con `hasta`, no se eliminan. Los cambios
+   quedan en `auditoria`.
 
 ## Reglas de negocio a confirmar con clubes reales
 
@@ -145,3 +180,29 @@ Cada una es configurable por club, pero necesitamos el **default correcto**:
 - [ ] **Matrícula de ingreso.** Cargo de única vez al asociarse.
 - [ ] **Cuotas extraordinarias.** Derramas puntuales (obra, viaje, torneo).
 - [ ] **Suspensión temporal.** Socio que se va tres meses: ¿se le siguen generando cargos?
+
+## Preguntas abiertas sobre disciplinas
+
+Sin decidir. Cada una condiciona el schema o la emisión:
+
+- [ ] **Cuota social base.** ¿Además de las cuotas por disciplina existe una cuota social
+      del club (sin disciplina)? Si sí, `cargo.disciplina_id` es nullable; si no, es obligatorio.
+- [ ] **Descuento por múltiples disciplinas.** ¿Hay descuento al practicar dos o más
+      (ej. segunda disciplina al 50%)? Si existe, ¿se registra como `bonificacion` automática?
+- [ ] **Cambio de categoría deportiva por año.** La categoría "2012" es estable, pero
+      "infantil" o "sub-12" cambian con la edad. ¿Se define por año de nacimiento fijo o
+      por rango que se reevalúa cada año?
+- [ ] **Migración de socio entre categorías deportivas.** ¿Automática a inicio de
+      temporada, manual por el club, o propuesta que el club confirma (regla 8)? ¿Se
+      conserva la historia de a qué categoría perteneció en cada período?
+- [ ] **Temporada vs. año calendario.** ¿Las disciplinas tienen temporada propia
+      (ej. mar–dic) o cobran los 12 meses?
+- [ ] **Cuota familiar con disciplinas.** ¿El descuento familiar aplica por disciplina o al total?
+- [ ] **Baja en una sola disciplina.** Cerrar la inscripción no es dar de baja al socio:
+      confirmar el efecto sobre prorrateo y cargos ya emitidos del período.
+- [ ] **Permisos por disciplina.** ¿Un tesorero o cobrador puede limitarse a ciertas
+      disciplinas? Impacta el modelo de roles.
+- [ ] **Pagos y asignación.** Un pago de la cuenta que no cubre todo: ¿se aplica por
+      antigüedad, o el club elige disciplina? Impacta la conciliación.
+- [ ] **Socios sin categoría deportiva.** ¿Disciplinas sin categorías (ej. natación libre)
+      son válidas? Se asume que sí.
