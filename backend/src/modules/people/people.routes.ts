@@ -6,7 +6,7 @@ import { formatDateOnly } from '../../shared/utils/dates';
 import { normalizeDni, toCsv } from '../../shared/utils/text';
 import { cents, optionalDate, optionalEmail, optionalText, parseWith, text, uuid } from '../../shared/validation/body';
 import { parseUuid } from '../../shared/validation/ids';
-import type { SessionAuth } from '../auth/router';
+import type { SessionAuth } from '../../shared/types/session-auth';
 import { listBalances } from '../finance/balances.service';
 import {
   addPerson, createAccount, createCategory, deleteCategory, listCategories, requireAccount, setPrice,

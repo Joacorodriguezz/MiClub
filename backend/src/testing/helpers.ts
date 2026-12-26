@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto';
-import { PrismaClient } from '@prisma/client';
+import type { PrismaClient } from '@prisma/client';
 import type { Express } from 'express';
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from 'jose';
 import request from 'supertest';
+import { createPrismaClient } from '../infrastructure/database/prismaClient';
 
 /** Utilidades de los tests de integración. No entran en el build. */
 
@@ -15,9 +16,9 @@ function url(name: 'DATABASE_URL' | 'RUNTIME_DATABASE_URL'): string {
 }
 
 /** Rol de migraciones: solo siembra y limpia. */
-export const adminClient = () => new PrismaClient({ datasourceUrl: url('DATABASE_URL') });
+export const adminClient = () => createPrismaClient(url('DATABASE_URL'));
 /** Rol de la API, sin BYPASSRLS. */
-export const runtimeClient = () => new PrismaClient({ datasourceUrl: url('RUNTIME_DATABASE_URL') });
+export const runtimeClient = () => createPrismaClient(url('RUNTIME_DATABASE_URL'));
 
 /**
  * Borra todo lo de esos clubes. El ledger no se puede borrar ni como dueño: hay que

@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto';
-import { PrismaClient } from '@prisma/client';
 import { createLocalJWKSet, exportJWK, generateKeyPair, type JWTVerifyGetKey, type KeyLike, SignJWT } from 'jose';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../../app';
+import { createPrismaClient } from '../../infrastructure/database/prismaClient';
 import { type TenantTransaction, withTenant } from '../../infrastructure/database/tenant';
 import { parseDateOnly } from '../../shared/utils/dates';
 import { deleteOrganizations } from '../../testing/helpers';
@@ -23,10 +23,10 @@ import { getAccountStatement } from './ledger.service';
  *
  * Los tests de un `describe` corren en orden y comparten el estado del club A.
  */
-const db = new PrismaClient({ datasourceUrl: process.env.DATABASE_URL });
+const db = createPrismaClient(process.env.DATABASE_URL);
 
 if (!process.env.RUNTIME_DATABASE_URL) throw new Error('Falta RUNTIME_DATABASE_URL');
-const runtime = new PrismaClient({ datasourceUrl: process.env.RUNTIME_DATABASE_URL });
+const runtime = createPrismaClient(process.env.RUNTIME_DATABASE_URL);
 const suffix = randomUUID().slice(0, 8);
 const account1 = randomUUID();
 const account2 = randomUUID();

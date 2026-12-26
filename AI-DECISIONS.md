@@ -391,7 +391,7 @@ Verificación hecha durante la sesión, contra Postgres 16 local:
   - Revisar que nombrar el código en inglés (en lugar del español del CLAUDE.md
     original) sea la decisión del equipo.
 
-## AID-019 · Ledger de cobranza: períodos, cargos, pagos y cuenta corriente
+## AID-023 · Ledger de cobranza: períodos, cargos, pagos y cuenta corriente
 
 **Fecha:** 2026-10-29 · **Responsable:** Joaquín · **Herramienta:** Claude Opus 5.5 vía Claude Code
 
@@ -865,7 +865,7 @@ Pendiente. Las pruebas automatizadas en PostgreSQL 16 cubren la reversión concu
 
 ---
 
-## AID-025 · Cierre del MVP: padrón, cobro online, importador e interfaz
+## AID-028 · Cierre del MVP: padrón, cobro online, importador e interfaz
 
 **Fecha:** 2026-12-24 · **Responsable:** pendiente de revisión por el equipo
 
@@ -899,23 +899,26 @@ pueda explicar.
 
 ---
 
-## AID-026 · El pipeline falla si no puede desplegar
+## AID-029 · El pipeline falla si no puede desplegar
 
 **Fecha:** 2026-12-24 · **Responsable:** pendiente de revisión por el equipo
 
 **Problema abordado.** Sin `MIGRATION_DATABASE_URL` el job avisaba y terminaba en verde. La API
 publicada quedó en la versión del Checkpoint 1 y nadie lo notó.
 
-**Prompt / Herramienta.** Claude Code, misma sesión que AID-025.
+**Prompt / Herramienta.** Claude Code, misma sesión que AID-028.
 
 **Salida de la IA.** El job `deploy-api` termina en rojo si falta un secret. Se agregó un
 Dockerfile, que CI construye, para no depender del runtime de un proveedor (doc 11).
+
+**Reemplazada por AID-033:** el dueño descartó Render y el job `deploy-api` se quitó del workflow.
+Queda el Dockerfile y su build en CI.
 
 **Validación y corrección humana.** Pendiente.
 
 ---
 
-## AID-027 · Rediseño de la interfaz
+## AID-030 · Rediseño de la interfaz
 
 **Fecha:** 2026-12-24 · **Responsable:** pendiente de revisión por el equipo
 
@@ -944,7 +947,7 @@ sin tocar la API ni las reglas de negocio.
 
 ---
 
-## AID-028 · Confirmación de un pago parcial y dependencias
+## AID-031 · Confirmación de un pago parcial y dependencias
 
 **Fecha:** 2026-12-24 · **Responsable:** pendiente de revisión por el equipo
 
@@ -964,7 +967,7 @@ panel no ofrecía volver a ingresar, y `npm audit` marcaba avisos críticos en h
 
 ---
 
-## AID-029 · Color propio por club
+## AID-032 · Color propio por club
 
 **Fecha:** 2026-12-24 · **Responsable:** pendiente de revisión por el equipo
 
@@ -983,6 +986,84 @@ alcanza para rechazar el producto.
   marrón y deja de ser el color del club.
 
 **Validación y corrección humana.** Pendiente.
+
+---
+
+## AID-025 · Roadmap a producción con hallazgos de las revisiones
+
+**Fecha:** 2026-12-26 · **Responsable:** Joaquín Rodríguez
+
+**Problema abordado.** Las revisiones de `development` (seguridad, UX, calidad, testing, asistente, producto) dejaron hallazgos dispersos. Hacía falta un camino ordenado de hoy a producción en nube, con hitos y decisiones que bloquean.
+
+**Prompt / Herramienta.** Claude Code (Haiku 5.5) como orquestador. Pedido: un roadmap que una cada hallazgo con una fase, sin reescribir el doc 07.
+
+**Salida de la IA.** `docs/15-roadmap-a-produccion.md` (PR #25): hitos H1 a H4, fases A a G, tabla hallazgo → fase, y cinco decisiones que bloquean. Las fechas son estimaciones.
+
+**Validación y corrección humana.**
+- **Aceptado:** la estructura por hitos y la separación entre demo en Azure y producción posterior, según la decisión de nube ya registrada.
+- **Pendiente:** el monto de créditos de Azure y la elegibilidad de Claude en Foundry no están verificados; las cifras de costo son aproximadas.
+- **Pendiente:** el balanceador de carga y el agente de arquitectura no se lanzaron; el roadmap es provisional en esas partes.
+
+---
+
+## AID-026 · Etiquetas de rol: el owner administra, no ADMIN = tesorero
+
+**Fecha:** 2026-12-26 · **Responsable:** Joaquín Rodríguez
+
+**Problema abordado.** El PR #19 mostraba OWNER como "Administrador" y ADMIN como "Tesorero". Eso fija un rol administrativo concreto, cuando el modelo acordado es que el owner del club asigna permisos a roles administrativos (tesorero, cobrador).
+
+**Prompt / Herramienta.** Claude Code (Haiku 5.5) como orquestador. Una tarea acotada se delegó a un agente Sonnet (implementación) y después se revisa con otro agente Sonnet.
+
+**Salida de la IA.** Propuesta de etiquetas neutrales: OWNER como "Administrador del club" y ADMIN como "Rol administrativo". Sin cambios de lógica de permisos. Un modelo granular de permisos queda como tarea aparte (Trello, Seguridad).
+
+**Validación y corrección humana.**
+- **Aceptado:** el criterio de producto (owner asigna permisos), tomado del dueño del proyecto.
+- **Corregido:** la etiqueta "Tesorero" fijada por la UX del PR #19.
+- **Pendiente:** el PR #24 todavía usa `requireRole(OWNER, ADMIN)`; el modelo granular queda pendiente.
+
+---
+
+## AID-027 · Design system mínimo del frontend
+
+**Fecha:** 2026-12-26 · **Responsable:** Joaquín Rodríguez
+
+**Problema abordado.** La interfaz funcionaba pero se veía genérica, sin identidad, y cada pantalla resolvía sus estilos por separado. Hacía falta un lenguaje visual propio y reutilizable sin tocar lógica de negocio ni llamadas a la API.
+
+**Prompt / Herramienta.** Claude Code: un agente implementador (Opus 5.5) en un worktree aislado, a pedido de un orquestador. Pedido: tokens como variables CSS, componentes chicos (botón, campo, tarjeta, tabla, badge de estado, estado vacío, aviso de error), aplicarlos a ingreso, selección de club y cuenta corriente, accesibilidad AA y documentación en `docs/16-design-system.md`. Después, un agente revisor (Opus) pidió cambios.
+
+**Salida de la IA.** Rama `feat/ux-design-system`: paleta "cancha de barrio" (azul de club `#1b3a6b`, franja amarilla `#e8b10a`, fondo `#edf0ea`, estados al día / en mora con color, marca y texto), tipografía display condensada del sistema, siete componentes en `shared/components`, resumen de cuenta corriente como marcador y cargos/pagos en tablas que se apilan en celular. Contrastes calculados con la fórmula de WCAG. Verificación con capturas en Chrome headless a 390 y 1280 px usando datos simulados que no se commitearon.
+
+**Validación y corrección humana.**
+- **Corregido (revisión de agente):** faltaban roles ARIA en la tabla apilada; el anillo de foco no se veía sobre la barra azul y se perdía en campos con error por especificidad; `Card` decía usar `aria-labelledby` y no lo hacía; el badge podía desbordar a 320 px; el doc 16 subestimaba los usos de la franja; faltaba la fuente condensada de Android. Todo aplicado en la misma rama.
+- **Corregido (por el propio agente):** el borde de los campos tenía 1.6:1 y no cumplía WCAG 1.4.11; se agregó `--color-line-strong` (4.0:1).
+- **Pendiente:** validación de una persona del equipo (esta sección la redactó la IA a partir de la revisión de agente; según la regla del log, no cuenta hasta que una persona la confirme). Sin probar con lector de pantalla real, en Safari/iOS ni contra el backend real.
+
+---
+
+## AID-033 · Integración del MVP y el rediseño con `development`
+
+**Fecha:** 2026-12-26 · **Responsable:** pendiente de revisión por el equipo
+
+**Problema abordado.** Los PR #17 (MVP) y #18 (rediseño) y `development` (Prisma 7, `requireRole`,
+emisión en bloque, capas, ESLint, design system) avanzaron en paralelo y chocaban en unos 21 archivos.
+
+**Prompt / Herramienta.** Claude Code. Pedido: merge de `development` sobre `feat/ui-redesign`
+conservando toda la funcionalidad de #17/#18 y todas las correcciones de `development`.
+
+**Salida de la IA.**
+- Backend: Prisma 7 con adapter; `requireRole('OWNER','ADMIN')` en las rutas de dinero y
+  configuración de #17 (por defecto en `tenantRoute`); reparto en bloque que respeta contraasientos y
+  ajustes; timeout propio solo en emisión, confirmación de importación y seed.
+- Migraciones sin editar. Las de #17/#18 se aplican después de las de `development` y los miembros se
+  escriben por `app_add_member` (SECURITY DEFINER, solo OWNER), sin devolver `UPDATE ("role")`.
+- Frontend: base #18; se descartó el segundo sistema visual (tokens y componentes de #30) y se reescribió
+  el doc 16. Se rescataron las etiquetas de rol.
+- Numeración: los AID-025 a 029 de #17/#18 pasan a AID-028 a 032.
+- Por decisión del dueño (Render, y luego Supabase y Vercel, pasan a Azure en otros PR), se quitó del
+  workflow el job que migraba la base y desplegaba la API.
+
+**Validación y corrección humana.** Pendiente. La IA verificó con un Postgres 16 descartable
+(migraciones en base vacía y sobre una con las de `development`, drift, integración).
 
 ---
 

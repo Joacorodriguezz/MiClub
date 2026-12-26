@@ -41,6 +41,9 @@ jobs:
       - name: Instalar dependencias
         run: npm ci
 
+      - name: Lint
+        run: npm run lint
+
       # Incluye el scrubbing de Sentry: una regresión que filtre emails o tokens falla acá.
       - name: Tests
         run: npm test

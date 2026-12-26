@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { PrismaClient } from '@prisma/client';
+import { createPrismaClient } from './prismaClient';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { withTenant } from './tenant';
 
@@ -28,8 +28,8 @@ function requiredUrl(name: string): URL {
 const runtimeUrl = requiredUrl('RUNTIME_DATABASE_URL');
 runtimeUrl.searchParams.set('connection_limit', '1');
 
-const admin = new PrismaClient({ datasourceUrl: requiredUrl('DATABASE_URL').toString() });
-const app = new PrismaClient({ datasourceUrl: runtimeUrl.toString() });
+const admin = createPrismaClient(requiredUrl('DATABASE_URL').toString());
+const app = createPrismaClient(runtimeUrl.toString(), { maxConnections: 1 });
 
 const suffix = randomUUID().slice(0, 8);
 let orgA: string;
@@ -37,6 +37,18 @@ let orgB: string;
 let userA: string;
 let userB: string;
 let membershipA: string;
+
+// Registros de dinero del club A y del club B, sembrados con el rol de migraciones.
+const accountA = randomUUID();
+const accountB = randomUUID();
+let periodA: string;
+let periodB: string;
+let chargeA: string;
+let chargeB: string;
+let paymentA: string;
+let paymentB: string;
+let allocationA: string;
+let allocationB: string;
 
 beforeAll(async () => {
   const [a, b] = await Promise.all([
@@ -62,15 +74,80 @@ beforeAll(async () => {
     }),
   ]);
   membershipA = ma.id;
+
+  const periods = await Promise.all([
+    admin.billingPeriod.create({
+      data: { organizationId: orgA, year: 2099, month: 1, dueDate: new Date('2099-01-10') },
+    }),
+    admin.billingPeriod.create({
+      data: { organizationId: orgB, year: 2099, month: 1, dueDate: new Date('2099-01-10') },
+    }),
+  ]);
+  periodA = periods[0].id;
+  periodB = periods[1].id;
+
+  // Los cargos y pagos cuelgan de una cuenta (FK compuesta con el club).
+  await Promise.all([
+    admin.account.create({ data: { id: accountA, organizationId: orgA, name: 'Cuenta A' } }),
+    admin.account.create({ data: { id: accountB, organizationId: orgB, name: 'Cuenta B' } }),
+  ]);
+
+  const charges = await Promise.all([
+    admin.charge.create({
+      data: {
+        organizationId: orgA, accountId: accountA, billingPeriodId: periodA, type: 'FEE',
+        concept: 'Cuota A', amountCents: 10000n, dueDate: new Date('2099-01-10'),
+      },
+    }),
+    admin.charge.create({
+      data: {
+        organizationId: orgB, accountId: accountB, billingPeriodId: periodB, type: 'FEE',
+        concept: 'Cuota B', amountCents: 10000n, dueDate: new Date('2099-01-10'),
+      },
+    }),
+  ]);
+  chargeA = charges[0].id;
+  chargeB = charges[1].id;
+
+  const payments = await Promise.all([
+    admin.payment.create({
+      data: { organizationId: orgA, accountId: accountA, amountCents: 5000n, method: 'CASH', paidAt: new Date() },
+    }),
+    admin.payment.create({
+      data: { organizationId: orgB, accountId: accountB, amountCents: 5000n, method: 'CASH', paidAt: new Date() },
+    }),
+  ]);
+  paymentA = payments[0].id;
+  paymentB = payments[1].id;
+
+  const allocations = await Promise.all([
+    admin.paymentAllocation.create({
+      data: { organizationId: orgA, paymentId: paymentA, chargeId: chargeA, amountCents: 5000n },
+    }),
+    admin.paymentAllocation.create({
+      data: { organizationId: orgB, paymentId: paymentB, chargeId: chargeB, amountCents: 5000n },
+    }),
+  ]);
+  allocationA = allocations[0].id;
+  allocationB = allocations[1].id;
 });
 
 afterAll(async () => {
   // Limpieza con el rol de migraciones; el rol de runtime no puede borrar.
-  await admin.organizationMembership.deleteMany({
-    where: { organizationId: { in: [orgA, orgB] } },
+  // Los registros de dinero no se borran ni siquiera como dueño: los triggers del
+  // ledger lo impiden, así que la limpieza desactiva los triggers en su transacción.
+  const orgs = [orgA, orgB];
+  await admin.$transaction(async (tx) => {
+    await tx.$executeRawUnsafe('SET LOCAL session_replication_role = replica');
+    await tx.paymentAllocation.deleteMany({ where: { organizationId: { in: orgs } } });
+    await tx.payment.deleteMany({ where: { organizationId: { in: orgs } } });
+    await tx.charge.deleteMany({ where: { organizationId: { in: orgs } } });
+    await tx.billingPeriod.deleteMany({ where: { organizationId: { in: orgs } } });
+    await tx.account.deleteMany({ where: { organizationId: { in: orgs } } });
+    await tx.organizationMembership.deleteMany({ where: { organizationId: { in: orgs } } });
+    await tx.user.deleteMany({ where: { id: { in: [userA, userB] } } });
+    await tx.organization.deleteMany({ where: { id: { in: orgs } } });
   });
-  await admin.user.deleteMany({ where: { id: { in: [userA, userB] } } });
-  await admin.organization.deleteMany({ where: { id: { in: [orgA, orgB] } } });
   await Promise.all([admin.$disconnect(), app.$disconnect()]);
 });
 
@@ -163,15 +240,34 @@ describe('aislamiento multi-tenant (RLS)', () => {
     ).rejects.toThrow(/permission denied/);
   });
 
-  it('el club A sí puede cambiar el rol de sus propias membresías', async () => {
-    const updated = await withTenant(
-      orgA,
-      (tx) =>
-        tx.organizationMembership.update({ where: { id: membershipA }, data: { role: 'ADMIN' } }),
-      app,
-    );
+  it('el club A no puede cambiar el rol de sus membresías (escalada cerrada)', async () => {
+    await expect(
+      withTenant(
+        orgA,
+        (tx) =>
+          tx.organizationMembership.update({ where: { id: membershipA }, data: { role: 'ADMIN' } }),
+        app,
+      ),
+    ).rejects.toThrow(/permission denied/);
 
-    expect(updated.role).toBe('ADMIN');
+    const row = await admin.organizationMembership.findUniqueOrThrow({ where: { id: membershipA } });
+    expect(row.role).toBe('OWNER');
+  });
+
+  it('un ADMIN no puede autoascenderse a OWNER', async () => {
+    await admin.organizationMembership.update({ where: { id: membershipA }, data: { role: 'ADMIN' } });
+    try {
+      await expect(
+        withTenant(
+          orgA,
+          (tx) =>
+            tx.organizationMembership.update({ where: { id: membershipA }, data: { role: 'OWNER' } }),
+          app,
+        ),
+      ).rejects.toThrow(/permission denied/);
+    } finally {
+      await admin.organizationMembership.update({ where: { id: membershipA }, data: { role: 'OWNER' } });
+    }
   });
 
   it('el club A no puede modificar la organización del club B', async () => {
@@ -212,5 +308,164 @@ describe('aislamiento multi-tenant (RLS)', () => {
     await expect(withTenant('club-a', (tx) => tx.organization.findMany(), app)).rejects.toThrow(
       /UUID/,
     );
+  });
+});
+
+describe('aislamiento multi-tenant de los registros de dinero (RLS)', () => {
+  it('el club A ve sus propias filas de cada tabla de dinero (el contexto funciona)', async () => {
+    const [periods, charges, payments, allocations] = await withTenant(orgA, (tx) =>
+      Promise.all([
+        tx.billingPeriod.findMany({ where: { organizationId: orgA } }),
+        tx.charge.findMany({ where: { organizationId: orgA } }),
+        tx.payment.findMany({ where: { organizationId: orgA } }),
+        tx.paymentAllocation.findMany({ where: { organizationId: orgA } }),
+      ]),
+      app,
+    );
+
+    expect(periods.map((r) => r.id)).toContain(periodA);
+    expect(charges.map((r) => r.id)).toContain(chargeA);
+    expect(payments.map((r) => r.id)).toContain(paymentA);
+    expect(allocations.map((r) => r.id)).toContain(allocationA);
+  });
+
+  it('con el contexto del club A, no se ve ninguna fila del club B en billing_periods, charges, payments ni payment_allocations', async () => {
+    const [periods, charges, payments, allocations] = await withTenant(orgA, (tx) =>
+      Promise.all([
+        tx.billingPeriod.findMany({ where: { id: periodB } }),
+        tx.charge.findMany({ where: { id: chargeB } }),
+        tx.payment.findMany({ where: { id: paymentB } }),
+        tx.paymentAllocation.findMany({ where: { id: allocationB } }),
+      ]),
+      app,
+    );
+
+    expect(periods).toEqual([]);
+    expect(charges).toEqual([]);
+    expect(payments).toEqual([]);
+    expect(allocations).toEqual([]);
+  });
+
+  it('un findMany sin filtro por club, con el contexto del club A, no devuelve filas del club B', async () => {
+    const [periods, charges, payments, allocations] = await withTenant(orgA, (tx) =>
+      Promise.all([
+        tx.billingPeriod.findMany(),
+        tx.charge.findMany(),
+        tx.payment.findMany(),
+        tx.paymentAllocation.findMany(),
+      ]),
+      app,
+    );
+
+    const everyone = [...periods, ...charges, ...payments, ...allocations];
+    expect(everyone.filter((r) => r.organizationId === orgB)).toEqual([]);
+  });
+
+  it('con el contexto del club A, actualizar filas del club B no modifica nada', async () => {
+    // billing_periods tiene UPDATE concedido: RLS filtra la fila y no matchea nada.
+    const periodResult = await withTenant(
+      orgA,
+      (tx) => tx.billingPeriod.updateMany({ where: { id: periodB }, data: { status: 'CLOSED' } }),
+      app,
+    );
+    expect(periodResult.count).toBe(0);
+
+    // charges, payments y payment_allocations no tienen UPDATE concedido al rol
+    // de runtime: la base rechaza la sentencia antes de llegar a RLS.
+    await expect(
+      withTenant(orgA, (tx) => tx.charge.updateMany({ where: { id: chargeB }, data: { concept: 'x' } }), app),
+    ).rejects.toThrow(/permission denied/);
+    await expect(
+      withTenant(orgA, (tx) => tx.payment.updateMany({ where: { id: paymentB }, data: { notes: 'x' } }), app),
+    ).rejects.toThrow(/permission denied/);
+    await expect(
+      withTenant(
+        orgA,
+        (tx) => tx.paymentAllocation.updateMany({ where: { id: allocationB }, data: { amountCents: 1n } }),
+        app,
+      ),
+    ).rejects.toThrow(/permission denied/);
+
+    // Verificación con el rol de migraciones: nada cambió.
+    const [period, charge, payment] = await Promise.all([
+      admin.billingPeriod.findUniqueOrThrow({ where: { id: periodB } }),
+      admin.charge.findUniqueOrThrow({ where: { id: chargeB } }),
+      admin.payment.findUniqueOrThrow({ where: { id: paymentB } }),
+    ]);
+    expect(period.status).toBe('OPEN');
+    expect(charge.concept).toBe('Cuota B');
+    expect(payment.notes).toBeNull();
+  });
+
+  it('el club A no puede borrar filas de dinero (ni propias ni ajenas): no hay DELETE concedido', async () => {
+    const where = { where: { organizationId: { in: [orgA, orgB] } } };
+    await expect(withTenant(orgA, (tx) => tx.billingPeriod.deleteMany(where), app)).rejects.toThrow(/permission denied/);
+    await expect(withTenant(orgA, (tx) => tx.charge.deleteMany(where), app)).rejects.toThrow(/permission denied/);
+    await expect(withTenant(orgA, (tx) => tx.payment.deleteMany(where), app)).rejects.toThrow(/permission denied/);
+    await expect(withTenant(orgA, (tx) => tx.paymentAllocation.deleteMany(where), app)).rejects.toThrow(/permission denied/);
+  });
+
+  it('el club A no puede insertar filas en el club B (WITH CHECK de RLS)', async () => {
+    await expect(
+      withTenant(
+        orgA,
+        (tx) =>
+          tx.charge.create({
+            data: {
+              organizationId: orgB, accountId: accountA, billingPeriodId: periodB, type: 'FEE',
+              concept: 'Inyectada', amountCents: 100n, dueDate: new Date('2099-01-10'),
+            },
+          }),
+        app,
+      ),
+    ).rejects.toThrow(/row-level security/);
+
+    await expect(
+      withTenant(
+        orgA,
+        (tx) =>
+          tx.payment.create({
+            data: { organizationId: orgB, accountId: accountA, amountCents: 100n, method: 'CASH', paidAt: new Date() },
+          }),
+        app,
+      ),
+    ).rejects.toThrow(/row-level security/);
+
+    await expect(
+      withTenant(
+        orgA,
+        (tx) =>
+          tx.billingPeriod.create({
+            data: { organizationId: orgB, year: 2098, month: 2, dueDate: new Date('2098-02-10') },
+          }),
+        app,
+      ),
+    ).rejects.toThrow(/row-level security/);
+
+    await expect(
+      withTenant(
+        orgA,
+        (tx) =>
+          tx.paymentAllocation.create({
+            data: { organizationId: orgB, paymentId: paymentB, chargeId: chargeB, amountCents: 1n },
+          }),
+        app,
+      ),
+      // El trigger del ledger valida el pago primero: como es ajeno, no es visible.
+    ).rejects.toThrow(/row-level security|inexistente/);
+  });
+
+  it('el club A no puede aplicar un pago propio a un cargo del club B', async () => {
+    // Pago y cargo de distintos clubes: la FK compuesta o la política lo rechazan.
+    await expect(
+      withTenant(
+        orgA,
+        (tx) =>
+          tx.paymentAllocation.create({
+            data: { organizationId: orgA, paymentId: paymentA, chargeId: chargeB, amountCents: 1n },
+          }),
+        app,
+      ),
+    ).rejects.toThrow();
   });
 });

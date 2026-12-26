@@ -5,7 +5,7 @@ import { tenantRoute } from '../../shared/http/routes';
 import { cents, dateOnly, optionalText, parseWith, text, uuid } from '../../shared/validation/body';
 import { parseUuid } from '../../shared/validation/ids';
 import { aiMetrics } from '../ai/ai.service';
-import type { SessionAuth } from '../auth/router';
+import type { SessionAuth } from '../../shared/types/session-auth';
 import { addTransfers, confirmTransfer, discardTransfer, listTransfers } from './transfers.service';
 
 const newTransfers = z.object({

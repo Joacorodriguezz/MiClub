@@ -67,11 +67,14 @@ let orgB: string;
 let club: ReturnType<typeof apiAs>;
 const runJobs = () => drainJobs(client, createJobHandlers(services));
 
+// El cuerpo de las respuestas es JSON sin tipar: el test lo recorre por propiedad.
+/* eslint-disable @typescript-eslint/no-explicit-any */
 async function ok<T extends { status: number; body: any }>(pending: PromiseLike<T>, status = 200): Promise<any> {
   const res = await pending;
   expect(res.status, JSON.stringify(res.body)).toBe(status);
   return res.body;
 }
+/* eslint-enable @typescript-eslint/no-explicit-any */
 
 function notify(paymentId: string, overrides: { id?: string; secret?: string } = {}) {
   const ts = '1700000000';

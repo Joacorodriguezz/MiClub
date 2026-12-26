@@ -9,7 +9,7 @@ import { asyncHandler } from '../../shared/http/async-handler';
 import { serialize, tenantRoute } from '../../shared/http/routes';
 import { whatsappNumber } from '../../shared/utils/text';
 import { parseWith, text, uuid } from '../../shared/validation/body';
-import type { SessionAuth } from '../auth/router';
+import type { SessionAuth } from '../../shared/types/session-auth';
 import { listBalances } from '../finance/balances.service';
 import {
   connectAccount, connectUrl, disconnectAccount, paymentLinks, publicStatement, requireOnline, startCheckout,

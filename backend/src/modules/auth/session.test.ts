@@ -64,4 +64,15 @@ describe('GET /session sin base', () => {
     expect(badOrg.status).toBe(400);
     expect(badOrg.body).toEqual({ error: 'Organización inválida' });
   });
+
+  it('GET /session/organizaciones sin auth responde 503, y sin token 401 sin consultar la base', async () => {
+    const unconfigured = await request(createApp()).get('/session/organizaciones');
+    expect(unconfigured.status).toBe(503);
+
+    process.env.SUPABASE_URL = 'http://127.0.0.1:54321';
+    const app = createApp({ auth: { runtimeClient: untouchedClient(), keys } });
+    const missing = await request(app).get('/session/organizaciones');
+    expect(missing.status).toBe(401);
+    expect(missing.body).toEqual({ error: 'No autorizado' });
+  });
 });

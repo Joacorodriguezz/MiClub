@@ -10,7 +10,7 @@ import { parseWith, text } from '../../shared/validation/body';
 import { parseUuid } from '../../shared/validation/ids';
 import { audit } from '../audit/audit.service';
 import { getUser, requireUser } from '../auth/requireUser';
-import type { SessionAuth } from '../auth/router';
+import type { SessionAuth } from '../../shared/types/session-auth';
 
 const color = z.string().trim().toLowerCase().regex(/^#[0-9a-f]{6}$/, 'El color no es válido');
 const newOrganization = z.object({ name: text(120), color: color.optional() });

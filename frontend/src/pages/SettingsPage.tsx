@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useClub, useClubQuery } from '../features/auth/AuthContext';
 import { ColorField } from '../features/organizations/ColorField';
 import { NewClub } from '../layouts/OrganizationLayout/OrganizationLayout';
+import { roleLabel } from '../features/organizations/roles';
 import { Confirm, Dialog } from '../shared/components/Dialog';
 import { PageHeader } from '../shared/components/layout';
 import { Field, Loaded, Money, Notice, Section, Table } from '../shared/components/ui';
@@ -9,7 +10,6 @@ import { useAction } from '../shared/hooks/useQuery';
 import type { MercadoPago, Role } from '../shared/types/api';
 import { moment } from '../shared/utils/format';
 
-const ROLES = { OWNER: 'Dueño', ADMIN: 'Administrador' };
 
 export function SettingsPage() {
   const { club, selectClub, reloadClubs } = useClub();
@@ -154,7 +154,7 @@ function Members({ owner }: { owner: boolean }) {
           <ul className="rows">
             {members.map((m) => (
               <li key={m.id} className="line">
-                <span>{m.email} <span className="tag">{ROLES[m.role]}</span></span>
+                <span>{m.email} <span className="tag">{roleLabel(m.role)}</span></span>
                 {owner && <Confirm label="Quitar" title={`Quitar a ${m.email}`} question="Pierde el acceso en el momento. Lo que hizo queda en la actividad." disabled={busy}
                   onConfirm={() => void run(async () => { await api(`/members/${m.id}`, { method: 'DELETE' }); query.reload(); })} />}
               </li>
@@ -174,7 +174,7 @@ function Members({ owner }: { owner: boolean }) {
           });
         }}>
           <Field label="Email" hint="Tiene que haber creado su cuenta antes."><input name="email" type="email" required /></Field>
-          <Field label="Rol"><select name="role"><option value="ADMIN">Administrador</option><option value="OWNER">Dueño</option></select></Field>
+          <Field label="Rol"><select name="role"><option value="ADMIN">{roleLabel('ADMIN')}</option><option value="OWNER">{roleLabel('OWNER')}</option></select></Field>
           <button className="secondary" disabled={busy}>Sumar persona</button>
         </form>
       )}

@@ -5,10 +5,13 @@ import { badRequest, HttpError } from '../../shared/errors/http-error';
 import { tenantRoute } from '../../shared/http/routes';
 import { parseWith } from '../../shared/validation/body';
 import { parseUuid } from '../../shared/validation/ids';
-import type { SessionAuth } from '../auth/router';
+import type { SessionAuth } from '../../shared/types/session-auth';
 import { MAX_FILE_BYTES, readSpreadsheet } from './file';
 import { confirmBatch, correctPlan, createBatch, findBatch, previewBatch } from './imports.service';
 import { planSchema } from './plan';
+
+/** Confirmar un padrón grande escribe miles de filas; el límite de 5 s de Prisma no alcanza. */
+const CONFIRM_TRANSACTION_TIMEOUT_MS = 60_000;
 
 const rowList = z.array(z.number().int().min(0)).max(5000).default([]);
 const confirmation = z.object({
@@ -18,7 +21,7 @@ const confirmation = z.object({
 /** Importador de padrón (IA-1): archivo → plan → previsualización → confirmación. */
 export function createImportsRouter(services: Services | undefined, auth?: SessionAuth): Router {
   const router = Router();
-  const [guard, upload] = tenantRoute(
+  const [guard, role, upload] = tenantRoute(
     auth,
     async ({ req, organizationId, run, userId }) => {
       if (!services) throw new HttpError(503, 'Servicio no configurado');
@@ -37,7 +40,7 @@ export function createImportsRouter(services: Services | undefined, auth?: Sessi
     { status: 201 },
   );
   // La sesión se valida antes de recibir el archivo.
-  router.post('/imports', guard!, express.raw({ type: () => true, limit: MAX_FILE_BYTES }), upload!);
+  router.post('/imports', guard!, role!, express.raw({ type: () => true, limit: MAX_FILE_BYTES }), upload!);
 
   router.get(
     '/imports/:id',
@@ -59,7 +62,10 @@ export function createImportsRouter(services: Services | undefined, auth?: Sessi
     tenantRoute(auth, ({ req, organizationId, run, userId }) => {
       const id = parseUuid(req.params.id, 'id');
       const input = parseWith(confirmation, req.body);
-      return run(async (tx) => confirmBatch(tx, organizationId, id, input, await userId(tx)));
+      // Crea todas las cuentas y personas del archivo en una transacción.
+      return run(async (tx) => confirmBatch(tx, organizationId, id, input, await userId(tx)), {
+        timeoutMs: CONFIRM_TRANSACTION_TIMEOUT_MS,
+      });
     }),
   );
   return router;

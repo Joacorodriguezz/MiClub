@@ -10,7 +10,8 @@ export interface NewManualPayment {
   accountId: string;
   amountCents: bigint;
   method: Exclude<PaymentMethod, 'MERCADO_PAGO'>;
-  paidAt: Date;
+  /** `null` si el cliente no mandó `paidAt`: se usa la hora del servidor al crear. */
+  paidAt: Date | null;
   externalReference: string | null;
   notes: string | null;
   /** Cargo a cancelar primero. Lo que sobre se aplica del más viejo al más nuevo. */
@@ -24,12 +25,23 @@ export interface RecordedPayment {
   replayed: boolean;
 }
 
-function samePayment(existing: Payment, input: NewManualPayment): boolean {
+/**
+ * Compara un reintento con el pago ya registrado con la misma Idempotency-Key.
+ * Compara todos los datos que el cliente mandó. Si no mandó `paidAt`, no hay
+ * con qué comparar (el servidor pone la hora del primer intento), así que no se
+ * compara.
+ */
+export function samePayment(
+  existing: Pick<Payment, 'accountId' | 'amountCents' | 'method' | 'externalReference' | 'paidAt' | 'notes'>,
+  input: NewManualPayment,
+): boolean {
   return (
     existing.accountId === input.accountId &&
     existing.amountCents === input.amountCents &&
     existing.method === input.method &&
-    existing.externalReference === input.externalReference
+    existing.externalReference === input.externalReference &&
+    existing.notes === input.notes &&
+    (input.paidAt === null || existing.paidAt.getTime() === input.paidAt.getTime())
   );
 }
 
@@ -64,7 +76,9 @@ export async function recordManualPayment(
     if (existing) {
       const { allocations, ...payment } = existing;
       if (!samePayment(payment, input)) {
-        throw conflict('Esta clave de operación ya se usó para un pago distinto');
+        throw conflict(
+          'La Idempotency-Key ya se usó para un pago con otros datos (cuenta, monto, método, fecha, referencia o notas)',
+        );
       }
       return {
         payment,
@@ -85,7 +99,7 @@ export async function recordManualPayment(
   let payment: Payment;
   try {
     payment = await tx.payment.create({
-      data: { organizationId, ...data, recordedByUserId },
+      data: { organizationId, ...data, paidAt: data.paidAt ?? new Date(), recordedByUserId },
     });
   } catch (err) {
     if (isUniqueViolation(err)) {

@@ -2,8 +2,10 @@ import { type Request, type Response, Router } from 'express';
 import { badRequest, notFound } from '../../shared/errors/http-error';
 import { asyncHandler } from '../../shared/http/async-handler';
 import { tenantRoute } from '../../shared/http/routes';
-import type { SessionAuth } from '../auth/router';
-import { currentUserId, getTenant, tenantGuard } from '../../shared/http/tenant-context';
+import type { SessionAuth } from '../../shared/types/session-auth';
+import { requireRole } from '../auth/requireRole';
+import { tenantGuard } from '../auth/tenant-guard';
+import { currentUserId, getTenant } from '../../shared/http/tenant-context';
 import { centsToNumber, parseAmountCents } from '../../shared/utils/money';
 import { parseUuid } from '../../shared/validation/ids';
 import { type NewManualPayment, recordManualPayment, reverseManualPayment } from './payments.service';
@@ -26,7 +28,7 @@ function parseManualPayment(accountId: string, raw: Record<string, unknown>): Ne
     throw badRequest(`method tiene que ser uno de: ${MANUAL_METHODS.join(', ')}`);
   }
 
-  let paidAt = new Date();
+  let paidAt: Date | null = null;
   if (raw.paidAt !== undefined) {
     if (typeof raw.paidAt !== 'string' || !ISO_WITH_OFFSET.test(raw.paidAt)) {
       throw badRequest('paidAt tiene que ser una fecha y hora ISO 8601 con zona horaria');
@@ -51,10 +53,14 @@ function parseManualPayment(accountId: string, raw: Record<string, unknown>): Ne
 export function createPaymentsRouter(auth?: SessionAuth): Router {
   const router = Router();
   const requireTenant = tenantGuard(auth);
+  // Punto de extensión: hoy OWNER y ADMIN pasan. OWNER asigna permisos a roles
+  // administrativos (tesorero, cobrador); el modelo granular va en un PR aparte.
+  const requireCobranza = requireRole('OWNER', 'ADMIN');
 
   router.post(
     '/accounts/:accountId/payments',
     requireTenant,
+    requireCobranza,
     asyncHandler(async (req: Request, res: Response) => {
       const { organizationId, authUserId, run } = getTenant(req);
       const accountId = parseUuid(req.params.accountId, 'accountId');
@@ -92,6 +98,7 @@ export function createPaymentsRouter(auth?: SessionAuth): Router {
   router.post(
     '/accounts/:accountId/payments/:paymentId/reversal',
     requireTenant,
+    requireCobranza,
     asyncHandler(async (req: Request, res: Response) => {
       const { organizationId, authUserId, run } = getTenant(req);
       const accountId = parseUuid(req.params.accountId, 'accountId');

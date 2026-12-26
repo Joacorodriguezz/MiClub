@@ -4,7 +4,7 @@ import { badRequest, conflict, notFound } from '../../shared/errors/http-error';
 import { formatDateOnly } from '../../shared/utils/dates';
 import { audit } from '../audit/audit.service';
 import { requireAccount } from '../people/people.service';
-import type { ChargeToIssue } from './billing-periods.service';
+import { type ChargeToIssue, defaultChargeConcept } from './billing-periods.service';
 import { allocateOpenBalance, lockAccount } from './ledger.service';
 
 export interface FeePreview {
@@ -76,7 +76,7 @@ export async function previewFees(
     byAccount.set(p.accountId, entry);
   }
 
-  const label = `Cuota ${String(period.month).padStart(2, '0')}/${period.year}`;
+  const label = defaultChargeConcept(period);
   const items: FeePreview['items'] = [];
   let exemptCount = 0;
   for (const [accountId, { accountName, names, amountCents }] of byAccount) {

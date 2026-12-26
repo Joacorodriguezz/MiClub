@@ -60,7 +60,7 @@ Referencia: [Vite on Vercel](https://vercel.com/docs/frameworks/frontend/vite).
 ## 4. Pipeline (GitHub Actions)
 
 Los workflows no tienen URLs ni connection strings. Si falta un secret, el job de la API
-**falla**: un verde sin despliegue ya escondió una API vieja (AID-026).
+**falla**: un verde sin despliegue ya escondió una API vieja (AID-029).
 
 Orden, cuando alguien tenga las cuentas:
 

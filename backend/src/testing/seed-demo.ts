@@ -14,6 +14,8 @@ import { todayInArgentina } from '../shared/utils/dates';
  */
 const LAST = ['Gómez', 'Pérez', 'Ruiz', 'Acosta', 'Benítez', 'Sosa', 'Molina', 'Ferreyra', 'Ledesma', 'Ojeda'];
 const FIRST = ['Ana', 'Luis', 'Marta', 'Juan', 'Sofía', 'Pedro', 'Elena', 'Bruno'];
+/** El seed escribe decenas de cuentas y pagos en una transacción: el límite de 5 s no alcanza. */
+const SEED_TRANSACTION_TIMEOUT_MS = 120_000;
 const day = (year: number, month: number, date: number) => new Date(Date.UTC(year, month - 1, date));
 
 async function seed(client: PrismaClient, organizationId: string): Promise<string> {
@@ -48,7 +50,7 @@ async function seed(client: PrismaClient, organizationId: string): Promise<strin
       ids.push((await createAccount(tx, organizationId, { phone: `221 000${String(1000 + i)}`, people }, userId)).id);
     }
     return ids;
-  }, client);
+  }, client, { timeoutMs: SEED_TRANSACTION_TIMEOUT_MS });
 
   for (const [index, period] of months.entries()) {
     await withTenant(organizationId, async (tx) => {
@@ -65,7 +67,7 @@ async function seed(client: PrismaClient, organizationId: string): Promise<strin
           externalReference: null, notes: null,
         }, userId);
       }
-    }, client);
+    }, client, { timeoutMs: SEED_TRANSACTION_TIMEOUT_MS });
   }
   return `${accountIds.length} cuentas y ${months.length} períodos`;
 }

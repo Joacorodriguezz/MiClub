@@ -4,12 +4,21 @@ import { z } from 'zod';
 import { badRequest, conflict } from '../../shared/errors/http-error';
 import { tenantRoute } from '../../shared/http/routes';
 import { formatDateOnly, parseDateOnly } from '../../shared/utils/dates';
+import { parseAmountCents } from '../../shared/utils/money';
 import { cents, dateOnly, parseWith, text } from '../../shared/validation/body';
 import { parseUuid } from '../../shared/validation/ids';
 import { audit } from '../audit/audit.service';
-import type { SessionAuth } from '../auth/router';
+import type { SessionAuth } from '../../shared/types/session-auth';
 import { getDashboard } from './balances.service';
-import { createBillingPeriod, issueBillingPeriod, listBillingPeriods } from './billing-periods.service';
+import {
+  type ChargeToIssue,
+  createBillingPeriod,
+  defaultChargeConcept,
+  issueBillingPeriod,
+  listBillingPeriods,
+  PERIOD_YEAR_MAX,
+  PERIOD_YEAR_MIN,
+} from './billing-periods.service';
 import { adjustCharge, createCharge, previewFees } from './fees.service';
 import { getAccountStatement } from './ledger.service';
 
@@ -26,19 +35,67 @@ const adjustment = z.object({
   reason: text(1000),
 });
 
+const MAX_CHARGES_PER_ISSUE = 5000;
+const MAX_CONCEPT_LENGTH = 200;
+/**
+ * La emisión escribe muchos cargos y aplicaciones en una sola transacción. Con
+ * el timeout por defecto de Prisma (5 s) un club grande se cortaría a mitad de
+ * camino. Solo las operaciones masivas (esta y la confirmación de una importación)
+ * tienen timeout propio; el resto usa el valor por defecto.
+ */
+export const ISSUE_TRANSACTION_TIMEOUT_MS = 60_000;
+
 function body(req: Request): Record<string, unknown> {
   return typeof req.body === 'object' && req.body !== null ? req.body : {};
 }
 
-function parsePeriodInput(raw: Record<string, unknown>) {
+export function parsePeriodInput(raw: Record<string, unknown>) {
   const { year, month } = raw;
-  if (typeof year !== 'number' || !Number.isInteger(year) || year < 2000 || year > 2100) {
-    throw badRequest('year tiene que ser un año entre 2000 y 2100');
+  if (typeof year !== 'number' || !Number.isInteger(year) || year < PERIOD_YEAR_MIN || year > PERIOD_YEAR_MAX) {
+    throw badRequest(`year tiene que ser un año entre ${PERIOD_YEAR_MIN} y ${PERIOD_YEAR_MAX}`);
   }
   if (typeof month !== 'number' || !Number.isInteger(month) || month < 1 || month > 12) {
     throw badRequest('month tiene que ser un número de mes entre 1 y 12');
   }
-  return { year, month, dueDate: parseDateOnly(raw.dueDate, 'dueDate') };
+  const dueDate = parseDateOnly(raw.dueDate, 'dueDate');
+  const periodMonth = `${year}-${String(month).padStart(2, '0')}`;
+  if (!formatDateOnly(dueDate).startsWith(`${periodMonth}-`)) {
+    throw badRequest(`dueDate tiene que caer en el mes del período (${periodMonth})`);
+  }
+  return { year, month, dueDate };
+}
+
+/**
+ * Valida una lista de cuotas explícitas (`accountId`, `amountCents`, `concept`).
+ * La ruta de emisión ya no la usa: los montos salen del padrón, nunca del cliente
+ * (`previewFees`). Se conserva con su test de contrato porque fija el límite de
+ * 200 caracteres del concepto y el concepto por defecto "Cuota MM/YYYY".
+ */
+export function parseChargesToIssue(raw: unknown, period: { year: number; month: number } | null): ChargeToIssue[] {
+  if (!Array.isArray(raw) || raw.length === 0 || raw.length > MAX_CHARGES_PER_ISSUE) {
+    throw badRequest(`charges tiene que ser una lista de 1 a ${MAX_CHARGES_PER_ISSUE} cuotas`);
+  }
+  const seen = new Set<string>();
+  return raw.map((item: unknown, index: number) => {
+    const entry = typeof item === 'object' && item !== null ? (item as Record<string, unknown>) : {};
+    const accountId = parseUuid(entry.accountId, `charges[${index}].accountId`);
+    if (seen.has(accountId)) {
+      throw badRequest(`La cuenta ${accountId} aparece dos veces`);
+    }
+    seen.add(accountId);
+    if (typeof entry.concept === 'string' && entry.concept.length > MAX_CONCEPT_LENGTH) {
+      throw badRequest(`charges[${index}].concept tiene que tener hasta ${MAX_CONCEPT_LENGTH} caracteres`);
+    }
+    const concept =
+      typeof entry.concept === 'string' && entry.concept.trim() !== ''
+        ? entry.concept.trim()
+        : defaultChargeConcept(period);
+    return {
+      accountId,
+      amountCents: parseAmountCents(entry.amountCents, `charges[${index}].amountCents`),
+      concept,
+    };
+  });
 }
 
 export function serializeBillingPeriod(p: BillingPeriod) {
@@ -131,7 +188,7 @@ export function createFinanceRouter(auth?: SessionAuth): Router {
           skippedCount: preview.alreadyIssuedCount,
           allocatedCount: result.allocatedCount,
         };
-      });
+      }, { timeoutMs: ISSUE_TRANSACTION_TIMEOUT_MS });
     }),
   );
 
