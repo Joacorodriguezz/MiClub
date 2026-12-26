@@ -38,8 +38,8 @@ let userC: string;
 let privateKey: KeyLike;
 let keys: JWTVerifyGetKey;
 
-async function sign(authUserId: string): Promise<string> {
-  return new SignJWT({ sub: authUserId, role: 'authenticated', email: `persona-${suffix}@test.local` })
+async function sign(authUserId: string, email = `persona-${suffix}@test.local`): Promise<string> {
+  return new SignJWT({ sub: authUserId, role: 'authenticated', email })
     .setProtectedHeader({ alg: 'ES256', kid: 'test-key' })
     .setIssuer(ISSUER)
     .setAudience('authenticated')
@@ -146,24 +146,24 @@ describe('GET /session (integración)', () => {
   });
 });
 
-describe('GET /session/organizaciones (integración)', () => {
+describe('GET /api/v1/me/organizations (integración)', () => {
   const app = createApp({ auth: { runtimeClient: runtime, keys: testKeys } });
 
   it('lista solo los clubes del usuario del token, sin email', async () => {
     const response = await request(app)
-      .get('/session/organizaciones')
-      .set('Authorization', `Bearer ${await sign(authA)}`);
+      .get('/api/v1/me/organizations')
+      .set('Authorization', `Bearer ${await sign(authA, `a-${suffix}@test.local`)}`);
 
     expect(response.status).toBe(200);
-    expect(response.body).toEqual({ organizations: [{ id: orgA, name: 'Club A', role: 'OWNER' }] });
+    expect(response.body).toEqual({ organizations: [{ id: orgA, name: 'Club A', role: 'OWNER', color: null }] });
     expect(JSON.stringify(response.body)).not.toContain('@');
     expect(JSON.stringify(response.body)).not.toContain(orgB);
   });
 
   it('no lista clubes de una membresía dada de baja', async () => {
     const response = await request(app)
-      .get('/session/organizaciones')
-      .set('Authorization', `Bearer ${await sign(authC)}`);
+      .get('/api/v1/me/organizations')
+      .set('Authorization', `Bearer ${await sign(authC, `c-${suffix}@test.local`)}`);
 
     expect(response.status).toBe(200);
     expect(response.body).toEqual({ organizations: [] });
