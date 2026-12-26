@@ -1,5 +1,5 @@
 import type { Request, RequestHandler } from 'express';
-import type { TenantTransaction } from '../../infrastructure/database/tenant';
+import type { TenantTransaction, TenantTransactionOptions } from '../../infrastructure/database/tenant';
 import { requireTenant as requireSession } from '../../modules/auth/requireTenant';
 import type { SessionAuth } from '../../modules/auth/router';
 import { HttpError } from '../errors/http-error';
@@ -12,7 +12,10 @@ import { HttpError } from '../errors/http-error';
 export interface TenantContext {
   organizationId: string;
   authUserId: string;
-  run: <T>(fn: (tx: TenantTransaction) => Promise<T>) => Promise<T>;
+  run: <T>(
+    fn: (tx: TenantTransaction) => Promise<T>,
+    options?: TenantTransactionOptions,
+  ) => Promise<T>;
 }
 
 const unauthorized = () =>

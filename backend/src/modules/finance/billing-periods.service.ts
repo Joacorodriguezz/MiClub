@@ -1,7 +1,7 @@
 import type { BillingPeriod } from '@prisma/client';
 import type { TenantTransaction } from '../../infrastructure/database/tenant';
 import { conflict, isUniqueViolation, notFound } from '../../shared/errors/http-error';
-import { allocateOpenBalance } from './ledger.service';
+import { allocateOpenBalances } from './ledger.service';
 
 export interface NewBillingPeriod {
   year: number;
@@ -98,22 +98,13 @@ export async function issueBillingPeriod(
         })
       : period;
 
-  const accountsWithPayments = await tx.payment.findMany({
-    where: { organizationId, accountId: { in: accountIds } },
-    select: { accountId: true },
-    distinct: ['accountId'],
-  });
-
-  let allocatedCount = 0;
-  for (const { accountId } of accountsWithPayments) {
-    const allocations = await allocateOpenBalance(tx, organizationId, accountId);
-    allocatedCount += allocations.length;
-  }
+  // Un bloque para todas las cuentas: no una ronda de consultas por cuenta.
+  const allocations = await allocateOpenBalances(tx, organizationId, accountIds);
 
   return {
     period: issuedPeriod,
     createdCount: count,
     skippedCount: items.length - count,
-    allocatedCount,
+    allocatedCount: allocations.length,
   };
 }

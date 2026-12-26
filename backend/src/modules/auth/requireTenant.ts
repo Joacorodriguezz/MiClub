@@ -1,7 +1,7 @@
 import type { PrismaClient } from '@prisma/client';
 import type { Request, RequestHandler, Response } from 'express';
 import type { JWTVerifyGetKey } from 'jose';
-import type { TenantTransaction } from '../../infrastructure/database/tenant';
+import type { TenantTransaction, TenantTransactionOptions } from '../../infrastructure/database/tenant';
 import { assertRuntimeConnection, RuntimeRoleRejected } from '../../infrastructure/database/runtimeClient';
 import { readAuthConfig, verifyAccessToken } from './accessToken';
 import { AuthUnavailableError, BadRequestError, ForbiddenError, HttpError, UnauthorizedError } from './errors';
@@ -15,7 +15,10 @@ export type SessionAuthContext = {
   role: MembershipRoleName;
 };
 
-export type WithTenant = <T>(fn: (tx: TenantTransaction) => Promise<T>) => Promise<T>;
+export type WithTenant = <T>(
+  fn: (tx: TenantTransaction) => Promise<T>,
+  options?: TenantTransactionOptions,
+) => Promise<T>;
 
 declare global {
   namespace Express {
@@ -82,9 +85,9 @@ async function attachTenant(
   }
 
   req.auth = { authUserId, organizationId, role };
-  req.withTenant = async (fn) => {
+  req.withTenant = async (fn, options) => {
     const { withTenant } = await import('../../infrastructure/database/tenant');
-    return withTenant(organizationId, fn, runtimeClient);
+    return withTenant(organizationId, fn, runtimeClient, options);
   };
 }
 

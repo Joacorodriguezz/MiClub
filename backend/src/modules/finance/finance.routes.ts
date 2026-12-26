@@ -17,6 +17,12 @@ import {
 import { type AccountStatement, getAccountStatement } from './ledger.service';
 
 const MAX_CHARGES_PER_ISSUE = 5000;
+/**
+ * La emisión escribe muchos cargos y aplicaciones en una sola transacción. Con
+ * el timeout por defecto de Prisma (5 s) un club grande podría cortarse a mitad
+ * de camino. Solo esta operación tiene timeout propio.
+ */
+export const ISSUE_TRANSACTION_TIMEOUT_MS = 30_000;
 
 function body(req: Request): Record<string, unknown> {
   return typeof req.body === 'object' && req.body !== null ? req.body : {};
@@ -142,7 +148,7 @@ export function createFinanceRouter(auth?: SessionAuth): Router {
         });
         const items = parseChargesToIssue(body(req).charges, period);
         return issueBillingPeriod(tx, organizationId, periodId, items, userId);
-      });
+      }, { timeoutMs: ISSUE_TRANSACTION_TIMEOUT_MS });
       res.json({
         billingPeriod: serializeBillingPeriod(result.period),
         createdCount: result.createdCount,
