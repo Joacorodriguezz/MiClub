@@ -16,6 +16,7 @@ import {
   PERIOD_YEAR_MAX,
   PERIOD_YEAR_MIN,
 } from './billing-periods.service';
+import { issueDisciplineFees, planDisciplineFees, usesDisciplines } from './discipline-billing.service';
 import { adjustCharge, createCharge, previewFees } from './fees.service';
 import { getAccountStatement } from './ledger.service';
 
@@ -113,7 +114,11 @@ export function createFinanceRouter(auth?: SessionAuth): Router {
     '/billing-periods/:periodId/preview',
     tenantRoute(auth, ({ req, organizationId, run }) => {
       const periodId = parseUuid(req.params.periodId, 'periodId');
-      return run((tx) => previewFees(tx, organizationId, periodId));
+      // Con disciplinas, la cuota sale de la cuota social y de cada inscripción, con sus descuentos.
+      return run(async (tx) =>
+        (await usesDisciplines(tx, organizationId))
+          ? planDisciplineFees(tx, organizationId, periodId)
+          : previewFees(tx, organizationId, periodId));
     }),
   );
 
@@ -125,8 +130,22 @@ export function createFinanceRouter(auth?: SessionAuth): Router {
       const periodId = parseUuid(req.params.periodId, 'periodId');
       const { expectedTotalCents } = parseWith(issueInput, req.body);
       return run(async (tx) => {
+        if (await usesDisciplines(tx, organizationId)) {
+          const result = await issueDisciplineFees(tx, organizationId, periodId, expectedTotalCents, await userId(tx));
+          return {
+            billingPeriod: serializeBillingPeriod(result.period),
+            createdCount: result.createdCount,
+            skippedCount: result.skippedCount,
+            allocatedCount: result.allocatedCount,
+            discountCount: result.discountCount,
+            discountCents: result.discountCents,
+          };
+        }
         // El lock va antes del cálculo: una emisión simultánea ve los cargos de la primera.
         await tx.$queryRaw`SELECT id FROM billing_periods WHERE id = ${periodId}::uuid AND organization_id = ${organizationId}::uuid FOR UPDATE`;
+        if ((await tx.charge.count({ where: { organizationId, billingPeriodId: periodId, personId: { not: null } } })) > 0) {
+          throw conflict('Este período ya se emitió por disciplinas: no se puede emitir por cuenta');
+        }
         const preview = await previewFees(tx, organizationId, periodId);
         if (preview.categoriesWithoutPrice.length > 0) {
           throw conflict(`Falta cargar el precio de: ${preview.categoriesWithoutPrice.join(', ')}`);

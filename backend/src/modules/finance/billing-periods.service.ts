@@ -1,4 +1,5 @@
 import type { BillingPeriod } from '@prisma/client';
+import { analyzeAfterBulk } from '../../infrastructure/database/stats';
 import type { TenantTransaction } from '../../infrastructure/database/tenant';
 import { conflict, isUniqueViolation, notFound } from '../../shared/errors/http-error';
 import { accountsWithCredit } from './balances.service';
@@ -130,6 +131,7 @@ export async function issueBillingPeriod(
     organizationId,
     await accountsWithCredit(tx, organizationId, accountIds),
   );
+  await analyzeAfterBulk(tx, count);
 
   return {
     period: issuedPeriod,

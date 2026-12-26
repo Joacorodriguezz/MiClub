@@ -4,6 +4,7 @@ import { badRequest, conflict, notFound } from '../../shared/errors/http-error';
 import { formatDateOnly } from '../../shared/utils/dates';
 import { audit } from '../audit/audit.service';
 import { requireAccount } from '../people/people.service';
+import { billsInMonth } from './billing-months';
 import { type ChargeToIssue, defaultChargeConcept } from './billing-periods.service';
 import { allocateOpenBalance, lockAccount } from './ledger.service';
 
@@ -46,9 +47,10 @@ export async function previewFees(
         account: { select: { name: true } }, category: { select: { name: true } },
       },
     }),
-    tx.$queryRaw<{ category_id: string; amount_cents: bigint }[]>`
-      SELECT DISTINCT ON (category_id) category_id, amount_cents FROM category_prices
-      WHERE organization_id = ${organizationId}::uuid
+    // Solo la cuota social (sin disciplina): el precio de cada disciplina lo usa la emisión por disciplinas.
+    tx.$queryRaw<{ category_id: string; amount_cents: bigint; billing_months: number[] | null }[]>`
+      SELECT DISTINCT ON (category_id) category_id, amount_cents, billing_months FROM category_prices
+      WHERE organization_id = ${organizationId}::uuid AND discipline_id IS NULL
       ORDER BY category_id, (valid_from <= ${dueDate}::date) DESC,
                CASE WHEN valid_from <= ${dueDate}::date THEN valid_from END DESC,
                valid_from ASC, created_at DESC`,
@@ -61,7 +63,8 @@ export async function previewFees(
     }),
   ]);
 
-  const priceOf = new Map(prices.map((p) => [p.category_id, p.amount_cents]));
+  // Un precio con meses de cobro que no incluyen este período no genera cuota (no es un precio faltante).
+  const priceOf = new Map(prices.map((p) => [p.category_id, billsInMonth(p.billing_months, period.month) ? p.amount_cents : 0n]));
   const alreadyIssued = new Set(issued.map((c) => c.accountId));
   const missing = new Set<string>();
   const byAccount = new Map<string, { accountName: string; names: string[]; amountCents: bigint }>();
