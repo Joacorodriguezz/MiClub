@@ -1,6 +1,7 @@
 import { BrowserRouter, Link, Navigate, Route, Routes } from 'react-router-dom';
 import { LoginPage } from '../pages/LoginPage';
 import { StatusPage } from '../pages/StatusPage';
+import { Notice } from '../shared/components';
 
 export function App() {
   return (
@@ -18,10 +19,8 @@ export function App() {
 function NotFound() {
   return (
     <main className="page">
-      <h1>MiClub</h1>
-      <p className="banner" role="alert">
-        Esta página no existe.
-      </p>
+      <h1 className="brand">MiClub</h1>
+      <Notice>Esta página no existe.</Notice>
       <p>
         <Link to="/">Volver al inicio</Link>
       </p>
