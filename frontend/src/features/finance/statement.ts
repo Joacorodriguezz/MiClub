@@ -53,7 +53,30 @@ export function isStatement(value: unknown, accountId: string): value is Stateme
       Number.isFinite(Date.parse(p.paidAt)) && cents(p.amountCents) && cents(p.appliedCents));
 }
 
-export function pesos(amount: number) {
-  const value = BigInt(amount);
-  return '$ ' + (value / 100n).toLocaleString('es-AR') + ',' + String(value % 100n).padStart(2, '0');
+// Sin decimales: los centavos se agregan a mano como texto, así no pasan por float.
+const pesosFormat = new Intl.NumberFormat('es-AR', {
+  style: 'currency', currency: 'ARS', minimumFractionDigits: 0, maximumFractionDigits: 0,
+});
+const dueDateFormat = new Intl.DateTimeFormat('es-AR', {
+  day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'America/Argentina/Buenos_Aires',
+});
+
+/**
+ * Importe en centavos (entero) a pesos. Intl formatea la parte entera (BigInt, sin float)
+ * y los dos dígitos de centavos se pegan como texto, así no hay pérdida de precisión
+ * aunque el monto sea grande.
+ */
+export function pesos(amountCents: number): string {
+  const cents = BigInt(amountCents);
+  const sign = cents < 0n ? '-' : '';
+  const abs = cents < 0n ? -cents : cents;
+  const whole = pesosFormat.format(abs / 100n);
+  const fraction = String(abs % 100n).padStart(2, '0');
+  return `${sign}${whole},${fraction}`;
+}
+
+/** Vencimiento (YYYY-MM-DD, fecha de Argentina) a dd/mm/aaaa sin corrimiento de día. */
+export function dueDate(value: string): string {
+  // Mediodía en Argentina: ninguna zona horaria puede cambiarle el día.
+  return dueDateFormat.format(new Date(`${value}T12:00:00-03:00`));
 }

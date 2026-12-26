@@ -39,9 +39,9 @@ export function StatusPage() {
   return (
     <main className="page">
       <h1>MiClub</h1>
-      <p className="lead">Estado de la API. Esta pantalla no pide datos de socios.</p>
+      <p className="lead">Estado técnico de la API. Esta pantalla no pide datos de socios.</p>
       <p className="nav">
-        <Link to="/ingresar">Entrar</Link>
+        <Link to="/">Volver al inicio</Link>
       </p>
 
       {apiUrl ? (

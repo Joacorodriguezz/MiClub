@@ -145,3 +145,27 @@ describe('GET /session (integración)', () => {
     expect(JSON.stringify(response.body)).not.toContain('Club');
   });
 });
+
+describe('GET /session/organizaciones (integración)', () => {
+  const app = createApp({ auth: { runtimeClient: runtime, keys: testKeys } });
+
+  it('lista solo los clubes del usuario del token, sin email', async () => {
+    const response = await request(app)
+      .get('/session/organizaciones')
+      .set('Authorization', `Bearer ${await sign(authA)}`);
+
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual({ organizations: [{ id: orgA, name: 'Club A', role: 'OWNER' }] });
+    expect(JSON.stringify(response.body)).not.toContain('@');
+    expect(JSON.stringify(response.body)).not.toContain(orgB);
+  });
+
+  it('no lista clubes de una membresía dada de baja', async () => {
+    const response = await request(app)
+      .get('/session/organizaciones')
+      .set('Authorization', `Bearer ${await sign(authC)}`);
+
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual({ organizations: [] });
+  });
+});
