@@ -1,9 +1,10 @@
 import { type Request, type Response, Router } from 'express';
 import { badRequest } from '../../shared/errors/http-error';
 import { asyncHandler } from '../../shared/http/async-handler';
-import type { SessionAuth } from '../auth/router';
+import type { SessionAuth } from '../../shared/types/session-auth';
 import { requireRole } from '../auth/requireRole';
-import { currentUserId, getTenant, tenantGuard } from '../../shared/http/tenant-context';
+import { tenantGuard } from '../auth/tenant-guard';
+import { currentUserId, getTenant } from '../../shared/http/tenant-context';
 import { centsToNumber, parseAmountCents } from '../../shared/utils/money';
 import { parseUuid } from '../../shared/validation/ids';
 import { type NewManualPayment, recordManualPayment } from './payments.service';
