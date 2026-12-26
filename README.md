@@ -78,7 +78,7 @@ roles de la API (**sin `BYPASSRLS`**), carga datos de demostración inventados y
 | Qué | Dirección |
 |---|---|
 | App (frontend) | http://localhost:5180 |
-| API | http://localhost:3100 (`/health`) |
+| API | http://localhost:3100 (`/health`). La web la llama por su mismo origen (`/api`, nginx reenvía): la sesión es una cookie `HttpOnly` y solo anda entrando por la app |
 | Postgres | `localhost:55432` (usuario `postgres`, contraseña `POSTGRES_PASSWORD` de tu `.env`) |
 
 Si alguno de esos puertos está ocupado, se cambia sin tocar el compose: `WEB_PORT=5181 API_PORT=3101 DB_PORT=55433 docker compose up --build`

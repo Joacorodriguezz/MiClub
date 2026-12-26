@@ -22,6 +22,13 @@ export interface AuthEnv {
 
 const stripSlash = (value: string) => value.trim().replace(/\/+$/, '');
 
+/** Orígenes del navegador de confianza: el del frontend y los de `CORS_ORIGIN`. Sin barra final. */
+export function readTrustedOrigins(env: NodeJS.ProcessEnv = process.env): string[] {
+  const frontendUrl = stripSlash(env.FRONTEND_URL || 'http://localhost:5173');
+  const origins = (env.CORS_ORIGIN ?? '').split(',').map((o) => stripSlash(o)).filter(Boolean);
+  return [...new Set([frontendUrl, ...origins])];
+}
+
 /** Null si falta algo de la identidad: sin identidad no hay auth (la API responde 503). */
 export function readAuthEnv(env: NodeJS.ProcessEnv = process.env): AuthEnv | null {
   const baseUrl = stripSlash(env.AUTH_BASE_URL ?? '');
@@ -29,11 +36,10 @@ export function readAuthEnv(env: NodeJS.ProcessEnv = process.env): AuthEnv | nul
   const secret = env.BETTER_AUTH_SECRET?.trim();
   if (!/^https?:\/\//.test(baseUrl) || !databaseUrl || !secret) return null;
   const frontendUrl = stripSlash(env.FRONTEND_URL || 'http://localhost:5173');
-  const origins = (env.CORS_ORIGIN ?? '').split(',').map((o) => stripSlash(o)).filter(Boolean);
   const hours = Number(env.AUTH_SESSION_HOURS ?? 12);
   return {
     baseUrl, databaseUrl, secret, frontendUrl,
-    trustedOrigins: [...new Set([frontendUrl, ...origins])],
+    trustedOrigins: readTrustedOrigins(env),
     sessionHours: Number.isFinite(hours) && hours > 0 ? hours : 12,
   };
 }

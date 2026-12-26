@@ -22,8 +22,11 @@ x-backend: &backend
     DATABASE_URL: postgresql://miclub_owner:${OWNER_PASSWORD:?Falta OWNER_PASSWORD - corré npm run local:init (genera el .env con valores aleatorios)}@db:5432/miclub
     RUNTIME_DATABASE_URL: postgresql://miclub_runtime:${RUNTIME_PASSWORD:?Falta RUNTIME_PASSWORD - corré npm run local:init (genera el .env con valores aleatorios)}@db:5432/miclub
     AUTH_DATABASE_URL: postgresql://miclub_auth:${AUTH_PASSWORD:?Falta AUTH_PASSWORD - corré npm run local:init (genera el .env con valores aleatorios)}@db:5432/miclub
-    # La API es el emisor de los tokens: su dirección PÚBLICA, la que ve el navegador.
-    AUTH_BASE_URL: http://localhost:${API_PORT:-3100}
+    # La web y la API comparten origen (nginx reenvía `/api`): la dirección PÚBLICA es la de la web.
+    # Es el emisor de los tokens y el origen de la cookie de sesión.
+    AUTH_BASE_URL: http://localhost:${WEB_PORT:-5180}
+    # Un salto de proxy (nginx) delante de la API: de ahí sale la IP real de los límites de intentos.
+    TRUST_PROXY: "1"
     BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?Falta BETTER_AUTH_SECRET - corré npm run local:init (genera el .env con valores aleatorios)}
     FRONTEND_URL: http://localhost:${WEB_PORT:-5180}
     CORS_ORIGIN: http://localhost:${WEB_PORT:-5180},http://127.0.0.1:${WEB_PORT:-5180}
@@ -132,8 +135,6 @@ services:
   web:
     build:
       context: ./frontend
-      args:
-        VITE_API_URL: http://localhost:${API_PORT:-3100}
     depends_on:
       api: { condition: service_healthy }
     ports:

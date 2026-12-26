@@ -1,37 +1,37 @@
-import { ApiError, readApiUrl } from '../../shared/api/client';
+import { ApiError } from '../../shared/api/client.ts';
 
 /**
- * Cliente de la identidad propia de MiClub (`/api/auth/*` de la API). Solo habla con la
- * API propia: no hay ningún servicio externo de autenticación.
+ * Cliente de la identidad propia de MiClub (`/api/auth/*`, el mismo origen que la página).
  *
- * El navegador guarda el TOKEN DE SESIÓN (opaco, dura horas) y pide con él un JWT de 5
- * minutos para cada llamada. Cerrar la sesión o cambiar la contraseña lo invalida en el
- * servidor al instante.
+ * La sesión vive en una cookie `HttpOnly` + `SameSite=Lax` que pone el servidor: el
+ * JavaScript de la página no la ve ni la guarda. Con ella se pide un JWT de 5 minutos
+ * (`/token`) que queda SOLO en memoria (ver `AuthContext`); recargar la página lo vuelve
+ * a pedir con la cookie. Cerrar la sesión o cambiar la contraseña la invalida en el
+ * servidor al instante. No hay ningún token en `localStorage`.
  */
-const SESSION_KEY = 'miclub.session';
 
-export const storedSession = {
-  read: () => localStorage.getItem(SESSION_KEY),
-  write: (token: string) => localStorage.setItem(SESSION_KEY, token),
-  clear: () => localStorage.removeItem(SESSION_KEY),
-};
+/** Antes de la cookie, el token de sesión se guardaba acá. Se borra de los navegadores que lo tengan. */
+const LEGACY_SESSION_KEY = 'miclub.session';
 
-function base(): string {
-  const url = readApiUrl();
-  if (!url) throw new ApiError(0, 'Falta configurar la dirección de la API (VITE_API_URL).');
-  return url;
+export function dropLegacySession(): void {
+  try {
+    localStorage.removeItem(LEGACY_SESSION_KEY);
+  } catch {
+    // Sin acceso al almacenamiento: no hay nada que borrar.
+  }
 }
 
-async function call(path: string, init: RequestInit & { session?: string | null } = {}): Promise<Response> {
-  const { session, headers, ...rest } = init;
+async function call(path: string, init: RequestInit = {}): Promise<Response> {
+  const { headers, ...rest } = init;
   try {
-    return await fetch(`${base()}/api/auth${path}`, {
+    return await fetch(`/api/auth${path}`, {
       ...rest,
       cache: 'no-store',
+      // Solo al propio origen: la cookie no viaja a ningún otro sitio.
+      credentials: 'same-origin',
       headers: {
         Accept: 'application/json',
         ...(rest.body ? { 'Content-Type': 'application/json' } : {}),
-        ...(session ? { Authorization: `Bearer ${session}` } : {}),
         ...headers,
       },
     });
@@ -42,26 +42,25 @@ async function call(path: string, init: RequestInit & { session?: string | null 
 
 const TOO_MANY = 'Demasiados intentos. Esperá unos minutos y probá de nuevo.';
 
-export async function signInRequest(email: string, password: string): Promise<string> {
+/** Ingresa. La cookie de sesión la pone el servidor en la respuesta; acá no se lee nada. */
+export async function signInRequest(email: string, password: string): Promise<void> {
   const response = await call('/sign-in/email', { method: 'POST', body: JSON.stringify({ email, password }) });
   if (response.status === 429) throw new ApiError(429, TOO_MANY);
   if (response.status === 401 || response.status === 400) throw new ApiError(401, 'El email o la contraseña no coinciden.');
-  const session = response.headers.get('set-auth-token');
-  if (!response.ok || !session) throw new ApiError(response.status, 'No se pudo ingresar. Probá de nuevo.');
-  return session;
+  if (!response.ok) throw new ApiError(response.status, 'No se pudo ingresar. Probá de nuevo.');
 }
 
-/** JWT de 5 minutos para esta sesión. 401 si la sesión ya no existe. */
-export async function fetchAccessToken(session: string): Promise<string> {
-  const response = await call('/token', { session });
+/** JWT de 5 minutos para la sesión de la cookie. 401 si no hay sesión o ya no existe. */
+export async function fetchAccessToken(): Promise<string> {
+  const response = await call('/token');
   if (response.status === 401 || response.status === 403) throw new ApiError(401, 'Tu sesión venció. Volvé a ingresar.');
   const body = (await response.json().catch(() => null)) as { token?: unknown } | null;
   if (!response.ok || typeof body?.token !== 'string') throw new ApiError(response.status, 'No se pudo renovar la sesión. Probá de nuevo.');
   return body.token;
 }
 
-export async function signOutRequest(session: string): Promise<void> {
-  await call('/sign-out', { method: 'POST', session, body: '{}' }).catch(() => undefined);
+export async function signOutRequest(): Promise<void> {
+  await call('/sign-out', { method: 'POST', body: '{}' }).catch(() => undefined);
 }
 
 /** La respuesta es la misma exista o no la cuenta: no se revela quién está registrado. */

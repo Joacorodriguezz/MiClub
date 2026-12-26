@@ -5,7 +5,7 @@ import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../../app';
 import { readAuthEnv } from '../../config/auth';
-import { adminClient, deleteOrganizations, GENEROUS_LIMITS, runtimeClient, TEST_AUTH_SECRET } from '../../testing/helpers';
+import { adminClient, deleteOrganizations, GENEROUS_LIMITS, cookieHeader, runtimeClient, TEST_AUTH_SECRET } from '../../testing/helpers';
 import { createIdentity, type Identity } from './identity';
 
 /**
@@ -68,9 +68,10 @@ async function signIn(email: string, password = PASSWORD, ip?: string) {
 async function login(email: string) {
   const res = await signIn(email);
   expect(res.status, JSON.stringify(res.body)).toBe(200);
-  const session = res.headers['set-auth-token'] as string;
-  expect(session).toBeTruthy();
-  const jwt = await request(app).get('/api/auth/token').set('Authorization', `Bearer ${session}`);
+  // La sesión es una cookie: ya no hay token de sesión en ningún header ni en el body.
+  const session = cookieHeader(res);
+  expect(session).toContain('session_token=');
+  const jwt = await request(app).get('/api/auth/token').set('Cookie', session);
   expect(jwt.status).toBe(200);
   return { session, jwt: jwt.body.token as string };
 }
@@ -110,6 +111,91 @@ describe('registro y claves', () => {
   });
 });
 
+describe('la sesión es una cookie HttpOnly', () => {
+  const sessionCookie = (res: request.Response) =>
+    ((res.headers['set-cookie'] ?? []) as unknown as string[]).find((cookie) => cookie.includes('session_token='))!;
+
+  it('solo viaja en una cookie HttpOnly + SameSite=Lax: ni en un header ni en el body', async () => {
+    const user = await newUser('cookie');
+    const res = await signIn(user.email);
+    expect(res.status).toBe(200);
+    const cookie = sessionCookie(res);
+    expect(cookie).toMatch(/HttpOnly/i);
+    expect(cookie).toMatch(/SameSite=Lax/i);
+    expect(cookie).toMatch(/Path=\//);
+    expect(cookie).not.toMatch(/;\s*Secure/i);
+    expect(res.headers['set-auth-token']).toBeUndefined();
+    const value = cookie.split(';')[0]!.split('=').slice(1).join('=');
+    expect(JSON.stringify(res.body)).not.toContain(decodeURIComponent(value).split('.')[0]!);
+    expect(res.body.token ?? null).toBeNull();
+  });
+
+  it('con una identidad "de producción" la cookie lleva Secure', async () => {
+    const secure = createIdentity({ env: readAuthEnv()!, limits: GENEROUS_LIMITS, secureCookies: true });
+    try {
+      const user = await newUser('segura');
+      const res = await request(appFor(secure)).post('/api/auth/sign-in/email').set('Origin', 'http://localhost:5173')
+        .send({ email: user.email, password: PASSWORD });
+      expect(res.status).toBe(200);
+      expect(sessionCookie(res)).toMatch(/;\s*Secure/i);
+      expect(sessionCookie(res)).toMatch(/HttpOnly/i);
+    } finally {
+      await secure.close();
+    }
+  });
+
+  it('el token de sesión no sirve como Bearer: solo la cookie abre la sesión', async () => {
+    const user = await newUser('sin-bearer');
+    const { session } = await login(user.email);
+    const value = decodeURIComponent(session.split('=').slice(1).join('='));
+    const asBearer = await request(app).get('/api/auth/token').set('Authorization', `Bearer ${value}`);
+    expect(asBearer.status).toBe(401);
+    expect((await request(app).get('/api/auth/token').set('Cookie', session)).status).toBe(200);
+  });
+});
+
+describe('CSRF: el origen se valida en todo lo que cambia estado', () => {
+  const EVIL = 'https://malo.example';
+
+  it('cerrar sesión con la cookie pero desde otro origen se rechaza y la sesión sigue viva', async () => {
+    const user = await newUser('csrf-salir');
+    const { session } = await login(user.email);
+    const out = await request(app).post('/api/auth/sign-out').set('Origin', EVIL).set('Cookie', session).send({});
+    expect(out.status).toBe(403);
+    expect((await request(app).get('/api/auth/token').set('Cookie', session)).status).toBe(200);
+  });
+
+  it('ingresar y cambiar la contraseña desde otro origen también se rechaza', async () => {
+    const user = await newUser('csrf-entrar');
+    const attempt = await request(app).post('/api/auth/sign-in/email').set('Origin', EVIL).send({ email: user.email, password: PASSWORD });
+    expect(attempt.status).toBe(403);
+    expect(attempt.headers['set-cookie']).toBeUndefined();
+    const { session } = await login(user.email);
+    const change = await request(app).post('/api/auth/change-password').set('Origin', EVIL).set('Cookie', session)
+      .send({ currentPassword: PASSWORD, newPassword: `t-${randomBytes(12).toString('hex')}` });
+    expect(change.status).toBe(403);
+    expect((await signIn(user.email)).status).toBe(200);
+  });
+
+  it('en la API de negocio, un POST con credenciales válidas desde otro origen se rechaza', async () => {
+    const user = await newUser('csrf-api');
+    const { jwt } = await login(user.email);
+    const create = (origin?: string, extra: Record<string, string> = {}) => {
+      const req = request(app).post('/api/v1/organizations').set('Authorization', `Bearer ${jwt}`).set(extra);
+      if (origin) req.set('Origin', origin);
+      return req.send({ name: 'Club de prueba CSRF' });
+    };
+    expect((await create(EVIL)).status).toBe(403);
+    expect((await create('null')).status).toBe(403);
+    expect((await create(undefined, { 'Sec-Fetch-Site': 'cross-site' })).status).toBe(403);
+    const ok = await create('http://localhost:5173', { 'Sec-Fetch-Site': 'same-origin' });
+    expect(ok.status, JSON.stringify(ok.body)).toBe(201);
+    orgIds.push(ok.body.id);
+    // Lo que no cambia estado no depende del origen.
+    expect((await request(app).get('/api/v1/me/organizations').set('Origin', EVIL).set('Authorization', `Bearer ${jwt}`)).status).toBe(200);
+  });
+});
+
 describe('qué token acepta la API', () => {
   it('acepta el JWT real, y rechaza vencido, de otra clave y alg none', async () => {
     const user = await newUser('tokens');
@@ -143,7 +229,7 @@ describe('qué token acepta la API', () => {
     const { session, jwt } = await login(user.email);
     const call = () => request(app).get('/api/v1/me/organizations').set('Authorization', `Bearer ${jwt}`);
     expect((await call()).status).toBe(200);
-    const out = await request(app).post('/api/auth/sign-out').set('Origin', 'http://localhost:5173').set('Authorization', `Bearer ${session}`).send({});
+    const out = await request(app).post('/api/auth/sign-out').set('Origin', 'http://localhost:5173').set('Cookie', session).send({});
     expect(out.status).toBe(200);
     expect((await call()).status).toBe(401);
   });
@@ -191,7 +277,7 @@ describe('recuperar contraseña', () => {
 
 describe('cambio de contraseña desde la sesión', () => {
   const change = (session: string, currentPassword: string, newPassword: string) =>
-    request(app).post('/api/auth/change-password').set('Origin', 'http://localhost:5173').set('Authorization', `Bearer ${session}`)
+    request(app).post('/api/auth/change-password').set('Origin', 'http://localhost:5173').set('Cookie', session)
       .send({ currentPassword, newPassword });
 
   it('aplica la misma política que el reseteo y corta las otras sesiones', async () => {

@@ -5,8 +5,9 @@ import { Pool } from 'pg';
 import { betterAuth } from 'better-auth';
 import { APIError, createAuthMiddleware } from 'better-auth/api';
 import { toNodeHandler } from 'better-auth/node';
-import { admin, bearer, jwt } from 'better-auth/plugins';
+import { admin, jwt } from 'better-auth/plugins';
 import type { AuthEnv } from '../../config/auth';
+import { isProductionLike } from '../../config/environment';
 import { createOutboxMailer } from '../../infrastructure/email/outbox';
 import type { Mailer } from '../../infrastructure/email/mailer';
 import { log } from '../../infrastructure/logging/logger';
@@ -68,6 +69,8 @@ export interface Identity extends IdentityPort {
 export interface IdentityOptions {
   env: AuthEnv;
   limits?: Partial<IdentityLimits>;
+  /** Cookie de sesión con `Secure`. Por defecto sí, salvo en `development` y `test`. */
+  secureCookies?: boolean;
   /** Tests: otro transporte de mail. Por defecto, el outbox. */
   mailer?: (pool: Pool) => Mailer;
 }
@@ -79,7 +82,7 @@ const sha = (value: string) => createHash('sha256').update(value).digest('hex');
  * `miclub_auth`), ids UUID, registro público cerrado, ES256 con JWKS propio y JWT de
  * 5 minutos. Ver el ADR 0002.
  */
-export function createIdentity({ env, limits: overrides, mailer: makeMailer }: IdentityOptions): Identity {
+export function createIdentity({ env, limits: overrides, mailer: makeMailer, secureCookies }: IdentityOptions): Identity {
   const limits = { ...DEFAULT_LIMITS, ...overrides };
   const pool = new Pool({ connectionString: env.databaseUrl, options: '-c search_path=auth', max: 10 });
   const mailer = makeMailer ? makeMailer(pool) : createOutboxMailer(pool);
@@ -129,6 +132,11 @@ export function createIdentity({ env, limits: overrides, mailer: makeMailer }: I
     trustedOrigins: env.trustedOrigins,
     advanced: {
       database: { generateId: 'uuid' },
+      // La sesión es una cookie que el JavaScript de la página no puede leer (HttpOnly) y que no
+      // viaja en pedidos entre sitios que cambian estado (Lax). El navegador y la API comparten
+      // origen (proxy `/api`): no hay CORS con credenciales ni token en `localStorage`.
+      useSecureCookies: secureCookies ?? isProductionLike(),
+      defaultCookieAttributes: { httpOnly: true, sameSite: 'lax' },
       // La IP sale solo de la cabecera que escribe `stampClientIp` (según TRUST_PROXY).
       ipAddress: { ipAddressHeaders: [CLIENT_IP_HEADER] },
     },
@@ -205,17 +213,21 @@ export function createIdentity({ env, limits: overrides, mailer: makeMailer }: I
       }),
       after: createAuthMiddleware(async (ctx) => {
         if (ctx.path !== '/sign-in/email') return;
-        const email = emailOf((ctx.body ?? {}) as Record<string, unknown>);
-        if (!email) return;
-        // Solo cuentan las fallas de credenciales. Todo lo demás (ingreso correcto, pedido mal formado) devuelve el intento.
         const returned = ctx.context.returned;
-        if (returned instanceof APIError && (returned.statusCode === 401 || returned.statusCode === 403)) return;
-        for (const counter of signInCounters(email, ipOf(ctx.request))) await refund(counter.key, counter.window);
+        const email = emailOf((ctx.body ?? {}) as Record<string, unknown>);
+        // Solo cuentan las fallas de credenciales. Todo lo demás (ingreso correcto, pedido mal formado) devuelve el intento.
+        const failed = returned instanceof APIError && (returned.statusCode === 401 || returned.statusCode === 403);
+        if (email && !failed) {
+          for (const counter of signInCounters(email, ipOf(ctx.request))) await refund(counter.key, counter.window);
+        }
+        // El token de sesión va solo en la cookie HttpOnly: no se repite en el body, donde el JavaScript de la página lo leería.
+        if (returned && typeof returned === 'object' && !(returned instanceof Error) && 'token' in returned) {
+          return ctx.json({ ...(returned as object), token: null });
+        }
       }),
     },
     plugins: [
       admin(),
-      bearer(),
       jwt({
         jwks: { keyPairConfig: { alg: 'ES256' } },
         jwt: {

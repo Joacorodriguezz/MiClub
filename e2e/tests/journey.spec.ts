@@ -101,3 +101,34 @@ test('el dueño invita a un socio, que acepta y ve solo lo suyo', async ({ page,
     await context.close();
   }
 });
+
+test('la sesión es una cookie HttpOnly que sobrevive a recargar, y no hay ningún token al alcance del JavaScript', async ({ page, context }) => {
+  await login(page, FAMILY);
+  await expect(page).toHaveURL(/\/socio$/);
+
+  const cookie = (await context.cookies()).find((c) => c.name.endsWith('session_token'));
+  expect(cookie, 'cookie de sesión').toBeTruthy();
+  expect(cookie!.httpOnly).toBe(true);
+  expect(cookie!.sameSite).toBe('Lax');
+
+  // El JavaScript de la página no ve la cookie ni guarda ningún token (ni de sesión ni JWT).
+  const exposed = await page.evaluate(() => ({
+    cookies: document.cookie,
+    storage: JSON.stringify({ ...localStorage }) + JSON.stringify({ ...sessionStorage }),
+  }));
+  expect(exposed.cookies).not.toContain('session_token');
+  expect(exposed.storage).not.toMatch(/eyJ[\w-]+\.[\w-]+\.[\w-]*/);
+  expect(exposed.storage).not.toContain(decodeURIComponent(cookie!.value).split('.')[0]!);
+  expect(exposed.storage).not.toContain('miclub.session');
+
+  // Recargar mantiene la sesión: el JWT en memoria se vuelve a pedir con la cookie.
+  await page.reload();
+  await expect(page).toHaveURL(/\/socio$/);
+  await expect(page.getByRole('heading', { name: /Ibarra/ })).toBeVisible();
+
+  // Cerrar la sesión borra la cookie: recargar vuelve a pedir ingreso.
+  await page.getByRole('button', { name: /salir/i }).first().click();
+  await expect(page).toHaveURL(/\/ingresar/);
+  await page.goto('/socio');
+  await expect(page).toHaveURL(/\/ingresar/);
+});

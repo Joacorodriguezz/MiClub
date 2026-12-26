@@ -3,6 +3,11 @@
 Identidad propia de MiClub, dentro de la API (Better Auth 1.7.32, fijada). Ver el
 [ADR 0002](../../../../docs/architecture/adr/0002-autenticacion.md).
 
+- **Sesión = cookie `HttpOnly` + `SameSite=Lax` (`Secure` salvo en `development`/`test`)**; sin plugin `bearer`, sin `set-auth-token` y sin el token de
+  sesión en el body. El navegador la manda sola a `/api/auth/*` (mismo origen: la web reenvía `/api` a la API) y con ella pide el JWT de
+  5 minutos, que vive solo en memoria. **CSRF:** `shared/http/origin-guard.ts` rechaza (403) todo pedido que cambia estado con un
+  `Origin` que no sea el del frontend (`FRONTEND_URL` y `CORS_ORIGIN`), y sin `Origin` un `Sec-Fetch-Site: cross-site`. La API de negocio
+  además exige el JWT en `Authorization`, que una página ajena no puede poner.
 - `identity.ts` monta Better Auth en `/api/auth/*`: ingreso con email y contraseña, JWT de 5 minutos
   (ES256, JWKS propio), recuperación de contraseña. **El registro abierto está cerrado** (`disableSignUp`):
   una cuenta nace de una invitación del club o del seed. Las rutas `/admin` de la librería no se exponen.

@@ -19,6 +19,8 @@ import { createFinanceRouter } from './modules/finance/finance.routes';
 import { createPaymentsRouter } from './modules/payments/payments.routes';
 import { errorHandler } from './shared/http/error-handler';
 import { AUTH_BASE_PATH } from './modules/auth/identityConstants';
+import { readTrustedOrigins } from './config/auth';
+import { originGuard } from './shared/http/origin-guard';
 
 /**
  * Sonda de readiness. El default ejecuta `SELECT 1` contra DATABASE_URL.
@@ -60,6 +62,11 @@ export function createApp(options?: {
   auth?: SessionAuth;
   /** Identidad propia (Better Auth) en `/api/auth/*`. Va antes del body parser: la librería lee el body por su cuenta. */
   identityHandler?: RequestHandler;
+  /**
+   * Orígenes del navegador que pueden hacer pedidos que cambian estado (el del frontend). Sin esto, los de
+   * `FRONTEND_URL` y `CORS_ORIGIN`. Un `Origin` que no esté en la lista recibe 403.
+   */
+  trustedOrigins?: string[];
   /** Mercado Pago, IA y cifrado. Sin esto, esas funciones responden 503. */
   services?: Services;
 }): Express {
@@ -84,6 +91,8 @@ export function createApp(options?: {
     });
     next();
   });
+  // CSRF: todo lo que cambia estado (también el ingreso y el cierre de sesión) valida el origen.
+  app.use(originGuard(options?.trustedOrigins ?? readTrustedOrigins()));
   // La identidad lee el body por su cuenta: va antes de express.json() y del límite de /api/v1.
   if (options?.identityHandler) app.all(`${AUTH_BASE_PATH}/*`, options.identityHandler);
   app.use(
@@ -101,7 +110,8 @@ export function createApp(options?: {
     req.method === 'POST' && req.path === '/api/v1/imports' ? next() : parseJson(req, res, next),
   );
 
-  app.get('/health', (_req: Request, res: Response) => {
+  // `/api/health` y `/api/ready`: el mismo estado por el camino que el navegador usa (proxy `/api`).
+  app.get(['/health', '/api/health'], (_req: Request, res: Response) => {
     res.status(200).json({
       status: 'ok',
       uptime: process.uptime(),
@@ -110,7 +120,7 @@ export function createApp(options?: {
   });
 
   // Readiness: la base responde. El error no se devuelve: puede incluir el DSN.
-  app.get('/ready', async (_req: Request, res: Response) => {
+  app.get(['/ready', '/api/ready'], async (_req: Request, res: Response) => {
     if (lastReadiness && Date.now() - lastReadiness.at < READINESS_CACHE_MS) {
       res
         .status(lastReadiness.ok ? 200 : 503)

@@ -101,3 +101,10 @@ export const GENEROUS_LIMITS = {
   resetPerAccount: { window: 60, max: 100000 },
   resetPerIp: { window: 60, max: 100000 },
 };
+
+/** `nombre=valor` de las cookies de una respuesta, listo para mandar en el header `Cookie`. */
+export function cookieHeader(res: { headers: Record<string, unknown> }): string {
+  const set = res.headers['set-cookie'];
+  const list = Array.isArray(set) ? (set as string[]) : set ? [String(set)] : [];
+  return list.map((cookie) => cookie.split(';')[0]).join('; ');
+}

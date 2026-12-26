@@ -8,7 +8,7 @@ import { readAuthEnv } from '../../config/auth';
 import { createCrypto } from '../../infrastructure/crypto/crypto';
 import { withMember } from '../../infrastructure/database/member';
 import { createFakePayments } from '../../infrastructure/payments/fake';
-import { adminClient, deleteOrganizations, GENEROUS_LIMITS, runtimeClient, TEST_AUTH_SECRET } from '../../testing/helpers';
+import { adminClient, deleteOrganizations, GENEROUS_LIMITS, cookieHeader, runtimeClient, TEST_AUTH_SECRET } from '../../testing/helpers';
 import { createIdentity, type Identity } from '../auth/identity';
 import { hashInvitationToken } from './invitation-tokens';
 
@@ -37,7 +37,7 @@ interface Session { email: string; jwt: string; authUserId: string }
 async function login(address: string, password = PASSWORD): Promise<Session> {
   const res = await request(app).post('/api/auth/sign-in/email').set('Origin', ORIGIN).send({ email: address, password });
   expect(res.status, JSON.stringify(res.body)).toBe(200);
-  const jwt = await request(app).get('/api/auth/token').set('Authorization', `Bearer ${res.headers['set-auth-token']}`);
+  const jwt = await request(app).get('/api/auth/token').set('Cookie', cookieHeader(res));
   return { email: address, jwt: jwt.body.token, authUserId: res.body.user.id };
 }
 
