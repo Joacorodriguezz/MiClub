@@ -1,3 +1,4 @@
+import { isIPv4, isIPv6 } from 'node:net';
 import type { RequestHandler } from 'express';
 import { isProductionLike } from '../../config/environment';
 
@@ -10,8 +11,25 @@ import { isProductionLike } from '../../config/environment';
  */
 export const CLIENT_IP_HEADER = 'x-miclub-client-ip';
 
+/**
+ * Con IPv6, quien tiene una línea doméstica tiene un /64 entero (2^64 direcciones): contar por dirección
+ * completa dejaría sin efecto los topes por IP. Todas las de un mismo /64 cuentan como una; una IPv4
+ * mapeada (`::ffff:1.2.3.4`) es la IPv4.
+ */
+export function normalizeIp(ip: string): string {
+  const mapped = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/i.exec(ip)?.[1];
+  if (mapped && isIPv4(mapped)) return mapped;
+  if (!isIPv6(ip)) return ip;
+  const [head = '', tail = ''] = ip.split('%')[0]!.toLowerCase().split('::');
+  const first = head ? head.split(':') : [];
+  const last = tail ? tail.split(':') : [];
+  const groups = ip.includes('::') ? [...first, ...Array(8 - first.length - last.length).fill('0'), ...last] : first;
+  return `${groups.slice(0, 4).map((g) => Number.parseInt(g, 16).toString(16)).join(':')}::/64`;
+}
+
 export const stampClientIp: RequestHandler = (req, _res, next) => {
-  req.headers[CLIENT_IP_HEADER] = req.ip || req.socket.remoteAddress || 'unknown';
+  const ip = req.ip || req.socket.remoteAddress;
+  req.headers[CLIENT_IP_HEADER] = ip ? normalizeIp(ip) : 'unknown';
   next();
 };
 
