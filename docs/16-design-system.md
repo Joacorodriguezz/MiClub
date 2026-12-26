@@ -12,8 +12,10 @@ prestados dos elementos de ese mundo y nada más:
 
 - **La camiseta:** un azul de club (`--color-club`) para la acción principal y la
   barra del club, con una **franja amarilla** (`--color-franja`) como firma visual.
-  La franja aparece en dos lugares: debajo del nombre MiClub y debajo de la barra del
-  club. No se usa en ningún otro lado.
+  Como franja de marca aparece en dos lugares: debajo del nombre MiClub y debajo de la
+  barra del club. Además se reutiliza en dos señales de interacción: el borde izquierdo
+  de una opción de club al pasar el mouse y el halo interior del anillo de foco. Fuera de
+  esos cuatro usos no aparece.
 - **El marcador:** la tipografía condensada de los tableros (`--font-display`) para
   títulos e importes. El resumen de la cuenta corriente se arma como un marcador: estado
   arriba, deuda grande, el resto al costado.
@@ -65,6 +67,11 @@ Escala: `--text-sm` 15 px · `--text-base` 17 px · `--text-lg` 20 px · `--text
 
 **Importes:** siempre con la clase `.amount` (`font-variant-numeric: tabular-nums`), para
 que los dígitos de una columna queden alineados. En tablas van alineados a la derecha.
+Otros números que conviene alinear pero no son dinero (fechas) usan `.tabular`, que tiene
+el mismo trazo sin el significado de importe.
+
+La pila de `--font-display` incluye `sans-serif-condensed` (Roboto Condensed en Android)
+antes del `sans-serif` genérico.
 
 ### Espaciado, radios, sombras
 
@@ -105,7 +112,7 @@ Se importan desde `frontend/src/shared/components`. Los estilos están en
   No se usan placeholders como etiqueta.
 - `errorId` apunta al `Notice` que explica el error: marca `aria-invalid` y lo suma a
   `aria-describedby`. El campo inválido muestra borde y barra izquierda en rojo.
-- `hint` para una ayuda corta debajo del campo.
+- `hint` para una ayuda corta debajo del campo. Disponible, todavía sin uso en pantallas.
 
 ### `Card`
 
@@ -114,7 +121,8 @@ Se importan desde `frontend/src/shared/components`. Los estilos están en
 ```
 
 Agrupa un tema (cargos, pagos, un chequeo técnico). Fondo blanco, borde, sin sombra.
-`level` elige `h2` o `h3` según la jerarquía de la pantalla. **No** se usa para encerrar
+`level` elige `h2` o `h3` según la jerarquía de la pantalla. El título nombra la sección
+para lectores de pantalla (`aria-labelledby` con un id de `useId`). **No** se usa para encerrar
 cada párrafo ni como decoración: si una pantalla tiene una sola cosa, no necesita tarjeta.
 
 ### `DataTable`
@@ -124,7 +132,10 @@ cada párrafo ni como decoración: si una pantalla tiene una sola cosa, no neces
   rowKey={c => c.id} rowTone={c => (c.overdue ? 'bad' : undefined)} />
 ```
 
-- Tabla semántica (`<table>`, `<th scope="col">`, `<caption>` oculto visualmente).
+- Tabla semántica (`<table>`, `<th scope="col">`, `<caption>` oculto visualmente) con
+  roles ARIA explícitos (`table`, `rowgroup`, `row`, `columnheader`, `cell`): al apilar
+  las celdas con `display: block`, algunos navegadores dejan de exponer la tabla y los
+  roles la mantienen para lectores de pantalla.
 - Columnas con importes: `align: 'end'`.
 - En pantallas de hasta 640 px cada fila se apila como bloque: la primera celda hace
   de título y el resto muestra su encabezado al lado (`data-label`). Las celdas vacías
@@ -158,7 +169,7 @@ El estado lo decide el servidor (regla 5 de `CLAUDE.md`): el badge solo lo muest
 ```
 
 Aviso en bloque con barra izquierda. `tone="error"` (por defecto) usa `role="alert"` y se
-anuncia; `tone="info"` usa `role="status"`. Los textos de error dicen qué pasó y qué hacer,
+anuncia; `tone="info"` usa `role="status"` (disponible, todavía sin uso en pantallas). Los textos de error dicen qué pasó y qué hacer,
 en español y sin disculpas ("Revisá tu conexión y volvé a intentar").
 
 ### `EmptyState`
@@ -189,8 +200,9 @@ copiarla.
 
 - Contraste AA en todos los pares de texto (tabla de color).
 - Objetivos táctiles de 44 px como mínimo (`--control-min-height`).
-- Foco visible en todo lo interactivo: anillo azul de 3 px con halo amarillo, se ve sobre
-  fondo claro y sobre la barra azul.
+- Foco visible en todo lo interactivo: anillo azul de 3 px con halo amarillo por dentro.
+  Sobre la barra azul del club el anillo pasa a blanco. En un campo con error se suman
+  la marca roja y el halo de foco.
 - Etiquetas asociadas a cada campo; errores vinculados con `aria-describedby`.
 - Estados con texto, nunca solo color.
 - `lang="es"` en el documento y textos de interfaz en español rioplatense.
