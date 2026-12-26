@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { RequestHandler } from 'express';
 import { createLocalJWKSet, errors as joseErrors, type JSONWebKeySet, type JWTVerifyGetKey } from 'jose';
 import { Pool } from 'pg';
@@ -74,6 +74,8 @@ export function readLimitOverrides(env: NodeJS.ProcessEnv = process.env): Partia
 
 /** Cookie con un identificador al azar del navegador: se guarda solo su hash, junto a la cuenta que ingresó bien con él. */
 const DEVICE_COOKIE = 'miclub_device';
+/** Cuántos dispositivos y cuántas IP de confianza se recuerdan por cuenta (los más recientes). */
+const TRUSTED_PER_ACCOUNT = 20;
 const DEVICE_MAX_AGE_SECONDS = 180 * 24 * 3600;
 
 export interface Identity extends IdentityPort {
@@ -163,15 +165,8 @@ export function createIdentity({ env, limits: overrides, mailer: makeMailer, sec
     const { rows } = await pool.query<{ ms: number }>('SELECT auth.take_turn($1, $2, $3) AS ms', [key, spacingMs, maxWaitMs]);
     return rows[0]?.ms ?? -1;
   };
+  /** Pedidos que esperan turno en esta réplica. Se reserva el lugar ANTES de ir a la base: si no, una ráfaga lo pasa de largo. */
   let pending = 0;
-  const pause = async (ms: number) => {
-    pending++;
-    try {
-      await new Promise<void>((resolve) => setTimeout(resolve, ms));
-    } finally {
-      pending--;
-    }
-  };
   const failuresOf = async (key: string, windowSeconds: number): Promise<number> => {
     const { rows } = await pool.query<{ count: number }>(
       'SELECT count FROM auth.attempt_counter WHERE key = $1 AND window_start > now() - make_interval(secs => $2)', [key, windowSeconds],
@@ -192,12 +187,30 @@ export function createIdentity({ env, limits: overrides, mailer: makeMailer, sec
        ON CONFLICT (account_key, kind, key_hash) DO UPDATE SET last_ok = now()`,
       [account, ipKey, sha(device)],
     );
+    // Solo los últimos de cada cuenta: quien ingresa una y otra vez desde dispositivos nuevos no hace crecer la tabla.
+    await pool.query(
+      `DELETE FROM auth.trusted_login WHERE (account_key, kind, key_hash) IN (
+         SELECT account_key, kind, key_hash FROM (
+           SELECT account_key, kind, key_hash, row_number() OVER (PARTITION BY kind ORDER BY last_ok DESC) AS rn
+           FROM auth.trusted_login WHERE account_key = $1) ranked
+         WHERE rn > $2)`,
+      [account, TRUSTED_PER_ACCOUNT],
+    );
   };
   /** Los contadores que sumó el `before` de cada ingreso, para devolver los que no fueron falla. */
   const counted = new WeakMap<object, { key: string; window: number }[]>();
+  /**
+   * El identificador del dispositivo va firmado (HMAC con el secreto): solo vale uno que emitió el servidor. Si no, quien
+   * pueda escribir cookies del sitio (otro subdominio) plantaría un valor que conoce, la víctima ingresaría con él y el
+   * atacante lo usaría para saltarse el tope en la cuenta de ella.
+   */
+  const signDevice = (id: string) => `${id}.${createHmac('sha256', env.secret).update(`device:${id}`).digest('base64url')}`;
   const readDevice = (ctx: { getCookie?: (name: string) => string | null | undefined }): string | null => {
-    const value = ctx.getCookie?.(DEVICE_COOKIE);
-    return value && /^[A-Za-z0-9_-]{43}$/.test(value) ? value : null;
+    const match = /^([A-Za-z0-9_-]{43})\.([A-Za-z0-9_-]{43})$/.exec(ctx.getCookie?.(DEVICE_COOKIE) ?? '');
+    if (!match) return null;
+    const expected = Buffer.from(signDevice(match[1]!));
+    const given = Buffer.from(match[0]);
+    return given.length === expected.length && timingSafeEqual(given, expected) ? match[1]! : null;
   };
   const useSecure = secureCookies ?? isProductionLike();
 
@@ -237,15 +250,21 @@ export function createIdentity({ env, limits: overrides, mailer: makeMailer, sec
     if (trusted || (!ipOver && !accountOver)) return;
 
     // Cola de turnos en la base. Llena (o esta réplica ya espera demasiado): 429 sin esperar y sin dejar contadores de falla.
-    const waits: number[] = [];
-    if (pending >= limits.signInMaxPending) waits.push(-1);
-    if (accountOver && waits[0] !== -1) waits.push(await takeTurn(`acct:${account}`, limits.signInPerAccount));
-    if (ipOver && !waits.includes(-1)) waits.push(await takeTurn(`ip:${ipKey}`, limits.signInPerIpOverflow));
-    if (waits.includes(-1)) {
+    const reject = async (): Promise<never> => {
       for (const counter of hits.filter((h) => h.key !== accountKey)) await refund(counter.key, counter.window);
       throw tooMany();
+    };
+    if (pending >= limits.signInMaxPending) return reject();
+    pending++;
+    try {
+      const waits: number[] = [];
+      if (accountOver) waits.push(await takeTurn(`acct:${account}`, limits.signInPerAccount));
+      if (ipOver && !waits.includes(-1)) waits.push(await takeTurn(`ip:${ipKey}`, limits.signInPerIpOverflow));
+      if (waits.includes(-1)) return await reject();
+      await new Promise<void>((resolve) => setTimeout(resolve, Math.max(...waits)));
+    } finally {
+      pending--;
     }
-    await pause(Math.max(...waits));
   };
   const emailOf = (body: Record<string, unknown>) => (typeof body.email === 'string' ? body.email.trim().toLowerCase() : '');
   const ipOf = (request?: Request) => request?.headers.get(CLIENT_IP_HEADER) ?? 'unknown';
@@ -344,7 +363,7 @@ export function createIdentity({ env, limits: overrides, mailer: makeMailer, sec
         if (email && returned && typeof returned === 'object' && !(returned instanceof Error) && 'token' in returned) {
           const device = readDevice(ctx) ?? randomBytes(32).toString('base64url');
           await rememberLogin(sha(email), sha(ipOf(ctx.request)), device);
-          ctx.setCookie(DEVICE_COOKIE, device, {
+          ctx.setCookie(DEVICE_COOKIE, signDevice(device), {
             httpOnly: true, sameSite: 'lax', secure: useSecure, path: '/', maxAge: DEVICE_MAX_AGE_SECONDS,
           });
         }

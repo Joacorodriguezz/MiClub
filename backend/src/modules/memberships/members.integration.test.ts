@@ -393,6 +393,13 @@ describe('cuenta del socio', () => {
     const adjustment = await db.chargeAdjustment.create({
       data: { organizationId: clubA.id, chargeId: clubA.family.chargeId, type: 'DISCOUNT', amountCents: 100_000n, reason, userId: treasurer.id },
     });
+    const secretNote = `situación familiar ${randomUUID()}`;
+    const scholarship = await db.chargeAdjustment.create({
+      data: {
+        organizationId: clubA.id, chargeId: clubA.family.chargeId, type: 'DISCOUNT', kind: 'SCHOLARSHIP', amountCents: 50_000n,
+        reason: `Beca parcial (50 %): ${secretNote}`, userId: treasurer.id,
+      },
+    });
     try {
       const asMember = <T>(fn: (tx: Parameters<Parameters<typeof withMember>[2]>[0]) => Promise<T>) => withMember(clubA.id, user.id, fn, runtime);
       const hidden: [table: string, column: string][] = [
@@ -419,12 +426,15 @@ describe('cuenta del socio', () => {
       expect(statement.status, JSON.stringify(statement.body)).toBe(200);
       expect(JSON.stringify(statement.body)).toContain(reason);
       expect(JSON.stringify(statement.body)).not.toContain(treasurer.id);
+      // La beca se ve como beca, sin la nota interna del club.
+      expect(JSON.stringify(statement.body)).toContain('Beca parcial (50 %)');
+      expect(JSON.stringify(statement.body)).not.toContain(secretNote);
       expect((await as(socio, clubA.id).get('/me/people')).status).toBe(200);
     } finally {
       // El ledger no se borra ni como dueño: la limpieza del test desactiva los triggers en su transacción.
       await db.$transaction(async (tx) => {
         await tx.$executeRawUnsafe('SET LOCAL session_replication_role = replica');
-        await tx.$executeRawUnsafe('DELETE FROM charge_adjustments WHERE id = $1::uuid', adjustment.id);
+        await tx.$executeRawUnsafe('DELETE FROM charge_adjustments WHERE id = ANY($1::uuid[])', [adjustment.id, scholarship.id]);
       });
     }
   });

@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { Express } from 'express';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -178,6 +178,33 @@ describe('tope por cuenta con la cola llena', () => {
     const res = await signIn(a, other, freshIp(), PASSWORD, device);
     expect(res.status).toBe(429);
   });
+});
+
+describe('dispositivo de confianza', () => {
+  it('una cookie que eligió otra persona no sirve: solo vale un identificador que emitió el servidor (firmado)', async () => {
+    const a = slowApp();
+    const victim = await newUser('plantada');
+    // Quien puede escribir cookies del sitio (otro subdominio) planta un valor que él conoce; la víctima ingresa con él.
+    const planted = `miclub_device=${randomBytes(32).toString('base64url')}`;
+    const login = await signIn(a, victim, freshIp(), PASSWORD, planted);
+    expect(login.status).toBe(200);
+    expect(deviceCookie(login)).not.toBe(planted);
+    // Con ese valor, el atacante no entra a la cuenta de la víctima cuando la cola está llena.
+    await saturate(victim);
+    expect((await signIn(a, victim, freshIp(), wrong(), planted)).status).toBe(429);
+    // Con la cookie que sí emitió el servidor, la dueña entra.
+    expect((await signIn(a, victim, freshIp(), PASSWORD, deviceCookie(login))).status).toBe(200);
+  });
+
+  it('quien ingresa mil veces desde dispositivos nuevos no hace crecer la tabla: se guardan los últimos de cada cuenta', async () => {
+    const a = slowApp();
+    const email = await newUser('muchos');
+    for (let i = 0; i < 24; i++) expect((await signIn(a, email, freshIp())).status).toBe(200);
+    const { rows } = await identities[0]!.pool.query(
+      "SELECT kind, count(*)::int AS n FROM auth.trusted_login WHERE account_key = $1 GROUP BY kind", [sha(email)],
+    );
+    for (const row of rows) expect(row.n, row.kind).toBeLessThanOrEqual(20);
+  }, 60_000);
 });
 
 describe('tope por IP detrás de un NAT', () => {
