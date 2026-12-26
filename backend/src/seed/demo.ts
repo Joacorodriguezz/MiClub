@@ -1,0 +1,280 @@
+import { randomBytes } from 'node:crypto';
+import type { PrismaClient } from '@prisma/client';
+import { readAuthEnv } from '../config/auth';
+import { createCrypto } from '../infrastructure/crypto/crypto';
+import { createRuntimeClient } from '../infrastructure/database/runtimeClient';
+import { withTenant } from '../infrastructure/database/tenant';
+import { log } from '../infrastructure/logging/logger';
+import { createIdentity, type Identity } from '../modules/auth/identity';
+import { createBillingPeriod, issueBillingPeriod } from '../modules/finance/billing-periods.service';
+import { previewFees } from '../modules/finance/fees.service';
+import { hashInvitationToken } from '../modules/memberships/invitation-tokens';
+import { recordManualPayment } from '../modules/payments/payments.service';
+import { createAccount, createCategory } from '../modules/people/people.service';
+import { todayInArgentina } from '../shared/utils/dates';
+
+/**
+ * Datos de demostración para el entorno local (`docker compose up`). 100 % inventados:
+ * clubes, personas, DNI, teléfonos y mails de un dominio reservado (`.test`).
+ *
+ * - Es idempotente: correrlo dos veces no duplica nada (cuentas, clubes, vínculos).
+ * - Usa los mismos servicios y funciones que la API (no escribe tablas por fuera de RLS).
+ * - Se NIEGA a correr con `NODE_ENV=production`: las contraseñas de abajo son públicas.
+ */
+export const DEMO_PASSWORD = 'Demo-MiClub-2026!';
+const DOMAIN = 'demo.miclub.test';
+const mail = (name: string) => `${name}@${DOMAIN}`;
+
+export const DEMO_USERS = {
+  ownerAlerces: { email: mail('dueno.alerces'), name: 'Rosa Quiroga' },
+  adminAlerces: { email: mail('tesoreria.alerces'), name: 'Martín Paz' },
+  ownerLago: { email: mail('dueno.lagoazul'), name: 'Julián Berti' },
+  family: { email: mail('familia.ibarra'), name: 'Marcela Ibarra' },
+  both: { email: mail('socio.doble'), name: 'Diego Funes' },
+} as const;
+
+const CLUBS = {
+  alerces: { name: 'Club Atlético Los Alerces', color: '#1b6b4a' },
+  lago: { name: 'Club Náutico Lago Azul', color: '#1f4e8c' },
+} as const;
+
+const FIRST = ['Ana', 'Luis', 'Marta', 'Juan', 'Sofía', 'Pedro', 'Elena', 'Bruno', 'Carla', 'Hugo', 'Irene', 'Nicolás'];
+const LAST = ['Gómez', 'Pérez', 'Acosta', 'Benítez', 'Sosa', 'Molina', 'Ferreyra', 'Ledesma', 'Ojeda', 'Villalba', 'Rivas', 'Campos'];
+const SEED_TX_MS = 120_000;
+const day = (year: number, month: number, date: number) => new Date(Date.UTC(year, month - 1, date));
+
+export function assertNotProduction(env: NodeJS.ProcessEnv = process.env): void {
+  if (env.NODE_ENV === 'production') {
+    throw new Error('El seed de demostración no corre con NODE_ENV=production: sus contraseñas son públicas.');
+  }
+}
+
+interface Deps {
+  runtime: PrismaClient;
+  identity: Identity;
+  encryptionKey?: string;
+}
+
+async function ensureAccount(deps: Deps, user: { email: string; name: string }): Promise<{ authUserId: string; userId: string }> {
+  const email = user.email.toLowerCase();
+  const authUserId = (await deps.identity.findUserIdByEmail(email))
+    ?? (await deps.identity.createUser({ email, password: DEMO_PASSWORD, name: user.name })).id;
+  const [row] = await deps.runtime.$queryRaw<{ id: string }[]>`SELECT app_ensure_user(${authUserId}::uuid, ${email}) AS id`;
+  return { authUserId, userId: row!.id };
+}
+
+async function ensureClub(deps: Deps, owner: { authUserId: string; email: string }, club: { name: string; color: string }): Promise<string> {
+  const mine = await deps.runtime.$queryRaw<{ id: string; name: string }[]>`SELECT id, name FROM app_my_organizations(${owner.authUserId}::uuid)`;
+  const existing = mine.find((o) => o.name === club.name);
+  if (existing) return existing.id;
+  const slug = `${club.name.toLowerCase().normalize('NFD').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}-demo`;
+  const [row] = await deps.runtime.$queryRaw<{ id: string }[]>`
+    SELECT app_create_organization(${owner.authUserId}::uuid, ${owner.email}, ${club.name}, ${slug}) AS id`;
+  const id = row!.id;
+  await withTenant(id, (tx) => tx.organization.update({ where: { id }, data: { color: club.color } }), deps.runtime);
+  return id;
+}
+
+async function ensureStaff(deps: Deps, ownerAuthUserId: string, organizationId: string, email: string): Promise<void> {
+  await deps.runtime.$queryRaw`SELECT app_add_member(${ownerAuthUserId}::uuid, ${organizationId}::uuid, ${email}, 'ADMIN')`;
+}
+
+/** Vincula una cuenta con una persona por el camino real: invitación + aceptación. Idempotente. */
+async function ensureLink(
+  deps: Deps,
+  club: { id: string; actorAuthUserId: string },
+  personId: string,
+  to: { authUserId: string; userId: string; email: string },
+  relation: 'TITULAR' | 'FAMILIAR' | 'TUTOR',
+): Promise<void> {
+  const existing = await withTenant(club.id, (tx) =>
+    tx.personUserLink.findFirst({ where: { organizationId: club.id, personId, userId: to.userId, revokedAt: null } }), deps.runtime);
+  if (existing) return;
+  const token = randomBytes(32).toString('base64url');
+  const hash = hashInvitationToken(token);
+  const [invited] = await deps.runtime.$queryRaw<{ status: string }[]>`
+    SELECT status FROM app_create_person_invitation(
+      ${club.actorAuthUserId}::uuid, ${club.id}::uuid, ${personId}::uuid, ${to.email}, ${relation}, ${hash}, ${new Date(Date.now() + 3600_000)})`;
+  if (invited?.status !== 'ok') throw new Error(`No se pudo invitar a la persona ${personId}: ${invited?.status}`);
+  const accepted = await deps.runtime.$queryRaw<{ kind: string }[]>`
+    SELECT kind FROM app_accept_invitation(${hash}, ${to.authUserId}::uuid, ${to.email})`;
+  if (accepted.length === 0) throw new Error(`No se pudo aceptar la invitación de ${to.email}`);
+}
+
+interface SeededClub {
+  id: string;
+  /** Persona (id) por etiqueta, para vincular cuentas. */
+  people: Record<string, string>;
+}
+
+/** Padrón y cobranza de un club. Solo si el club no tiene cuentas todavía. */
+async function seedClubContent(
+  deps: Deps,
+  organizationId: string,
+  actorUserId: string,
+  spec: { accounts: number; family?: boolean; named: { label: string; first: string; last: string; email: string; pays: boolean }[] },
+): Promise<SeededClub> {
+  const people: Record<string, string> = {};
+  const already = await withTenant(organizationId, (tx) => tx.account.count({ where: { organizationId } }), deps.runtime);
+
+  if (already === 0) {
+    const [year, month] = todayInArgentina().split('-').map(Number) as [number, number];
+    const months = [2, 1, 0].map((back) => {
+      const first = day(year, month - back, 1);
+      return { year: first.getUTCFullYear(), month: first.getUTCMonth() + 1 };
+    });
+    const joinedOn = day(year - 1, 3, 1);
+
+    const accounts: { id: string; payPattern: number }[] = [];
+    await withTenant(organizationId, async (tx) => {
+      const cats: { id: string }[] = [];
+      for (const [name, amountCents] of [['Activo', 1_500_000n], ['Cadete', 850_000n], ['Vitalicio', 0n]] as const) {
+        cats.push(await createCategory(tx, organizationId, { name, amountCents, validFrom: joinedOn }, actorUserId));
+      }
+      const [activo, cadete, vitalicio] = cats as [{ id: string }, { id: string }, { id: string }];
+      let n = 0;
+      const dni = () => String(90_000_000 + organizationId.charCodeAt(0) * 1000 + n++);
+
+      if (spec.family) {
+        // La familia de la demo: una titular y dos hijos (cadetes). Cuota completa de ambos.
+        const account = await createAccount(tx, organizationId, {
+          phone: '221 000 1001', email: mail('familia.ibarra'),
+          people: [
+            { firstName: 'Marcela', lastName: 'Ibarra', categoryId: activo.id, dni: dni(), joinedOn },
+            { firstName: 'Tomás', lastName: 'Ibarra', categoryId: cadete.id, birthDate: day(year - 12, 5, 3), joinedOn },
+            { firstName: 'Lola', lastName: 'Ibarra', categoryId: cadete.id, birthDate: day(year - 9, 9, 21), joinedOn },
+          ],
+        }, actorUserId);
+        accounts.push({ id: account.id, payPattern: 100 });
+        const found = await tx.person.findMany({ where: { accountId: account.id }, orderBy: { firstName: 'asc' } });
+        for (const person of found) people[`ibarra-${person.firstName.toLowerCase().replace('á', 'a')}`] = person.id;
+      }
+      for (const person of spec.named) {
+        const account = await createAccount(tx, organizationId, {
+          phone: `221 000 ${String(1100 + n)}`, email: person.email,
+          people: [{ firstName: person.first, lastName: person.last, categoryId: activo.id, dni: dni(), joinedOn }],
+        }, actorUserId);
+        // 100 = al día, 0 = sin ningún pago (el socio de los dos clubes: al día en uno y con deuda en el otro).
+        accounts.push({ id: account.id, payPattern: person.pays ? 100 : 0 });
+        people[person.label] = (await tx.person.findFirstOrThrow({ where: { accountId: account.id } })).id;
+      }
+      for (let i = 0; i < spec.accounts; i += 1) {
+        const last = LAST[i % LAST.length]!;
+        const size = i % 6 === 0 ? 2 : 1;
+        const account = await createAccount(tx, organizationId, {
+          phone: `221 000 ${String(2000 + i)}`,
+          people: Array.from({ length: size }, (_, k) => ({
+            lastName: last, firstName: FIRST[(i + k * 5) % FIRST.length]!, dni: dni(),
+            categoryId: i % 13 === 12 && k === 0 ? vitalicio.id : k === 1 ? cadete.id : activo.id, joinedOn,
+          })),
+        }, actorUserId);
+        accounts.push({ id: account.id, payPattern: i % 10 });
+      }
+    }, deps.runtime, { timeoutMs: SEED_TX_MS });
+
+    for (const [index, period] of months.entries()) {
+      await withTenant(organizationId, async (tx) => {
+        const created = await createBillingPeriod(tx, organizationId, { ...period, dueDate: day(period.year, period.month, 10) });
+        const { items } = await previewFees(tx, organizationId, created.id);
+        await issueBillingPeriod(tx, organizationId, created.id, items, actorUserId);
+        for (const account of accounts) {
+          const fee = items.find((item) => item.accountId === account.id);
+          if (!fee || fee.amountCents === 0n) continue;
+          const paidAt = new Date(Math.min(day(period.year, period.month, 5).getTime() + 15 * 3600_000, Date.now()));
+          // 100 = al día. 0 = sin pagos. El resto: cada mes paga un poco menos de gente, y algunos pagan la mitad.
+          const full = account.payPattern === 100 || (account.payPattern !== 0 && account.payPattern <= 8 - index * 2);
+          const partial = !full && account.payPattern !== 0 && account.payPattern % 3 === 0;
+          if (!full && !partial) continue;
+          await recordManualPayment(tx, organizationId, {
+            accountId: account.id, amountCents: full ? fee.amountCents : fee.amountCents / 2n, method: account.payPattern % 2 ? 'CASH' : 'TRANSFER',
+            paidAt, externalReference: null, notes: null,
+          }, actorUserId);
+        }
+      }, deps.runtime, { timeoutMs: SEED_TX_MS });
+    }
+
+    // Cobro simulado: el club queda "conectado" al proveedor falso del entorno local.
+    const crypto = createCrypto(deps.encryptionKey);
+    if (crypto) {
+      await withTenant(organizationId, (tx) =>
+        tx.paymentIntegration.upsert({
+          where: { organizationId },
+          create: {
+            organizationId, providerUserId: `demo-${organizationId}`, accessTokenEnc: crypto.encrypt('demo', organizationId),
+            tokenExpiresAt: day(year + 10, 1, 1), connectedByUserId: actorUserId,
+          },
+          update: {},
+        }), deps.runtime);
+    }
+  }
+
+  // Referencias a las personas (también cuando el contenido ya existía).
+  const found = await withTenant(organizationId, (tx) => tx.person.findMany({ where: { organizationId }, select: { id: true, firstName: true, lastName: true } }), deps.runtime);
+  for (const person of found) {
+    if (person.lastName === 'Ibarra') people[`ibarra-${person.firstName.toLowerCase().replace('á', 'a')}`] = person.id;
+    const named = spec.named.find((candidate) => candidate.first === person.firstName && candidate.last === person.lastName);
+    if (named) people[named.label] = person.id;
+  }
+  return { id: organizationId, people };
+}
+
+export async function seedDemo(deps: Deps): Promise<void> {
+  assertNotProduction();
+  const ownerA = await ensureAccount(deps, DEMO_USERS.ownerAlerces);
+  const ownerL = await ensureAccount(deps, DEMO_USERS.ownerLago);
+  const admin = await ensureAccount(deps, DEMO_USERS.adminAlerces);
+  const family = await ensureAccount(deps, DEMO_USERS.family);
+  const both = await ensureAccount(deps, DEMO_USERS.both);
+
+  const alercesId = await ensureClub(deps, { ...ownerA, email: DEMO_USERS.ownerAlerces.email }, CLUBS.alerces);
+  const lagoId = await ensureClub(deps, { ...ownerL, email: DEMO_USERS.ownerLago.email }, CLUBS.lago);
+
+  const alerces = await seedClubContent(deps, alercesId, ownerA.userId, {
+    accounts: 28, family: true,
+    named: [
+      { label: 'doble-alerces', first: 'Diego', last: 'Funes', email: DEMO_USERS.both.email, pays: false },
+      { label: 'admin-alerces', first: 'Martín', last: 'Paz', email: DEMO_USERS.adminAlerces.email, pays: false },
+    ],
+  });
+  const lago = await seedClubContent(deps, lagoId, ownerL.userId, {
+    accounts: 9,
+    named: [{ label: 'doble-lago', first: 'Diego', last: 'Funes', email: DEMO_USERS.both.email, pays: true }],
+  });
+
+  await ensureStaff(deps, ownerA.authUserId, alercesId, DEMO_USERS.adminAlerces.email);
+
+  const inAlerces = { id: alercesId, actorAuthUserId: ownerA.authUserId };
+  const inLago = { id: lagoId, actorAuthUserId: ownerL.authUserId };
+  await ensureLink(deps, inAlerces, alerces.people['ibarra-marcela']!, { ...family, email: DEMO_USERS.family.email }, 'TITULAR');
+  await ensureLink(deps, inAlerces, alerces.people['ibarra-tomas']!, { ...family, email: DEMO_USERS.family.email }, 'TUTOR');
+  await ensureLink(deps, inAlerces, alerces.people['ibarra-lola']!, { ...family, email: DEMO_USERS.family.email }, 'TUTOR');
+  await ensureLink(deps, inAlerces, alerces.people['doble-alerces']!, { ...both, email: DEMO_USERS.both.email }, 'TITULAR');
+  await ensureLink(deps, inLago, lago.people['doble-lago']!, { ...both, email: DEMO_USERS.both.email }, 'TITULAR');
+  // El administrativo del club también es socio: ve las dos caras con una sola cuenta.
+  await ensureLink(deps, inAlerces, alerces.people['admin-alerces']!, { ...admin, email: DEMO_USERS.adminAlerces.email }, 'TITULAR');
+}
+
+async function main(): Promise<void> {
+  assertNotProduction();
+  const runtimeUrl = process.env.RUNTIME_DATABASE_URL?.trim();
+  const authEnv = readAuthEnv();
+  if (!runtimeUrl || !authEnv) {
+    throw new Error('Faltan RUNTIME_DATABASE_URL, AUTH_BASE_URL, AUTH_DATABASE_URL o BETTER_AUTH_SECRET.');
+  }
+  const runtime = createRuntimeClient(runtimeUrl);
+  const identity = createIdentity({ env: authEnv });
+  try {
+    await seedDemo({ runtime, identity, encryptionKey: process.env.APP_ENCRYPTION_KEY });
+    log({ level: 'info', msg: 'Seed de demostración listo' });
+  } finally {
+    await runtime.$disconnect();
+    await identity.close();
+  }
+}
+
+if (require.main === module) {
+  main().catch((error: unknown) => {
+    log({ level: 'error', msg: error instanceof Error ? error.message : 'Falló el seed' });
+    process.exit(1);
+  });
+}
