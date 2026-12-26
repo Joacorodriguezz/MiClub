@@ -34,7 +34,7 @@
   --font-body: system-ui, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
   /* Display condensada tipo tablero de club. Todas vienen con el sistema: sin descargas. */
   --font-display: 'Bahnschrift', 'DIN Alternate', 'DIN Condensed', 'Roboto Condensed', 'Arial Narrow',
-    sans-serif;
+    'sans-serif-condensed', sans-serif; /* sans-serif-condensed: alias de Roboto Condensed en Android */
   --font-mono: ui-monospace, 'Cascadia Mono', Consolas, monospace;
 
   --text-sm: 0.9375rem; /* 15px: datos secundarios */

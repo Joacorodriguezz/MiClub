@@ -262,6 +262,7 @@ a:hover {
 
 .marcador__head .badge {
   font-size: var(--text-base);
+  white-space: normal; /* "Sin movimientos para esta cuenta" no desborda a 320 px ni con texto al 200 % */
 }
 
 .marcador__currency {
