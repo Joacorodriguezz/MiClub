@@ -285,7 +285,12 @@ export function createPublicInvitationsRouter(auth?: SessionAuth): Router {
       } else {
         const problem = passwordProblem(password, email);
         if (problem) throw new HttpError(400, problem);
-        const created = await identity.createUser({ email, password: password!, name: name || email.split('@')[0]! });
+        // Dos aceptaciones simultáneas del mismo link: la que llega segunda choca con el email único.
+        // Esa cuenta ya la creó la primera con el mismo link, así que acá el link ya no sirve.
+        const created = await identity.createUser({ email, password: password!, name: name || email.split('@')[0]! }).catch(async (error: unknown) => {
+          if ((await identity.findUserIdByEmail(email)) !== null) throw invalidInvitation();
+          throw error;
+        });
         authUserId = created.id;
         accountCreated = true;
       }

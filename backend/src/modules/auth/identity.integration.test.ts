@@ -196,6 +196,30 @@ describe('recuperar contraseña', () => {
   });
 });
 
+describe('cambio de contraseña desde la sesión', () => {
+  const change = (session: string, currentPassword: string, newPassword: string) =>
+    request(app).post('/api/auth/change-password').set('Origin', 'http://localhost:5173').set('Authorization', `Bearer ${session}`)
+      .send({ currentPassword, newPassword });
+
+  it('aplica la misma política que el reseteo y corta las otras sesiones', async () => {
+    const user = await newUser('cambio-sesion');
+    const here = await login(user.email);
+    const other = await login(user.email);
+    const otherCall = () => request(app).get('/api/v1/me/organizations').set('Authorization', `Bearer ${other.jwt}`);
+    expect((await otherCall()).status).toBe(200);
+
+    expect((await change(here.session, PASSWORD, 'password123')).status).toBe(400);
+    expect((await change(here.session, PASSWORD, 'corta')).status).toBe(400);
+    expect((await otherCall()).status).toBe(200);
+
+    const next = `t-${randomBytes(12).toString('hex')}`;
+    expect((await change(here.session, PASSWORD, next)).status).toBe(200);
+    // Quien robó o dejó abierta otra sesión no sigue adentro después del cambio.
+    expect((await otherCall()).status).toBe(401);
+    expect((await signIn(user.email, next)).status).toBe(200);
+  });
+});
+
 describe('límite de intentos', () => {
   let tight: Identity;
   let tightApp: Express;

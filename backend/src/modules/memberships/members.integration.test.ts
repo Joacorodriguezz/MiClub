@@ -194,6 +194,17 @@ describe('personal administrativo: lo invita el dueño', () => {
     expect((await request(app).post('/api/v1/public/invitations/preview').send({ token })).status).toBe(404);
   });
 
+  it('dos aceptaciones simultáneas: una sola crea la cuenta y la otra no es un error 500', async () => {
+    const to = email('admin-carrera');
+    const res = await as(ownerA, clubA.id).post('/members/invitations', { email: to });
+    const token = res.body.link.split('#')[1] as string;
+    const results = await Promise.all([accept(token, PASSWORD), accept(token, PASSWORD), accept(token, PASSWORD)]);
+    const statuses = results.map((r) => r.status).sort();
+    expect(statuses, JSON.stringify(results.map((r) => r.body))).toEqual([201, 404, 404]);
+    const memberships = await db.organizationMembership.count({ where: { organizationId: clubA.id, user: { email: to } } });
+    expect(memberships).toBe(1);
+  });
+
   it('vencida, revocada o inventada responden lo mismo', async () => {
     const mk = async (name: string) => {
       const res = await as(ownerA, clubA.id).post('/members/invitations', { email: email(name) });
