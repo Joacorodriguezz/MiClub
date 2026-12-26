@@ -1,0 +1,97 @@
+body{--papel:color-mix(in srgb,var(--base) 15%,#fff);font-family:Chivo,Arial,sans-serif;background:var(--papel)}
+b{font-weight:700}
+small{display:block;font-size:14px}
+h1,h2,h3,.escudo text,.s-dia{font-family:Grenze,Georgia,serif;font-weight:700}
+.escudo{display:block;width:64px;flex:none;fill:currentColor}
+.sello{display:block;width:100%;color:var(--tinta);fill:currentColor;transform:rotate(var(--g));opacity:.92;animation:sellar .28s cubic-bezier(.2,.8,.3,1) backwards}
+.s-dia{font-size:25px}.s-mes{font:700 11px Chivo}
+@keyframes sellar{from{transform:rotate(var(--g)) scale(1.700);opacity:0}}
+.guarda{color:var(--base);opacity:.35;display:block;width:100%;height:44px}
+/* La tapa: tela lisa del color del club, letras estampadas */
+.tapa{background:var(--c1);color:var(--on1);padding:18px 20px 20px;display:flex;gap:14px;align-items:center;border-bottom:6px double var(--on1);box-shadow:0 6px 0 var(--c2)}
+.tapa h1{font-size:40px;line-height:.95}
+.hojas{padding:6px 0 12px}
+.hoja{padding:18px 16px 6px;border-bottom:2px dashed var(--tinta)}
+.hoja header{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px}
+.hoja h2{font-size:34px;line-height:1}
+.mat{display:flex;gap:8px;align-items:center;min-height:44px;font-size:14px;text-align:right;color:var(--tinta)}
+.mat b{display:block;font-size:17px}
+.anio{display:grid;grid-template-columns:repeat(6,1fr);border:1.500px solid var(--tinta);background:#fff}
+.anio li{aspect-ratio:1;padding:4px;display:grid;place-items:center;outline:.75px solid color-mix(in srgb,var(--tinta) 45%,#fff)}
+.anio .debe{background:var(--tinta);color:var(--papel);place-content:center;text-align:center;gap:0;font-size:14px}
+.anio .debe b{font:700 24px/1 Grenze}
+.elige{display:flex;align-items:center;gap:12px;min-height:56px;cursor:pointer}
+p.elige{cursor:default}
+.elige b{margin-left:auto;font-size:19px}
+.elige input{position:absolute;opacity:0}
+.caja{width:30px;height:30px;border:2px solid var(--tinta);display:grid;place-items:center;color:transparent;background:#fff}
+input:checked+.caja{color:var(--tinta)}
+input:focus-visible+.caja{outline:3px solid var(--tinta);outline-offset:3px}
+.hecho{color:var(--tinta)}
+.ultimo{padding:16px}.ultimo a{display:inline-flex;min-height:44px;align-items:center}
+.pie{position:sticky;bottom:0;margin-top:auto;background:var(--papel)}
+.cobro{display:flex;background:#fff;border-top:2px solid var(--tinta)}
+.cobro p{flex:1;padding:8px 16px;font-size:14px}.cobro b{display:block;font-size:25px;line-height:1.1}
+.pagar{background:var(--accion);color:var(--onaccion);font-weight:700;font-size:20px;min-height:60px;padding:0 36px;text-align:center}
+.pagar:active{filter:brightness(.9)}.pagar:disabled{background:#666;color:#fff}
+.ancho-total{width:100%}
+/* Navegación: las lengüetas del índice */
+.indice{display:flex;background:var(--c1);color:var(--on1);padding:0 8px;box-shadow:0 -4px 0 var(--c2)}
+.indice a{flex:1 1 auto;min-width:44px;height:56px;display:grid;place-items:center;text-decoration:none;font-size:15px;font-weight:600}
+.indice.n3 a{font-size:17px;flex:1 1 0}
+.indice [aria-current]{background:var(--papel);color:var(--tinta);border-radius:0 0 10px 10px;height:48px;box-shadow:0 -4px 0 var(--papel)}
+/* Caja */
+.libro table{width:100%;border-collapse:collapse;background:repeating-linear-gradient(#fff 0 47px,color-mix(in srgb,var(--base) 45%,#fff) 47px 48px)}
+.libro td{height:48px;padding:0 8px;line-height:1.1;vertical-align:middle}
+.libro td:first-child{padding-left:16px}.libro td:last-child{text-align:right;padding-right:16px;border-left:3px double var(--tinta);width:124px}
+.libro tr>td:first-child:not([colspan]){width:66px}
+.caja-dia h2{font-size:27px;padding:16px 16px 10px;border-bottom:1.500px solid var(--tinta)}
+.libro tfoot tr:first-child td{border-top:2px solid var(--tinta);font-weight:700;font-size:19px}
+.libro tfoot{font-weight:600}
+.vacia a{color:var(--tinta);display:inline-flex;align-items:center;min-height:44px}
+.papelito{display:block;background:var(--c2);color:var(--on2);margin:20px 12px 0 24px;padding:12px 16px 14px;transform:rotate(-1.200deg);min-height:44px;clip-path:polygon(0 0,100% 0,100% 86%,97% 100%,0 100%)}
+.papelito b{display:block;font:700 25px/1.1 Grenze}
+.faltan{padding:26px 16px 20px}
+.faltan h2{font-size:32px;line-height:1}.faltan>p{margin-top:6px}
+.faltan h3{font-size:25px;margin-top:18px;border-bottom:1.500px solid var(--tinta)}
+.faltan a{display:grid;grid-template-columns:116px 1fr auto;align-items:center;min-height:48px;text-decoration:none;border-bottom:1px solid color-mix(in srgb,var(--base) 45%,#fff)}
+.faltan .cat{font-weight:700;font-size:17px}
+.tantos{stroke:var(--tinta);stroke-width:2.600;stroke-linecap:round;fill:none}.tantos circle{fill:var(--accion);stroke:none}
+/* Deudores */
+.filtro{display:block;padding:12px 16px 16px}
+.filtro h1 button,.izq h1 button{display:inline-flex;align-items:center;gap:4px;min-height:48px;margin-right:12px;border-bottom:2px solid currentColor;font-weight:700;font-family:Grenze}
+.filtro h1{font-size:33px;display:flex}.filtro p{margin-top:10px;font-size:18px}
+.planilla{padding:10px 0 20px}
+.planilla li{display:grid;grid-template-columns:1fr auto 44px;align-items:center;column-gap:12px;padding:10px 16px 14px;border-bottom:1.500px solid var(--tinta)}
+.planilla .cab{display:none}
+.quien a{text-decoration:none;display:block;min-height:44px}.quien b{font-size:18px}
+.monto{font-size:18px}
+.msj{width:44px;height:44px;display:grid;place-items:center;color:var(--tinta);border:2px solid var(--tinta);background:#fff}
+.cuatro{grid-column:1/-1;display:grid;grid-template-columns:repeat(4,1fr);background:#fff;border:1.500px solid var(--tinta);margin-top:8px;height:54px}
+.cuatro>span{display:grid;place-items:center;border-left:1px solid color-mix(in srgb,var(--tinta) 45%,#fff);font-weight:600}
+.cuatro .sello{width:48px}
+.hueco{background:var(--tinta);color:var(--papel)}
+/* Escritorio: el libro abierto */
+.mostrador{background:var(--c1);min-height:100dvh;padding:0 0 28px 28px}
+.lomo-sup{display:flex;align-items:center;gap:14px;color:var(--on1);height:76px;padding-right:28px;font-weight:600}.lomo-sup .escudo{width:52px}.lomo-sup .der{margin-left:auto;font-weight:400}
+.abierto{display:grid;grid-template-columns:1fr 1fr 132px;min-height:calc(100dvh - 104px)}
+.pagina{background:var(--papel);padding:22px 28px;position:relative}
+.izq{background:linear-gradient(90deg,transparent 94%,color-mix(in srgb,var(--tinta) 22%,transparent)) var(--papel)}
+.pagina.der{background:linear-gradient(270deg,transparent 94%,color-mix(in srgb,var(--tinta) 22%,transparent)) var(--papel)}
+.izq h1{font-size:34px;display:flex}.izq header p{font-size:18px;margin:8px 0 8px}
+.pagina table{border-collapse:collapse;width:100%}
+.pagina th{text-align:left;font-weight:500;font-size:15px;padding:4px 6px}
+.pagina td{padding:0 6px;border-top:1px solid color-mix(in srgb,var(--tinta) 45%,#fff);height:56px}
+.matriz .c{width:58px;background:#fff;border:1px solid color-mix(in srgb,var(--tinta) 45%,#fff);padding:3px;text-align:center}
+.matriz .sello{width:48px;margin:auto}.matriz .hueco{display:grid;place-items:center;height:50px;font-size:14px;font-weight:600}
+.matriz a{text-decoration:none;display:flex;flex-direction:column;justify-content:center;min-height:46px}.matriz [aria-selected] td{background-color:color-mix(in srgb,var(--base) 28%,#fff)}
+.pagina .d{text-align:right}
+.izq>.pagar{margin-top:16px;min-height:52px;font-size:17px}
+.pagina.der h2{font-size:44px;line-height:1}.pagina.der header p{margin:6px 0 14px}
+.pagina.der .anio{grid-template-columns:repeat(12,1fr)}.pagina.der .anio li{padding:2px}.pagina.der .anio .debe b{font-size:18px}.pagina.der .anio .debe{font-size:13px}
+.cuenta{margin-top:18px;background:#fff}.cuenta td{height:44px}
+.acciones{display:flex;gap:12px;margin-top:18px}.acciones .pagar{min-height:52px;font-size:17px;padding:0 20px}
+.segunda{min-height:52px;padding:0 20px;font-weight:700;border:2px solid var(--tinta);color:var(--tinta)}
+.lenguetas{padding-top:26px;display:flex;flex-direction:column;gap:6px}
+.lenguetas a{min-height:60px;display:flex;align-items:center;padding:0 10px;background:var(--c2);color:var(--on2);text-decoration:none;font-weight:600;border-radius:0 8px 8px 0;margin-right:8px;font-size:15px}
+.lenguetas [aria-current]{background:var(--papel);color:var(--tinta);margin-right:0}
