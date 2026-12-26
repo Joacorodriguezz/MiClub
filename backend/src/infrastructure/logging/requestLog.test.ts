@@ -84,3 +84,11 @@ describe('request logger', () => {
     expect(serialized).not.toContain('admin@test.local');
   });
 });
+
+describe('loggablePath y el token de recuperación', () => {
+  it('no deja el token de reset de la librería en el log', async () => {
+    const { loggablePath } = await import('./requestLog');
+    expect(loggablePath('/api/auth/reset-password/abc123secreto?callbackURL=/x')).toBe('/api/auth/reset-password/[token]');
+    expect(loggablePath('/api/auth/sign-in/email')).toBe('/api/auth/sign-in/email');
+  });
+});
