@@ -1160,6 +1160,26 @@ Claude Code (agente implementador, modelo Sonnet 5.5), con el encargo del coordi
   Las sesiones abiertas se cierran al rotar el secreto. El socio sigue leyendo otras columnas de `payment_reversals` (p. ej. el autor de una reversa): queda fuera de este PR.
 
 
+## AID-039 · Revisión de seguridad independiente del PR #37
+
+**Fecha:** 2026-12-26 · **Responsable:** Joaquín (revisión hecha por un asistente de IA distinto del que escribió el PR)
+
+**Problema abordado**
+Comprobar contra el compose real (proyecto y puertos propios) los límites de intentos, el origen de los pedidos, la CSP, los permisos por columna y la configuración del PR #37.
+
+**Prompt / Herramienta**
+Claude Code como revisor, sin haber escrito el código. Pruebas con curl, SQL como `miclub_member`, Playwright a 390 px y la suite de integración.
+
+**Salida de la IA**
+Tres arreglos chicos con prueba: IPv6 contado por /64, permisos por columna en `charge_adjustments`, `billing_periods` y `person_user_links`, y renovación de la sesión ante un 401 (cierre de sesión en otra pestaña).
+
+**Validación y corrección humana**
+- **Aceptado:** pendiente de revisión humana del PR.
+- **Pendiente humano:** `charges.created_by_user_id` y `payment_reversals.user_id` siguen legibles para el socio (requieren cambiar `finance`). El tope por cuenta demora, pero no frena la fuerza bruta en paralelo desde muchas IP.
+
+---
+
+
 ---
 
 ## Plantilla para nuevas entradas
