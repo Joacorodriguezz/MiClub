@@ -66,16 +66,52 @@ Solo figuran páginas que se abrieron. De las apps se miró la ficha pública de
 - B: el papel era tan claro que se perdía. Ahora lleva el 15 % del color del club.
 - C: había asientos rojos salpicados para imitar la camiseta y se leían como errores. Ahora hay un solo color para lo pago.
 
+## Segunda vuelta: la B a escala (B2)
+
+Se eligió la B. Las camisetas quedan afuera porque cambian todos los años y habría que configurarlas. De la C se suma el carnet con QR. `direcciones/B2-libreta.html` se puede recorrer entero, con datos inventados que salen siempre iguales: 1.800 socios, 6 disciplinas, 45 categorías y 513 deudores en 325 familias.
+
+- **La escala fija reemplaza a los tantos.** Siempre hay diez casilleros y cada uno es el 10 % de las cuotas del mes. Ocupan lo mismo con 60 socios que con 3.000.
+- **El inicio va de lo urgente a lo general.** Primero las tareas de hoy, y cada una abre la lista ya filtrada. Después el mes, las disciplinas de la más atrasada a la menos, y hasta tres categorías que deben bastante más que el resto del club. Las 45 categorías solo aparecen al abrir su disciplina.
+- **La lista usa la libreta en miniatura.** De marzo a diciembre en 98 px: círculo pagó, cuadrado debe, cuadrado a medio llenar pagó una parte. En la ficha están los doce casilleros con día o importe.
+- **Se filtra por socio y se avisa por familia.** El título suma lo filtrado. La barra de selección suma todo lo que deben esas familias, porque el mensaje va por el total.
+- **Un color obligatorio.** El segundo es opcional: si falta, sale del primero. Se usa en botones solo si se lee. Lo que se debe va siempre en tinta, nunca en el color del club.
+- **Se modernizó la letra y se sacó el papel.** Queda una sola familia, Chivo, de 400 a 900. El sello y el casillero son lo único que viene de la libreta.
+
+Se probó con azul y rojo, rojo solo, amarillo solo y blanco solo. No hubo textos por debajo de AA, toques menores de 44 px ni desbordes en 360, 390 y 1280 px.
+
+### Tiempos con 1.800 socios
+
+Medidos en Chromium, a 390 px, desde que se toca hasta que se ve. Cada celda es mediana y peor caso; con CPU 4x, de dos corridas.
+
+| | CPU normal | CPU limitada 4x |
+|---|---|---|
+| Buscar | 6 y 15 ms | 78 y 154 ms |
+| Filtrar por disciplina o categoría | 12 y 19 ms | 84 y 171 ms |
+| Filtrar por meses u ordenar | 10 y 13 ms | 22 y 43 ms |
+| Recorrer la lista, cuadro del percentil 95 | 17 ms | 27 ms |
+
+Con CPU 4x las medianas cumplen los 100 ms, pero los peores casos no. Al recorrer rápido, cada tramo de 12 familias produce un cuadro largo, de hasta 153 ms. Son mediciones de computadora: falta probarlo en un celular modesto.
+
+### Qué falta para llevarlo al producto
+
+- **No hay disciplinas en el modelo de datos.** `Category` es el tipo de socio. Hacen falta la disciplina, su categoría deportiva, la inscripción y que cada cargo diga de qué disciplina es. Sin eso no salen el resumen, los filtros ni la libreta por disciplina.
+- **Buscar, filtrar y paginar en el servidor.** Hoy Cobranza pide 200 cuentas y muestra esas.
+- **El estado del aviso** (avisado, prometió pagar, sin teléfono) no se guarda.
+- **Preparar no es enviar.** Hoy cada WhatsApp se abre y se manda a mano: con 130 familias son 130 toques. El envío en tanda es otra decisión.
+- **Carnet:** el QR del prototipo es de muestra. Falta definir qué contiene y quién lo valida.
+
 ## Cómo ver los prototipos
 
-Abrir `A-camiseta.html`, `B-libreta.html` o `C-tribuna.html`. La barra de arriba cambia pantalla y club. También aceptan cualquier par de colores: `?pantalla=socio&c1=0B7A3B&c2=FFFFFF`.
+`B2-libreta.html` abre con una barra para cambiar de rol, cantidad de socios y colores. Se edita en `direcciones/fuente/b2/` y se rearma con `node docs/design/direcciones/fuente/b2/armar.mjs`. Transferencias y la descarga de recibos son dibujo.
+
+De la primera vuelta quedan las tres direcciones. Abrir `A-camiseta.html`, `B-libreta.html` o `C-tribuna.html`. La barra de arriba cambia pantalla y club. También aceptan cualquier par de colores: `?pantalla=socio&c1=0B7A3B&c2=FFFFFF`.
 Se editan en `direcciones/fuente/` y se rearman con `node docs/design/direcciones/fuente/armar.mjs`.
 
 En los prototipos responden el selector de cuotas, el total y, en C, el paso entre carnets. Los demás botones y filtros son dibujo.
 
 ## Peso y librerías
 
-Tipografías recortadas a los caracteres que usa el español: Saira 76 kB, Grenze 11 kB, Chivo 23 kB, Encode Sans 36 kB. Todas con licencia SIL OFL 1.1. El resto de cada prototipo pesa unos 12 kB comprimido.
+Tipografías recortadas a los caracteres que usa el español: Saira 76 kB, Grenze 11 kB, Chivo 24 kB, Encode Sans 36 kB. Todas con licencia SIL OFL 1.1. El resto de cada prototipo pesa unos 12 kB comprimido.
 
 Medidas con esbuild, minificadas y con gzip, sin contar React:
 
