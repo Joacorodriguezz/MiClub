@@ -90,10 +90,11 @@ describe('rol de runtime', () => {
 
 describe('todas las funciones SECURITY DEFINER', () => {
   it('fijan search_path y no se pueden ejecutar como PUBLIC', async () => {
-    const rows = await db.$queryRaw<{ proname: string; proconfig: string[] | null; public_exec: boolean; app_exec: boolean }[]>`
+    const rows = await db.$queryRaw<{ proname: string; proconfig: string[] | null; public_exec: boolean; app_exec: boolean; member_exec: boolean }[]>`
       SELECT p.proname, p.proconfig,
              has_function_privilege('public', p.oid, 'EXECUTE') AS public_exec,
-             has_function_privilege('miclub_app', p.oid, 'EXECUTE') AS app_exec
+             has_function_privilege('miclub_app', p.oid, 'EXECUTE') AS app_exec,
+             has_function_privilege('miclub_member', p.oid, 'EXECUTE') AS member_exec
       FROM pg_proc p
       WHERE p.pronamespace = 'public'::regnamespace AND p.prosecdef`;
     expect(rows.length).toBeGreaterThan(5);
@@ -101,6 +102,24 @@ describe('todas las funciones SECURITY DEFINER', () => {
       expect(row.proconfig?.some((c) => c.startsWith('search_path=')), `${row.proname} sin search_path fijo`).toBe(true);
       expect(row.public_exec, `${row.proname} ejecutable por PUBLIC`).toBe(false);
       expect(row.app_exec, `${row.proname} no ejecutable por miclub_app`).toBe(true);
+      // El rol del socio solo lee: no acepta invitaciones, no crea vínculos, no invita. La única
+      // función que ejecuta es la que usan sus políticas para saber qué cuentas tiene vinculadas.
+      expect(row.member_exec, `${row.proname} y miclub_member`).toBe(row.proname === 'app_member_account_ids');
+    }
+  });
+
+  it('las funciones del esquema auth no se pueden ejecutar como PUBLIC ni por los roles de los clubes', async () => {
+    const rows = await db.$queryRaw<{ proname: string; public_exec: boolean; app_exec: boolean; member_exec: boolean }[]>`
+      SELECT p.proname,
+             has_function_privilege('public', p.oid, 'EXECUTE') AS public_exec,
+             has_function_privilege('miclub_app', p.oid, 'EXECUTE') AS app_exec,
+             has_function_privilege('miclub_member', p.oid, 'EXECUTE') AS member_exec
+      FROM pg_proc p WHERE p.pronamespace = 'auth'::regnamespace`;
+    expect(rows.length).toBeGreaterThan(0);
+    for (const row of rows) {
+      expect(row.public_exec, `auth.${row.proname} ejecutable por PUBLIC`).toBe(false);
+      expect(row.app_exec, `auth.${row.proname} ejecutable por miclub_app`).toBe(false);
+      expect(row.member_exec, `auth.${row.proname} ejecutable por miclub_member`).toBe(false);
     }
   });
 });

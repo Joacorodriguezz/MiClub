@@ -207,6 +207,7 @@ CREATE FUNCTION "app_create_membership_invitation"(
     p_auth_user_id uuid, p_organization_id uuid, p_email text, p_role text, p_token_hash bytea, p_expires_at timestamptz
 ) RETURNS TABLE (status text, id uuid)
     LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+#variable_conflict use_column
 DECLARE v_actor uuid; v_email text := lower(btrim(p_email)); v_new uuid;
 BEGIN
     IF app_membership_role(p_auth_user_id, p_organization_id) IS DISTINCT FROM 'OWNER' THEN
@@ -238,6 +239,7 @@ CREATE FUNCTION "app_create_person_invitation"(
     p_token_hash bytea, p_expires_at timestamptz
 ) RETURNS TABLE (status text, id uuid)
     LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+#variable_conflict use_column
 DECLARE v_actor uuid; v_email text := lower(btrim(p_email)); v_new uuid;
 BEGIN
     IF app_membership_role(p_auth_user_id, p_organization_id) IS NULL THEN
@@ -263,6 +265,7 @@ $$;
 -- Revoca una invitación pendiente. kind: 'STAFF' (solo OWNER) o 'MEMBER' (OWNER o ADMIN).
 CREATE FUNCTION "app_revoke_invitation"(p_auth_user_id uuid, p_organization_id uuid, p_kind text, p_id uuid) RETURNS boolean
     LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+#variable_conflict use_column
 DECLARE v_actor uuid := app_user_id(p_auth_user_id); v_role text := app_membership_role(p_auth_user_id, p_organization_id); v_count int;
 BEGIN
     IF p_kind = 'STAFF' AND v_role IS NOT DISTINCT FROM 'OWNER' THEN
@@ -287,6 +290,7 @@ $$;
 -- Revoca un vínculo vigente. Efecto inmediato: la política del socio deja de verlo.
 CREATE FUNCTION "app_revoke_person_link"(p_auth_user_id uuid, p_organization_id uuid, p_link_id uuid) RETURNS boolean
     LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+#variable_conflict use_column
 DECLARE v_actor uuid := app_user_id(p_auth_user_id); v_count int;
 BEGIN
     IF app_membership_role(p_auth_user_id, p_organization_id) IS NULL THEN RETURN false; END IF;
@@ -324,6 +328,7 @@ $$;
 CREATE FUNCTION "app_accept_invitation"(p_token_hash bytea, p_auth_user_id uuid, p_email text)
     RETURNS TABLE (kind text, organization_id uuid)
     LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+#variable_conflict use_column
 DECLARE
     v_email text := lower(btrim(p_email));
     v_user uuid;
