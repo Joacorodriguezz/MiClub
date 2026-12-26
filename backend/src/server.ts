@@ -43,6 +43,8 @@ try {
 }
 
 const PORT = Number(process.env.PORT ?? 3000);
+// Debe declararse antes de createAuth(): la función lo asigna al crearse.
+let identity: Identity | null = null;
 const auth = createAuth();
 if (!auth && process.env.NODE_ENV === 'production') {
   // Sin auth la API respondería 503 en todo lo autenticado con /health en verde.
@@ -62,8 +64,6 @@ function createConfiguredServices() {
     process.exit(1);
   }
 }
-
-let identity: Identity | null = null;
 
 function createAuth(): SessionAuth | undefined {
   const databaseUrl = process.env.RUNTIME_DATABASE_URL?.trim();
