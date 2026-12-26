@@ -5,6 +5,7 @@ import { createRuntimeClient } from './infrastructure/database/runtimeClient';
 import { log } from './infrastructure/logging/logger';
 import { initSentry } from './infrastructure/observability/sentry';
 import { readAuthConfig } from './modules/auth/accessToken';
+import { buildIdentity } from './modules/auth/identity';
 
 /**
  * Punto de entrada del proceso. Levanta el servidor HTTP.
@@ -41,6 +42,7 @@ if (!auth && process.env.NODE_ENV === 'production') {
 // Con auth, /ready prueba el rol de runtime: es la conexión de todo el tráfico autenticado.
 const app = createApp({
   auth,
+  identityHandler: buildIdentity(process.env)?.handler,
   readinessProbe: auth ? () => checkRuntimeDatabase(auth.runtimeClient) : undefined,
 });
 

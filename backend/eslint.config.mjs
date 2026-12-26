@@ -5,7 +5,7 @@ import tseslint from 'typescript-eslint';
 // Configuración mínima: recomendado de ESLint + typescript-eslint, sin reglas de
 // formato (no hay Prettier). Reglas con type-checking no incluidas a propósito.
 export default tseslint.config(
-  { ignores: ['dist/**', 'node_modules/**', 'src/generated/**'] },
+  { ignores: ['dist/**', 'node_modules/**', 'src/generated/**', 'scripts/**'] },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {

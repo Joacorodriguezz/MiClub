@@ -1,5 +1,5 @@
 import cors from 'cors';
-import express, { type Express, type Request, type Response } from 'express';
+import express, { type Express, type Request, type RequestHandler, type Response } from 'express';
 import { buildCorsOptions } from './config/cors';
 import { log } from './infrastructure/logging/logger';
 import { requestLogger } from './infrastructure/logging/requestLog';
@@ -47,6 +47,8 @@ async function defaultReadinessProbe(): Promise<void> {
 export function createApp(options?: {
   readinessProbe?: ReadinessProbe;
   auth?: SessionAuth;
+  /** Handler de Better Auth (`toNodeHandler`). Va antes de `express.json()`. */
+  identityHandler?: RequestHandler;
 }): Express {
   const readinessProbe = options?.readinessProbe ?? defaultReadinessProbe;
   let lastReadiness: { ok: boolean; at: number } | null = null;
@@ -55,6 +57,10 @@ export function createApp(options?: {
   // CORS antes del body parser: JSON invÃ¡lido sigue respondiendo con headers CORS.
   app.use(cors(buildCorsOptions()));
   app.use(requestLogger);
+  // Better Auth lee el body por su cuenta: montarlo después de express.json() lo cuelga.
+  if (options?.identityHandler) {
+    app.all('/auth/v1/*', options.identityHandler);
+  }
   app.use(express.json());
 
   app.get('/health', (_req: Request, res: Response) => {
