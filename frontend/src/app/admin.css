@@ -284,6 +284,16 @@ dl.data { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--
 .gate > header { margin-bottom: var(--e6); }
 .gate main > h1 { margin-bottom: var(--e4); }
 .gate nav { margin-top: var(--e4); }
+.password { position: relative; }
+.password input:not([type='checkbox'], [type='radio']) { padding-right: 5.5rem; }
+.password button { position: absolute; inset: 0 0 0 auto; min-width: 44px; padding: 0 var(--e3); }
+
+/* Guías de ayuda: pasos numerados, para leer de corrido */
+.guide ol { max-width: 60ch; margin: var(--e4) 0; padding-left: 1.5rem; list-style: decimal; }
+.guide li { padding: var(--e1) 0 var(--e1) var(--e1); }
+.guide li::marker { color: var(--gris); font-weight: 600; }
+.guide section { margin-top: var(--e5); }
+.guide section p { margin-top: var(--e1); }
 
 /* Permisos: una casilla por fila, con su explicación debajo. */
 .permissions .segments { margin-bottom: var(--e3); }

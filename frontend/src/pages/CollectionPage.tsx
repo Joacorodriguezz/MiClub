@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useClub, useClubQuery } from '../features/auth/AuthContext';
 import { TransferData } from '../features/payments/OfflineWays';
-import { lostConnection } from '../features/payments/openCheckouts';
+import { connectionNotice } from '../features/payments/openCheckouts';
 import { useOpenCheckouts } from '../features/payments/useOpenCheckouts';
 import { useAccess } from '../features/permissions/AccessContext';
 import { Confirm } from '../shared/components/Dialog';
@@ -60,7 +60,10 @@ function Methods({ owner }: { owner: boolean }) {
           const current = methods.find((m) => m.ready);
           return (
             <>
-              {methods.map((m) => m.reconnectRequired && <Notice key={m.id}>{lostConnection(m)}{!owner && ' Lo hace el dueño del club.'}</Notice>)}
+              {methods.map((m) => {
+                const text = connectionNotice(m);
+                return text && <Notice key={m.id}>{text}{!owner && ' Lo hace el dueño del club.'}</Notice>;
+              })}
               <p>{current ? `Los socios pagan con ${current.name}. La plata va directo a la cuenta del club.` : `Los socios no pueden pagar desde la app. ${owner ? 'Conectá una cuenta del club: la plata va directo ahí.' : 'La cuenta la conecta el dueño del club.'}`}</p>
               <ul className="methods rows">
                 {methods.map((m) => (

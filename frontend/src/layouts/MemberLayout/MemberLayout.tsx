@@ -47,6 +47,7 @@ function Shell() {
         <NavLink to="/socio" end aria-current={pathname === '/socio/pagar' ? 'page' : undefined}>Inicio</NavLink>
         <NavLink to="/socio/recibos">Recibos</NavLink>
         <NavLink to="/socio/carnet">Carnet</NavLink>
+        <NavLink to="/socio/ayuda">Ayuda</NavLink>
       </nav>
       {/* Cambiar de club reinicia la pantalla: ningún dato queda del anterior. */}
       <main id="contenido" tabIndex={-1} key={club.id}><Outlet /></main>

@@ -15,6 +15,7 @@ import { DebtorsPage } from '../pages/DebtorsPage';
 import { DisciplinePage } from '../pages/DisciplinePage';
 import { DisciplinesPage } from '../pages/DisciplinesPage';
 import { DiscountsPage } from '../pages/DiscountsPage';
+import { GuidePage, HelpPage } from '../pages/HelpPage';
 import { HomePage } from '../pages/HomePage';
 import { EnterPage } from '../pages/EnterPage';
 import { ImportPage } from '../pages/ImportPage';
@@ -22,6 +23,7 @@ import { InvitationPage } from '../pages/InvitationPage';
 import { LoginPage } from '../pages/LoginPage';
 import { MemberHomePage } from '../pages/MemberHomePage';
 import { MemberCardPage } from '../pages/MemberCardPage';
+import { MemberHelpPage } from '../pages/MemberHelpPage';
 import { MemberPayPage } from '../pages/MemberPayPage';
 import { MemberReceiptPage, MemberReceiptsPage } from '../pages/MemberReceiptsPage';
 import { PeriodsPage } from '../pages/PeriodsPage';
@@ -49,6 +51,7 @@ export default function AdminApp() {
           <Route path="recibos" element={<MemberReceiptsPage />} />
           <Route path="recibos/:id" element={<MemberReceiptPage />} />
           <Route path="carnet" element={<MemberCardPage />} />
+          <Route path="ayuda" element={<MemberHelpPage />} />
         </Route>
         <Route element={<OrganizationLayout />}>
           <Route index element={<HomePage />} />
@@ -61,6 +64,8 @@ export default function AdminApp() {
             <Route path="club/cobro" element={<CollectionPage />} />
             <Route path="club/equipo" element={<TeamPage />} />
             <Route path="club/actividad" element={<Needs permission={['club.settings', 'finance.view']}><ActivityPage /></Needs>} />
+            <Route path="club/ayuda" element={<HelpPage />} />
+            <Route path="club/ayuda/:slug" element={<GuidePage />} />
             <Route path="disciplinas" element={<Needs permission="members.view"><DisciplinesPage /></Needs>} />
             <Route path="disciplinas/:id" element={<Needs permission="members.view"><DisciplinePage /></Needs>} />
             <Route path="descuentos" element={<Needs permission={['finance.view', 'pricing.manage']}><DiscountsPage /></Needs>} />

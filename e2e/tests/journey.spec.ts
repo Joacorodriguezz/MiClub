@@ -185,7 +185,7 @@ test('el dueño invita a un socio, que acepta y ve solo lo suyo', async ({ page,
   try {
     const guest = await context.newPage();
     await guest.goto(link);
-    await expect(guest.getByRole('heading', { name: 'Te invitaron a MiClub' })).toBeVisible();
+    await expect(guest.getByRole('heading', { name: 'Te invitaron a Club Atlético Los Alerces' })).toBeVisible();
     await expect(guest.getByText(invited)).toBeVisible();
     await guest.getByLabel('Elegí tu contraseña').fill('una-clave-propia-2026');
     await guest.getByRole('button', { name: 'Crear mi cuenta y aceptar' }).click();
@@ -494,6 +494,32 @@ test('un club nuevo se arma de cero: precios, disciplina, planilla, inscripción
   await page.getByRole('row').filter({ hasText: invited }).getByRole('button', { name: 'Quitar' }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Quitar' }).click();
   await expect(page.getByRole('row').filter({ hasText: invited })).toHaveCount(0);
+});
+
+test('la ayuda: cada persona ve las guías de lo que puede hacer, y el socio cómo pagarle a su club', async ({ page, browser }) => {
+  await login(page, OWNER);
+  await expect(page).toHaveURL(/\/$/);
+  await page.goto('/club');
+  await page.getByRole('link', { name: /^Ayuda/ }).click();
+  await expect(page.locator('.places a')).toHaveCount(4);
+  await page.getByRole('link', { name: /^Avisar/ }).click();
+  await expect(page.getByRole('heading', { name: 'Avisar', level: 1 })).toBeVisible();
+  await expectNoHorizontalScroll(page);
+  await page.getByRole('link', { name: 'Ir a Deudores' }).click();
+  await expect(page).toHaveURL(/\/deudores/);
+
+  const context = await browser.newContext({ viewport: { width: 360, height: 740 }, locale: 'es-AR' });
+  try {
+    const member = await context.newPage();
+    await login(member, FAMILY);
+    await member.getByRole('link', { name: 'Ayuda' }).click();
+    await expect(member.getByRole('heading', { name: 'Cómo pagar' })).toBeVisible();
+    await expect(member.getByText(PAY)).toBeVisible();
+    await expect(member.getByText('demo.miclub.cuotas')).toBeVisible();
+    await expectNoHorizontalScroll(member);
+  } finally {
+    await context.close();
+  }
 });
 
 test('si el medio de cobro perdió la conexión, el dueño lo ve en Inicio y en Medio de cobro', async ({ page }) => {

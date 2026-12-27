@@ -1,0 +1,76 @@
+import type { ReactNode } from 'react';
+
+export interface Guide {
+  slug: string;
+  title: string;
+  detail: string;
+  /** Solo se ofrece a quien puede hacerlo. */
+  permission: string;
+  steps: ReactNode[];
+  /** Lo que suele preguntarse después. */
+  notes: { title: string; text: ReactNode }[];
+  action: { to: string; label: string };
+}
+
+/** Los nombres entre <b> son los que se leen en la pantalla: si cambia un botón, cambia acá. */
+export const GUIDES: Guide[] = [
+  {
+    slug: 'cobrar', title: 'Cobrar', detail: 'Anotar un pago en efectivo o por transferencia', permission: 'payments.record',
+    action: { to: '/deudores', label: 'Ir a Deudores' },
+    steps: [
+      <>Buscá a la familia en <b>Deudores</b> o en <b>Socios</b> y abrí su ficha.</>,
+      <>Tocá <b>Registrar pago</b>. El importe viene con toda la deuda: cambialo si pagó otra cosa.</>,
+      <>Elegí cómo pagó y la fecha. Si te pagó ayer, poné la de ayer.</>,
+      <>Confirmá. Desde el aviso podés abrir el recibo.</>,
+    ],
+    notes: [
+      { title: 'Si paga desde la app', text: 'No tenés que anotar nada: el pago se acredita solo y en la ficha dice que entró por la app.' },
+      { title: 'Si paga una parte', text: 'Se descuenta de lo más viejo primero. En «Más datos» podés elegir a qué cuota va.' },
+      { title: 'Si te equivocaste', text: 'Abrí el pago en la ficha y tocá «Revertir». Queda en la historia con el motivo y la deuda se vuelve a abrir. Hace falta el permiso para anular pagos.' },
+    ],
+  },
+  {
+    slug: 'avisar', title: 'Avisar', detail: 'Mandar por WhatsApp lo que debe cada familia', permission: 'debtors.notify',
+    action: { to: '/deudores', label: 'Ir a Deudores' },
+    steps: [
+      <>En <b>Deudores</b>, elegí una pestaña según cuántos meses deben. Con <b>Filtros</b> podés ver solo una disciplina, o a quienes no avisaste.</>,
+      <>Marcá a las familias y tocá <b>Avisar</b>.</>,
+      <>MiClub escribe un mensaje para cada una, con lo que debe y el link para pagar.</>,
+      <>Tocá <b>Abrir WhatsApp</b> y mandalo desde tu teléfono. Después pasás a la siguiente.</>,
+    ],
+    notes: [
+      { title: 'Nada se manda solo', text: 'El aviso queda anotado cuando abrís WhatsApp. Si salteás a una familia, sigue como no avisada.' },
+      { title: 'Si no tiene teléfono', text: 'Podés copiar el mensaje y mandarlo por otro lado, o cargar el teléfono desde la ficha, en «Más».' },
+      { title: 'Si te dice cuándo paga', text: 'Anotalo en la ficha con «Anotar promesa». Si la fecha pasa y no pagó, aparece en los pendientes de Inicio.' },
+    ],
+  },
+  {
+    slug: 'importar', title: 'Importar socios', detail: 'Pasar el padrón desde tu planilla', permission: 'members.edit',
+    action: { to: '/importar', label: 'Ir a Importar' },
+    steps: [
+      <>Subí la planilla como la tenés, en Excel o CSV, y tocá <b>Leer planilla</b>.</>,
+      <>Mirá qué dato tomamos de cada columna. Si alguno no corresponde, cambialo y tocá <b>Aplicar cambios</b>.</>,
+      <>Revisá los grupos familiares: cada uno comparte una cuenta. Desmarcá a los que no son familia.</>,
+      <>Mirá las filas que quedan afuera y los avisos. Al final, confirmá la importación.</>,
+    ],
+    notes: [
+      { title: 'Hasta que confirmás no se guarda nada', text: 'Podés salir y volver a empezar con otra planilla.' },
+      { title: 'Si falta el DNI', text: 'El socio figura en la lista con «Falta el DNI», para que lo completes después.' },
+      { title: 'Después de importar', text: 'Poné el precio de cada tipo de socio. Recién ahí podés emitir la primera cuota.' },
+    ],
+  },
+  {
+    slug: 'transferencias', title: 'Identificar transferencias', detail: 'Decir de quién es cada una que llegó al banco', permission: 'transfers.reconcile',
+    action: { to: '/transferencias', label: 'Ir a Transferencias' },
+    steps: [
+      <>En <b>Transferencias</b>, tocá <b>Cargar transferencias</b> y pegá los movimientos del banco.</>,
+      <>En la lista vas a ver de quién parece ser cada una. Tocá la que quieras resolver.</>,
+      <>Elegí a la familia. Si no está entre las sugeridas, buscala por apellido.</>,
+      <>Confirmá. Recién entonces se registra el pago y baja la deuda.</>,
+    ],
+    notes: [
+      { title: 'La sugerencia puede fallar', text: 'Mirá los integrantes y lo que debe cada familia antes de confirmar: puede haber dos con el mismo apellido.' },
+      { title: 'Si no es una cuota', text: 'Tocá «No es de un socio» y sale de la lista sin registrar ningún pago.' },
+    ],
+  },
+];

@@ -20,6 +20,7 @@ const SETTINGS: Place[] = [
   { to: '/club/equipo', title: 'Equipo y permisos', detail: 'Quiénes administran y qué puede hacer cada uno' },
   { to: '/club/actividad', title: 'Actividad', detail: 'Quién hizo qué y cuándo', permission: ['club.settings', 'finance.view'] },
   { to: '/club/configuracion', title: 'Datos del club', detail: 'Nombre, vencimiento, colores y carnet' },
+  { to: '/club/ayuda', title: 'Ayuda', detail: 'Cobrar, avisar, importar e identificar transferencias' },
 ];
 
 function Places({ places }: { places: Place[] }) {

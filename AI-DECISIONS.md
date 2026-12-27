@@ -1404,6 +1404,10 @@ familia y, en el celular, la lista «Qué debe». El color del club queda en el 
 - **Salida:** desconectar con cobros abiertos dice cuántos hay y pide confirmar; el paso (`useOpenCheckouts`) sirve para cualquier pedido que la API frene por lo mismo. Si el medio de cobro rechaza el acceso, el dueño lo ve en Pendientes y en «Medio de cobro», con los avisos en espera. Un cobro vencido ofrece empezar de nuevo.
 - **Corregido al probar:** «Volver sin pagar» dejaba al socio en una pantalla vacía.
 
+**Ampliación (un solo número por mes, ingreso y ayuda)**
+- **Decidido:** «la cuota del mes» son las cuotas del período, venzan cuando venzan, en Inicio y en Cuotas. Los cargos sueltos del mes figuran aparte. Un test compara las dos pantallas con los mismos datos.
+- **Salida:** ingreso e invitación con el nombre del club, contraseña que se puede mostrar y qué hacer si el link no sirve; guías cortas de cobrar, avisar, importar e identificar transferencias, y cómo pagar para el socio. Sin chat ni IA. docs/16 reescrito.
+
 ---
 
 ## AID-047 · Pendientes de seguridad de la base: rol dueño, pools, presupuesto de IA y emisión

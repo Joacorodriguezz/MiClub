@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { Navigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../features/auth/AuthContext';
 import { requestPasswordReset } from '../features/auth/identity';
+import { PasswordField } from '../features/auth/PasswordField';
 import { safeReturn } from '../features/auth/return';
 import { ClubLine, Field, Notice } from '../shared/components/ui';
 import { useAction } from '../shared/hooks/useQuery';
@@ -45,23 +46,23 @@ export function LoginPage() {
   return (
     <Gate>
       <h1>{title}</h1>
-      <form className="form" onSubmit={submit}>
+      {/* Pedido el link, no queda nada por completar: volver a mandarlo solo confunde. */}
+      <Notice kind="ok">{sent}</Notice>
+      {!(mode === 'recover' && sent) && <form className="form" onSubmit={submit}>
         <Field label="Email" hint={mode === 'recover' ? 'Te mandamos un link para elegir otra contraseña.' : undefined}>
           <input type="email" name="email" autoComplete="username" required value={email} onChange={(e) => setEmail(e.target.value)} />
         </Field>
         {mode === 'login' && (
-          <Field label="Contraseña">
-            <input type="password" name="password" required autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />
-          </Field>
+          <PasswordField label="Contraseña" value={password} onChange={setPassword} />
         )}
         <Notice>{error}</Notice>
-        <Notice kind="ok">{sent}</Notice>
         <button className="wide" disabled={busy}>{busy ? 'Un momento…' : mode === 'recover' ? 'Enviar link' : title}</button>
-      </form>
+      </form>}
       <nav aria-label="Otras opciones de ingreso">
-        {mode === 'recover' && <button type="button" className="link" onClick={() => go('login')}>Ya tengo cuenta</button>}
+        {mode === 'recover' && <button type="button" className="link" onClick={() => go('login')}>Volver a ingresar</button>}
         {mode === 'login' && <button type="button" className="link" onClick={() => go('recover')}>Olvidé mi contraseña</button>}
       </nav>
+      {mode === 'login' && <p className="muted">¿Es tu primera vez? Entrá con el link de invitación que te mandó tu club.</p>}
     </Gate>
   );
 }

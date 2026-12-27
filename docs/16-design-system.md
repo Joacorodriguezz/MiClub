@@ -1,67 +1,96 @@
 # 16 — Sistema visual del frontend
 
-La interfaz es la **libreta de cuotas** del club: un casillero por mes, que se sella al pagar. El dueño la eligió
-entre tres direcciones (B2, AID-045). Reemplaza al talonario, del que no queda nada.
+**Primero el dato.** Texto, líneas finas y blanco: nada decorativo tapa un número. El dueño aprobó esta organización
+sobre una maqueta (AID-046); reemplaza a la libreta de casilleros y sellos (AID-045).
 
-Código: `frontend/src/app/index.css` (tokens y lo que ve quien paga), `app/admin.css` (club y cuenta del socio),
-`shared/components/`, `features/libreta/` y `shared/utils/theme.ts`.
+Código: `frontend/src/app/index.css` (tokens y lo que ve quien paga), `app/admin.css` (club, cuenta del socio e ingreso),
+`shared/components/` y `shared/utils/theme.ts`.
 
-## Cómo se lee un casillero
+## Dónde va cada cosa
 
-| Estado | Dibujo |
+| Quién | Menú |
 |---|---|
-| Pagado | Sello redondo del color del club, con el día del pago |
-| Debe | Casillero lleno de tinta, con el importe |
-| Pagó una parte | Mitad de abajo llena, con lo que falta |
-| Beca total | Aro |
-| No se cobra | Guion |
-| Anulado | Borde gris y tachado |
-| Sin emitir | Casillero vacío |
+| Club, computadora | Inicio, Deudores, Socios, Cuotas, Transferencias (con cantidad), Disciplinas, Configuración |
+| Club, celular | Inicio, Deudores, Socios, Más |
+| Socio | Inicio, Recibos, Carnet, Ayuda |
 
-**La deuda va siempre en tinta**, nunca en rojo ni en el color del club: hay clubes rojos. Lo mismo dice, en chico, la
-miniatura de doce meses de la lista de deudores. Cada casillero tiene además su frase para lectores de pantalla.
+En Configuración: tipos de socio, descuentos y becas, importar, medio de cobro, equipo y permisos, actividad, datos del
+club y ayuda. Cada ítem aparece solo con su permiso. Lo secundario está a un clic, con dos niveles como máximo.
 
-## Color del club
+## Color y tipografía
 
-El club elige un color obligatorio y otro opcional. `clubTheme(color, segundo)` calcula todo lo demás y garantiza AA
-(4,5:1) con cualquier par, incluidos amarillo y blanco. Sin segundo color usa uno derivado del primero. `theme.test.ts`
-lo verifica.
+El color del club va en tres lugares: el ítem activo del menú, los links y el botón principal. El carnet es la única
+pantalla con ese color de fondo. **La deuda va siempre en tinta**, nunca en rojo ni en el color del club: hay clubes rojos.
+
+El club elige un color obligatorio y otro opcional. `clubTheme(color, segundo)` calcula el resto y garantiza AA (4,5:1)
+con cualquier par, incluidos amarillo y blanco. Lo verifica `theme.test.ts`.
 
 | Token | Uso |
 |---|---|
-| `--club`, `--sobre-club` | Banda superior y sello, y el texto encima |
-| `--segundo` | Franja bajo la banda |
+| `--fuerte`, `--tenue` | Links, botón principal e ítem activo; fondo del ítem activo |
+| `--club`, `--sobre-club`, `--segundo` | Solo el carnet: fondo, texto encima y borde |
 | `--tinta`, `--gris` | Texto y deuda; texto secundario |
-| `--fuerte` | Links |
-| `--accion` | Botón principal |
-| `--borde` | Contorno del sello y del botón cuando el color es muy claro |
-| `--suelo`, `--linea` | Fondo de casilleros y selección; divisores |
+| `--linea`, `--linea-fuerte`, `--suelo` | Divisores; bordes; fondo de lo elegido y de los avisos |
+| `--control` | Borde de lo que se completa (3:1 contra el blanco) |
 | `--error` | Errores y acciones sin vuelta. No cambia con el club |
-| `--e1` a `--e6`, `--lado`, `--pie` | Espacios, aire a los costados y alto de la navegación |
+| `--e1` a `--e6`, `--lado`, `--pie`, `--toque` | Espacios, aire a los costados, alto del menú al pie y de lo que se toca |
 
-Tipografía: **Chivo** (Omnibus-Type, licencia OFL), 400 a 900, servida por la app. Importes siempre tabulares.
+Tipografía: **Chivo** (Omnibus-Type, licencia OFL), servida por la app, con cifras tabulares en toda la interfaz.
+
+## Tablas
+
+Lo comparable va en `Table` (`shared/components/ui.tsx`): nombre primero, columnas por importancia, números a la derecha,
+encabezado fijo y un renglón por cosa. Con `stack`, en el celular cada fila se reacomoda en dos o tres líneas; con `pick`
+empieza con una casilla. Cada celda dice dónde va:
+
+| Clase | En el celular |
+|---|---|
+| `name` | Primera línea |
+| `main` | A la derecha, el número que importa |
+| `under` | Debajo del nombre, en gris |
+| `side` | Debajo del número, en gris |
+| `full` | Ocupa toda la fila (se suma a `name` o `under`) |
+| `act` | Acciones, en la última línea. `act beside`: debajo del número |
+| `off-phone` | No se muestra |
+| `pick-field` | Un selector, a todo el ancho |
+
+`unit` es un texto que aparece solo en el celular, donde no hay encabezado que lo diga («Falta $ 285.750»). Una fila que
+abre algo lleva `row-link` y un solo link o botón `open`, que ocupa todo el renglón.
 
 ## Piezas
 
-- `features/libreta/LibretaView.tsx`: `LibretaRow` (un año de una cuota), `Strip` (miniatura), `Tenths` (diez casilleros
-  para un porcentaje), `Legend`.
-- `shared/components/ui.tsx`: `Notice`, `Field`, `Loading`, `Loaded`, `Money`, `Table`, `Section`, `ClubLine`.
-- `shared/components/layout.tsx`: `PageHeader`, `Back`, `Empty`, `Done`. `Dialog.tsx`: `Dialog` y `Confirm`.
-- `shared/components/Split.tsx`: lista y ficha. En el celular son dos pantallas y al volver la lista queda donde estaba;
-  desde 1000 px van lado a lado, con teclado (`/`, flechas, espacio, `P`).
-- `features/permissions/AccessContext.tsx`: `useAccess().can()` y `Needs`. Lo que la persona no puede hacer no aparece.
+- `ui.tsx`: `Table`, `Section`, `Money`, `Field`, `Notice`, `Loading`, `Loaded` (cargando, error con reintento o datos),
+  `ClubLine`.
+- `layout.tsx`: `PageHeader`, `Back`, `Empty`, `Done`. Volver: `SETTINGS` para lo que está en Configuración y `MORE` para
+  lo que en la computadora está en el menú (se ve solo en el celular).
+- `Dialog.tsx`: `Dialog` y `Confirm`. `lists.tsx`: `SearchBar` y `Chips` (filtros activos). `Menu.tsx`: acciones
+  secundarias. `Split.tsx`: lista y ficha, una por vez; al volver, la lista queda donde estaba.
+- `features/libreta/LibretaView.tsx`: `YearTable` (la familia mes por mes) y `OwedList` (qué debe cada integrante).
+- `features/payments/`: `Dues` (elegir y pagar), `PaymentReturn` (cómo terminó un pago), `OfflineWays` (transferencia y
+  efectivo) y `useOpenCheckouts` (confirmar cuando la API frena un cambio por cobros abiertos).
+- `features/auth/PasswordField.tsx`: contraseña con «Mostrar». `Gate` (`LoginPage.tsx`): marco del ingreso.
+- `features/help/guides.tsx`: guías de ayuda. Un test comprueba que los botones que nombran existan.
+- `features/permissions/AccessContext.tsx`: `useAccess().can()` y `Needs`.
 
 ## Reglas
 
-1. Celular primero: 390 y 360 px sin desborde. Objetivos táctiles de 44 px.
-2. Una acción principal por pantalla. Lo que no es de todos los días está en «El club».
-3. Nada de métricas en fila, tarjetas apiladas, círculos pastel ni sombras decorativas. Se separa con aire y líneas.
-4. Ningún estado se dice solo con color. Foco visible, `<dialog>` con título y `prefers-reduced-motion` respetado.
-5. Toda pantalla tiene su estado de carga, vacío y error, y el vacío dice qué hacer.
-6. Los importes llegan en centavos enteros: `pesos()` y `parsePesos()` son la única conversión, y los totales los calcula
-   la API.
-7. Preparar un aviso no es avisar: se anota recién al abrir WhatsApp.
-8. El QR del carnet abre `/c/<código>`, con un código opaco. El equipo del club ve nombre, tipo de socio, disciplina con su categoría y si está al día; cualquier otra persona, lo mismo que con un código inexistente. «Al día» es de cada socio, no de la familia. Lo que es de la cuenta cuenta para quien figura como titular o, si no hay, para el adulto de más edad; si no se puede saber, no marca a nadie y el equipo ve «La familia tiene un cargo sin pagar». Con cuotas vencidas el carnet vale y avisa, salvo que el club elija lo contrario.
-9. El nombre del medio de cobro no se escribe en las pantallas: viene de la API (`paymentMethod`, `providerName`).
-9. Un color o tamaño nuevo entra como token. Si depende del club, se calcula en `theme.ts` con su test.
-10. Roles en castellano (`features/organizations/roles.ts`); ADMIN no equivale a tesorero.
+1. Un dato se muestra una sola vez, y el mismo dato da el mismo número en todas las pantallas. Los totales los calcula la
+   API; `pesos()` y `parsePesos()` son la única conversión de centavos.
+2. «La cuota de un mes» son las cuotas de ese período, venzan cuando venzan. Los demás cargos se cuentan aparte.
+3. Un botón principal por pantalla. Sin tarjetas apiladas, sellos, bloques negros ni íconos que no agreguen información.
+4. Celular primero: 390 y 360 px sin desborde y 44 px para lo que se toca.
+5. AA, foco visible, teclado, `<dialog>` con título y `prefers-reduced-motion`. Ningún estado se dice solo con color.
+6. Los filtros van detrás de un botón, y los activos quedan a la vista para quitarlos.
+7. Lo que la persona no puede hacer no aparece. Una pantalla sin permiso dice cuál falta y a quién pedirlo.
+8. Toda pantalla tiene su estado de carga, vacío y error, y el vacío dice qué hacer.
+9. El nombre del medio de cobro viene de la API. «Acreditado» lo dice solo la API, cuando el pago está en la cuenta. En el
+   club, cada pago dice por dónde entró: app, efectivo o transferencia.
+10. Preparar un aviso no es avisar: se anota recién al abrir WhatsApp, y lo manda la persona.
+11. El QR del carnet abre `/c/<código>`, con un código opaco. El equipo del club ve nombre, tipo de socio, disciplina con
+    su categoría y si está al día; cualquier otra persona, lo mismo que con un código inexistente. «Al día» es de cada
+    socio, no de la familia. Lo que es de la cuenta cuenta para quien figura como titular o, si no hay, para el adulto de
+    más edad, nunca para un menor; si no se puede saber, no marca a nadie y el equipo ve «La familia tiene un cargo sin
+    pagar». Con cuotas vencidas el carnet vale y avisa, salvo que el club elija lo contrario.
+12. Se escribe en rioplatense con «vos», en frases llanas. Se dice «recibo», nunca «factura», y «por adelantado», nunca
+    «saldo a favor». Los roles van en castellano (`roles.ts`): ADMIN no equivale a tesorero.
+13. Un color o tamaño nuevo entra como token. Si depende del club, se calcula en `theme.ts` con su test.
