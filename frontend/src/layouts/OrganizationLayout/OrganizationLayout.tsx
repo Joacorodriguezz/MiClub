@@ -1,9 +1,10 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { NavLink, Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { ClubProvider, useAuth, useClub, useRequest } from '../../features/auth/AuthContext';
+import { SignOut } from '../../features/auth/SignOut';
 import { ColorField, type ClubColors } from '../../features/organizations/ColorField';
 import { AccessProvider, useAccess } from '../../features/permissions/AccessContext';
-import { ClubIcon, DebtsIcon, ExitIcon, HomeIcon, PeopleIcon } from '../../shared/components/icons';
+import { ClubIcon, DebtsIcon, HomeIcon, PeopleIcon } from '../../shared/components/icons';
 import { ClubLine, Field, Loading, Notice } from '../../shared/components/ui';
 import { useClubColor } from '../../shared/hooks/useClubColor';
 import { useAction } from '../../shared/hooks/useQuery';
@@ -25,7 +26,7 @@ export function OrganizationLayout() {
       empty={(created) => <main className="narrow"><NewClub created={created} /></main>}
       fallback={({ error, reload }) => (
         <main className="narrow">
-          {error ? <><h1>No pudimos abrir tu club</h1><Notice>{error}</Notice><button type="button" onClick={reload}>Reintentar</button><p><SignOut /></p></> : <Loading label="Cargando tus clubes…" />}
+          {error ? <><h1>No pudimos abrir tu club</h1><Notice>{error}</Notice><button type="button" onClick={reload}>Reintentar</button><div className="row"><SignOut /></div></> : <Loading label="Cargando tus clubes…" />}
         </main>
       )}
     >
@@ -71,11 +72,6 @@ export function ClubSwitch() {
       selectClub(id);
     }} />
   );
-}
-
-export function SignOut({ className = 'link' }: { className?: string }) {
-  const { signOut } = useAuth();
-  return <button type="button" className={className} onClick={() => void signOut()}><ExitIcon />Salir</button>;
 }
 
 export function NewClub({ created }: { created: (id: string) => void }) {

@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link, Navigate } from 'react-router-dom';
 import { useAuth, useRequest } from '../features/auth/AuthContext';
+import { SignOut } from '../features/auth/SignOut';
 import { request } from '../shared/api/client';
 import { Field, Loading, Notice } from '../shared/components/ui';
 import { useAction, useQuery } from '../shared/hooks/useQuery';
@@ -25,7 +26,7 @@ export function InvitationPage() {
     document.title = 'Invitación | MiClub';
     if (window.location.hash) window.history.replaceState(null, '', window.location.pathname);
   }, []);
-  const { session, signIn, signOut } = useAuth();
+  const { session, signIn } = useAuth();
   const authed = useRequest(null);
   const [password, setPassword] = useState('');
   const [accepted, setAccepted] = useState(false);
@@ -71,7 +72,7 @@ export function InvitationPage() {
             ) : session ? (
               <>
                 <Notice kind="info">Ingresaste con otra cuenta ({session.user.email}). Salí e ingresá con {data.email} para aceptar.</Notice>
-                <button type="button" className="wide secondary" onClick={() => void signOut()}>Salir</button>
+                <SignOut className="wide secondary" icon={false} />
               </>
             ) : (
               <>

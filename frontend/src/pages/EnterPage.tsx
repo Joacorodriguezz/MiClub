@@ -1,5 +1,6 @@
 import { Link, Navigate } from 'react-router-dom';
 import { useAuth, useRequest } from '../features/auth/AuthContext';
+import { SignOut } from '../features/auth/SignOut';
 import { Loading, Notice } from '../shared/components/ui';
 import { useQuery } from '../shared/hooks/useQuery';
 
@@ -8,7 +9,7 @@ import { useQuery } from '../shared/hooks/useQuery';
  * las dos cosas, elige. Lo decide la API (membresías y vínculos), no el navegador.
  */
 export function EnterPage() {
-  const { session, signOut } = useAuth();
+  const { session } = useAuth();
   const asUser = useRequest(null);
   const places = useQuery(session ? `places:${session.user.id}` : null, async (signal) => {
     const [staff, member] = await Promise.all([
@@ -23,7 +24,7 @@ export function EnterPage() {
       <main className="narrow">
         <h1>No pudimos abrir tu cuenta</h1>
         <Notice>{places.error}</Notice>
-        <p><button type="button" onClick={places.reload}>Reintentar</button> <button type="button" className="secondary" onClick={() => void signOut()}>Salir</button></p>
+        <div className="row"><button type="button" onClick={places.reload}>Reintentar</button><SignOut className="secondary" icon={false} /></div>
       </main>
     );
   }

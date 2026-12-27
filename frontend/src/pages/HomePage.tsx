@@ -3,7 +3,8 @@ import { Link, Navigate } from 'react-router-dom';
 import { useClub, useClubQuery } from '../features/auth/AuthContext';
 import { Tenths } from '../features/libreta/LibretaView';
 import { Needs, useAccess } from '../features/permissions/AccessContext';
-import { ClubSwitch, SignOut } from '../layouts/OrganizationLayout/OrganizationLayout';
+import { SignOut } from '../features/auth/SignOut';
+import { ClubSwitch } from '../layouts/OrganizationLayout/OrganizationLayout';
 import { AlertIcon, CheckIcon, ChevronIcon } from '../shared/components/icons';
 import { useTitle } from '../shared/components/layout';
 import { Loaded, Loading, Money } from '../shared/components/ui';
@@ -191,7 +192,7 @@ function Setup({ hasAccounts }: { hasAccounts: boolean }) {
           ))}
         </ol>
         {!hasAccounts && can('members.edit') && <p>¿Son pocos socios? También podés <Link to="/categorias">crear las categorías</Link> y después <Link to="/cuentas">cargarlos a mano</Link>.</p>}
-        <p><SignOut /></p>
+        <div className="row"><SignOut /></div>
       </div>
     </>
   );

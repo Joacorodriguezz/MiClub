@@ -13,6 +13,7 @@ interface Auth {
   /** undefined mientras se lee la sesión guardada. */
   session: { user: SessionUser } | null | undefined;
   signIn: (email: string, password: string) => Promise<void>;
+  /** Termina cuando el servidor cerró la sesión. Si no pudo, falla y la sesión sigue abierta. */
   signOut: () => Promise<void>;
   /** JWT vigente: lo renueva si le quedan menos de 30 segundos. */
   getToken: () => Promise<string>;
@@ -69,8 +70,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [getToken]);
 
   const signOut = useCallback(async () => {
-    drop();
+    // Primero el servidor: si la pantalla dijera «saliste» antes, una navegación enseguida cortaría el pedido
+    // y la cookie quedaría viva.
     await signOutRequest();
+    // Un JWT pedido antes de salir puede estar por llegar: se espera para que no vuelva a abrir la sesión.
+    await renewing.current?.catch(() => undefined);
+    drop();
   }, [drop]);
 
   const value = useMemo(() => ({ session, signIn, signOut, getToken, forgetToken }), [session, signIn, signOut, getToken, forgetToken]);

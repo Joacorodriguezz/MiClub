@@ -1,7 +1,8 @@
 import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { useAccess } from '../features/permissions/AccessContext';
-import { ClubSwitch, SignOut } from '../layouts/OrganizationLayout/OrganizationLayout';
+import { SignOut } from '../features/auth/SignOut';
+import { ClubSwitch } from '../layouts/OrganizationLayout/OrganizationLayout';
 import { ChevronIcon, FeeIcon, FileIcon, SettingsIcon, TagIcon, TransferIcon } from '../shared/components/icons';
 import { PageHeader } from '../shared/components/layout';
 

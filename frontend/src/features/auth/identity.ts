@@ -59,8 +59,14 @@ export async function fetchAccessToken(): Promise<string> {
   return body.token;
 }
 
+/**
+ * Cierra la sesión en el servidor, que borra la cookie. El JavaScript no la puede borrar: si esto falla,
+ * la sesión sigue viva y hay que decirlo. Un 401 es que ya no había sesión.
+ */
 export async function signOutRequest(): Promise<void> {
-  await call('/sign-out', { method: 'POST', body: '{}' }).catch(() => undefined);
+  // `keepalive`: el pedido termina aunque la persona cierre la pestaña enseguida.
+  const response = await call('/sign-out', { method: 'POST', body: '{}', keepalive: true });
+  if (!response.ok && response.status !== 401) throw new ApiError(response.status, 'No se pudo cerrar la sesión. Probá de nuevo.');
 }
 
 /** La respuesta es la misma exista o no la cuenta: no se revela quién está registrado. */

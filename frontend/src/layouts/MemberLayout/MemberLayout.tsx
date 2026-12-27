@@ -1,8 +1,9 @@
 import { useEffect } from 'react';
 import { Link, NavLink, Navigate, Outlet, useLocation } from 'react-router-dom';
 import { useAuth, useRequest } from '../../features/auth/AuthContext';
+import { SignOut } from '../../features/auth/SignOut';
 import { MemberProvider, useMember } from '../../features/auth/MemberContext';
-import { CardIcon, ExitIcon, HomeIcon, ReceiptIcon } from '../../shared/components/icons';
+import { CardIcon, HomeIcon, ReceiptIcon } from '../../shared/components/icons';
 import { Loading, Notice } from '../../shared/components/ui';
 import { useClubColor } from '../../shared/hooks/useClubColor';
 import { useQuery } from '../../shared/hooks/useQuery';
@@ -27,12 +28,11 @@ export function MemberLayout() {
 }
 
 function MemberEmpty() {
-  const { signOut } = useAuth();
   return (
     <main className="narrow">
       <h1>Todavía no tenés socios vinculados</h1>
       <p>Tu cuenta se vincula con tu club desde un link de invitación. Pedile al club que te mande uno al email con el que ingresaste.</p>
-      <p><button type="button" className="secondary" onClick={() => void signOut()}>Salir</button></p>
+      <SignOut className="secondary" icon={false} />
     </main>
   );
 }
@@ -57,14 +57,13 @@ function Shell() {
 
 /** Salir, y volver a la administración para quien además trabaja en un club. */
 export function OwnLinks() {
-  const { signOut } = useAuth();
   const asUser = useRequest(null);
   const staff = useQuery('staff-clubs', async (signal) =>
     ((await (await asUser('/me/organizations', { signal })).json()) as { organizations: unknown[] }).organizations.length);
   return (
     <div className="own-links no-print">
       {(staff.data ?? 0) > 0 && <Link to="/">Administrar el club</Link>}
-      <button type="button" className="link" onClick={() => void signOut()}><ExitIcon />Salir</button>
+      <SignOut />
     </div>
   );
 }

@@ -6,12 +6,15 @@ import { expect, test, type Page } from '@playwright/test';
  * Cuentas de DEMOSTRACIÓN del seed (datos inventados, solo entorno local). La contraseña no
  * está en el repo: sale de `DEMO_PASSWORD` o del `.env` de la raíz (`npm run local:init`).
  */
-function demoPassword(): string {
-  const fromEnv = process.env.DEMO_PASSWORD?.trim();
+function setting(name: string): string | undefined {
+  const fromEnv = process.env[name]?.trim();
   if (fromEnv) return fromEnv;
   const file = join(__dirname, '..', '..', '.env');
-  const line = existsSync(file) ? readFileSync(file, 'utf8').split(/\r?\n/).find((l) => l.startsWith('DEMO_PASSWORD=')) : undefined;
-  const value = line?.slice('DEMO_PASSWORD='.length).trim();
+  const line = existsSync(file) ? readFileSync(file, 'utf8').split(/\r?\n/).find((l) => l.startsWith(`${name}=`)) : undefined;
+  return line?.slice(name.length + 1).trim() || undefined;
+}
+function demoPassword(): string {
+  const value = setting('DEMO_PASSWORD');
   if (!value) throw new Error('Falta DEMO_PASSWORD: definila o corré `npm run local:init` en la raíz del repo.');
   return value;
 }
@@ -54,11 +57,13 @@ test('el socio ingresa, ve su deuda y empieza a pagar', async ({ page }) => {
   await expect(page.getByTestId('people')).toContainText('Marcela');
   await expect(page.getByTestId('people')).toContainText('Tomás');
   await expect(page.getByTestId('people')).toContainText('Lola');
-  // Debe cuotas: aparecen como cupones y hay un total.
-  await expect(page.getByText('Total')).toBeVisible();
   await expectNoHorizontalScroll(page);
   await page.screenshot({ path: 'test-results/socio-inicio-390.png', fullPage: true });
 
+  // Debe cuotas: las ve una por una, con el total.
+  await page.getByRole('link', { name: 'Pagar' }).click();
+  await expect(page.getByText('Total')).toBeVisible();
+  await expectNoHorizontalScroll(page);
   await page.getByRole('button', { name: 'Pagar con Mercado Pago' }).click();
   await expect(page).toHaveURL(/\/pago-simulado/);
   await expect(page.getByRole('heading', { name: 'Pago simulado' })).toBeVisible();
@@ -68,8 +73,8 @@ test('el socio ingresa, ve su deuda y empieza a pagar', async ({ page }) => {
   // Volver mantiene la sesión; sus pagos están en su pantalla.
   await page.getByRole('link', { name: 'Volver a mis cuotas' }).click();
   await expect(page.getByRole('heading', { name: /Ibarra/ })).toBeVisible();
-  await page.getByRole('link', { name: 'Mis pagos' }).click();
-  await expect(page.getByRole('heading', { name: 'Mis pagos' })).toBeVisible();
+  await page.getByRole('link', { name: 'Recibos' }).click();
+  await expect(page.getByRole('heading', { name: 'Recibos' })).toBeVisible();
 });
 
 test('el dueño invita a un socio, que acepta y ve solo lo suyo', async ({ page, browser }) => {
@@ -79,7 +84,7 @@ test('el dueño invita a un socio, que acepta y ve solo lo suyo', async ({ page,
 
   // Elige un socio del padrón y abre su acceso.
   await page.goto('/cuentas?buscar=Acosta');
-  await page.getByText(/^Acosta,/).first().click();
+  await page.getByRole('link', { name: /Acosta/ }).first().click();
   await expect(page.getByRole('heading', { name: /Acosta/ })).toBeVisible();
   await page.getByRole('button', { name: 'Acceso del socio' }).first().click();
   await page.getByLabel('Email de quien va a ver las cuotas').fill(invited);
@@ -101,7 +106,7 @@ test('el dueño invita a un socio, que acepta y ve solo lo suyo', async ({ page,
     await expect(guest.getByRole('heading', { name: /Acosta/ })).toBeVisible();
     // Solo ve lo suyo: nada de la familia Ibarra ni de otros socios.
     await expect(guest.locator('body')).not.toContainText('Ibarra');
-    await expect(guest.getByText('Administrar')).toHaveCount(0);
+    await expect(guest.getByText('Administrar el club')).toHaveCount(0);
     await expectNoHorizontalScroll(guest);
     await guest.screenshot({ path: 'test-results/invitado-390.png', fullPage: true });
 
@@ -173,8 +178,12 @@ test('cada persona del equipo ve solo lo que el dueño le dio, y el cambio rige 
     const collector = await context.newPage();
     await login(collector, COLLECTOR);
     await expect(menu(collector).getByRole('link', { name: 'Socios' })).toBeVisible();
-    await expect(menu(collector).getByRole('link', { name: 'Cobranza' })).toBeVisible();
-    await expect(menu(collector).getByRole('link', { name: 'Cuotas' })).toHaveCount(0);
+    await expect(menu(collector).getByRole('link', { name: 'Deudores' })).toBeVisible();
+    await menu(collector).getByRole('link', { name: 'El club' }).click();
+    await expect(collector.getByRole('link', { name: /Configuración/ })).toBeVisible();
+    await expect(collector.getByRole('link', { name: /Cuotas del mes/ })).toHaveCount(0);
+    await collector.goto('/deudores');
+    await expect(collector.getByRole('checkbox').first()).toBeAttached();
     await collector.goto('/cuotas');
     await expect(collector.getByText('No tenés acceso a esta pantalla')).toBeVisible();
     await expect(collector.getByText(/Te falta el permiso «Emitir cuotas»/)).toBeVisible();
@@ -187,8 +196,8 @@ test('cada persona del equipo ve solo lo que el dueño le dio, y el cambio rige 
       const treasurer = await treasurerContext.newPage();
       await login(treasurer, TREASURER);
       await expect(treasurer).toHaveURL(/\/entrar$/);
-      await treasurer.goto('/'); // además es socio: el ingreso le pregunta por dónde entrar
-      await expect(menu(treasurer).getByRole('link', { name: 'Cuotas' })).toBeVisible();
+      await treasurer.goto('/club'); // además es socio: el ingreso le pregunta por dónde entrar
+      await expect(treasurer.getByRole('link', { name: /Cuotas del mes/ })).toBeVisible();
     } finally {
       await treasurerContext.close();
     }
@@ -196,7 +205,7 @@ test('cada persona del equipo ve solo lo que el dueño le dio, y el cambio rige 
     // El dueño le saca «Avisar deudores» al cobrador, con su sesión abierta.
     await login(page, OWNER);
     await expect(page).toHaveURL(/\/$/);
-    await page.goto('/club');
+    await page.goto('/club/configuracion');
     const row = page.getByRole('listitem').filter({ hasText: COLLECTOR });
     await row.getByRole('button', { name: 'Permisos' }).click();
     const dialog = page.getByRole('dialog');
@@ -207,11 +216,10 @@ test('cada persona del equipo ve solo lo que el dueño le dio, y el cambio rige 
     await dialog.getByRole('button', { name: 'Guardar permisos' }).click();
     await expect(page.getByText(/Rigen desde ahora/)).toBeVisible();
 
-    // Sin cerrar sesión, el cobrador pierde Cobranza al cambiar de pantalla.
-    await collector.goto('/cuentas');
-    await expect(menu(collector).getByRole('link', { name: 'Cobranza' })).toHaveCount(0);
-    await collector.goto('/cobranza');
-    await expect(collector.getByText(/Te falta el permiso «Avisar deudores»/)).toBeVisible();
+    // Sin cerrar sesión, el cobrador deja de poder elegir familias para avisarles. Sigue viendo quién debe.
+    await collector.goto('/deudores');
+    await expect(collector.getByRole('status').filter({ hasText: /deben? \$/ })).toBeVisible();
+    await expect(collector.getByRole('checkbox')).toHaveCount(0);
 
     // Se lo devuelve, para dejar la demo como estaba.
     await row.getByRole('button', { name: 'Permisos' }).click();
@@ -221,4 +229,125 @@ test('cada persona del equipo ve solo lo que el dueño le dio, y el cambio rige 
   } finally {
     await context.close();
   }
+});
+
+test('salir espera al servidor: con la red lenta, navegar enseguida no deja la sesión abierta', async ({ page, context }) => {
+  await login(page, FAMILY);
+  await expect(page).toHaveURL(/\/socio$/);
+  await page.route('**/api/auth/sign-out', async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    await route.continue().catch(() => undefined);
+  });
+  await page.getByRole('button', { name: 'Salir' }).click();
+  await expect(page).toHaveURL(/\/ingresar/);
+  await page.goto('/socio');
+  await expect(page).toHaveURL(/\/ingresar/);
+  expect((await context.cookies()).filter((c) => c.name.endsWith('session_token'))).toEqual([]);
+});
+
+test('si el servidor no puede cerrar la sesión, la pantalla lo dice y la persona sigue adentro', async ({ page }) => {
+  await login(page, FAMILY);
+  await expect(page).toHaveURL(/\/socio$/);
+  await page.route('**/api/auth/sign-out', (route) => route.abort());
+  await page.getByRole('button', { name: 'Salir' }).click();
+  await expect(page.getByRole('alert')).toContainText('No hay conexión');
+  await expect(page).toHaveURL(/\/socio$/);
+  await page.unroute('**/api/auth/sign-out');
+  await page.getByRole('button', { name: 'Salir' }).click();
+  await expect(page).toHaveURL(/\/ingresar/);
+});
+
+test.describe('club grande', () => {
+  test.skip(setting('SEED_LARGE') !== '1', 'necesita el club de 1.800 socios: SEED_LARGE=1');
+  const BIG_OWNER = 'dueno.gransur@demo.miclub.test';
+  const BIG_FAMILY = 'familia.gransur@demo.miclub.test';
+
+  test('del inicio a los deudores: filtra, elige y avisa de a una familia', async ({ page, context }) => {
+    // WhatsApp no se abre de verdad: alcanza con saber a dónde iba.
+    const opened: string[] = [];
+    await context.route(/wa\.me|whatsapp\.com/, (route) => { opened.push(route.request().url()); return route.fulfill({ body: 'ok' }); });
+    await login(page, BIG_OWNER);
+    await expect(page.getByRole('heading', { name: /Para hacer hoy/ })).toBeVisible();
+    await expectNoHorizontalScroll(page);
+    await page.getByRole('link', { name: /nadie les avisó/ }).click();
+    await expect(page).toHaveURL(/\/deudores\?aviso=sin/);
+
+    await page.getByRole('button', { name: /^Filtros/ }).click();
+    const filters = page.getByRole('dialog');
+    await filters.getByLabel('Disciplina').selectOption({ label: 'Fútbol' });
+    await filters.getByLabel('Meses que debe').selectOption('2');
+    await filters.getByRole('button', { name: /^Ver \d+ familia/ }).click();
+    // Dos filtros seguidos no se pisan.
+    await expect(page).toHaveURL(/disciplina=.*meses=2/);
+    await expect(page.getByRole('button', { name: 'Quitar filtro Fútbol' })).toBeVisible();
+
+    await page.locator('.check').nth(0).click();
+    await page.locator('.check').nth(1).click();
+    await expect(page.getByRole('region', { name: 'Familias elegidas' })).toContainText('2 familias');
+    await expectNoHorizontalScroll(page);
+    await page.getByRole('button', { name: 'Avisar', exact: true }).click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByRole('button', { name: 'Preparar 2 mensajes' }).click();
+    await expect(dialog.getByText('1 de 2')).toBeVisible();
+    const popup = page.waitForEvent('popup');
+    await dialog.getByRole('link', { name: 'Abrir WhatsApp' }).click();
+    await (await popup).close();
+    await expect(dialog.getByText('2 de 2')).toBeVisible();
+    await dialog.getByRole('button', { name: 'Saltear' }).click();
+    // Preparar no es avisar: solo cuenta la que se abrió.
+    await expect(dialog.getByText('Quedó anotado el aviso a 1 familia.')).toBeVisible();
+    expect(opened).toHaveLength(1);
+  });
+
+  test('en la ficha registra un pago, lo revierte y anota una promesa', async ({ page }) => {
+    await login(page, BIG_OWNER);
+    await expect(page.getByRole('heading', { name: /Para hacer hoy/ })).toBeVisible();
+    await page.goto('/deudores?meses=2');
+    await page.locator('.person').first().click();
+    const total = page.locator('.owes .big');
+    await expect(total).toContainText('$');
+    const before = await total.textContent();
+    await page.getByRole('button', { name: 'Registrar pago' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: /^Registrar \$/ }).click();
+    await expect(page.getByText(/Se registró el pago/)).toBeVisible();
+    await expect(total).toHaveText('Al día');
+    await expectNoHorizontalScroll(page);
+
+    // Revertir vuelve a abrir la deuda; el pago queda en la historia.
+    await page.getByRole('button', { name: 'Pago', exact: true }).first().click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Revertir' }).click();
+    await page.getByRole('dialog').getByLabel('Por qué se revierte').fill('Prueba del recorrido');
+    await page.getByRole('dialog').getByRole('button', { name: /^Revertir \$/ }).click();
+    await expect(total).toHaveText(before!);
+    await expect(page.getByRole('button', { name: 'Pago revertido' }).first()).toBeVisible();
+
+    await page.getByRole('button', { name: 'Anotar promesa' }).click();
+    const day = new Date(Date.now() + 5 * 86_400_000).toLocaleDateString('en-CA', { timeZone: 'America/Argentina/Buenos_Aires' });
+    await page.getByRole('dialog').getByLabel('Qué día va a pagar').fill(day);
+    await page.getByRole('dialog').getByRole('button', { name: 'Anotar promesa' }).click();
+    await expect(page.locator('.owes')).toContainText('Prometió pagar el');
+  });
+
+  test('la familia mira la libreta de cada hijo, sus recibos y el carnet', async ({ page }) => {
+    await login(page, BIG_FAMILY);
+    const people = page.getByTestId('people').getByRole('button');
+    await expect(people.first()).toBeVisible();
+    expect(await people.count()).toBeGreaterThan(1);
+    await people.nth(1).click();
+    await expect(people.nth(1)).toHaveAttribute('aria-current', 'true');
+    await expectNoHorizontalScroll(page);
+
+    await page.getByRole('link', { name: 'Recibos' }).click();
+    await page.getByRole('link', { name: /^Ver/ }).first().click();
+    await expect(page).toHaveURL(/\/socio\/recibos\/.+/);
+    await expectNoHorizontalScroll(page);
+
+    // El QR lleva un código que no dice nada de la persona.
+    const cards = page.waitForResponse((r) => r.url().includes('/me/cards') && r.ok());
+    await page.getByRole('link', { name: 'Carnet' }).click();
+    const [card] = ((await (await cards).json()) as { cards: { code: string; firstName: string; lastName: string; personId: string }[] }).cards;
+    await expect(page.getByRole('img', { name: /Código QR del carnet/ })).toBeVisible();
+    for (const known of [card!.firstName, card!.lastName, card!.personId]) expect(card!.code.toLowerCase()).not.toContain(known.toLowerCase());
+    await expectNoHorizontalScroll(page);
+  });
 });
