@@ -12,7 +12,7 @@ import { reconcile } from './online.service';
 /** El cobro de la demo: la página simulada recorre el mismo camino que un proveedor real. */
 const db = adminClient();
 const client = runtimeClient();
-const env = { NODE_ENV: 'staging', PAYMENTS_PROVIDER: 'fake', APP_ENCRYPTION_KEY: randomBytes(32).toString('base64'), FRONTEND_URL: 'https://miclub.test' };
+const env = { NODE_ENV: 'staging', MAIL_TRANSPORT: 'outbox', PAYMENTS_PROVIDER: 'fake', APP_ENCRYPTION_KEY: randomBytes(32).toString('base64'), FRONTEND_URL: 'https://miclub.test' };
 
 let app: Express;
 let services: Services;
@@ -111,14 +111,26 @@ describe('pago simulado', () => {
     expect((await ok(club.get('/mercado-pago'))).lastReconciliation.discrepancies).toEqual([]);
   });
 
+  it('un cobro vencido no se puede resolver, ni siquiera el que estaba pendiente', async () => {
+    await ok(club.post(`/accounts/${accountId}/charges`, { type: 'REGISTRATION', concept: 'Tercera', amountCents: 7_000, dueDate: '2026-08-20' }), 201);
+    const { key, intentId } = await start();
+    await ok(resolve(key, 'pending'));
+    await db.paymentIntent.update({ where: { id: intentId }, data: { expiresAt: new Date(Date.now() - 1000) } });
+    expect((await ok(view(key))).expired).toBe(true);
+    for (const result of ['approve', 'pending', 'reject']) await ok(resolve(key, result), 409);
+    await runJobs();
+    expect(await debt()).toBe(7_000);
+  });
+
   it('con NODE_ENV=production la página no existe, ni con una clave válida', async () => {
     await ok(club.post(`/accounts/${accountId}/charges`, { type: 'REGISTRATION', concept: 'Otra', amountCents: 5_000, dueDate: '2026-08-20' }), 201);
     const { key } = await start();
+    const before = (await payments()).length;
     const production = createServices(client, { ...env, NODE_ENV: 'production' });
     expect(production.payments).toBeNull();
     const closed = createApp({ services: production });
     await ok(request(closed).post(`/api/v1/public/simulated-checkouts/${key}`).send({ result: 'approve' }), 404);
     await ok(request(closed).get(`/api/v1/public/simulated-checkouts/${key}`), 404);
-    expect(await payments()).toHaveLength(1);
+    expect(await payments()).toHaveLength(before);
   });
 });

@@ -522,6 +522,8 @@ model PaymentIntegration {
   provider          String            @default("mercado_pago")
   /// La que se usa para los cobros nuevos. Las otras siguen atendiendo sus avisos.
   isActive          Boolean           @default(true) @map("is_active")
+  /// El proveedor rechazó las credenciales. Null si no pasó o si desconectó el dueño.
+  authFailedAt      DateTime?         @map("auth_failed_at") @db.Timestamptz(6)
   providerUserId    String            @map("provider_user_id")
   accessTokenEnc    String            @map("access_token_enc")
   refreshTokenEnc   String?           @map("refresh_token_enc")
@@ -585,6 +587,10 @@ model PaymentIntent {
   /// Congelado al crearse.
   amountCents    BigInt              @map("amount_cents")
   provider       String              @default("mercado_pago")
+  /// Cuenta del club con la que se creó el checkout.
+  providerUserId String?             @map("provider_user_id")
+  /// Pagos informados como devueltos: no se vuelven a acreditar.
+  reversedReferences String[]        @default([]) @map("reversed_references")
   /// Identificador del checkout en el proveedor.
   preferenceId   String?             @map("preference_id")
   checkoutUrl    String?             @map("checkout_url")

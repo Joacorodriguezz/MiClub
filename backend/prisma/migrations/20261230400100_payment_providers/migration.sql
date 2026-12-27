@@ -5,7 +5,10 @@
 -- 1. Una conexión por club y proveedor; a lo sumo una activa para los cobros nuevos.
 ALTER TABLE "payment_integrations"
     ADD COLUMN "provider" TEXT NOT NULL DEFAULT 'mercado_pago',
-    ADD COLUMN "is_active" BOOLEAN NOT NULL DEFAULT true;
+    ADD COLUMN "is_active" BOOLEAN NOT NULL DEFAULT true,
+    -- Desde cuándo el proveedor rechaza las credenciales. Null: no pasó o el dueño desconectó a
+    -- propósito. Mientras tenga valor, los avisos se guardan para procesarlos al reconectar.
+    ADD COLUMN "auth_failed_at" TIMESTAMPTZ(6);
 -- Las conexiones del entorno local son del proveedor simulado.
 UPDATE "payment_integrations" SET "provider" = 'simulated'
     WHERE "provider_user_id" LIKE 'fake-%' OR "provider_user_id" LIKE 'demo-%';
@@ -20,7 +23,12 @@ CREATE UNIQUE INDEX "payment_integrations_connected_user_key"
     ON "payment_integrations" ("provider", "provider_user_id") WHERE "status" = 'CONNECTED';
 
 -- 2. Cada intención, aviso y reconciliación recuerda su proveedor.
-ALTER TABLE "payment_intents" ADD COLUMN "provider" TEXT NOT NULL DEFAULT 'mercado_pago';
+ALTER TABLE "payment_intents"
+    ADD COLUMN "provider" TEXT NOT NULL DEFAULT 'mercado_pago',
+    -- Cuenta del club con la que se creó el checkout: cambiar de cuenta no lo reutiliza.
+    ADD COLUMN "provider_user_id" TEXT,
+    -- Pagos que el proveedor ya informó devueltos: un «aprobado» viejo no los acredita.
+    ADD COLUMN "reversed_references" TEXT[] NOT NULL DEFAULT '{}';
 -- El dueño de las tablas puede no tener BYPASSRLS: sin esto el UPDATE no vería filas.
 ALTER TABLE "payment_intents" NO FORCE ROW LEVEL SECURITY;
 UPDATE "payment_intents" SET "provider" = 'simulated' WHERE "preference_id" LIKE 'fake-%';
@@ -77,8 +85,11 @@ $$;
 --    conexiones que dejaron de ser la activa (los avisos tardíos tienen que procesarse).
 CREATE FUNCTION "app_organization_by_provider_account"(p_provider text, p_provider_user_id text) RETURNS uuid
     LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$
+    -- También las rechazadas por el proveedor (no las que desconectó el dueño): sus avisos se guardan.
     SELECT i.organization_id FROM payment_integrations i
-    WHERE i.provider = p_provider AND i.provider_user_id = p_provider_user_id AND i.status = 'CONNECTED'
+    WHERE i.provider = p_provider AND i.provider_user_id = p_provider_user_id
+      AND (i.status = 'CONNECTED' OR i.auth_failed_at IS NOT NULL)
+    ORDER BY (i.status = 'CONNECTED') DESC, i.connected_at DESC LIMIT 1
 $$;
 REVOKE ALL ON FUNCTION "app_organization_by_provider_account"(text, text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION "app_organization_by_provider_account"(text, text) TO "miclub_app";
@@ -118,3 +129,5 @@ CREATE POLICY "simulated_payments_tenant_isolation" ON "simulated_payments" FOR 
     USING ("organization_id" = "app_current_organization_id"())
     WITH CHECK ("organization_id" = "app_current_organization_id"());
 GRANT SELECT, INSERT, UPDATE ON "simulated_payments" TO "miclub_app";
+-- El dueño de las tablas puede no tener BYPASSRLS (Azure): sin esto un backup saldría vacío.
+CREATE POLICY "simulated_payments_owner_read" ON "simulated_payments" FOR SELECT TO CURRENT_USER USING (true);

@@ -121,17 +121,21 @@ describe('registro de proveedores', () => {
     }
   });
 
-  it('el simulado no existe con NODE_ENV=production, aunque se lo pida', () => {
-    for (const NODE_ENV of ['production', ' Production ']) {
-      expect(createPaymentProviders({ ...mpEnv, NODE_ENV, PAYMENTS_PROVIDER: 'fake' }, 'https://f.test')).toEqual([]);
+  it('el simulado solo existe en desarrollo, test y modo demo', () => {
+    const ids = (env: NodeJS.ProcessEnv) =>
+      createPaymentProviders({ ...mpEnv, PAYMENTS_PROVIDER: 'fake', ...env }, 'https://f.test').map((p) => p.id);
+    for (const NODE_ENV of ['production', ' Production ', 'staging', 'stagin', undefined]) {
+      expect(ids({ NODE_ENV }), String(NODE_ENV)).toEqual([]);
     }
-    for (const NODE_ENV of ['staging', 'development', 'test']) {
-      expect(createPaymentProviders({ NODE_ENV, PAYMENTS_PROVIDER: 'fake' }, 'https://f.test').map((p) => p.id)).toEqual(['simulated']);
+    expect(ids({ NODE_ENV: 'production', MAIL_TRANSPORT: 'outbox' })).toEqual([]);
+    for (const env of [{ NODE_ENV: 'development' }, { NODE_ENV: 'test' }, { NODE_ENV: 'staging', MAIL_TRANSPORT: 'outbox' }]) {
+      expect(ids(env)).toEqual(['simulated']);
     }
   });
 
   it('el simulado reemplaza a todos y sin credenciales no hay ninguno', () => {
-    expect(createPaymentProviders({ ...mpEnv, PAYMENTS_PROVIDER: 'fake' }, 'https://f.test').map((p) => p.id)).toEqual(['simulated']);
+    expect(createPaymentProviders({ ...mpEnv, NODE_ENV: 'test', PAYMENTS_PROVIDER: 'fake' }, 'https://f.test').map((p) => p.id))
+      .toEqual(['simulated']);
     expect(createPaymentProviders(mpEnv, 'https://f.test').map((p) => p.id)).toEqual(['mercado_pago']);
     expect(createPaymentProviders({}, 'https://f.test')).toEqual([]);
   });

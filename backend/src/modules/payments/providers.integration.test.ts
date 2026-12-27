@@ -8,7 +8,7 @@ import { createCrypto } from '../../infrastructure/crypto/crypto';
 import { withTenant } from '../../infrastructure/database/tenant';
 import { drainJobs } from '../../infrastructure/jobs/queue';
 import { createMercadoPago } from '../../infrastructure/payments/mercadopago';
-import type { PaymentProvider, ProviderPayment } from '../../infrastructure/payments/provider';
+import { type PaymentProvider, ProviderAuthError, type ProviderPayment } from '../../infrastructure/payments/provider';
 import { createJobHandlers } from '../../jobs';
 import { adminClient, apiAs, createTokens, createUser, deleteOrganizations, runtimeClient, type TestUser } from '../../testing/helpers';
 import { reconcile } from './online.service';
@@ -47,6 +47,7 @@ const mercadoPago = createMercadoPago(
 // --- Otra billetera: avisa con la cuenta y la firma en la query. ---
 const remoteWallet = new Map<string, ProviderPayment>();
 const walletAccounts: Record<string, string> = {};
+const revokedAccounts = new Set<string>();
 const walletTokens = () => ({
   providerUserId: walletAccounts.next!, accessToken: 'WALLET-ACCESS', refreshToken: null, expiresAt: new Date(Date.now() + 86400_000),
 });
@@ -56,9 +57,14 @@ const wallet: PaymentProvider = {
   refreshBeforeMs: 60_000,
   authorizationUrl: (state) => `https://wallet.test/auth?state=${encodeURIComponent(state)}`,
   exchangeCode: async () => walletTokens(),
-  refresh: async () => walletTokens(),
+  refresh: async () => {
+    throw new ProviderAuthError('revocado');
+  },
   createCheckout: async (_token, { intentId }) => ({ id: `w-${intentId}`, url: `https://wallet.test/pay/${intentId}` }),
-  getPayment: async (_token, id) => remoteWallet.get(id) ?? null,
+  getPayment: async (_token, id, { accountId: user }) => {
+    if (revokedAccounts.has(user)) throw new ProviderAuthError('revocado');
+    return remoteWallet.get(id) ?? null;
+  },
   listPayments: async () => [...remoteWallet.values()],
   readNotification: ({ query, body }) => {
     const account = String(query.account ?? '');
@@ -310,22 +316,118 @@ describe('medio de cobro activo', () => {
     expect(methods[1].lastReconciliation).toMatchObject({ createdCount: 0 });
   });
 
-  it('volver al anterior y desconectar uno no toca los pagos históricos', async () => {
+  it('un «aprobado» viejo después de «devuelto» no vuelve a acreditar', async () => {
+    const before = (await appPayments()).length;
+    walletRemote('8', walletIntent, 10_000n, 'REVERSED');
+    await ok(notifyWallet('8', walletUserA, 'REFUNDED'));
+    await runJobs();
+    walletRemote('8', walletIntent, 10_000n, 'APPROVED');
+    await ok(notifyWallet('8', walletUserA, 'APPROVED'));
+    await runJobs();
+    await reconcile(services, orgA);
+    expect(await appPayments()).toHaveLength(before);
+    const { methods } = await ok(clubA.get('/payment-methods'));
+    expect(methods[1].lastReconciliation.discrepancies.map((d: { reference: string }) => d.reference)).toContain('8');
+    remoteWallet.delete('8');
+  });
+
+  it('cambiar de cuenta en el mismo proveedor no reutiliza el checkout anterior', async () => {
+    await connect(clubB, 'test_wallet', walletAccounts, walletUserB);
+    const { messages } = await ok(clubB.post('/collection-messages', {}));
+    const linkB = messages[0].link.split('/').at(-1);
+    const start = async () => (await ok(request(app).post(`/api/v1/public/pay/${linkB}/checkout`).send({}))).url as string;
+    const first = await start();
+    // Reconectar la misma cuenta sí lo reutiliza.
+    await connect(clubB, 'test_wallet', walletAccounts, walletUserB);
+    expect(await start()).toBe(first);
+    walletUserB = `wb2-${randomUUID()}`;
+    await connect(clubB, 'test_wallet', walletAccounts, walletUserB);
+    expect(await start()).not.toBe(first);
+  });
+
+  it('si el proveedor rechaza el acceso, el aviso se guarda y se acredita al reconectar', async () => {
+    const before = (await appPayments()).length;
+    walletRemote('9', walletIntent, 10_000n);
+    revokedAccounts.add(walletUserA);
+    await ok(notifyWallet('9', walletUserA));
+    await runJobs();
+    // Otro aviso con la conexión ya marcada: también se guarda.
+    walletRemote('10', walletIntent, 5_000n);
+    await ok(notifyWallet('10', walletUserA));
+    await runJobs();
+    expect(await appPayments()).toHaveLength(before);
+    // El dueño se entera aunque el medio ya no sea el activo.
+    await ok(clubA.put('/payment-methods/active', { provider: 'mercado_pago' }));
+    expect((await ok(clubA.get('/payment-methods'))).methods[1])
+      .toMatchObject({ status: 'REVOKED', active: false, reconnectRequired: true, pendingNotices: 2 });
+    revokedAccounts.delete(walletUserA);
+    await connect(clubA, 'test_wallet', walletAccounts, walletUserA);
+    await runJobs();
+    expect(await appPayments()).toHaveLength(before + 2);
+    expect((await ok(clubA.get('/payment-methods'))).methods[1])
+      .toMatchObject({ status: 'CONNECTED', reconnectRequired: false, pendingNotices: 0 });
+  });
+
+  it('desconectar con cobros abiertos pide confirmación, y los pagos históricos no se tocan', async () => {
     await ok(clubA.put('/payment-methods/active', { provider: 'mercado_pago' }));
     expect((await ok(clubA.get('/payment-methods/active'))).paymentMethod).toMatchObject({ id: 'mercado_pago', ready: true });
-    await ok(clubA.delete('/payment-methods/test_wallet'));
-    expect((await ok(clubA.get('/payment-methods'))).methods[1]).toMatchObject({ status: 'REVOKED', active: false });
-    expect(await appPayments()).toHaveLength(3);
-    // Desconectado a propósito: sus avisos se aceptan y no se usa más la cuenta.
+    await db.paymentIntent.create({
+      data: {
+        organizationId: orgA, accountId: accountA, chargeIds: [], amountCents: 100n, provider: 'test_wallet',
+        providerUserId: walletUserA, checkoutUrl: 'https://wallet.test/abierto', expiresAt: new Date(Date.now() + 3600_000),
+      },
+    });
+    const open = (await ok(clubA.get('/payment-methods'))).methods[1].openCheckouts as number;
+    expect(open).toBeGreaterThan(0);
+    expect(await ok(clubA.delete('/payment-methods/test_wallet'), 409)).toMatchObject({ openCheckouts: open });
+    expect((await ok(clubA.get('/payment-methods'))).methods[1].status).toBe('CONNECTED');
+    const count = (await appPayments()).length;
+    await ok(clubA.delete('/payment-methods/test_wallet?confirm=true'));
+    expect((await ok(clubA.get('/payment-methods'))).methods[1])
+      .toMatchObject({ status: 'REVOKED', active: false, reconnectRequired: false });
+    expect(await appPayments()).toHaveLength(count);
+    // Desconectado a propósito: sus avisos se aceptan y no se guardan.
+    const events = await db.webhookEvent.count({ where: { organizationId: orgA } });
     walletRemote('7', walletIntent, 10_000n);
     await ok(notifyWallet('7', walletUserA));
     await runJobs();
-    expect(await appPayments()).toHaveLength(3);
-    await ok(clubA.delete('/mercado-pago'));
+    expect(await db.webhookEvent.count({ where: { organizationId: orgA } })).toBe(events);
+    expect(await appPayments()).toHaveLength(count);
+    // La ruta anterior pide lo mismo.
+    await db.paymentIntent.create({
+      data: {
+        organizationId: orgA, accountId: accountA, chargeIds: [], amountCents: 100n, providerUserId: mpUserA,
+        checkoutUrl: 'https://mp.test/abierto', expiresAt: new Date(Date.now() + 3600_000),
+      },
+    });
+    expect((await ok(clubA.get('/mercado-pago'))).openCheckouts).toBeGreaterThan(0);
+    await ok(clubA.delete('/mercado-pago'), 409);
+    await ok(clubA.delete('/mercado-pago?confirm=true'));
     expect((await ok(request(app).get(`/api/v1/public/pay/${token}`)))).toMatchObject({
       canPayOnline: false, paymentMethod: { id: 'mercado_pago', ready: false },
     });
     await ok(request(app).post(`/api/v1/public/pay/${token}/checkout`).send({}), 409);
     expect(await db.payment.count({ where: { organizationId: orgB } })).toBe(0);
+  });
+
+  it('la auditoría guarda el valor anterior y el nuevo, sin credenciales', async () => {
+    const logs = await db.auditLog.findMany({
+      where: { organizationId: orgA, entity: 'payment_integration' }, orderBy: { createdAt: 'asc' },
+    });
+    const last = (action: string) => logs.filter((l) => l.action === action).at(-1)!;
+    expect(last('connect')).toMatchObject({
+      before: { active: { provider: 'mercado_pago', providerUserId: mpUserA }, account: walletUserA },
+      after: { active: { provider: 'test_wallet', providerUserId: walletUserA }, account: walletUserA },
+    });
+    expect(last('activate')).toMatchObject({
+      before: { provider: 'test_wallet', providerUserId: walletUserA },
+      after: { provider: 'mercado_pago', providerUserId: mpUserA },
+    });
+    expect(last('disconnect')).toMatchObject({
+      before: { provider: 'mercado_pago', providerUserId: mpUserA, status: 'CONNECTED' },
+      after: { provider: 'mercado_pago', status: 'REVOKED' },
+    });
+    expect(last('revoked')).toMatchObject({ userId: null, after: { provider: 'test_wallet', status: 'REVOKED' } });
+    expect(JSON.stringify(logs)).not.toMatch(/ACCESS|REFRESH|accessToken|Enc/);
   });
 });

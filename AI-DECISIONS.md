@@ -1419,6 +1419,10 @@ ADR 0003; contrato con adaptadores y registro; una conexión por club y proveedo
 - **Aceptado:** pendiente de revisión del PR.
 - **Corregido (por la propia IA con tests):** el link reusado tras cambiar de medio apuntaba al
   proveedor anterior; el simulado nunca acreditaba; dos clubes no podían conectar el simulado.
+  Tras la revisión del PR: el link también se reusaba al cambiar de cuenta; los avisos se perdían
+  con la conexión rechazada; desconectar no avisaba de cobros abiertos; la clave del cobro simulado
+  quedaba en los logs; un «aprobado» viejo acreditaba un pago ya devuelto; la auditoría no guardaba
+  el valor anterior.
 - **Descartado:** un valor del enum por proveedor (cada alta pediría migración); reescribir los pagos
   históricos para completar `provider` (el ledger es inmutable); un simulador sin estado (la
   reconciliación habría informado diferencias falsas); implementar Ualá Bis ahora.

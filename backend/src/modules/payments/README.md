@@ -36,12 +36,12 @@ Un reintento de reversión devuelve el asiento original. La cuenta corriente con
 
 | Método y ruta (`/api/v1`) | Permiso | Qué hace |
 |---|---|---|
-| `GET /payment-methods` | `finance.view` | Medios disponibles: estado, activo, listo, última reconciliación |
+| `GET /payment-methods` | `finance.view` | Medios disponibles: estado, activo, listo, `openCheckouts`, `reconnectRequired`, `pendingNotices`, última reconciliación |
 | `GET /payment-methods/active` | equipo | `{ paymentMethod: {id, name, ready} \| null }` |
 | `POST /payment-methods/:provider/connect` | dueño | `{ url }` de autorización |
 | `POST /payment-methods/callback` | dueño | `{ code, state }` |
 | `PUT /payment-methods/active` | dueño | `{ provider }`: volver a uno ya conectado |
-| `DELETE /payment-methods/:provider` | dueño | Desconecta |
+| `DELETE /payment-methods/:provider` | dueño | Desconecta. Con cobros abiertos, 409 `{error, openCheckouts}` hasta `?confirm=true` |
 | `POST /payment-methods/reconcile` | `transfers.reconcile` | Encola la reconciliación |
 | `GET`/`POST /public/simulated-checkouts/:clave` | clave firmada | Solo con el proveedor simulado |
 
