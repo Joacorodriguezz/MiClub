@@ -21,6 +21,10 @@ function demoPassword(): string {
 const PASSWORD = demoPassword();
 const FAMILY = 'familia.ibarra@demo.miclub.test';
 const OWNER = 'dueno.alerces@demo.miclub.test';
+/** El medio conectado en el entorno local. */
+const PAY = 'Pagar con Pago simulado';
+/** «$ 12.345» → 12345. */
+const pesosOf = (text: string | null) => Number((text ?? '').replace(/[^\d,-]/g, '').replace(',', '.'));
 
 async function login(page: Page, email: string, password = PASSWORD) {
   await page.goto('/ingresar');
@@ -49,7 +53,7 @@ async function expectNoHorizontalScroll(page: Page) {
   expect(overflow, 'desborda horizontalmente').toBeLessThanOrEqual(0);
 }
 
-test('el socio ingresa, ve su deuda y empieza a pagar', async ({ page }) => {
+test('el socio ve su deuda y paga: rechazado, reintento y pendiente', async ({ page }) => {
   await login(page, FAMILY);
   await expect(page).toHaveURL(/\/socio$/);
   await expect(page.getByRole('heading', { name: /Ibarra/ })).toBeVisible();
@@ -67,26 +71,26 @@ test('el socio ingresa, ve su deuda y empieza a pagar', async ({ page }) => {
   await page.getByRole('link', { name: 'Pagar' }).click();
   await expect(page.getByText('Total')).toBeVisible();
   await expect(page.getByRole('region', { name: 'De la familia' }).getByRole('checkbox').first()).toBeChecked();
-  await expect(page.getByRole('button', { name: 'Pagar con Mercado Pago' })).toBeInViewport({ ratio: 1 });
+  // El nombre del medio es el del que conectó el club: lo dice la API.
+  await expect(page.getByRole('button', { name: PAY })).toBeInViewport({ ratio: 1 });
   await expectNoHorizontalScroll(page);
   // Quien prefiere transferir tiene los datos a mano.
   await page.getByText('Pagar de otra forma').click();
   await expect(page.getByText('demo.miclub.cuotas')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Copiar el alias' })).toBeVisible();
   await expectNoHorizontalScroll(page);
-  await page.getByRole('button', { name: 'Pagar con Mercado Pago' }).click();
+  await page.getByRole('button', { name: PAY }).click();
   await expect(page).toHaveURL(/\/pago-simulado/);
-  await expect(page.getByRole('heading', { name: 'Pago simulado' })).toBeVisible();
-  await expect(page.getByText('no es Mercado Pago y no se cobra nada')).toBeVisible();
+  await expect(page.getByText('no se cobra nada')).toBeVisible();
   await expectNoHorizontalScroll(page);
 
   // Rechazado: lo dice y ofrece reintentar, con lo que debía otra vez elegido.
-  await page.getByRole('link', { name: 'volver con el pago rechazado' }).click();
+  await page.getByRole('button', { name: 'Rechazarlo' }).click();
   await expect(page.getByRole('alert')).toContainText('El pago fue rechazado');
   await expectNoHorizontalScroll(page);
   await page.getByRole('button', { name: 'Reintentar el pago' }).click();
-  await page.getByRole('button', { name: 'Pagar con Mercado Pago' }).click();
-  await page.getByRole('link', { name: 'volver con el pago pendiente' }).click();
+  await page.getByRole('button', { name: PAY }).click();
+  await page.getByRole('button', { name: 'Dejarlo pendiente' }).click();
   await expect(page.getByRole('heading', { name: 'Tu pago está pendiente' })).toBeVisible();
 
   // Una dirección que dice «aprobado» no alcanza: sin el pago en la cuenta, se sigue confirmando.
@@ -95,28 +99,64 @@ test('el socio ingresa, ve su deuda y empieza a pagar', async ({ page }) => {
   await expect(page.getByText('Pago acreditado')).toHaveCount(0);
   await page.getByRole('button', { name: 'No llegué a pagar' }).click();
   await expect(page.getByRole('heading', { name: /Ibarra/ })).toBeVisible();
-  await page.getByRole('link', { name: 'Recibos' }).click();
-  await expect(page.getByRole('heading', { name: 'Recibos' })).toBeVisible();
 });
 
-test('al acreditarse el pago el socio ve el recibo, y sin medio online ve cómo pagar', async ({ page }) => {
-  await login(page, FAMILY);
-  await expect(page).toHaveURL(/\/socio$/);
-  // El simulador no acredita pagos: se imita solo la respuesta de la API.
-  const receipt = {
-    id: '11111111-1111-4111-8111-111111111111', amountCents: 1_234_500, method: 'MERCADO_PAGO', paidAt: '2026-12-20T15:00:00.000Z',
-    externalReference: 'mp:1', reversal: null, applied: [{ concept: 'Fútbol 12/2026 (Tomás)', amountCents: 1_234_500 }],
-  };
-  await page.route('**/me/accounts/*/checkout/*', (route) => route.fulfill({ json: { status: 'PAID', receipt } }));
-  await page.goto('/socio?volver=22222222-2222-4222-8222-222222222222&status=approved');
-  await expect(page.getByRole('heading', { name: 'Pago acreditado' })).toBeVisible();
-  await expect(page.getByRole('article')).toContainText('$\u00a012.345');
-  await expectNoHorizontalScroll(page);
-  await page.getByRole('button', { name: 'Ver mis cuotas' }).click();
-  await expect(page).toHaveURL(/\/socio$/);
+test('el socio paga desde la app: se acredita, baja la deuda, tiene su recibo y el club ve por dónde entró', async ({ page, browser }) => {
+  // El club agrega un cargo propio de esta corrida: la prueba no gasta las cuotas de la demostración.
+  const concept = `Rifa ${Date.now()}`;
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: 'es-AR' });
+  try {
+    const club = await context.newPage();
+    await login(club, OWNER);
+    await expect(club).not.toHaveURL(/ingresar/);
+    await club.goto('/cuentas');
+    await club.getByRole('searchbox').fill('Ibarra');
+    await club.getByRole('link', { name: /Ibarra/ }).first().click();
+    await club.getByRole('button', { name: 'Más', exact: true }).click();
+    await club.getByRole('button', { name: 'Agregar cargo' }).click();
+    const dialog = club.getByRole('dialog');
+    await dialog.getByLabel('Concepto').fill(concept);
+    await dialog.getByLabel('Importe').fill('1.234');
+    await dialog.getByRole('button', { name: 'Agregar cargo' }).click();
+    await expect(club.getByText('Se agregó el cargo')).toBeVisible();
 
-  await page.route('**/me/payment-options', (route) => route.fulfill({ json: { canPayOnline: false, transfer: null } }));
-  await page.reload();
+    await login(page, FAMILY);
+    const debt = page.getByRole('group', { name: 'Deuda' }).locator('p').first();
+    const before = pesosOf(await debt.textContent());
+    await page.getByRole('link', { name: 'Pagar' }).click();
+    // Paga solo eso.
+    const dues = page.locator('.due').filter({ has: page.getByRole('checkbox') });
+    await expect(dues.filter({ hasText: concept })).toBeVisible();
+    for (const other of await dues.filter({ hasNotText: concept }).all()) await other.getByRole('checkbox').uncheck();
+    await expect(page.getByRole('status').filter({ hasText: 'Total' })).toContainText('$\u00a01.234');
+    await page.getByRole('button', { name: PAY }).click();
+    await page.getByRole('button', { name: 'Aprobar el pago' }).click();
+
+    await expect(page.getByRole('heading', { name: 'Pago acreditado' })).toBeVisible({ timeout: 30_000 });
+    const receipt = page.getByRole('article');
+    await expect(receipt).toContainText('$\u00a01.234');
+    await expect(receipt).toContainText(concept);
+    await expect(receipt).toContainText('App, con Pago simulado');
+    await expectNoHorizontalScroll(page);
+    await page.getByRole('button', { name: 'Ver mis cuotas' }).click();
+    await expect.poll(async () => pesosOf(await debt.textContent())).toBe(before - 1234);
+    await page.getByRole('link', { name: 'Recibos' }).click();
+    await expect(page.getByRole('row').filter({ hasText: concept })).toContainText('App, con Pago simulado');
+
+    // El club ve el mismo pago y por dónde entró. No lo puede revertir a mano: lo hizo el socio.
+    await club.reload();
+    const payments = club.getByRole('region', { name: 'Pagos recientes' });
+    await expect(payments.getByRole('row').filter({ hasText: 'App, con Pago simulado' }).first()).toContainText('$\u00a01.234');
+    await payments.getByRole('button', { name: /^Pago del/ }).first().click();
+    await expect(club.getByRole('dialog').getByRole('button', { name: 'Revertir' })).toHaveCount(0);
+  } finally {
+    await context.close();
+  }
+});
+
+test('si el club no conectó un medio de cobro, el socio ve cómo pagar', async ({ page }) => {
+  await page.route('**/me/payment-options', (route) => route.fulfill({ json: { paymentMethod: null, transfer: null } }));
+  await login(page, FAMILY);
   await page.getByRole('link', { name: 'Cómo pagar' }).click();
   await expect(page.getByText(/en efectivo en el club/)).toBeVisible();
   await expect(page.getByRole('button', { name: /^Pagar con/ })).toHaveCount(0);
@@ -310,7 +350,18 @@ test('un club nuevo se arma de cero: precios, disciplina, planilla, inscripción
     await expectNoHorizontalScroll(club);
 
     // A dónde transferir: un CBU mal copiado no entra. Y el carnet puede pedir estar al día.
-    await club.goto('/club/configuracion');
+    await club.goto('/club/cobro');
+    await club.getByRole('button', { name: 'Conectar Pago simulado' }).click();
+    await club.getByRole('link', { name: 'Autorizar' }).click();
+    await expect(club.getByText('Listo: los socios ya pueden pagar')).toBeVisible();
+    await club.getByRole('link', { name: 'Ver el medio de cobro' }).click();
+    await expect(club.getByText('Los socios pagan con Pago simulado')).toBeVisible();
+    // Desconectar avisa qué se pierde antes de confirmar.
+    await club.getByRole('button', { name: 'Desconectar' }).click();
+    await expect(dialog).toContainText('en camino no se van a acreditar solos');
+    await dialog.getByRole('button', { name: 'Desconectar' }).click();
+    await expect(club.getByText('Los socios no pueden pagar desde la app')).toBeVisible();
+    await expectNoHorizontalScroll(club);
     await club.getByRole('button', { name: 'Cargar', exact: true }).click();
     await club.getByLabel('CBU o CVU').fill('2850590940090418135202');
     await club.getByLabel('Titular').fill('Club de Prueba');
@@ -319,6 +370,7 @@ test('un club nuevo se arma de cero: precios, disciplina, planilla, inscripción
     await club.getByLabel('CBU o CVU').fill('28505909 40090418135201');
     await club.getByRole('button', { name: 'Guardar datos para transferir' }).click();
     await expect(club.getByText('2850590940090418135201')).toBeVisible();
+    await club.goto('/club/configuracion');
     const rule = club.getByRole('checkbox', { name: /El carnet vale aunque/ });
     await expect(rule).toBeChecked();
     await rule.click();
