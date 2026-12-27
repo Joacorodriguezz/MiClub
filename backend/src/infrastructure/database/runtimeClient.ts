@@ -27,6 +27,12 @@ export function createMemberClient(databaseUrl: string, env: NodeJS.ProcessEnv =
   return createPrismaClient(databaseUrl, { maxConnections: settings.memberMax, timeouts: settings });
 }
 
+/** Cliente del proceso de trabajos (`jobs.ts` y el programado): pool chico, no le saca conexiones a la API. */
+export function createJobsClient(databaseUrl: string, env: NodeJS.ProcessEnv = process.env): PrismaClient {
+  const settings = readPoolSettings(env);
+  return createPrismaClient(databaseUrl, { maxConnections: settings.jobsMax, timeouts: settings });
+}
+
 const acceptedClients = new WeakSet<PrismaClient>();
 
 /**
