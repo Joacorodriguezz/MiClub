@@ -233,9 +233,9 @@ async function seedClubContent(
         }
       }, deps.runtime, { timeoutMs: SEED_TX_MS });
     }
-
-    await connectFakePayments(deps, organizationId, actorUserId);
   }
+  // También en una base ya cargada: no pisa lo que haya.
+  await connectFakePayments(deps, organizationId, actorUserId);
 
   // Referencias a las personas (también cuando el contenido ya existía).
   const found = await withTenant(organizationId, (tx) => tx.person.findMany({ where: { organizationId }, select: { id: true, firstName: true, lastName: true } }), deps.runtime);
