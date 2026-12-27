@@ -132,7 +132,10 @@ async function familiesPage(
         WHERE ${Prisma.join(enrWhere, ' AND ')}),`
     : Prisma.empty;
 
-  const where: Prisma.Sql[] = [Prisma.sql`b.m_months >= ${filter.minMonthsOwed ?? 1}`];
+  // Entra toda familia con algo vencido dentro del alcance. Un cargo suelto (matrícula, extraordinario) no tiene mes:
+  // contar meses con un mínimo de 1 por defecto dejaba afuera a la familia que solo debe eso.
+  const where: Prisma.Sql[] = [Prisma.sql`b.m_overdue > 0`];
+  if (filter.minMonthsOwed) where.push(Prisma.sql`b.m_months >= ${filter.minMonthsOwed}`);
   if (filter.maxMonthsOwed !== undefined) where.push(Prisma.sql`b.m_months <= ${filter.maxMonthsOwed}`);
   switch (filter.notice) {
     case 'noticed': where.push(Prisma.sql`b.noticed`); break;
