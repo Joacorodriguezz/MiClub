@@ -1,4 +1,4 @@
-import { Router } from 'express';
+import { type Request, Router } from 'express';
 import { rateLimit } from 'express-rate-limit';
 import { z } from 'zod';
 import type { Services } from '../../config/services';
@@ -11,7 +11,7 @@ import { parseWith, text, uuid } from '../../shared/validation/body';
 import type { SessionAuth } from '../../shared/types/session-auth';
 import { listBalances } from '../finance/balances.service';
 import {
-  activateMethod, activeMethod, connectAccount, connectUrl, disconnectAccount, lastReconciliation, legacyProviderId,
+  activateMethod, activeMethod, connectAccount, connectionAlerts, connectUrl, disconnectAccount, lastReconciliation, legacyProviderId,
   listPaymentMethods, paymentLinks, publicStatement, receiveNotification, requireOnline, startCheckout,
 } from './online.service';
 import { resolveSimulatedCheckout, simulatedCheckout } from './simulated.service';
@@ -21,6 +21,9 @@ const checkout = z.object({ chargeIds: z.array(uuid).min(1).max(200).optional() 
 const simulated = z.object({ result: z.enum(['approve', 'pending', 'reject']) });
 const provider = z.object({ provider: text(32) });
 const collection = z.object({ accountIds: z.array(uuid).min(1).max(500).optional() });
+
+/** Desconectar con cobros abiertos pide `?confirm=true`. */
+const confirmed = (req: Request) => req.query.confirm === 'true';
 
 const pesos = new Intl.NumberFormat('es-AR', { style: 'currency', currency: 'ARS' });
 
@@ -81,7 +84,7 @@ export function createCollectionRouter(services: Services | undefined, auth?: Se
   router.delete(
     '/payment-methods/:provider',
     tenantRoute(auth, 'owner', ({ req, organizationId, run, userId }) =>
-      run(async (tx) => disconnectAccount(tx, organizationId, req.params.provider ?? '', await userId(tx)))),
+      run(async (tx) => disconnectAccount(tx, organizationId, req.params.provider ?? '', await userId(tx), confirmed(req)))),
   );
 
   // Las rutas anteriores a ADR 0003, que usa el frontend actual: Mercado Pago (o el simulado en local).
@@ -91,13 +94,15 @@ export function createCollectionRouter(services: Services | undefined, auth?: Se
       run(async (tx) => {
         const id = legacyProviderId(deps());
         const integration = await tx.paymentIntegration.findFirst({
-          where: { organizationId, provider: id }, select: { status: true, providerUserId: true, connectedAt: true },
+          where: { organizationId, provider: id },
+          select: { status: true, providerUserId: true, connectedAt: true, authFailedAt: true },
         });
         return {
           available: Boolean(deps().crypto && deps().payments),
           status: integration?.status ?? 'NOT_CONNECTED',
           providerUserId: integration?.providerUserId ?? null,
           connectedAt: integration?.connectedAt ?? null,
+          ...(await connectionAlerts(tx, organizationId, id, integration)),
           lastReconciliation: await lastReconciliation(tx, organizationId, id),
         };
       }),
@@ -111,8 +116,8 @@ export function createCollectionRouter(services: Services | undefined, auth?: Se
   router.post('/mercado-pago/callback', complete);
   router.delete(
     '/mercado-pago',
-    tenantRoute(auth, 'owner', ({ organizationId, run, userId }) =>
-      run(async (tx) => disconnectAccount(tx, organizationId, legacyProviderId(deps()), await userId(tx)))),
+    tenantRoute(auth, 'owner', ({ req, organizationId, run, userId }) =>
+      run(async (tx) => disconnectAccount(tx, organizationId, legacyProviderId(deps()), await userId(tx), confirmed(req)))),
   );
   router.post('/mercado-pago/reconcile', reconcileNow);
 

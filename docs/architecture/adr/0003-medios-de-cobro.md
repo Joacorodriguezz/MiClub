@@ -49,6 +49,15 @@ Reglas:
 - **Un medio activo por club** (índice único parcial). Conectar otro lo activa y conserva la
   conexión anterior: sus avisos tardíos y su reconciliación siguen. Desconectar es explícito y
   corta también eso. Para cambiar de medio **no hay que desconectar primero**.
+- **Desconectar a mano** con cobros abiertos (checkout creado, sin pagar y sin vencer) responde 409
+  con `openCheckouts` y pide `?confirm=true`. Los avisos posteriores se descartan.
+- **Si el proveedor rechaza las credenciales**, la conexión queda `REVOKED` con `auth_failed_at`.
+  Los avisos se responden 200, se **guardan sin procesar** y se consultan al reconectar. Se eligió
+  guardar y no responder error porque los reintentos del proveedor son pocos (Ualá documenta tres) y
+  la reconciliación solo mira 72 h: el dueño puede tardar más en reconectar. `GET /payment-methods`
+  informa `reconnectRequired` y `pendingNotices`, también en un medio inactivo.
+- Un checkout solo se reutiliza si es de la misma cuenta del club.
+- Un pago que el proveedor informó devuelto no se acredita aunque después llegue como aprobado.
 - Cada intención, aviso, reconciliación y pago recuerda su proveedor. La referencia del ledger
   es `<prefijo>:<id externo>`, así el mismo id en dos proveedores son dos pagos.
 - Un aviso solo acredita intenciones **del mismo club y del mismo proveedor**.
@@ -61,7 +70,8 @@ Reglas:
 `PAYMENTS_PROVIDER=fake` (desarrollo y demo) recorre el mismo camino: la persona elige
 aprobar, dejar pendiente o rechazar; la elección se guarda en `simulated_payments` (hace de
 servidor del proveedor), se manda un aviso firmado, se consulta y se aplica al ledger. Con
-`NODE_ENV=production` el proveedor no existe (además de que la API se niega a arrancar).
+el proveedor solo existe en desarrollo, test y modo demo (la regla de `config/demoMode.ts`).
+Un cobro vencido no se puede resolver.
 Resolver un cobro requiere la clave firmada que viaja en la URL del checkout, que recibe
 quien lo inició. Quien inicie el mismo cobro dentro de las 24 h (mismo link o misma familia)
 recibe el mismo checkout y la misma clave, igual que con un proveedor real.

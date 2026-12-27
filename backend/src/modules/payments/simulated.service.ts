@@ -56,12 +56,13 @@ export async function resolveSimulatedCheckout(services: Services, key: string, 
     });
     if (!integration) throw conflict(`El club ya no tiene conectado el ${provider.displayName.toLowerCase()}`);
     const live = await tx.simulatedPayment.findFirst({ where: { organizationId, intentId, status: { not: 'REJECTED' } } });
+    const expired = intent.expiresAt.getTime() <= Date.now();
     // Un cobro aprobado no cambia; repetirlo vuelve a avisar, y el aviso se deduplica.
     if (live?.status === 'APPROVED') {
       if (status !== 'APPROVED') throw conflict('Este cobro ya se aprobó');
       return { payment: live, accountId: integration.providerUserId };
     }
-    if (intent.expiresAt.getTime() <= Date.now() && !live) throw conflict('El link de pago venció. Empezá de nuevo');
+    if (expired) throw conflict('El link de pago venció. Empezá de nuevo');
     const data = { status, updatedAt: new Date() };
     const saved = live
       ? await tx.simulatedPayment.update({ where: { id: live.id, organizationId }, data })

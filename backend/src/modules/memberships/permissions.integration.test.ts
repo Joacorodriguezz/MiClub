@@ -106,7 +106,8 @@ describe('catálogo', () => {
   });
 });
 
-describe('matriz de rutas por permiso', () => {
+// Recorre cada ruta por cada permiso, en serie: con la máquina cargada pasa los 5 s por defecto.
+describe('matriz de rutas por permiso', { timeout: 30_000 }, () => {
   const entries = Object.entries(ROUTE_MATRIX);
 
   it('cubre todas las rutas del equipo', () => {

@@ -70,7 +70,8 @@ export const activePaymentMethod = (services: Services, organizationId: string) 
 /** Los medios que el club puede conectar y cómo está cada uno. Sin credenciales. */
 export async function listPaymentMethods(tx: TenantTransaction, services: Services, organizationId: string) {
   const rows = await tx.paymentIntegration.findMany({
-    where: { organizationId }, select: { provider: true, status: true, isActive: true, connectedAt: true },
+    where: { organizationId },
+    select: { provider: true, status: true, isActive: true, connectedAt: true, authFailedAt: true, providerUserId: true },
   });
   const methods = [];
   for (const provider of providersOf(services)) {
@@ -82,11 +83,37 @@ export async function listPaymentMethods(tx: TenantTransaction, services: Servic
       active: row?.isActive ?? false,
       ready: Boolean(row?.isActive && row.status === 'CONNECTED'),
       connectedAt: row?.connectedAt ?? null,
+      ...(await connectionAlerts(tx, organizationId, provider.id, row)),
       capabilities: provider.capabilities,
       lastReconciliation: await lastReconciliation(tx, organizationId, provider.id),
     });
   }
   return methods;
+}
+
+/** Cobros iniciados con esa cuenta que todavía se pueden pagar. */
+const openCheckouts = (tx: TenantTransaction, organizationId: string, provider: string, providerUserId: string) =>
+  tx.paymentIntent.count({
+    where: {
+      organizationId, provider, status: 'CREATED', checkoutUrl: { not: null }, expiresAt: { gt: new Date() },
+      OR: [{ providerUserId }, { providerUserId: null }],
+    },
+  });
+
+/** Lo que el dueño tiene que saber de una conexión, sea o no la activa. */
+export async function connectionAlerts(
+  tx: TenantTransaction, organizationId: string, provider: string,
+  row: { status: string; providerUserId: string; authFailedAt: Date | null } | null | undefined,
+) {
+  const reconnectRequired = Boolean(row?.authFailedAt);
+  return {
+    openCheckouts: row && (row.status === 'CONNECTED' || reconnectRequired)
+      ? await openCheckouts(tx, organizationId, provider, row.providerUserId) : 0,
+    reconnectRequired,
+    /** Avisos guardados que se procesan al reconectar. */
+    pendingNotices: reconnectRequired
+      ? await tx.webhookEvent.count({ where: { organizationId, provider, processedAt: null } }) : 0,
+  };
 }
 
 export async function lastReconciliation(tx: TenantTransaction, organizationId: string, provider: string) {
@@ -106,6 +133,26 @@ export function connectUrl(services: Services, organizationId: string, authUserI
   const expires = Date.now() + STATE_MINUTES * 60_000;
   const state = crypto.sign('mp-oauth', `${organizationId}|${authUserId}|${expires}|${provider.id}`);
   return provider.authorizationUrl(state, verifierOf(crypto, state));
+}
+
+/** La conexión que hoy recibe los cobros nuevos: proveedor y cuenta, sin credenciales. */
+const activeAccount = (tx: TenantTransaction, organizationId: string) =>
+  tx.paymentIntegration.findFirst({
+    where: { organizationId, isActive: true }, select: { provider: true, providerUserId: true },
+  });
+
+/** Avisos que llegaron mientras la conexión no servía: se vuelven a consultar. */
+async function requeuePendingNotices(tx: TenantTransaction, organizationId: string, provider: string) {
+  const events = await tx.webhookEvent.findMany({
+    where: { organizationId, provider, processedAt: null }, select: { resourceId: true }, distinct: ['resourceId'],
+  });
+  const now = Date.now();
+  for (const { resourceId } of events) {
+    await enqueue(tx, organizationId, {
+      type: 'payments.sync', payload: { resourceId, provider }, dedupeKey: `payment:${provider}:reconnect:${now}:${resourceId}`,
+    });
+  }
+  return events.length;
 }
 
 /** Una sola conexión activa por club: el resto se conserva para sus avisos y cobros en curso. */
@@ -134,6 +181,7 @@ export async function connectAccount(
     throw new HttpError(400, 'La autorización venció o no corresponde a este club. Volvé a conectar');
   }
   const provider = requireProvider(services, providerId ?? legacyProviderId(services));
+  let pending = 0;
   let tokens: ProviderTokens;
   try {
     tokens = await provider.exchangeCode(input.code, verifierOf(crypto, input.state));
@@ -146,9 +194,13 @@ export async function connectAccount(
       const connectedByUserId = await userId(tx);
       const data = {
         ...sealed(crypto, organizationId, tokens), status: 'CONNECTED' as const, isActive: true,
-        connectedByUserId, connectedAt: new Date(),
+        connectedByUserId, connectedAt: new Date(), authFailedAt: null,
       };
+      const previous = await activeAccount(tx, organizationId);
       await makeActive(tx, organizationId, provider.id);
+      const replaced = await tx.paymentIntegration.findFirst({
+        where: { organizationId, provider: provider.id }, select: { providerUserId: true },
+      });
       await tx.paymentIntegration.upsert({
         where: { organizationId_provider: { organizationId, provider: provider.id } },
         create: { organizationId, provider: provider.id, ...data },
@@ -156,13 +208,16 @@ export async function connectAccount(
       });
       await audit(tx, organizationId, {
         userId: connectedByUserId, entity: 'payment_integration', entityId: organizationId, action: 'connect',
-        after: { provider: provider.id, providerUserId: tokens.providerUserId },
+        before: { active: previous, account: replaced?.providerUserId ?? null },
+        after: { active: { provider: provider.id, providerUserId: tokens.providerUserId }, account: tokens.providerUserId },
       });
+      pending = await requeuePendingNotices(tx, organizationId, provider.id);
     });
   } catch (error) {
     if (isUniqueViolation(error)) throw conflict(`Esa cuenta de ${provider.displayName} ya está conectada a otro club`);
     throw error;
   }
+  if (pending > 0) services.wakeWorker();
 }
 
 /** Vuelve a usar un medio que el club ya tenía conectado, sin autorizarlo de nuevo. */
@@ -170,13 +225,15 @@ export async function activateMethod(
   tx: TenantTransaction, services: Services, organizationId: string, providerId: string, userId: string,
 ) {
   const provider = requireProvider(services, providerId);
+  const previous = await activeAccount(tx, organizationId);
   await makeActive(tx, organizationId, provider.id);
   const { count } = await tx.paymentIntegration.updateMany({
     where: { organizationId, provider: provider.id, status: 'CONNECTED' }, data: { isActive: true },
   });
   if (count === 0) throw conflict(`Primero hay que conectar la cuenta de ${provider.displayName}`);
   await audit(tx, organizationId, {
-    userId, entity: 'payment_integration', entityId: organizationId, action: 'activate', after: { provider: provider.id },
+    userId, entity: 'payment_integration', entityId: organizationId, action: 'activate',
+    before: previous, after: await activeAccount(tx, organizationId),
   });
 }
 
@@ -187,18 +244,38 @@ const sealed = (crypto: Crypto, organizationId: string, tokens: ProviderTokens) 
   tokenExpiresAt: tokens.expiresAt,
 });
 
+/**
+ * Desconectar. Con `userId` lo pide el dueño: si quedan cobros abiertos hace falta confirmarlo,
+ * porque sus avisos se van a descartar. Sin `userId` es el proveedor que rechazó el acceso: la
+ * conexión queda marcada y los avisos se siguen guardando hasta que se reconecte.
+ */
 export async function disconnectAccount(
-  tx: TenantTransaction, organizationId: string, providerId: string, userId: string | null,
+  tx: TenantTransaction, organizationId: string, providerId: string, userId: string | null, confirmed = false,
 ) {
-  const { count } = await tx.paymentIntegration.updateMany({
-    where: { organizationId, provider: providerId, status: 'CONNECTED' }, data: { status: 'REVOKED' },
+  const row = await tx.paymentIntegration.findFirst({
+    where: {
+      organizationId, provider: providerId,
+      ...(userId ? { OR: [{ status: 'CONNECTED' }, { authFailedAt: { not: null } }] } : { status: 'CONNECTED' }),
+    },
+    select: { provider: true, providerUserId: true, status: true },
   });
-  if (count > 0) {
-    await audit(tx, organizationId, {
-      userId, entity: 'payment_integration', entityId: organizationId, action: userId ? 'disconnect' : 'revoked',
-      after: { provider: providerId },
-    });
+  if (!row) return;
+  const open = await openCheckouts(tx, organizationId, providerId, row.providerUserId);
+  if (userId && open > 0 && !confirmed) {
+    throw new HttpError(
+      409,
+      `Hay ${open === 1 ? 'un cobro abierto' : `${open} cobros abiertos`}: si desconectás, esos pagos no se van a acreditar solos. Confirmá para desconectar igual.`,
+      { openCheckouts: open },
+    );
   }
+  await tx.paymentIntegration.update({
+    where: { organizationId_provider: { organizationId, provider: providerId } },
+    data: { status: 'REVOKED', authFailedAt: userId ? null : new Date() },
+  });
+  await audit(tx, organizationId, {
+    userId, entity: 'payment_integration', entityId: organizationId, action: userId ? 'disconnect' : 'revoked',
+    before: row, after: { ...row, status: 'REVOKED', openCheckouts: open },
+  });
 }
 
 /**
@@ -374,10 +451,14 @@ export async function startAccountCheckout(
     const method = await activeMethod(tx, services, organizationId);
     const provider = method?.ready ? providerById(services, method.id) : undefined;
     if (!provider) throw conflict(notConnected(services, method?.name));
-    // Tocar "pagar" dos veces vuelve al mismo checkout.
+    // Tocar "pagar" dos veces vuelve al mismo checkout, si es de la misma cuenta del club.
+    const account = await tx.paymentIntegration.findUniqueOrThrow({
+      where: { organizationId_provider: { organizationId, provider: provider.id } }, select: { providerUserId: true },
+    });
     const reusable = await tx.paymentIntent.findFirst({
       where: {
         organizationId, accountId, amountCents, status: 'CREATED', provider: provider.id, chargeIds: { equals: chargeIds },
+        providerUserId: account.providerUserId,
         checkoutUrl: { not: null }, expiresAt: { gt: new Date(Date.now() + 3600_000) },
       },
       orderBy: { createdAt: 'desc' },
@@ -393,18 +474,20 @@ export async function startAccountCheckout(
   }, client);
   if (intent.checkoutUrl) return { url: intent.checkoutUrl };
 
-  const checkout = await withAccessToken(online, organizationId, provider, (accessToken, context) =>
-    provider.createCheckout(accessToken, {
+  const checkout = await withAccessToken(online, organizationId, provider, async (accessToken, context) => ({
+    ...(await provider.createCheckout(accessToken, {
       intentId: intent.id, title: intent.title, amountCents: intent.amountCents, expiresAt: intent.expiresAt,
       returnUrl: returnUrl(intent.id),
-    }, context),
+    }, context)),
+    providerUserId: context.accountId,
+  })
   ).catch(() => {
     throw new HttpError(502, `${provider.displayName} no respondió. Probá de nuevo en unos minutos`);
   });
   if (!checkout) throw conflict(notConnected(services, provider.displayName));
   await withTenant(organizationId, (tx) =>
     tx.paymentIntent.update({
-      where: { id: intent.id, organizationId }, data: { preferenceId: checkout.id, checkoutUrl: checkout.url },
+      where: { id: intent.id, organizationId }, data: { preferenceId: checkout.id, checkoutUrl: checkout.url, providerUserId: checkout.providerUserId },
     }), client);
   return { url: checkout.url };
 }
@@ -445,8 +528,18 @@ export async function applyProviderPayment(
   });
   // Alguien cargó a mano un pago con esa referencia: lo resuelve una persona.
   if (existing && !isAppPayment(existing.method)) return 'reference-taken';
+  // Se vuelve a leer con la cuenta bloqueada.
+  const { reversedReferences } = await tx.paymentIntent.findUniqueOrThrow({
+    where: { id: intent.id, organizationId }, select: { reversedReferences: true },
+  });
 
   if (payment.status === 'REVERSED') {
+    // Devuelto antes de haberlo acreditado: se recuerda, por si después llega un «aprobado» viejo.
+    if (!existing && !reversedReferences.includes(externalReference)) {
+      await tx.paymentIntent.update({
+        where: { id: intent.id, organizationId }, data: { reversedReferences: { push: externalReference } },
+      });
+    }
     if (!existing || existing.reversal) return existing ? 'unchanged' : 'ignored';
     await tx.paymentReversal.create({
       data: {
@@ -463,6 +556,7 @@ export async function applyProviderPayment(
     if (existing.reversal) return 'reversed-but-approved';
     return payment.refundedCents > 0n ? 'partial-refund' : 'unchanged';
   }
+  if (reversedReferences.includes(externalReference)) return 'reversed-but-approved';
   if (payment.currency !== CURRENCY || payment.amountCents <= 0n) return 'wrong-currency';
 
   const created = await tx.payment.create({
@@ -529,6 +623,8 @@ export async function syncPayment(
       ? await withTenant(organizationId, (tx) => applyProviderPayment(tx, organizationId, provider, payment), services.client)
       : 'not-found';
   }
+  // Sin conexión el aviso queda pendiente: se reprocesa al reconectar.
+  if (!found) return outcome;
   await withTenant(organizationId, (tx) =>
     tx.webhookEvent.updateMany({
       where: { organizationId, provider: provider.id, resourceId, processedAt: null },
