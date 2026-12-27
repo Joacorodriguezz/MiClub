@@ -1400,6 +1400,10 @@ familia y, en el celular, la lista «Qué debe». El color del club queda en el 
 - **Descartado:** los pasos numerados y el ícono del importador, y las transferencias en bloques con todas las opciones abiertas: ahora se elige de a una.
 - **Corregido al probar:** las cuentas sugeridas para una transferencia no se distinguían entre familias con el mismo apellido, y sin sugerencia no se podía identificar a mano.
 
+**Ampliación (cobros abiertos y conexión perdida)**
+- **Salida:** desconectar con cobros abiertos dice cuántos hay y pide confirmar; el paso (`useOpenCheckouts`) sirve para cualquier pedido que la API frene por lo mismo. Si el medio de cobro rechaza el acceso, el dueño lo ve en Pendientes y en «Medio de cobro», con los avisos en espera. Un cobro vencido ofrece empezar de nuevo.
+- **Corregido al probar:** «Volver sin pagar» dejaba al socio en una pantalla vacía.
+
 ---
 
 ## AID-047 · Pendientes de seguridad de la base: rol dueño, pools, presupuesto de IA y emisión

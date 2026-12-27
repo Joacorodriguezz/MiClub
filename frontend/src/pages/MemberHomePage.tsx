@@ -1,4 +1,4 @@
-import { useEffect, type ReactNode } from 'react';
+import { type ReactNode } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { WithAccount } from '../features/auth/MemberAccounts';
 import { useMember, useMemberQuery } from '../features/auth/MemberContext';
@@ -20,18 +20,17 @@ export function MemberHomePage() {
 function Home({ account, picker, reload }: { account: MemberAccount; picker: ReactNode; reload: () => void }) {
   const [params, setParams] = useSearchParams();
   const intent = params.get('volver');
-  if (!intent) return <Dues account={account} picker={picker} />;
-  return <Back account={account} intent={intent} returned={returnedAs(params)} leave={() => { reload(); setParams({}, { replace: true }); }} />;
+  const returned = returnedAs(params);
+  // Volvió sin pagar: no hay nada que contarle.
+  if (!intent || returned === 'abandoned') return <Dues account={account} picker={picker} />;
+  return <Back account={account} intent={intent} returned={returned} leave={() => { reload(); setParams({}, { replace: true }); }} />;
 }
 
 /** La vuelta del medio online: antes que nada, cómo terminó el pago. */
 function Back({ account, intent, returned, leave }: { account: MemberAccount; intent: string; returned: Returned; leave: () => void }) {
   const { club } = useMember();
   const navigate = useNavigate();
-  const query = useMemberQuery<PaymentResult>(returned === 'abandoned' ? null : `/me/accounts/${account.id}/checkout/${encodeURIComponent(intent)}`);
-  // Volvió sin pagar: no hay nada que contarle.
-  useEffect(() => { if (returned === 'abandoned') leave(); });
-  if (returned === 'abandoned') return null;
+  const query = useMemberQuery<PaymentResult>(`/me/accounts/${account.id}/checkout/${encodeURIComponent(intent)}`);
   return (
     <div className="page">
       <ClubLine name={club.name} />

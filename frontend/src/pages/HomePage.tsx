@@ -2,6 +2,7 @@ import { Fragment, useState } from 'react';
 import { Link, Navigate } from 'react-router-dom';
 import { useClub, useClubQuery } from '../features/auth/AuthContext';
 import { Needs, useAccess } from '../features/permissions/AccessContext';
+import { lostConnection } from '../features/payments/openCheckouts';
 import { ChevronIcon } from '../shared/components/icons';
 import { useTitle } from '../shared/components/layout';
 import { Loaded, Loading, Money, Section } from '../shared/components/ui';
@@ -42,17 +43,19 @@ function useSetupData() {
     periods: useClubQuery<{ billingPeriods: Period[] }>('/billing-periods').data?.billingPeriods,
     /** Solo para el dueño, que es quien conecta. Null: este ambiente no ofrece ninguno. */
     online: methods?.length ? methods.some((m) => m.ready) : null,
+    lost: methods?.filter((m) => m.reconnectRequired) ?? [],
   };
 }
 
-interface Task { to: string; count: number; text: string; cents?: number }
+interface Task { to: string; count: number | null; text: string; cents?: number }
 
 function useTasks({ tasks: t, month }: ClubHome): Task[] {
   const { can } = useAccess();
-  const { categories, periods, online } = useSetupData();
+  const { categories, periods, online, lost } = useSetupData();
   const unpriced = categories?.filter((c) => c.peopleCount > 0 && c.currentPriceCents === null).length ?? 0;
   const one = (n: number, single: string, many: string) => ({ count: n, text: n === 1 ? single : many });
   const list: (Task | false | undefined)[] = [
+    ...lost.map((m) => ({ to: '/club/cobro', count: null, text: lostConnection(m) })),
     can('pricing.manage') && unpriced > 0 && { to: '/categorias', ...one(unpriced, 'tipo de socio sin precio', 'tipos de socio sin precio') },
     can('billing.issue') && periods && !periods.some((p) => p.year === month.year && p.month === month.month && p.status !== 'OPEN')
       && { to: '/cuotas', count: 1, text: `mes sin emitir: ${periodName(month)}` },
@@ -61,7 +64,7 @@ function useTasks({ tasks: t, month }: ClubHome): Task[] {
     t.overduePromises > 0 && { to: '/deudores?aviso=promesa', ...one(t.overduePromises, 'promesa de pago vencida', 'promesas de pago vencidas') },
     can('debtors.notify') && t.unnoticedFamilies > 0 && { to: '/deudores?aviso=sin', ...one(t.unnoticedFamilies, 'familia debe y no fue avisada', 'familias que deben y no fueron avisadas') },
     t.noPhoneFamilies > 0 && { to: '/deudores?aviso=sintel', ...one(t.noPhoneFamilies, 'familia debe y no tiene teléfono', 'familias que deben y no tienen teléfono') },
-    online === false && { to: '/club/cobro', count: 1, text: 'medio de cobro sin conectar: los socios no pueden pagar desde la app' },
+    online === false && lost.length === 0 && { to: '/club/cobro', count: 1, text: 'medio de cobro sin conectar: los socios no pueden pagar desde la app' },
   ];
   return list.filter((x): x is Task => Boolean(x));
 }
@@ -84,7 +87,7 @@ function Overview({ home: h }: { home: ClubHome }) {
       <Section title="Pendientes">
         {tasks.length === 0 ? <p>No queda nada pendiente.</p> : (
           <ul className="pending">
-            {tasks.map((t) => <li key={t.text}><Link to={t.to}><b>{t.count.toLocaleString('es-AR')}</b><span>{t.text}</span>{t.cents !== undefined && <span>{pesos(t.cents)}</span>}</Link></li>)}
+            {tasks.map((t) => <li key={t.text}><Link to={t.to}>{t.count === null ? <b aria-hidden="true">!</b> : <b>{t.count.toLocaleString('es-AR')}</b>}<span>{t.text}</span>{t.cents !== undefined && <span>{pesos(t.cents)}</span>}</Link></li>)}
           </ul>
         )}
       </Section>

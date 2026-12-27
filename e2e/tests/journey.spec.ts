@@ -449,6 +449,35 @@ test('un club nuevo se arma de cero: precios, disciplina, planilla, inscripción
     await dialog.getByRole('button', { name: /^Emitir 3 cuotas por \$\s24\.000$/ }).click();
     await expect(club.getByText(/Se emitieron 3 cuotas/)).toBeVisible();
 
+    // Con un cobro abierto, desconectar dice cuántos hay y pide confirmar. Vale también si se abrió con la pantalla ya cargada.
+    await club.goto('/club/cobro');
+    await club.getByRole('button', { name: 'Conectar Pago simulado' }).click();
+    await club.getByRole('link', { name: 'Autorizar' }).click();
+    await expect(club.getByText('Listo: los socios ya pueden pagar')).toBeVisible();
+    await club.goto('/cuentas?buscar=Prueba');
+    await club.locator('tbody .open').first().click();
+    await club.getByRole('button', { name: 'Avisar', exact: true }).click();
+    const payLink = /\/pagar\/[\w.-]+/.exec((await dialog.locator('.quote').textContent())!)![0];
+    await club.goto('/club/cobro');
+    await expect(club.getByText('Los socios pagan con Pago simulado')).toBeVisible();
+    const payer = await context.newPage();
+    await payer.goto(payLink);
+    await payer.getByRole('button', { name: PAY }).click();
+    await expect(payer.getByRole('button', { name: 'Aprobar el pago' })).toBeVisible();
+
+    await club.getByRole('button', { name: 'Desconectar' }).click();
+    await dialog.getByRole('button', { name: 'Desconectar' }).click();
+    await expect(dialog).toContainText('Hay un cobro abierto');
+    await expectNoHorizontalScroll(club);
+    await dialog.getByRole('button', { name: 'Cancelar' }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(club.getByText('Los socios pagan con Pago simulado')).toBeVisible();
+    // Ahora la pantalla ya sabe que hay uno: lo dice de entrada y pregunta una sola vez.
+    await club.getByRole('button', { name: 'Desconectar' }).click();
+    await expect(dialog).toContainText('Hay 1 cobro abierto');
+    await dialog.getByRole('button', { name: 'Desconectar' }).click();
+    await expect(club.getByText('Los socios no pueden pagar desde la app')).toBeVisible();
+
     // La actividad se lee sin saber de sistemas.
     await club.goto('/club/actividad');
     await expect(club.getByText('Dio una beca')).toBeVisible();
@@ -465,6 +494,40 @@ test('un club nuevo se arma de cero: precios, disciplina, planilla, inscripción
   await page.getByRole('row').filter({ hasText: invited }).getByRole('button', { name: 'Quitar' }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Quitar' }).click();
   await expect(page.getByRole('row').filter({ hasText: invited })).toHaveCount(0);
+});
+
+test('si el medio de cobro perdió la conexión, el dueño lo ve en Inicio y en Medio de cobro', async ({ page }) => {
+  await page.route(/\/api\/v1\/payment-methods$/, async (route) => {
+    const response = await route.fetch();
+    const { methods } = await response.json() as { methods: object[] };
+    await route.fulfill({ response, json: { methods: methods.map((m) => ({ ...m, status: 'REVOKED', ready: false, reconnectRequired: true, pendingNotices: 3 })) } });
+  });
+  const lost = 'Pago simulado perdió la conexión. Volvé a conectarlo. Hay 3 avisos de pago en espera.';
+  await login(page, OWNER);
+  await page.getByRole('link', { name: lost }).click();
+  await expect(page).toHaveURL(/\/club\/cobro$/);
+  await expect(page.getByRole('alert')).toContainText(lost);
+  await expect(page.getByRole('button', { name: 'Conectar Pago simulado' })).toBeVisible();
+  await expectNoHorizontalScroll(page);
+});
+
+test('un cobro vencido no se puede aprobar: ofrece empezar el pago de nuevo', async ({ page }) => {
+  await login(page, FAMILY);
+  await page.getByRole('link', { name: 'Pagar' }).click();
+  await page.getByRole('button', { name: PAY }).click();
+  await expect(page.getByRole('button', { name: 'Aprobar el pago' })).toBeVisible();
+  // Vence con la pantalla abierta: la API lo rechaza y, al volver a mirar, ya figura vencido.
+  await page.route('**/public/simulated-checkouts/*', async (route) => {
+    if (route.request().method() === 'POST') return route.fulfill({ status: 409, json: { error: 'El link de pago venció. Empezá de nuevo' } });
+    const response = await route.fetch();
+    return route.fulfill({ response, json: { ...await response.json() as object, status: 'PENDING', expired: true } });
+  });
+  await page.getByRole('button', { name: 'Aprobar el pago' }).click();
+  await expect(page.getByText('Este link de pago venció')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Aprobar el pago' })).toHaveCount(0);
+  await expectNoHorizontalScroll(page);
+  await page.getByRole('link', { name: 'Empezar el pago de nuevo' }).click();
+  await expect(page.getByRole('link', { name: 'Pagar' })).toBeVisible();
 });
 
 test('el QR del carnet: sin sesión pide ingresar y vuelve; el equipo ve si está al día y un socio no ve nada', async ({ page, browser }) => {

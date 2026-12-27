@@ -1,6 +1,6 @@
 import { useSearchParams } from 'react-router-dom';
 import { safeReturn } from '../features/auth/return';
-import { request } from '../shared/api/client';
+import { ApiError, request } from '../shared/api/client';
 import { Loaded, Money, Notice } from '../shared/components/ui';
 import { useAction, useQuery } from '../shared/hooks/useQuery';
 
@@ -44,7 +44,12 @@ function Pay({ checkout, back }: { checkout: string; back: string }) {
   // Como un medio real, avisa en la dirección cómo terminó. La app no se queda con eso: le pregunta a la API.
   const ending = (status: string) => `${back}${back.includes('?') ? '&' : '?'}status=${status}`;
   const choose = (result: Result) => void run(async () => {
-    const { status } = (await (await request(path, { method: 'POST', body: { result } })).json()) as { status: string };
+    const response = await request(path, { method: 'POST', body: { result } }).catch((e: unknown) => {
+      // Pudo vencer o aprobarse en otra pestaña: se vuelve a mirar cómo está.
+      if (e instanceof ApiError && e.status === 409) query.reload();
+      throw e;
+    });
+    const { status } = (await response.json()) as { status: string };
     window.location.assign(ending(status.toLowerCase()));
   });
   if (!checkout) return <Notice>A este link de pago le falta una parte. Volvé a la app y empezá de nuevo.</Notice>;
@@ -55,15 +60,15 @@ function Pay({ checkout, back }: { checkout: string; back: string }) {
           <p>{c.organizationName}</p>
           <p><Money cents={c.amountCents} big /></p>
           {c.status === 'APPROVED' ? <p>Este pago ya se aprobó.</p>
-            : c.expired && c.status !== 'PENDING' ? <p>Este link de pago venció. Volvé a la app y empezá de nuevo.</p> : (
+            : c.expired ? <><p>Este link de pago venció. No se cobró nada.</p><p><a className="button wide" href={ending('null')}>Empezar el pago de nuevo</a></p></> : (
               <div className="pay-result">
                 <button type="button" className="wide" disabled={busy} onClick={() => choose('approve')}>Aprobar el pago</button>
                 <button type="button" className="secondary wide" disabled={busy} onClick={() => choose('pending')}>Dejarlo pendiente</button>
                 <button type="button" className="secondary wide" disabled={busy} onClick={() => choose('reject')}>Rechazarlo</button>
               </div>
             )}
-          <Notice>{error}</Notice>
-          <p><a href={c.status === 'APPROVED' ? ending('approved') : ending('null')}>{c.status === 'APPROVED' ? 'Volver al club' : 'Volver sin pagar'}</a></p>
+          {!c.expired && <Notice>{error}</Notice>}
+          {(!c.expired || c.status === 'APPROVED') && <p><a href={c.status === 'APPROVED' ? ending('approved') : ending('null')}>{c.status === 'APPROVED' ? 'Volver al club' : 'Volver sin pagar'}</a></p>}
         </>
       )}
     </Loaded>

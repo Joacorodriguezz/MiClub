@@ -1,13 +1,15 @@
 import { useState } from 'react';
 import { useClub, useClubQuery } from '../features/auth/AuthContext';
 import { TransferData } from '../features/payments/OfflineWays';
+import { lostConnection } from '../features/payments/openCheckouts';
+import { useOpenCheckouts } from '../features/payments/useOpenCheckouts';
 import { useAccess } from '../features/permissions/AccessContext';
 import { Confirm } from '../shared/components/Dialog';
 import { PageHeader } from '../shared/components/layout';
 import { Field, Loaded, Money, Notice, Section, Table } from '../shared/components/ui';
 import { useAction } from '../shared/hooks/useQuery';
 import type { CollectionMethod, TransferDetails } from '../shared/types/api';
-import { moment } from '../shared/utils/format';
+import { moment, plural } from '../shared/utils/format';
 
 /** Cómo le pagan al club: el medio de cobro de la app y los datos para transferir por fuera. */
 export function CollectionPage() {
@@ -23,7 +25,8 @@ export function CollectionPage() {
 }
 
 function state(m: CollectionMethod): string {
-  if (m.status === 'REVOKED') return m.active ? 'La conexión se cortó: los socios no pueden pagar' : 'Desconectado';
+  if (m.reconnectRequired) return 'Sin conexión: hay que volver a conectarlo';
+  if (m.status === 'REVOKED') return 'Desconectado';
   if (m.status === 'NOT_CONNECTED') return 'Sin conectar';
   return m.active ? 'En uso' : 'Conectado, sin uso';
 }
@@ -34,12 +37,20 @@ function Methods({ owner }: { owner: boolean }) {
   const query = useClubQuery<{ methods: CollectionMethod[] }>('/payment-methods');
   const { run, busy, error } = useAction();
   const [checking, setChecking] = useState(false);
-  const change = (path: string, method: 'PUT' | 'DELETE', body?: object) => void run(async () => {
-    await api(path, { method, body });
+  const change = (path: string, body: object) => void run(async () => {
+    await api(path, { method: 'PUT', body });
     query.reload();
   });
+  const connecting = useOpenCheckouts({ title: 'Cambiar de cuenta', action: 'Cambiar igual' });
+  const disconnecting = useOpenCheckouts({ title: 'Hay cobros abiertos', action: 'Desconectar igual' });
   const connect = (m: CollectionMethod) => void run(async () => {
-    window.location.assign((await api<{ url: string }>(`/payment-methods/${m.id}/connect`, { method: 'POST', body: {} })).url);
+    const answer = await connecting.guard((q) => api<{ url: string }>(`/payment-methods/${m.id}/connect${q}`, { method: 'POST', body: {} }));
+    if (answer) window.location.assign(answer.url);
+  });
+  // Si ya vio cuántos cobros hay abiertos, no se le pregunta dos veces.
+  const disconnect = (m: CollectionMethod) => void run(async () => {
+    await disconnecting.guard((q) => api(`/payment-methods/${m.id}${m.openCheckouts > 0 ? '?confirm=true' : q}`, { method: 'DELETE' }));
+    query.reload();
   });
   return (
     <Section title="Pagos desde la app">
@@ -49,6 +60,7 @@ function Methods({ owner }: { owner: boolean }) {
           const current = methods.find((m) => m.ready);
           return (
             <>
+              {methods.map((m) => m.reconnectRequired && <Notice key={m.id}>{lostConnection(m)}{!owner && ' Lo hace el dueño del club.'}</Notice>)}
               <p>{current ? `Los socios pagan con ${current.name}. La plata va directo a la cuenta del club.` : `Los socios no pueden pagar desde la app. ${owner ? 'Conectá una cuenta del club: la plata va directo ahí.' : 'La cuenta la conecta el dueño del club.'}`}</p>
               <ul className="methods rows">
                 {methods.map((m) => (
@@ -57,10 +69,10 @@ function Methods({ owner }: { owner: boolean }) {
                     {owner && (
                       <span className="row">
                         {m.status !== 'CONNECTED' && <button type="button" className={current ? 'secondary' : undefined} disabled={busy} onClick={() => connect(m)}>Conectar {m.name}</button>}
-                        {m.status === 'CONNECTED' && !m.active && <button type="button" className="secondary" disabled={busy} onClick={() => change('/payment-methods/active', 'PUT', { provider: m.id })}>Usar {m.name}</button>}
-                        {m.status === 'CONNECTED' && (
-                          <Confirm label="Desconectar" title={`Desconectar ${m.name}`} disabled={busy} onConfirm={() => change(`/payment-methods/${m.id}`, 'DELETE')}
-                            question={`${m.active ? 'Los socios no van a poder pagar desde la app hasta que conectes un medio de cobro. ' : ''}Los pagos de ${m.name} que todavía estén en camino no se van a acreditar solos. Para cambiar de medio no hace falta desconectar este.`} />
+                        {m.status === 'CONNECTED' && !m.active && <button type="button" className="secondary" disabled={busy} onClick={() => change('/payment-methods/active', { provider: m.id })}>Usar {m.name}</button>}
+                        {(m.status === 'CONNECTED' || m.reconnectRequired) && (
+                          <Confirm label="Desconectar" title={`Desconectar ${m.name}`} disabled={busy} onConfirm={() => disconnect(m)}
+                            question={`${m.active ? 'Los socios no van a poder pagar desde la app hasta que conectes un medio de cobro. ' : ''}${m.openCheckouts > 0 ? `Hay ${plural(m.openCheckouts, 'cobro abierto', 'cobros abiertos')}. ` : ''}Los pagos de ${m.name} que todavía estén en camino no se van a acreditar solos. Para cambiar de medio no hace falta desconectar este.`} />
                         )}
                       </span>
                     )}
@@ -69,6 +81,7 @@ function Methods({ owner }: { owner: boolean }) {
               </ul>
               {owner && methods.length > 1 && <p className="muted">Se usa uno por vez. Al conectar otro, ese pasa a ser el que ven los socios y el anterior queda conectado, para que se acrediten los pagos en camino.</p>}
               <Notice>{error}</Notice>
+              {connecting.dialog}{disconnecting.dialog}
               {current?.capabilities.reconciliation && can('transfers.reconcile') && (
                 <p><button type="button" className="secondary" disabled={busy} onClick={() => void run(async () => {
                   await api('/payment-methods/reconcile', { method: 'POST', body: {} });

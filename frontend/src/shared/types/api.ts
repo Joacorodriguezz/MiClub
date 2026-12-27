@@ -130,6 +130,9 @@ export type ActiveMethod = { id: string; name: string; ready: boolean } | null;
 /** Medio de cobro que el club puede conectar. */
 export interface CollectionMethod {
   id: string; name: string; status: 'NOT_CONNECTED' | 'CONNECTED' | 'REVOKED'; active: boolean; ready: boolean; connectedAt: string | null;
+  /** Cobros empezados que todavía se pueden pagar. */ openCheckouts: number;
+  /** El medio rechazó el acceso: hay que volver a conectarlo. */ reconnectRequired: boolean;
+  /** Avisos de pago guardados hasta reconectar. */ pendingNotices: number;
   capabilities: { notifications: boolean; reconciliation: boolean };
   lastReconciliation: {
     at: string; checkedCount: number; createdCount: number;
