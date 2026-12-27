@@ -58,6 +58,7 @@ model Organization {
   reconciliationRuns    ReconciliationRun[]
   importBatches         ImportBatch[]
   aiCalls               AiCall[]
+  aiReservations        AiReservation[]
   membershipInvitations MembershipInvitation[]
   membershipPermissions MembershipPermission[]
   personInvitations     PersonInvitation[]
@@ -783,6 +784,22 @@ model AiCall {
   @@index([organizationId, task, inputHash])
   @@index([organizationId, createdAt])
   @@map("ai_calls")
+}
+
+/// Lo que una llamada de IA en curso puede llegar a gastar. Se libera (no se borra) al terminar.
+model AiReservation {
+  id             String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String    @map("organization_id") @db.Uuid
+  task           String
+  tokens         Int
+  costMicroUsd   BigInt    @map("cost_micro_usd")
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  releasedAt     DateTime? @map("released_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id])
+
+  @@index([organizationId, createdAt])
+  @@map("ai_reservations")
 }
 
 // ---------------------------------------------------------------------------
