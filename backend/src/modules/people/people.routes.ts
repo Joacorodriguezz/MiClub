@@ -58,15 +58,23 @@ export function createPeopleRouter(auth?: SessionAuth): Router {
 
   router.get(
     '/accounts',
-    tenantRoute(auth, ({ req, organizationId, run }) => {
+    tenantRoute(auth, 'members.view', async ({ req, organizationId, run, can, need }) => {
       const filter = parseWith(filters, req.query);
-      return run((tx) => listBalances(tx, organizationId, filter));
+      // «Ver padrón» no incluye la plata: sin «Ver deudas y pagos» la lista no trae montos ni filtra por deuda.
+      const money = await can('finance.view');
+      if (!money && filter.status) await need('finance.view');
+      const result = await run((tx) => listBalances(tx, organizationId, filter));
+      if (money) return result;
+      return {
+        total: result.total,
+        accounts: result.accounts.map((a) => ({ ...a, debtCents: null, overdueCents: null, creditCents: null, oldestDueDate: null })),
+      };
     }),
   );
 
   router.get(
     '/accounts/export.csv',
-    tenantRoute(auth, async ({ req, res, organizationId, run }) => {
+    tenantRoute(auth, 'finance.view', async ({ req, res, organizationId, run }) => {
       const { search, status, categoryId } = parseWith(filters, req.query);
       const { accounts } = await run((tx) => listBalances(tx, organizationId, { search, status, categoryId }));
       res
@@ -87,7 +95,7 @@ export function createPeopleRouter(auth?: SessionAuth): Router {
   router.post(
     '/accounts',
     tenantRoute(
-      auth,
+      auth, 'members.edit',
       ({ req, organizationId, run, userId }) => {
         const input = parseWith(account, req.body);
         return run(async (tx) => createAccount(tx, organizationId, input, await userId(tx)));
@@ -98,7 +106,7 @@ export function createPeopleRouter(auth?: SessionAuth): Router {
 
   router.get(
     '/accounts/:id',
-    tenantRoute(auth, ({ req, organizationId, run }) => {
+    tenantRoute(auth, 'members.view', ({ req, organizationId, run }) => {
       const id = parseUuid(req.params.id, 'id');
       return run(async (tx) => {
         const { name, phone, email } = await requireAccount(tx, organizationId, id);
@@ -122,7 +130,7 @@ export function createPeopleRouter(auth?: SessionAuth): Router {
 
   router.patch(
     '/accounts/:id',
-    tenantRoute(auth, ({ req, organizationId, run, userId }) => {
+    tenantRoute(auth, 'members.edit', ({ req, organizationId, run, userId }) => {
       const id = parseUuid(req.params.id, 'id');
       const changes = parseWith(accountChanges, req.body);
       return run(async (tx) => updateAccount(tx, organizationId, id, changes, await userId(tx)));
@@ -132,7 +140,7 @@ export function createPeopleRouter(auth?: SessionAuth): Router {
   router.post(
     '/accounts/:id/people',
     tenantRoute(
-      auth,
+      auth, 'members.edit',
       ({ req, organizationId, run, userId }) => {
         const id = parseUuid(req.params.id, 'id');
         const input = parseWith(person, req.body);
@@ -144,7 +152,7 @@ export function createPeopleRouter(auth?: SessionAuth): Router {
 
   router.patch(
     '/people/:id',
-    tenantRoute(auth, ({ req, organizationId, run, userId }) => {
+    tenantRoute(auth, 'members.edit', ({ req, organizationId, run, userId }) => {
       const id = parseUuid(req.params.id, 'id');
       const changes = parseWith(personChanges, req.body);
       if (Object.keys(changes).length === 0) throw badRequest('No hay cambios');
@@ -154,7 +162,7 @@ export function createPeopleRouter(auth?: SessionAuth): Router {
 
   router.get(
     '/categories',
-    tenantRoute(auth, async ({ organizationId, run }) => ({
+    tenantRoute(auth, 'members.view', async ({ organizationId, run }) => ({
       categories: await run((tx) => listCategories(tx, organizationId)),
     })),
   );
@@ -162,7 +170,7 @@ export function createPeopleRouter(auth?: SessionAuth): Router {
   router.post(
     '/categories',
     tenantRoute(
-      auth,
+      auth, 'pricing.manage',
       ({ req, organizationId, run, userId }) => {
         const input = parseWith(category, req.body);
         return run(async (tx) => createCategory(tx, organizationId, input, await userId(tx)));
@@ -174,7 +182,7 @@ export function createPeopleRouter(auth?: SessionAuth): Router {
   router.post(
     '/categories/:id/prices',
     tenantRoute(
-      auth,
+      auth, 'pricing.manage',
       ({ req, organizationId, run, userId }) => {
         const id = parseUuid(req.params.id, 'id');
         const input = parseWith(price, req.body);
@@ -188,7 +196,7 @@ export function createPeopleRouter(auth?: SessionAuth): Router {
 
   router.delete(
     '/categories/:id',
-    tenantRoute(auth, ({ req, organizationId, run, userId }) => {
+    tenantRoute(auth, 'pricing.manage', ({ req, organizationId, run, userId }) => {
       const id = parseUuid(req.params.id, 'id');
       return run(async (tx) => deleteCategory(tx, organizationId, id, await userId(tx)));
     }),

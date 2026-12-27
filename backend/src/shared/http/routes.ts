@@ -1,8 +1,7 @@
 import type { Request, RequestHandler, Response } from 'express';
-import type { MembershipRoleName } from '../../modules/auth/membership';
-import { requireRole } from '../../modules/auth/requireRole';
 import { tenantGuard } from '../../modules/auth/tenant-guard';
-import { HttpError } from '../errors/http-error';
+import { type Access, hasPermission, requireAccess, requirePermission } from '../../modules/memberships/access';
+import type { Permission } from '../../modules/memberships/permissions';
 import type { SessionAuth } from '../types/session-auth';
 import { centsToNumber } from '../utils/money';
 import { asyncHandler } from './async-handler';
@@ -24,38 +23,36 @@ export interface RouteContext extends TenantContext {
   res: Response;
   /** Id interno del usuario, para auditoría. Se llama dentro de `run`. */
   userId: (tx: Parameters<typeof currentUserId>[0]) => Promise<string>;
+  /** ¿Tiene este permiso? Para afinar cuando la ruta dejó pasar con «alguno de». */
+  can: (permission: Permission) => Promise<boolean>;
+  /** Falla con un 403 que dice qué permiso falta. */
+  need: (permission: Permission) => Promise<void>;
 }
 
 /**
- * Roles que hoy operan la cobranza y la configuración del club. Es el punto de
- * extensión del modelo de permisos: cuando el OWNER pueda asignar permisos a
- * tesorero y cobradores, se reemplaza acá y en `requireRole`, no ruta por ruta.
- */
-export const COBRANZA_ROLES: readonly MembershipRoleName[] = ['OWNER', 'ADMIN'];
-
-/**
- * Ruta autenticada de un club: valida token y membresía, exige uno de los roles
- * de `roles` (por defecto `COBRANZA_ROLES`: OWNER y ADMIN), ejecuta el handler y
- * responde con lo que devuelve. `owner` la limita al dueño del club.
+ * Ruta autenticada de un club: valida token y membresía, exige `access` (un permiso, «alguno de» una
+ * lista, `owner` o `staff`; ver `memberships/access`), ejecuta el handler y responde con lo que devuelve.
+ * `access` es obligatorio: una ruta sin permiso declarado no compila, y el chequeo de arranque
+ * (`assertRoutesDeclareAccess`) frena las que se armen a mano sin pasar por `tenantRoute`.
  */
 export function tenantRoute(
   auth: SessionAuth | undefined,
+  access: Access,
   handler: (ctx: RouteContext) => Promise<unknown>,
-  options: { owner?: boolean; status?: number; roles?: readonly MembershipRoleName[] } = {},
+  options: { status?: number } = {},
 ): RequestHandler[] {
   return [
     tenantGuard(auth),
-    requireRole(...(options.roles ?? COBRANZA_ROLES)),
+    requireAccess(access),
     asyncHandler(async (req, res) => {
       const tenant = getTenant(req);
-      if (options.owner && req.auth?.role !== 'OWNER') {
-        throw new HttpError(403, 'Solo el dueño del club puede hacer esto');
-      }
       const result = await handler({
         ...tenant,
         req,
         res,
         userId: (tx) => currentUserId(tx, tenant.authUserId),
+        can: (permission) => hasPermission(req, permission),
+        need: (permission) => requirePermission(req, permission),
       });
       if (!res.headersSent) res.status(options.status ?? 200).json(serialize(result ?? { ok: true }));
     }),

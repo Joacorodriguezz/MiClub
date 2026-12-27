@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { PrismaClient } from '@prisma/client';
 import type { Express } from 'express';
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from 'jose';
@@ -89,4 +89,27 @@ export function apiAs(app: Express, user: TestUser, organizationId?: string) {
     delete: (path: string) => send('delete', path),
     raw: (path: string) => send('post', path),
   };
+}
+
+/** Límites de intentos que no estorban: los tests que no prueban los límites ingresan muchas veces. */
+export const GENEROUS_LIMITS = {
+  requestsPerIp: { window: 60, max: 100000 },
+  signInPerAccountAndIp: { window: 60, max: 100000 },
+  signInPerIp: { window: 60, max: 100000 },
+  signInPerAccount: { window: 60, max: 100000, spacingMs: 1, maxWaitMs: 1 },
+  resetPerAccountAndIp: { window: 60, max: 100000 },
+  resetPerAccount: { window: 60, max: 100000 },
+  resetPerIp: { window: 60, max: 100000 },
+};
+
+/** `nombre=valor` de las cookies de una respuesta, listo para mandar en el header `Cookie`. */
+export function cookieHeader(res: { headers: Record<string, unknown> }): string {
+  const set = res.headers['set-cookie'];
+  const list = Array.isArray(set) ? (set as string[]) : set ? [String(set)] : [];
+  return list.map((cookie) => cookie.split(';')[0]).join('; ');
+}
+
+/** Un secreto al azar para los tests (contraseñas): se genera en cada corrida, nunca va escrito en el repo. */
+export function randomSecret(bytes = 18): string {
+  return randomBytes(bytes).toString('base64url');
 }

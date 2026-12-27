@@ -21,8 +21,9 @@ const confirmation = z.object({
 /** Importador de padrón (IA-1): archivo → plan → previsualización → confirmación. */
 export function createImportsRouter(services: Services | undefined, auth?: SessionAuth): Router {
   const router = Router();
-  const [guard, role, upload] = tenantRoute(
+  const [guard, access, upload] = tenantRoute(
     auth,
+    'members.edit',
     async ({ req, organizationId, run, userId }) => {
       if (!services) throw new HttpError(503, 'Servicio no configurado');
       if (!Buffer.isBuffer(req.body) || req.body.length === 0) throw badRequest('Falta el archivo');
@@ -40,18 +41,18 @@ export function createImportsRouter(services: Services | undefined, auth?: Sessi
     { status: 201 },
   );
   // La sesión se valida antes de recibir el archivo.
-  router.post('/imports', guard!, role!, express.raw({ type: () => true, limit: MAX_FILE_BYTES }), upload!);
+  router.post('/imports', guard!, access!, express.raw({ type: () => true, limit: MAX_FILE_BYTES }), upload!);
 
   router.get(
     '/imports/:id',
-    tenantRoute(auth, ({ req, organizationId, run }) => {
+    tenantRoute(auth, 'members.edit', ({ req, organizationId, run }) => {
       const id = parseUuid(req.params.id, 'id');
       return run(async (tx) => previewBatch(tx, organizationId, await findBatch(tx, organizationId, id)));
     }),
   );
   router.put(
     '/imports/:id/plan',
-    tenantRoute(auth, ({ req, organizationId, run }) => {
+    tenantRoute(auth, 'members.edit', ({ req, organizationId, run }) => {
       const id = parseUuid(req.params.id, 'id');
       const plan = parseWith(planSchema, req.body);
       return run(async (tx) => previewBatch(tx, organizationId, await correctPlan(tx, organizationId, id, plan)));
@@ -59,7 +60,7 @@ export function createImportsRouter(services: Services | undefined, auth?: Sessi
   );
   router.post(
     '/imports/:id/confirm',
-    tenantRoute(auth, ({ req, organizationId, run, userId }) => {
+    tenantRoute(auth, 'members.edit', ({ req, organizationId, run, userId }) => {
       const id = parseUuid(req.params.id, 'id');
       const input = parseWith(confirmation, req.body);
       // Crea todas las cuentas y personas del archivo en una transacción.

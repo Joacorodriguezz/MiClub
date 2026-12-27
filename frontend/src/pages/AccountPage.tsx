@@ -1,6 +1,7 @@
 import { useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useClub, useClubQuery } from '../features/auth/AuthContext';
+import { useAccess } from '../features/permissions/AccessContext';
 import { PersonAccess } from '../features/invitations/PersonAccess';
 import { PersonFields, readPerson } from '../features/people/PersonFields';
 import { Confirm, Dialog } from '../shared/components/Dialog';
@@ -17,8 +18,11 @@ const RECENT = 12;
 
 export function AccountPage() {
   const { id = '' } = useParams();
+  const { can, label } = useAccess();
   const account = useClubQuery<Account>(`/accounts/${id}`);
-  const statement = useClubQuery<Statement>(`/accounts/${id}/statement`);
+  // El estado de cuenta es plata: sin «Ver deudas y pagos» ni se pide.
+  const money = can('finance.view');
+  const statement = useClubQuery<Statement>(money ? `/accounts/${id}/statement` : null);
   const [panel, setPanel] = useState<'pay' | 'charge' | 'edit' | null>(null);
   const [done, setDone] = useState<ReactNode>(null);
   const open = (name: typeof panel) => () => { setDone(null); setPanel(name); };
@@ -34,9 +38,9 @@ export function AccountPage() {
       {(a) => (
         <>
           <PageHeader title={a.name} back={{ to: '/cuentas', label: 'Socios' }} actions={<>
-            <button type="button" onClick={open('pay')}>Registrar pago</button>
-            <button type="button" className="secondary" onClick={open('charge')}>Agregar cargo</button>
-            <button type="button" className="secondary" onClick={open('edit')}>Editar contacto</button>
+            {can('payments.record') && <button type="button" onClick={open('pay')}>Registrar pago</button>}
+            {can('billing.issue') && <button type="button" className="secondary" onClick={open('charge')}>Agregar cargo</button>}
+            {can('members.edit') && <button type="button" className="secondary" onClick={open('edit')}>Editar contacto</button>}
           </>}>
             <p>{[a.phone, a.email].filter(Boolean).join(', ') || 'Sin datos de contacto'}</p>
           </PageHeader>
@@ -48,7 +52,8 @@ export function AccountPage() {
           )}
           {panel === 'charge' && <Dialog title="Agregar cargo" onClose={close}><ChargeForm accountId={id} saved={saved} /></Dialog>}
           {panel === 'edit' && <Dialog title="Editar contacto" onClose={close}><ContactForm account={a} saved={saved} /></Dialog>}
-          <Loaded query={statement}>{(s) => <StatementView accountId={id} statement={s} saved={saved} />}</Loaded>
+          {money ? <Loaded query={statement}>{(s) => <StatementView accountId={id} statement={s} saved={saved} />}</Loaded>
+            : <Notice kind="info">Para ver las deudas y los pagos de esta cuenta te falta el permiso «{label('finance.view')}».</Notice>}
           <People account={a} saved={saved} />
         </>
       )}
@@ -58,6 +63,7 @@ export function AccountPage() {
 
 function StatementView({ accountId, statement: s, saved }: { accountId: string; statement: Statement; saved: (message?: ReactNode) => void }) {
   const [all, setAll] = useState(false);
+  const { can } = useAccess();
   const { debtCents, overdueCents, creditCents } = s.totals;
   const [label, tone]: [string, Tone] = overdueCents > 0 ? ['En mora', 'bad'] : debtCents > 0 ? ['Por vencer', 'wait'] : ['Al día', 'ok'];
   const charges = [...s.charges].reverse();
@@ -72,7 +78,7 @@ function StatementView({ accountId, statement: s, saved }: { accountId: string; 
             {overdueCents > 0 && overdueCents < debtCents && <p><Money cents={overdueCents} strong /> ya vencidos</p>}
             {debtCents > 0 && creditCents > 0 && <p>Además tiene <Money cents={creditCents} /> a favor</p>}
           </div>
-          {debtCents > 0 && <ShareLink accountId={accountId} />}
+          {debtCents > 0 && can('debtors.notify') && <ShareLink accountId={accountId} />}
         </div>
       </section>
       <Section title="Cargos">
@@ -127,6 +133,7 @@ function ShareLink({ accountId }: { accountId: string }) {
 
 function ChargeRow({ charge: c, saved }: { charge: Statement['charges'][number]; saved: (message?: ReactNode) => void }) {
   const [open, setOpen] = useState(false);
+  const { can } = useAccess();
   const [year, month] = c.dueDate.split('-').map(Number) as [number, number];
   const tone: Tone = c.overdue ? 'bad' : c.status === 'PAID' ? 'ok' : c.outstandingCents > 0 ? 'wait' : 'plain';
   const partial = c.outstandingCents > 0 && c.outstandingCents < c.amountCents;
@@ -146,7 +153,7 @@ function ChargeRow({ charge: c, saved }: { charge: Statement['charges'][number];
           {partial ? <small className="partial">Falta pagar, de {pesos(c.amountCents)}</small> : <small>{c.overdue ? 'Vencido' : CHARGE_STATUS[c.status]}</small>}
         </div>
         <div className="act">
-          {c.outstandingCents > 0 && <button type="button" className="link" onClick={() => setOpen(true)}>Bonificar o anular</button>}
+          {c.outstandingCents > 0 && can(['payments.void', 'discounts.manage']) && <button type="button" className="link" onClick={() => setOpen(true)}>Bonificar o anular</button>}
         </div>
       </div>
       {open && <Dialog small title={c.concept} onClose={() => setOpen(false)}><AdjustForm charge={c} saved={(message) => { setOpen(false); saved(message); }} /></Dialog>}
@@ -156,7 +163,10 @@ function ChargeRow({ charge: c, saved }: { charge: Statement['charges'][number];
 
 function AdjustForm({ charge: c, saved }: { charge: Statement['charges'][number]; saved: (message: string) => void }) {
   const { api } = useClub();
-  const [type, setType] = useState<'DISCOUNT' | 'VOID'>('DISCOUNT');
+  const { can } = useAccess();
+  const canDiscount = can('discounts.manage');
+  const canVoid = can('payments.void');
+  const [type, setType] = useState<'DISCOUNT' | 'VOID'>(canDiscount ? 'DISCOUNT' : 'VOID');
   const { run, busy, error, setError } = useAction();
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -174,8 +184,8 @@ function AdjustForm({ charge: c, saved }: { charge: Statement['charges'][number]
       <fieldset>
         <legend>Qué querés hacer</legend>
         <div className="segments">
-          <label><input type="radio" name="type" checked={type === 'DISCOUNT'} onChange={() => setType('DISCOUNT')} />Bonificar</label>
-          <label><input type="radio" name="type" checked={type === 'VOID'} onChange={() => setType('VOID')} />Anular lo que falta</label>
+          {canDiscount && <label><input type="radio" name="type" checked={type === 'DISCOUNT'} onChange={() => setType('DISCOUNT')} />Bonificar</label>}
+          {canVoid && <label><input type="radio" name="type" checked={type === 'VOID'} onChange={() => setType('VOID')} />Anular lo que falta</label>}
         </div>
       </fieldset>
       {type === 'DISCOUNT' && <Field label="Importe a bonificar" hint="Puede ser una parte o todo lo que falta."><input name="amount" required inputMode="decimal" /></Field>}
@@ -191,6 +201,7 @@ function AdjustForm({ charge: c, saved }: { charge: Statement['charges'][number]
 function PaymentRow({ accountId, payment: p, saved }: { accountId: string; payment: Statement['payments'][number]; saved: (message?: ReactNode) => void }) {
   const { api } = useClub();
   const [open, setOpen] = useState(false);
+  const { can } = useAccess();
   const { run, busy, error } = useAction();
   const detail = p.reversal ? `Revertido: ${p.reversal.reason}` : p.amountCents > p.appliedCents ? `${pesos(p.amountCents - p.appliedCents)} a favor` : 'Aplicado a cuotas';
   function submit(event: FormEvent<HTMLFormElement>) {
@@ -209,7 +220,7 @@ function PaymentRow({ accountId, payment: p, saved }: { accountId: string; payme
       <div>
         <div className="row">
           <Link to={`/pagos/${p.id}/constancia`}>Constancia</Link>
-          {!p.reversal && p.method !== 'MERCADO_PAGO' && <button type="button" className="link" onClick={() => setOpen(true)}>Revertir</button>}
+          {!p.reversal && p.method !== 'MERCADO_PAGO' && can('payments.void') && <button type="button" className="link" onClick={() => setOpen(true)}>Revertir</button>}
         </div>
         {open && (
           <Dialog small title="Revertir pago" onClose={() => setOpen(false)}>
@@ -362,6 +373,8 @@ function ContactForm({ account, saved }: { account: Account; saved: (message: st
 
 function People({ account, saved }: { account: Account; saved: (message?: ReactNode) => void }) {
   const { api } = useClub();
+  const { can } = useAccess();
+  const edit_ = can('members.edit');
   const categories = useClubQuery<{ categories: Category[] }>('/categories');
   const [editing, setEditing] = useState<Person | 'new' | null>(null);
   const [access, setAccess] = useState<Person | null>(null);
@@ -374,7 +387,7 @@ function People({ account, saved }: { account: Account; saved: (message?: ReactN
   });
   const person = editing === 'new' || editing === null ? undefined : editing;
   return (
-    <Section title="Socios de la cuenta" actions={<button type="button" className="secondary" onClick={() => edit('new')}>Sumar socio</button>}>
+    <Section title="Socios de la cuenta" actions={edit_ ? <button type="button" className="secondary" onClick={() => edit('new')}>Sumar socio</button> : undefined}>
       <ul className="rows">
         {account.people.map((p) => (
           <li key={p.id} className="line">
@@ -384,14 +397,14 @@ function People({ account, saved }: { account: Account; saved: (message?: ReactN
             </div>
             {p.status !== 'INACTIVE' && (
               <div className="row">
-                <button type="button" className="link" onClick={() => edit(p)}>Editar</button>
-                <button type="button" className="link" onClick={() => setAccess(p)}>Acceso del socio</button>
-                <button type="button" className="link" disabled={busy}
+                {edit_ && <button type="button" className="link" onClick={() => edit(p)}>Editar</button>}
+                {can('people.invite') && <button type="button" className="link" onClick={() => setAccess(p)}>Acceso del socio</button>}
+                {edit_ && <button type="button" className="link" disabled={busy}
                   onClick={() => void send(`/people/${p.id}`, 'PATCH', { status: p.status === 'ACTIVE' ? 'SUSPENDED' : 'ACTIVE' })}>
                   {p.status === 'ACTIVE' ? 'Suspender' : 'Reactivar'}
-                </button>
-                <Confirm label="Dar de baja" title={`Dar de baja a ${p.firstName} ${p.lastName}`} question="La baja es definitiva. Su historia y sus deudas se conservan." disabled={busy}
-                  onConfirm={() => void send(`/people/${p.id}`, 'PATCH', { status: 'INACTIVE' })} />
+                </button>}
+                {edit_ && <Confirm label="Dar de baja" title={`Dar de baja a ${p.firstName} ${p.lastName}`} question="La baja es definitiva. Su historia y sus deudas se conservan." disabled={busy}
+                  onConfirm={() => void send(`/people/${p.id}`, 'PATCH', { status: 'INACTIVE' })} />}
               </div>
             )}
           </li>

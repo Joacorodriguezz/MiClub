@@ -126,6 +126,10 @@ describe('club y permisos', () => {
     await ok(apiAs(app, admin).get('/me/organizations'));
     await ok(club.post('/members', { email: admin.email }), 201);
     const asAdmin = apiAs(app, admin, orgA);
+    // Recién sumado no tiene ningún permiso: el dueño se los asigna.
+    await ok(asAdmin.get('/accounts'), 403);
+    const member = (await ok(club.get('/members'))).members.find((m: { email: string }) => m.email === admin.email);
+    await ok(club.put(`/members/${member.id}/permissions`, { permissions: ['members.view', 'finance.view'] }));
     await ok(asAdmin.get('/accounts'));
     await ok(asAdmin.patch('/organization', { dueDay: 5 }), 403);
     await ok(asAdmin.post('/mercado-pago/connect'), 403);
@@ -493,6 +497,9 @@ describe('aislamiento de todas las tablas', () => {
     // Invitaciones y vínculos de socios (cuenta del socio): un caso por tabla nueva.
     const owner = await db.user.findFirstOrThrow({ where: { memberships: { some: { organizationId: orgA } } } });
     const person = await db.person.findFirstOrThrow({ where: { organizationId: orgA } });
+    // Permisos de una persona del equipo: un caso para la tabla nueva.
+    const adminMembership = await db.organizationMembership.findFirstOrThrow({ where: { organizationId: orgA, role: 'ADMIN' } });
+    await db.membershipPermission.create({ data: { organizationId: orgA, membershipId: adminMembership.id, permission: 'people.invite', grantedByUserId: owner.id } });
     await db.membershipInvitation.create({
       data: { organizationId: orgA, email: 'invitado-staff@example.com', tokenHash: randomBytes(32), expiresAt: new Date(Date.now() + 86400_000), createdByUserId: owner.id },
     });

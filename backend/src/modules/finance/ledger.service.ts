@@ -235,7 +235,9 @@ export async function getAccountStatement(
     tx.payment.findMany({
       where: { organizationId, accountId },
       orderBy: [{ paidAt: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
-      // Solo las columnas del estado de cuenta: el socio no ve `notes`, `recorded_by_user_id` ni `request_id`.
+      // Solo las columnas del estado de cuenta: el socio lee esto como `miclub_member`, que no ve `notes`,
+      // `recorded_by_user_id`, `request_id` ni quién revirtió (permisos por columna, migraciones
+      // member_payments_column_grants y member_ledger_column_grants).
       select: {
         id: true, amountCents: true, method: true, paidAt: true, externalReference: true,
         allocations: effectiveAllocations,

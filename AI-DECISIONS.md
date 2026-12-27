@@ -1126,6 +1126,61 @@ base, `docker compose` con seed, y recorrido en el navegador a 390 px.
 
 ---
 
+## AID-039 · Endurecimiento de la autenticación (revisión de seguridad)
+
+**Fecha:** 2026-12-26 · **Responsable:** Joaquín (revisión pendiente)
+
+**Problema abordado**
+Siete puntos de una revisión de seguridad de la identidad propia (AID-035): el límite de intentos permitía bloquear a un tercero a propósito, el JWT vivía
+en `localStorage`, faltaban CSP y encabezados, el rol del socio leía columnas internas de `payments`, el outbox de mails se activaba por falta de
+configuración, los contadores de intentos nunca se limpiaban y no estaba escrito cómo rotar el secreto.
+
+**Prompt / Herramienta**
+Claude Code (agente implementador, modelo Sonnet 5.5), con el encargo del coordinador: un commit por punto y, en cada uno, un test que falle antes y pase después.
+
+**Salida de la IA**
+- **Intentos:** se cuentan solo las fallas; el tope estricto es por cuenta + IP (10 en 10 min) y por IP, de modo que quien tipea mal el mail de otra persona se
+  bloquea a sí mismo y nada más. El tope por cuenta (alto, 100/h) demora en vez de bloquear; la respuesta no distingue cuentas que existen. Un ingreso correcto no suma.
+  La cuenta de costo del ataque distribuido y su límite honesto (una contraseña común sigue siendo débil) quedan en el README del módulo.
+- **Sesión:** cookie HttpOnly + SameSite=Lax (Secure fuera de development/test), JWT solo en memoria; web y API comparten origen por el proxy `/api` (nginx y Vite).
+  CSRF: todo pedido que cambia estado exige un `Origin` de confianza (sin `Origin` solo pasa si el navegador no declara `Sec-Fetch-Site: cross-site`).
+- **CSP y encabezados** en nginx (sin `unsafe-inline` en scripts, `frame-ancestors 'none'`, `base-uri 'none'`, nosniff, Referrer-Policy); el host de Sentry sale del DSN.
+  Qué repetir en Azure queda en `infra/README.md`.
+- **Base:** migración con permisos por columna: el socio ya no lee `notes`, `recorded_by_user_id` ni `request_id` de `payments`; su estado de cuenta pide columnas con `select`.
+- **Mails y entorno:** el outbox solo con `MAIL_TRANSPORT=outbox` explícito; sin transporte no se guarda ningún link y las invitaciones dan 503. Un `NODE_ENV` ausente
+  o mal escrito se trata como producción en todo lo que sea de seguridad.
+- **Revisión (cola y NAT):** el turno por cuenta pasó de memoria a la base (`auth.take_turn`): con la cola llena el que no ingresó bien antes recibe 429 en vez de esperar todos `maxWaitMs` juntos; el tope por IP no cuenta a quien ya ingresó bien desde esa IP o dispositivo (`auth.trusted_login`, solo hashes). Costo del rociado: ≈4 veces más intentos por IP (README de auth).
+- **Mantenimiento:** limpieza periódica de `auth.attempt_counter`; tests del 401/503 de `/me/organizations`; receta de rotación de `BETTER_AUTH_SECRET` con `BETTER_AUTH_SECRETS`, probada.
+
+**Validación y corrección humana**
+- **Aceptado:** pendiente de revisión humana del PR. Verificado por la IA con tests de integración sobre Postgres real, tests unitarios y un recorrido en navegador a 390 px.
+- **Corregido durante el desarrollo (detectado por las pruebas):** el límite propio de Better Auth (3 intentos cada 10 s) pisaba al nuestro; los intentos bloqueados
+  inflaban el contador por cuenta; el `.envsh` de nginx necesitaba permiso de ejecución y fin de línea LF.
+- **Descartado:** bloquear la cuenta tras N fallas (permite el bloqueo a terceros); guardar el JWT en `sessionStorage` (sigue legible por JavaScript).
+- **Pendiente humano:** repetir CSP, TRUST_PROXY y la rotación del secreto en Azure; revisar que el dominio final comparta origen entre web y API; elegir un transporte de mail real.
+  Las sesiones abiertas se cierran al rotar el secreto. El socio sigue leyendo otras columnas de `payment_reversals` (p. ej. el autor de una reversa): queda fuera de este PR.
+
+
+## AID-042 · Revisión de seguridad independiente del PR #37
+
+**Fecha:** 2026-12-26 · **Responsable:** Joaquín (revisión hecha por un asistente de IA distinto del que escribió el PR)
+
+**Problema abordado**
+Comprobar contra el compose real (proyecto y puertos propios) los límites de intentos, el origen de los pedidos, la CSP, los permisos por columna y la configuración del PR #37.
+
+**Prompt / Herramienta**
+Claude Code como revisor, sin haber escrito el código. Pruebas con curl, SQL como `miclub_member`, Playwright a 390 px y la suite de integración.
+
+**Salida de la IA**
+Tres arreglos chicos con prueba: IPv6 contado por /64, permisos por columna en `charge_adjustments`, `billing_periods` y `person_user_links`, y renovación de la sesión ante un 401 (cierre de sesión en otra pestaña).
+
+**Validación y corrección humana**
+- **Aceptado:** pendiente de revisión humana del PR.
+- **Pendiente humano:** `charges.created_by_user_id` y `payment_reversals.user_id` siguen legibles para el socio (requieren cambiar `finance`). El tope por cuenta demora, pero no frena la fuerza bruta en paralelo desde muchas IP.
+
+---
+
+
 ---
 
 ## AID-036 · Proveedor de IA intercambiable (DeepSeek / Claude) y evaluación comparativa
@@ -1199,6 +1254,26 @@ Claude Code como revisor, sin haber escrito el código. Casos adversariales en `
 - **Aceptado:** pendiente de revisión humana del PR.
 - **Corregido:** los tres puntos de arriba, cada uno con un test que falla sin el arreglo.
 - **Descartado:** subconsultas correlacionadas por cargo (robustas pero 10 veces más lentas con estadísticas al día: 670 ms con 5.000 socios) y un `ANALYZE` directo con el rol de runtime (no es dueño de las tablas).
+
+---
+
+## AID-040 · Permisos por persona asignados por el dueño del club
+
+**Fecha:** 2026-12-26 · **Responsable:** implementación asistida por IA, a revisar por una persona del equipo
+
+**Problema abordado**
+Hasta ahora había dos roles (`OWNER`, `ADMIN`) y todo administrativo podía cobrar, anular, emitir y tocar precios. El dueño decidió: cada persona entra con su cuenta, el dueño le asigna permisos, quien carga un pago puede anularlo si tiene el permiso, becas y descuentos los aplica un administrativo con permiso sin segunda aprobación, todo cambio de permisos queda auditado y no hay alcance por disciplina en esta fase.
+
+**Prompt / Herramienta**
+Claude Code (Sonnet 5.5) como implementador, con el pedido del dueño en el prompt: catálogo corto, tabla con RLS y auditoría, asignación solo por función de la base, plantillas editables, ruta sin permiso declarado = falla al arrancar, cambio inmediato, 403 que dice qué permiso falta, pantalla del dueño, seed con tesorero y cobrador, y tests de matriz, escalada y aislamiento.
+
+**Salida de la IA**
+Catálogo de 12 permisos en código y en la base; tabla `membership_permissions` (baja lógica, índice único parcial, RLS forzada, el rol de runtime solo lee); función `app_set_member_permissions` (SECURITY DEFINER; rechaza auto-asignación, tocar al dueño y permisos desconocidos; audita antes y después); lectura de permisos en cada pedido (`app_member_permissions`); cada ruta declara su acceso y `createApp` falla si falta alguna; invitaciones con permisos; triggers de dinero; pantalla del dueño y pantallas que ocultan o explican; migración aditiva con backfill (todo administrativo existente conserva lo que hacía, salvo configuración del club).
+
+**Validación y corrección humana**
+- **Aceptado:** el modelo «el dueño tiene todo sin filas, el administrativo solo lo asignado» y la lectura en cada pedido (más simple y más seguro que meter permisos en el token).
+- **Corregido:** un administrativo nuevo arranca con cero permisos (los tests existentes que daban por hecho lo contrario se corrigieron para que el dueño los asigne) y un test recorre la matriz completa ruta por permiso. Dos tests propios fallaban por el orden de los triggers existentes y por un literal bytea; se arreglaron en el test, no en el código.
+- **Descartado:** (1) permisos dentro del token (el cambio no sería inmediato); (2) fusionar los 13 permisos pedidos tal cual: «importar padrón» se unió con «editar padrón», porque nadie importa sin poder editar; (3) vender los triggers de dinero como defensa fuerte: el rol de runtime puede falsear el usuario, así que solo atajan errores de la API y está dicho en la migración y en el doc 02.
 
 ---
 

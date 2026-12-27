@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { NavLink, Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { ClubProvider, useAuth, useClub, useRequest } from '../../features/auth/AuthContext';
+import { AccessProvider, useAccess } from '../../features/permissions/AccessContext';
 import { ColorField } from '../../features/organizations/ColorField';
 import { Dialog } from '../../shared/components/Dialog';
 import {
@@ -10,15 +11,17 @@ import { Crest, Field, Loading, Notice } from '../../shared/components/ui';
 import { useClubColor } from '../../shared/hooks/useClubColor';
 import { useAction } from '../../shared/hooks/useQuery';
 
-const DAILY = [
+/** `needs`: lo que hay que poder hacer para que la opción aparezca. Sin `needs`, la ven todos. */
+interface NavItem { to: string; label: string; Icon: typeof HomeIcon; needs?: string }
+const DAILY: NavItem[] = [
   { to: '/', label: 'Inicio', Icon: HomeIcon },
-  { to: '/cuentas', label: 'Socios', Icon: PeopleIcon },
-  { to: '/cuotas', label: 'Cuotas', Icon: TicketIcon },
-  { to: '/cobranza', label: 'Cobranza', Icon: ChatIcon },
+  { to: '/cuentas', label: 'Socios', Icon: PeopleIcon, needs: 'members.view' },
+  { to: '/cuotas', label: 'Cuotas', Icon: TicketIcon, needs: 'billing.issue' },
+  { to: '/cobranza', label: 'Cobranza', Icon: ChatIcon, needs: 'debtors.notify' },
 ];
-const TRANSFERS = { to: '/transferencias', label: 'Transferencias', Icon: TransferIcon };
-const SETUP = [
-  { to: '/categorias', label: 'Categorías y precios', Icon: TagIcon },
+const TRANSFERS: NavItem = { to: '/transferencias', label: 'Transferencias', Icon: TransferIcon, needs: 'transfers.reconcile' };
+const SETUP: NavItem[] = [
+  { to: '/categorias', label: 'Categorías y precios', Icon: TagIcon, needs: 'members.view' },
   { to: '/club', label: 'Configuración del club', Icon: ClubIcon },
 ];
 
@@ -35,7 +38,7 @@ export function OrganizationLayout() {
         </main>
       )}
     >
-      <Shell />
+      <AccessProvider><Shell /></AccessProvider>
     </ClubProvider>
   );
 }
@@ -63,8 +66,9 @@ function Shell() {
   );
 }
 
-function Links({ items, onClick }: { items: typeof DAILY; onClick?: () => void }) {
-  return items.map(({ to, label, Icon }) => (
+function Links({ items, onClick }: { items: NavItem[]; onClick?: () => void }) {
+  const { can } = useAccess();
+  return items.filter((item) => !item.needs || can(item.needs)).map(({ to, label, Icon }) => (
     <NavLink key={to} to={to} end={to === '/'} onClick={onClick}><Icon />{label}</NavLink>
   ));
 }
@@ -102,7 +106,8 @@ function SignOut() {
 function Tabs() {
   const { pathname } = useLocation();
   const [open, setOpen] = useState(false);
-  const more = [TRANSFERS, ...SETUP];
+  const { can } = useAccess();
+  const more = [TRANSFERS, ...SETUP].filter((item) => !item.needs || can(item.needs));
   const close = () => setOpen(false);
   return (
     <>

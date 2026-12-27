@@ -7,6 +7,7 @@ import { type TenantTransaction, withTenant } from '../../infrastructure/databas
 import { parseDateOnly } from '../../shared/utils/dates';
 import { adminClient, apiAs, createTokens, createUser, deleteOrganizations, runtimeClient, type TestUser } from '../../testing/helpers';
 import { recordManualPayment, reverseManualPayment } from '../payments/payments.service';
+import type { Permission } from '../memberships/permissions';
 import { createAccount, createCategory } from '../people/people.service';
 import { endEnrollment, enroll } from '../sports/enrollments.service';
 import { addEquivalence, confirmEquivalences, createDiscipline, createLeague, createSeason } from '../sports/sports.service';
@@ -474,6 +475,7 @@ describe('al cambiar de temporada', () => {
 
 describe('aislamiento: el socio ve solo su familia y cada club solo lo suyo', () => {
   let app: Express;
+  let tokens: Awaited<ReturnType<typeof createTokens>>;
   let owner: TestUser;
   let a: Club;
   let b: Club;
@@ -483,7 +485,7 @@ describe('aislamiento: el socio ve solo su familia y cada club solo lo suyo', ()
   let socio: TestUser;
   let socioUserId: string;
   beforeAll(async () => {
-    const tokens = await createTokens();
+    tokens = await createTokens();
     app = createApp({ auth: { runtimeClient: runtime, keys: tokens.keys } });
     a = await club('Aisla A');
     b = await club('Aisla B');
@@ -552,6 +554,27 @@ describe('aislamiento: el socio ve solo su familia y cada club solo lo suyo', ()
     const statement = await apiAs(app, socio, a.orgId).get(`/me/accounts/${propia.accountId}/statement`);
     expect(statement.status, JSON.stringify(statement.body)).toBe(200);
     expect(JSON.stringify(statement.body)).not.toContain(a.userId);
+  });
+
+  it('el teléfono de la familia solo viaja a quien tiene «Avisar deudores» o «Ver padrón»', T, async () => {
+    const staff = await createUser(tokens, 'cobrador-telefono');
+    authUsers.push(staff.authUserId);
+    const user = await db.user.create({ data: { authUserId: staff.authUserId, email: staff.email } });
+    const membership = await db.organizationMembership.create({ data: { organizationId: a.orgId, userId: user.id, role: 'ADMIN' } });
+    const phonesWith = async (permissions: Permission[]) => {
+      await db.membershipPermission.deleteMany({ where: { membershipId: membership.id } });
+      await db.membershipPermission.createMany({
+        data: permissions.map((permission) => ({ organizationId: a.orgId, membershipId: membership.id, permission })),
+      });
+      const res = await apiAs(app, staff, a.orgId).get('/debtors/families');
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+      expect(res.body.families.length).toBeGreaterThan(0);
+      expect(res.body.families.every((f: { hasPhone: boolean }) => f.hasPhone)).toBe(true);
+      return res.body.families.map((f: { phone: string | null }) => f.phone);
+    };
+    expect((await phonesWith(['finance.view'])).every((p: string | null) => p === null)).toBe(true);
+    expect((await phonesWith(['finance.view', 'members.view'])).every((p: string | null) => p === '221 555-0001')).toBe(true);
+    expect((await phonesWith(['finance.view', 'debtors.notify'])).every((p: string | null) => p === '221 555-0001')).toBe(true);
   });
 
   it('un club no ve ni toca la libreta, los avisos ni los deudores de otro', T, async () => {
