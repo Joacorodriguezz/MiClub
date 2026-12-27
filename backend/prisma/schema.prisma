@@ -65,6 +65,9 @@ model Organization {
   discountRules         DiscountRule[]
   scholarships          Scholarship[]
   billingSettings       BillingSettings?
+  collectionNotices     CollectionNotice[]
+  paymentPromises       PaymentPromise[]
+  seasonExceptions      EnrollmentSeasonException[]
 
   @@map("organizations")
 }
@@ -80,15 +83,19 @@ model User {
   updatedAt  DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
   deletedAt  DateTime? @map("deleted_at") @db.Timestamptz(6)
 
-  memberships          OrganizationMembership[]
-  issuedBillingPeriods BillingPeriod[]
-  createdCharges       Charge[]
-  recordedPayments     Payment[]
-  chargeAdjustments    ChargeAdjustment[]
-  auditLogs            AuditLog[]
-  personLinks          PersonUserLink[]
-  grantedPermissions   MembershipPermission[]   @relation("PermissionGrantedBy")
-  revokedPermissions   MembershipPermission[]   @relation("PermissionRevokedBy")
+  memberships             OrganizationMembership[]
+  issuedBillingPeriods    BillingPeriod[]
+  createdCharges          Charge[]
+  recordedPayments        Payment[]
+  chargeAdjustments       ChargeAdjustment[]
+  auditLogs               AuditLog[]
+  personLinks             PersonUserLink[]
+  collectionNotices       CollectionNotice[]
+  paymentPromises         PaymentPromise[]
+  grantedPermissions      MembershipPermission[]      @relation("PermissionGrantedBy")
+  revokedPermissions      MembershipPermission[]      @relation("PermissionRevokedBy")
+  seasonExceptionsCreated EnrollmentSeasonException[] @relation("SeasonExceptionCreatedBy")
+  seasonExceptionsRevoked EnrollmentSeasonException[] @relation("SeasonExceptionRevokedBy")
 
   @@map("users")
 }
@@ -414,13 +421,15 @@ model Account {
   updatedAt      DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
   deletedAt      DateTime? @map("deleted_at") @db.Timestamptz(6)
 
-  organization   Organization    @relation(fields: [organizationId], references: [id])
+  organization   Organization       @relation(fields: [organizationId], references: [id])
   people         Person[]
   charges        Charge[]
   payments       Payment[]
   paymentLinks   PaymentLink[]
   paymentIntents PaymentIntent[]
   payerAliases   PayerAlias[]
+  notices        CollectionNotice[]
+  promises       PaymentPromise[]
 
   @@unique([organizationId, id])
   @@map("accounts")
@@ -881,8 +890,9 @@ model Season {
   createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt      DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  organization Organization          @relation(fields: [organizationId], references: [id])
-  equivalences CategoryEquivalence[]
+  organization     Organization                @relation(fields: [organizationId], references: [id])
+  equivalences     CategoryEquivalence[]
+  seasonExceptions EnrollmentSeasonException[]
 
   @@unique([organizationId, id])
   @@unique([organizationId, year])
@@ -912,10 +922,11 @@ model CategoryEquivalence {
   createdAt         DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt         DateTime          @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  organization Organization @relation(fields: [organizationId], references: [id])
-  league       League       @relation(fields: [organizationId, leagueId], references: [organizationId, id], onDelete: Restrict)
-  season       Season       @relation(fields: [organizationId, seasonId], references: [organizationId, id], onDelete: Restrict)
-  exceptions   Enrollment[]
+  organization     Organization                @relation(fields: [organizationId], references: [id])
+  league           League                      @relation(fields: [organizationId, leagueId], references: [organizationId, id], onDelete: Restrict)
+  season           Season                      @relation(fields: [organizationId, seasonId], references: [organizationId, id], onDelete: Restrict)
+  exceptions       Enrollment[]
+  seasonExceptions EnrollmentSeasonException[]
 
   @@unique([organizationId, id])
   @@unique([organizationId, leagueId, id])
@@ -942,12 +953,13 @@ model Enrollment {
   createdAt              DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt              DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  organization Organization         @relation(fields: [organizationId], references: [id])
-  person       Person               @relation(fields: [organizationId, personId], references: [organizationId, id], onDelete: Restrict)
-  discipline   Discipline           @relation(fields: [organizationId, disciplineId], references: [organizationId, id], onDelete: Restrict)
-  league       League               @relation(fields: [organizationId, disciplineId, leagueId], references: [organizationId, disciplineId, id], onDelete: Restrict)
-  exception    CategoryEquivalence? @relation(fields: [organizationId, leagueId, exceptionEquivalenceId], references: [organizationId, leagueId, id], onDelete: Restrict)
-  charges      Charge[]
+  organization     Organization                @relation(fields: [organizationId], references: [id])
+  person           Person                      @relation(fields: [organizationId, personId], references: [organizationId, id], onDelete: Restrict)
+  discipline       Discipline                  @relation(fields: [organizationId, disciplineId], references: [organizationId, id], onDelete: Restrict)
+  league           League                      @relation(fields: [organizationId, disciplineId, leagueId], references: [organizationId, disciplineId, id], onDelete: Restrict)
+  exception        CategoryEquivalence?        @relation(fields: [organizationId, leagueId, exceptionEquivalenceId], references: [organizationId, leagueId, id], onDelete: Restrict)
+  charges          Charge[]
+  seasonExceptions EnrollmentSeasonException[]
 
   @@unique([organizationId, id])
   @@index([organizationId, personId])
@@ -1044,4 +1056,84 @@ model BillingSettings {
   organization Organization @relation(fields: [organizationId], references: [id])
 
   @@map("billing_settings")
+}
+
+// ---------------------------------------------------------------------------
+// Avisos de cobranza y promesas de pago. Solo se agregan (un trigger impide UPDATE y DELETE).
+// El estado (avisado, promesa cumplida o vencida) se deriva de los pagos y de la fecha; no se guarda.
+// ---------------------------------------------------------------------------
+
+enum NoticeChannel {
+  WHATSAPP
+  PHONE
+  EMAIL
+  IN_PERSON
+  OTHER
+
+  @@map("notice_channel")
+}
+
+/// "Se le avisó a esta cuenta": quién, cuándo y por qué canal. El envío es manual.
+model CollectionNotice {
+  id              String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId  String        @map("organization_id") @db.Uuid
+  accountId       String        @map("account_id") @db.Uuid
+  channel         NoticeChannel
+  note            String?
+  /// Clave de idempotencia: reenviar el mismo pedido no duplica el aviso.
+  requestId       String?       @map("request_id") @db.Uuid
+  createdByUserId String        @map("created_by_user_id") @db.Uuid
+  createdAt       DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id])
+  account      Account      @relation(fields: [organizationId, accountId], references: [organizationId, id], onDelete: Restrict)
+  createdBy    User         @relation(fields: [createdByUserId], references: [id])
+
+  @@index([organizationId, accountId, createdAt(sort: Desc)])
+  @@map("collection_notices")
+}
+
+/// Promesa de pago de una cuenta, con fecha. La vigente es la última; cumplida o vencida se deriva de los pagos.
+model PaymentPromise {
+  id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId  String   @map("organization_id") @db.Uuid
+  accountId       String   @map("account_id") @db.Uuid
+  promisedOn      DateTime @map("promised_on") @db.Date
+  amountCents     BigInt   @map("amount_cents")
+  note            String?
+  requestId       String?  @map("request_id") @db.Uuid
+  createdByUserId String   @map("created_by_user_id") @db.Uuid
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id])
+  account      Account      @relation(fields: [organizationId, accountId], references: [organizationId, id], onDelete: Restrict)
+  createdBy    User         @relation(fields: [createdByUserId], references: [id])
+
+  @@index([organizationId, accountId, createdAt(sort: Desc)])
+  @@map("payment_promises")
+}
+
+/// Excepción manual de categoría de una inscripción en una temporada distinta de la de `Enrollment.exceptionEquivalenceId`.
+/// No se borra: se revoca. El índice único parcial (una vigente por temporada) vive en la migración.
+model EnrollmentSeasonException {
+  id              String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId  String    @map("organization_id") @db.Uuid
+  enrollmentId    String    @map("enrollment_id") @db.Uuid
+  seasonId        String    @map("season_id") @db.Uuid
+  equivalenceId   String    @map("equivalence_id") @db.Uuid
+  reason          String
+  createdByUserId String    @map("created_by_user_id") @db.Uuid
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  revokedAt       DateTime? @map("revoked_at") @db.Timestamptz(6)
+  revokedByUserId String?   @map("revoked_by_user_id") @db.Uuid
+
+  organization Organization        @relation(fields: [organizationId], references: [id])
+  enrollment   Enrollment          @relation(fields: [organizationId, enrollmentId], references: [organizationId, id], onDelete: Restrict)
+  season       Season              @relation(fields: [organizationId, seasonId], references: [organizationId, id], onDelete: Restrict)
+  equivalence  CategoryEquivalence @relation(fields: [organizationId, equivalenceId], references: [organizationId, id], onDelete: Restrict)
+  createdBy    User                @relation("SeasonExceptionCreatedBy", fields: [createdByUserId], references: [id])
+  revokedBy    User?               @relation("SeasonExceptionRevokedBy", fields: [revokedByUserId], references: [id], onDelete: Restrict)
+
+  @@index([organizationId, enrollmentId])
+  @@map("enrollment_season_exceptions")
 }

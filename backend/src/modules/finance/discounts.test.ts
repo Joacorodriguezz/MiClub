@@ -145,3 +145,36 @@ describe('meses que se cobran', () => {
     expect(isEnrolledIn({ startedOn: '2026-05-20', endedOn: '2026-05-31' }, 2026, 6)).toBe(false);
   });
 });
+
+describe('quién paga completo entre hermanos con la misma cuota: regla fija, nunca el id', () => {
+  const sibling = { id: 'r2', kind: 'SIBLING' as const, scope: 'FAMILY' as const, ...pct(2000) };
+  const payer = (a: BillLine, b: BillLine) => {
+    const result = computeDiscounts({ lines: [a, b], sibling, stack: false });
+    return result.has(a.key) ? b.personId : a.personId;
+  };
+  it('paga completo el mayor, con los ids en cualquier orden', () => {
+    for (const [idMayor, idMenor] of [['aaa', 'zzz'], ['zzz', 'aaa']] as const) {
+      const mayor = line('m', idMayor, 20_000, { birthDate: '2012-03-01', startedOn: '2026-03-01' });
+      const menor = line('n', idMenor, 20_000, { birthDate: '2014-06-01', startedOn: '2026-03-01' });
+      expect(payer(mayor, menor)).toBe(idMayor);
+      expect(payer(menor, mayor)).toBe(idMayor);
+    }
+  });
+  it('con el mismo nacimiento, paga completo el que se inscribió primero, con los ids en cualquier orden', () => {
+    for (const [idPrimero, idSegundo] of [['aaa', 'zzz'], ['zzz', 'aaa']] as const) {
+      const primero = line('p', idPrimero, 20_000, { birthDate: '2014-06-01', startedOn: '2026-03-01' });
+      const segundo = line('s', idSegundo, 20_000, { birthDate: '2014-06-01', startedOn: '2026-04-01' });
+      expect(payer(primero, segundo)).toBe(idPrimero);
+      expect(payer(segundo, primero)).toBe(idPrimero);
+    }
+  });
+  it('multidisciplina con dos cuotas iguales: paga completa la inscripción más antigua', () => {
+    const md = { id: 'r1', kind: 'MULTI_DISCIPLINE' as const, ...pct(1000) };
+    for (const [kOld, kNew] of [['a', 'z'], ['z', 'a']] as const) {
+      const vieja = line(kOld, 'p1', 10_000, { startedOn: '2026-03-01' });
+      const nueva = line(kNew, 'p1', 10_000, { startedOn: '2026-05-01', disciplineId: 'voley' });
+      const result = computeDiscounts({ lines: [vieja, nueva], multiDiscipline: md, stack: false });
+      expect([...result.keys()]).toEqual([kNew]);
+    }
+  });
+});

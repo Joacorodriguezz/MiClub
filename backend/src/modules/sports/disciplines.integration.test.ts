@@ -552,9 +552,9 @@ describe('aislamiento entre clubes y rol del socio', () => {
         expect(preview.items.map((i) => i.amountCents)).toEqual([18_000n]); // una cuota por cuenta, suma de los dos socios
         await issueBillingPeriod(tx, legacy.orgId, p.id, preview.items, legacy.userId);
         expect((await issueBillingPeriod(tx, legacy.orgId, p.id, preview.items, legacy.userId)).createdCount).toBe(0);
-        // Con disciplinas, un período emitido por cuenta no se emite por socio.
+        // Con disciplinas, un período emitido por cuenta no se vuelve a cobrar por socio: nadie se cobra dos veces.
         await createDiscipline(tx, legacy.orgId, 'Tenis', legacy.userId);
-        await expect(issueDisciplineFees(tx, legacy.orgId, p.id, null, legacy.userId)).rejects.toMatchObject({ status: 409 });
+        expect((await issueDisciplineFees(tx, legacy.orgId, p.id, null, legacy.userId)).createdCount).toBe(0);
       });
       expect(await db.charge.count({ where: { organizationId: legacy.orgId } })).toBe(1);
     } finally {

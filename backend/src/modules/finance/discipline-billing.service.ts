@@ -72,6 +72,23 @@ export async function usesDisciplines(tx: TenantTransaction, organizationId: str
   return (await tx.discipline.count({ where: { organizationId, deletedAt: null } })) > 0;
 }
 
+export type BillingMode = 'DISCIPLINES' | 'ACCOUNT';
+
+/**
+ * Cómo se completa un período. Un período que ya tiene cuotas sigue como se emitió, aunque el club haya activado su
+ * primera disciplina o dado de baja la última después: así se completa para quien quedó sin cobrar sin cobrarle dos
+ * veces a nadie y sin conflicto. Uno vacío usa el modo actual del club (`usesDisciplines`).
+ */
+export async function billingModeOf(tx: TenantTransaction, organizationId: string, periodId: string): Promise<BillingMode> {
+  const [byPerson, byAccount] = await Promise.all([
+    tx.charge.findFirst({ where: { organizationId, billingPeriodId: periodId, type: 'FEE', personId: { not: null } }, select: { id: true } }),
+    tx.charge.findFirst({ where: { organizationId, billingPeriodId: periodId, type: 'FEE', personId: null }, select: { id: true } }),
+  ]);
+  if (byPerson) return 'DISCIPLINES';
+  if (byAccount) return 'ACCOUNT';
+  return (await usesDisciplines(tx, organizationId)) ? 'DISCIPLINES' : 'ACCOUNT';
+}
+
 const valueOf = (r: { valueType: 'PERCENT' | 'FIXED'; percentBp: number | null; fixedCents: bigint | null }): DiscountValue =>
   r.valueType === 'PERCENT' ? { valueType: 'PERCENT', percentBp: r.percentBp! } : { valueType: 'FIXED', fixedCents: r.fixedCents! };
 
@@ -94,7 +111,7 @@ export async function planDisciplineFees(
     tx.person.findMany({
       where: { organizationId, status: 'ACTIVE', joinedOn: { lte: lastDate }, account: { deletedAt: null } },
       select: {
-        id: true, accountId: true, firstName: true, lastName: true, categoryId: true,
+        id: true, accountId: true, firstName: true, lastName: true, categoryId: true, birthDate: true,
         account: { select: { name: true } }, category: { select: { name: true } },
       },
     }),
@@ -114,7 +131,10 @@ export async function planDisciplineFees(
                valid_from ASC, created_at DESC`,
     tx.charge.findMany({
       where: { organizationId, billingPeriodId: periodId, type: 'FEE' },
-      select: { personId: true, enrollmentId: true, disciplineId: true, accountId: true, amountCents: true },
+      select: {
+        personId: true, enrollmentId: true, disciplineId: true, accountId: true, amountCents: true,
+        adjustments: { where: { type: 'VOID' }, select: { id: true } },
+      },
     }),
     tx.scholarship.findMany({
       where: { organizationId, revokedAt: null, validFrom: { lte: lastDate }, OR: [{ validTo: null }, { validTo: { gte: firstDate } }] },
@@ -123,24 +143,28 @@ export async function planDisciplineFees(
     tx.billingSettings.findUnique({ where: { organizationId } }),
   ]);
 
-  if (existing.some((c) => c.personId === null)) {
-    throw conflict('Este período ya se emitió por cuenta, antes de cargar disciplinas: no se puede mezclar');
-  }
+  // Una cuenta que ya tiene su cuota emitida por cuenta (antes de cargar disciplinas) está cobrada: no se le suma otra.
+  const billedByAccount = new Set(existing.filter((c) => c.personId === null).map((c) => c.accountId));
 
   const priceOf = new Map(
     prices.map((p) => [`${p.discipline_id ?? ''}|${p.category_id}`, { cents: p.amount_cents, months: p.billing_months }]),
   );
   const personById = new Map(people.map((p) => [p.id, p]));
+  const startOf = new Map(enrollments.map((e) => [e.id, formatDateOnly(e.startedOn)]));
+  const birthOf = (personId: string) => { const b = personById.get(personId)?.birthDate; return b ? formatDateOnly(b) : null; };
 
   // Lo que ya está emitido cuenta para decidir quién es "segunda disciplina" o "hermano", con su monto real.
   const issuedKeys = new Set<string>();
   const lines: BillLine[] = [];
   for (const c of existing) {
+    if (c.personId === null) continue;
     const key = c.enrollmentId ? `e:${c.enrollmentId}` : `s:${c.personId}`;
     issuedKeys.add(key);
+    // Una cuota anulada no cuenta para el descuento por hermano ni por dos disciplinas: no es una cuota que se cobre.
+    if (c.adjustments.length > 0) continue;
     lines.push({
       key, accountId: c.accountId, personId: c.personId!, disciplineId: c.disciplineId, enrollmentId: c.enrollmentId,
-      baseCents: c.amountCents,
+      baseCents: c.amountCents, birthDate: birthOf(c.personId!), startedOn: c.enrollmentId ? (startOf.get(c.enrollmentId) ?? null) : null,
     });
   }
 
@@ -155,7 +179,7 @@ export async function planDisciplineFees(
     missingLabel: string,
     describe: { disciplineId: string | null; disciplineName: string | null; enrollmentId: string | null },
   ) => {
-    if (issuedKeys.has(key)) return;
+    if (issuedKeys.has(key) || billedByAccount.has(person.accountId)) return;
     if (!price) {
       missing.add(missingLabel);
       return;
@@ -200,7 +224,8 @@ export async function planDisciplineFees(
   for (const item of fresh) {
     lines.push({
       key: item.key, accountId: item.accountId, personId: item.personId, disciplineId: item.disciplineId,
-      enrollmentId: item.enrollmentId, baseCents: item.amountCents,
+      enrollmentId: item.enrollmentId, baseCents: item.amountCents, birthDate: birthOf(item.personId),
+      startedOn: item.enrollmentId ? (startOf.get(item.enrollmentId) ?? null) : null,
     });
   }
 
@@ -232,7 +257,7 @@ export async function planDisciplineFees(
     totalCents,
     discountCents,
     netCents: totalCents - discountCents,
-    alreadyIssuedCount: issuedKeys.size,
+    alreadyIssuedCount: issuedKeys.size + billedByAccount.size,
     exemptCount,
     joinedLaterCount,
     categoriesWithoutPrice: [...missing].sort(),

@@ -527,6 +527,15 @@ describe('aislamiento de todas las tablas', () => {
       data: { organizationId: orgA, personId: person.id, valueType: 'PERCENT', percentBp: 5000, validFrom: new Date('2026-01-01'), reason: 'Beca de prueba', createdByUserId: owner.id },
     });
     await db.billingSettings.create({ data: { organizationId: orgA, stackDiscounts: false, updatedByUserId: owner.id } });
+    // Avisos de cobranza y promesas de pago: un caso por tabla nueva.
+    await db.collectionNotice.create({ data: { organizationId: orgA, accountId: person.accountId, channel: 'WHATSAPP', createdByUserId: owner.id } });
+    await db.paymentPromise.create({
+      data: { organizationId: orgA, accountId: person.accountId, promisedOn: new Date('2026-12-31'), amountCents: 1_000n, createdByUserId: owner.id },
+    });
+    const enrolled = await db.enrollment.findFirstOrThrow({ where: { organizationId: orgA, personId: person.id } });
+    await db.enrollmentSeasonException.create({
+      data: { organizationId: orgA, enrollmentId: enrolled.id, seasonId: season.id, equivalenceId: equivalence.id, reason: 'Aislamiento', createdByUserId: owner.id },
+    });
     expect(equivalence.id).toBeTruthy();
     for (const { name, forced } of tables) {
       expect(forced, name).toBe(true);

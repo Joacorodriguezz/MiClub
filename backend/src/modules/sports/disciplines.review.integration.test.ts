@@ -206,11 +206,15 @@ describe('pasaje de modo', () => {
     });
     const b = await fam(c, cat, 'Nueva', [{ first: 'Beto', birth: '2014-01-01' }]);
     await c.as((tx) => enroll(tx, c.orgId, a.people[0]!.id, { disciplineId: w.futbol, leagueId: w.liga, startedOn: date('2026-09-15') }, c.userId));
-    // Septiembre ya tiene cargos por cuenta: no se puede mezclar (y nadie queda cobrado dos veces).
-    await expect(c.as((tx) => planDisciplineFees(tx, c.orgId, sep))).rejects.toMatchObject({ status: 409 });
+    // Septiembre ya tiene cargos por cuenta: el resumen no da 409 y la cuenta de Ana, que ya está cobrada, no se
+    // vuelve a cobrar; solo queda pendiente la de Beto, que ingresó después de emitir.
+    const plan = await c.as((tx) => planDisciplineFees(tx, c.orgId, sep));
+    expect(new Set(plan.items.map((i) => i.accountId))).toEqual(new Set([b.accountId]));
     const before = await db.charge.count({ where: { organizationId: c.orgId, billingPeriodId: sep } });
-    await expect(issue(c, sep)).rejects.toMatchObject({ status: 409 });
-    expect(await db.charge.count({ where: { organizationId: c.orgId, billingPeriodId: sep } })).toBe(before);
+    await issue(c, sep);
+    expect(await db.charge.count({ where: { organizationId: c.orgId, billingPeriodId: sep, accountId: a.accountId } })).toBe(1);
+    expect(await db.charge.count({ where: { organizationId: c.orgId, billingPeriodId: sep } })).toBe(before + 1);
+    expect((await issue(c, sep)).createdCount).toBe(0);
     // Octubre ya sale por inscripción: cuota social de ambos + fútbol de Ana; nadie queda afuera.
     const oct = await period(c, 2026, 10);
     const res = await issue(c, oct);
@@ -393,14 +397,19 @@ describe('pasaje de modo por la API', () => {
     const liga = (await ok(api.post(`/disciplines/${futbol}/leagues`, { name: 'Liga' }), 201)).id;
     await ok(api.post(`/disciplines/${futbol}/prices`, { categoryId: category, amountCents: 9000, validFrom: '2026-01-01' }), 201);
     const beto = await mk('Beto', '2014-03-03');
-    // Septiembre ya está cobrado por cuenta: la API lo dice y no emite nada (nadie se cobra dos veces).
+    // Septiembre ya salió por cuenta y sigue completándose por cuenta: el resumen no da 409, solo ofrece la cuenta
+    // nueva de Beto, y una confirmación con otro total se rechaza sin emitir nada.
     const before = await db.charge.count({ where: { organizationId: orgId } });
     const pv2 = await api.get(`/billing-periods/${sep}/preview`);
+    expect(pv2.status, JSON.stringify(pv2.body)).toBe(200);
+    expect(pv2.body.mode).toBeUndefined();
+    expect(pv2.body.items.map((i: { accountId: string }) => i.accountId)).toEqual([beto.accountId]);
     const issueAgain = await api.post(`/billing-periods/${sep}/issue`, { expectedTotalCents: 0 });
     expect(issueAgain.status).toBe(409);
     expect(await db.charge.count({ where: { organizationId: orgId } })).toBe(before);
-    // Pero preview no debería romper la pantalla: se espera 200 o un 409 claro.
-    expect(pv2.status).toBe(409);
+    const completed = await ok(api.post(`/billing-periods/${sep}/issue`, { expectedTotalCents: pv2.body.totalCents }));
+    expect(completed.createdCount).toBe(1);
+    expect(await db.charge.count({ where: { organizationId: orgId, billingPeriodId: sep, accountId: ana.accountId } })).toBe(1);
     // Octubre por inscripción: cuota social de los dos; Ana además juega.
     await ok(api.post(`/people/${ana.personId}/enrollments`, { disciplineId: futbol, leagueId: liga, startedOn: '2026-10-01' }), 201);
     const oct = (await ok(api.post('/billing-periods', { year: 2026, month: 10, dueDate: '2026-10-10' }), 201)).id;
@@ -414,8 +423,16 @@ describe('pasaje de modo por la API', () => {
     await ok(api.patch(`/disciplines/${futbol}`, { active: false }));
     await mk('Tarde', '2014-04-04');
     const countOct = await db.charge.count({ where: { organizationId: orgId, billingPeriodId: oct } });
-    expect((await api.post(`/billing-periods/${oct}/issue`, { expectedTotalCents: 5000 })).status).toBe(409);
+    expect((await api.post(`/billing-periods/${oct}/issue`, { expectedTotalCents: 1 })).status).toBe(409);
     expect(await db.charge.count({ where: { organizationId: orgId, billingPeriodId: oct } })).toBe(countOct);
+    // Octubre sigue completándose como se emitió, por inscripción, aunque ya no queden disciplinas: la cuota social
+    // de Tarde, que ingresó después, se cobra una sola vez y nadie más se vuelve a cobrar.
+    const pvOct2 = await api.get(`/billing-periods/${oct}/preview`);
+    expect(pvOct2.status, JSON.stringify(pvOct2.body)).toBe(200);
+    expect(pvOct2.body.mode).toBe('DISCIPLINES');
+    expect(pvOct2.body.totalCents).toBe(5000);
+    expect((await ok(api.post(`/billing-periods/${oct}/issue`, { expectedTotalCents: 5000 }))).createdCount).toBe(1);
+    expect(await db.charge.count({ where: { organizationId: orgId, billingPeriodId: oct } })).toBe(countOct + 1);
     // Noviembre vuelve a salir por cuenta: una cuota por cuenta, sin duplicados, todas las cuentas.
     const nov = (await ok(api.post('/billing-periods', { year: 2026, month: 11, dueDate: '2026-11-10' }), 201)).id;
     const pvNov = await ok(api.get(`/billing-periods/${nov}/preview`));

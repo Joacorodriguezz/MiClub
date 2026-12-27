@@ -1277,6 +1277,46 @@ Catálogo de 12 permisos en código y en la base; tabla `membership_permissions`
 
 ---
 
+## AID-041 · Libreta anual, deudores por familia, avisos y promesas, e inicio del club
+
+**Fecha:** 2026-12-26 · **Responsable:** Joaquín (asistido por IA)
+
+**Problema abordado**
+Faltaba la API de la cobranza diaria del tesorero: qué debe cada socio mes por mes, qué familias llamar primero, a quién ya se avisó y quién prometió pagar, y un inicio que diga por dónde empezar. Más cuatro correcciones de la revisión del PR #36 y los permisos por columna que le quedaron pendientes a `miclub_member`.
+
+**Prompt / Herramienta**
+Claude Code (Sonnet 5.5) en un worktree propio, con el prototipo B2 y las reglas del CLAUDE.md como especificación.
+
+**Salida de la IA**
+Libreta (12 casilleros por cuota, estado derivado del ledger), deudores agrupados por cuenta con cursor estable, avisos y promesas append-only (trigger + RLS + auditoría; el estado de la promesa se deriva de los pagos), inicio del club en una llamada, orden fijo de imputación de pagos, modo de emisión "pegajoso" por período, avisos al confirmar una temporada y copia de excepciones. Migraciones aditivas: tablas nuevas y `REVOKE`/`GRANT` por columna sobre `charges` y `payment_reversals`.
+
+**Validación y corrección humana**
+- **Aceptado:** las reglas escritas (AVISADA = último aviso posterior al último vencimiento adeudado; promesa cumplida con pagos desde el día de la promesa, hora de Argentina; atípica = al menos 5 inscriptos, 150 % del atraso del club y 10 puntos de diferencia).
+- **Corregido:** con `enable_nestloop = off` un `LATERAL` disparaba el JIT de Postgres (~700 ms por consulta de 25 ms): se apaga también `jit` dentro de `withHashJoins`. El inicio hacía dos pasadas por el ledger y ahora hace una. La libreta sin estadísticas tardaba 500 ms con 1.800 socios: ahora corre sin loops anidados.
+- **Descartado:** guardar el estado de la promesa o de "avisado" (viola la regla 5), y copiar excepciones duplicando la inscripción (una inscripción tiene una sola excepción: se re-apunta y queda auditado).
+
+---
+
+## AID-043 · Revisión del PR #39 (libreta, deudores e inicio): arreglos
+
+**Fecha:** 2026-12-27 · **Responsable:** revisión independiente del PR #39 (asistida por IA)
+
+**Problema abordado**
+La revisión y el cierre del PR encontraron: (1) una familia que solo debía un cargo suelto no aparecía en deudores; (2) quién pagaba completo entre hermanos dependía del id; (3) el total de la libreta no coincidía con la cuenta corriente; (4) copiar excepciones re-apuntaba la única excepción de la inscripción y cambiaba la temporada vieja; (5) un pago anterior a la promesa, del mismo día, la daba por cumplida; (6) `RESET jit` no era local a la transacción; (7) `miclub_member` leía por SQL el motivo de la excepción y usuarios del club.
+
+**Prompt / Herramienta**
+Claude Code (Sonnet), un agente revisor y el agente autor cerrando los puntos.
+
+**Salida de la IA**
+(1) y (2) con test (commits del revisor). (3) Renglón «De la cuenta», saldo de otros años y `totals`. (4) Tabla aditiva `enrollment_season_exceptions` con RLS: copiar agrega, no re-apunta. (5) Con hora conocida cuenta el pago posterior a la promesa; con solo la fecha (transferencia o carga manual con fecha pasada, a las 12:00 de Argentina), el del mismo día cuenta. Además: quitar una excepción no toca temporadas anteriores, y el teléfono en el historial de avisos sigue el mismo permiso que en deudores. (6) Ajustes locales a la transacción, que restauran el valor anterior. (7) Permisos por columna en `enrollments` y `category_equivalences`. Además, permisos por ruta (#38) y teléfono solo con «Avisar deudores» o «Ver padrón».
+
+**Validación y corrección humana**
+- **Aceptado:** pendiente de revisión humana del PR.
+- **Corregido:** los puntos de arriba, con tests.
+- **Descartado:** comparar siempre por día (deja pasar el pago anterior con hora conocida) y comparar siempre por hora (una transferencia del mismo día, imputada al mediodía, figuraba incumplida). Límite aceptado: sin hora, un pago del mismo día cuenta aunque haya sido antes de prometer.
+
+---
+
 ## Plantilla para nuevas entradas
 
 ```markdown

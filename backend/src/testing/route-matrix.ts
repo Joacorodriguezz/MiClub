@@ -29,6 +29,11 @@ export const ROUTE_MATRIX: Record<string, Access> = {
   'POST /imports/:id/confirm': 'members.edit',
   // Deudas y pagos
   'GET /dashboard': 'finance.view',
+  'GET /home': 'finance.view',
+  'GET /people/:personId/libreta': 'finance.view',
+  'GET /accounts/:accountId/libreta': 'finance.view',
+  'GET /debtors/families': 'finance.view',
+  'GET /accounts/:accountId/collection': 'finance.view',
   'GET /billing-periods': 'finance.view',
   'GET /accounts/:accountId/statement': 'finance.view',
   'GET /payments/:id/receipt': 'finance.view',
@@ -52,6 +57,8 @@ export const ROUTE_MATRIX: Record<string, Access> = {
   'POST /scholarships/:id/revoke': 'discounts.manage',
   // Avisos
   'POST /collection-messages': 'debtors.notify',
+  'POST /accounts/:accountId/notices': 'debtors.notify',
+  'POST /accounts/:accountId/promises': 'debtors.notify',
   // Transferencias
   'GET /transfers': 'transfers.reconcile',
   'POST /transfers': 'transfers.reconcile',
@@ -70,6 +77,7 @@ export const ROUTE_MATRIX: Record<string, Access> = {
   'PATCH /seasons/:id': 'pricing.manage',
   'POST /leagues/:id/equivalences': 'pricing.manage',
   'POST /leagues/:id/equivalences/copy': 'pricing.manage',
+  'POST /leagues/:id/equivalences/copy-exceptions': 'pricing.manage',
   'POST /leagues/:id/equivalences/confirm': 'pricing.manage',
   'POST /leagues/:id/equivalences/reopen': 'pricing.manage',
   'PATCH /equivalences/:id': 'pricing.manage',

@@ -294,7 +294,7 @@ Elegidas por ser lo más simple y configurables después; el dueño puede cambia
   al centavo, mitades hacia arriba. Un monto fijo se topa en el precio base. El total nunca es negativo.
 - **Descuentos.** Una regla por tipo y club. *Multidisciplina*: la cuota de disciplina más cara se paga
   completa y las demás llevan el descuento. *Hermano*: alcance `FAMILY` (la cuenta) o `SAME_DISCIPLINE`;
-  paga completo el de mayor total. *Beca*: por socio, de una disciplina o de todo (incluye la cuota social),
+  paga completo el de mayor total (empate: el mayor de edad; si nacieron el mismo día, el que se inscribió primero). Entre dos disciplinas del mismo precio paga completa la inscripción más antigua. *Beca*: por socio, de una disciplina o de todo (incluye la cuota social),
   con vigencia y baja lógica. Sin acumular, gana el mayor (empate: beca > hermano > multidisciplina); acumulando,
   se suman y se topan en el precio base. Los descuentos se calculan con todas las cuotas del período, pero solo se
   asientan ajustes para los cargos nuevos: lo emitido no se toca.

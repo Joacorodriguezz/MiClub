@@ -82,6 +82,27 @@ export async function setCategoryException(
   });
   if (!equivalence) throw badRequest('La categoría no existe en la liga de la inscripción');
   if (equivalence.status !== 'CONFIRMED') throw conflict('Solo se puede elegir una categoría de una tabla confirmada');
+  // La excepción anterior de OTRA temporada no se pierde al apuntar a la nueva; la de esta temporada queda reemplazada.
+  await tx.enrollmentSeasonException.updateMany({
+    where: { organizationId, enrollmentId: id, seasonId: equivalence.seasonId, revokedAt: null },
+    data: { revokedAt: new Date(), revokedByUserId: userId },
+  });
+  if (before.exceptionEquivalenceId) {
+    const previous = await tx.categoryEquivalence.findFirst({ where: { organizationId, id: before.exceptionEquivalenceId } });
+    if (previous && previous.seasonId !== equivalence.seasonId) {
+      const kept = await tx.enrollmentSeasonException.findFirst({
+        where: { organizationId, enrollmentId: id, seasonId: previous.seasonId, revokedAt: null },
+      });
+      if (!kept) {
+        await tx.enrollmentSeasonException.create({
+          data: {
+            organizationId, enrollmentId: id, seasonId: previous.seasonId, equivalenceId: previous.id,
+            reason: before.exceptionReason!, createdByUserId: userId,
+          },
+        });
+      }
+    }
+  }
   const after = await tx.enrollment.update({
     where: { organizationId_id: { organizationId, id } },
     data: { exceptionEquivalenceId: equivalence.id, exceptionReason: input.reason },
@@ -90,14 +111,40 @@ export async function setCategoryException(
   return after;
 }
 
-export async function clearCategoryException(tx: TenantTransaction, organizationId: string, id: string, userId: string) {
+/** Quita la excepción de la temporada vigente y de las que vienen; las de temporadas anteriores quedan como historia. */
+export async function clearCategoryException(
+  tx: TenantTransaction, organizationId: string, id: string, userId: string, today?: string,
+) {
   const before = await requireEnrollment(tx, organizationId, id);
-  if (!before.exceptionEquivalenceId) return before;
-  const after = await tx.enrollment.update({
-    where: { organizationId_id: { organizationId, id } },
-    data: { exceptionEquivalenceId: null, exceptionReason: null },
+  const current = await currentSeason(tx, organizationId, today);
+  const stored = await tx.enrollmentSeasonException.findMany({
+    where: { organizationId, enrollmentId: id, revokedAt: null },
+    select: { id: true, season: { select: { year: true } } },
   });
-  await audit(tx, organizationId, { userId, entity: 'enrollment', entityId: id, action: 'clear-category-exception', before, after });
+  const pointed = before.exceptionEquivalenceId
+    ? await tx.categoryEquivalence.findFirst({
+        where: { organizationId, id: before.exceptionEquivalenceId }, select: { season: { select: { year: true } } },
+      })
+    : null;
+  const from = current?.year ?? 0;
+  const revoke = stored.filter((s) => s.season.year >= from).map((s) => s.id);
+  const clearPointer = pointed !== null && pointed.season.year >= from;
+  if (!clearPointer && revoke.length === 0) return before;
+  if (revoke.length > 0) {
+    await tx.enrollmentSeasonException.updateMany({
+      where: { organizationId, id: { in: revoke } }, data: { revokedAt: new Date(), revokedByUserId: userId },
+    });
+  }
+  const after = clearPointer
+    ? await tx.enrollment.update({
+        where: { organizationId_id: { organizationId, id } },
+        data: { exceptionEquivalenceId: null, exceptionReason: null },
+      })
+    : before;
+  await audit(tx, organizationId, {
+    userId, entity: 'enrollment', entityId: id, action: 'clear-category-exception',
+    before, after: { ...after, revokedSeasonExceptions: revoke },
+  });
   return after;
 }
 
@@ -118,11 +165,19 @@ export async function listPersonEnrollments(
         where: { organizationId, seasonId: season.id, status: 'CONFIRMED', leagueId: { in: enrollments.map((e) => e.leagueId) } },
       })
     : [];
+  const stored = season
+    ? await tx.enrollmentSeasonException.findMany({
+        where: { organizationId, seasonId: season.id, revokedAt: null, enrollmentId: { in: enrollments.map((e) => e.id) } },
+        select: { enrollmentId: true, equivalenceId: true, reason: true },
+      })
+    : [];
   return {
     seasonId: season?.id ?? null,
     enrollments: enrollments.map((e) => {
       const rows = tables.filter((t) => t.leagueId === e.leagueId);
-      const exception = rows.find((r) => r.id === e.exceptionEquivalenceId) ?? null;
+      const own = stored.find((s) => s.enrollmentId === e.id);
+      const pointed = rows.find((r) => r.id === e.exceptionEquivalenceId);
+      const exception = pointed ?? rows.find((r) => r.id === own?.equivalenceId) ?? null;
       const category = person.birthDate ? deriveCategory(birthYearOf(formatDateOnly(person.birthDate)), rows, exception) : null;
       return {
         id: e.id,
@@ -130,7 +185,7 @@ export async function listPersonEnrollments(
         leagueId: e.leagueId, leagueName: e.league.name,
         startedOn: formatDateOnly(e.startedOn), endedOn: e.endedOn && formatDateOnly(e.endedOn),
         category: category && { name: category.name, isException: category.isException },
-        exceptionReason: e.exceptionReason,
+        exceptionReason: !pointed && own ? own.reason : e.exceptionReason,
       };
     }),
   };
