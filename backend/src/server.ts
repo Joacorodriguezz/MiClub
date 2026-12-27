@@ -4,7 +4,7 @@ import { checkRuntimeDatabase } from './infrastructure/database/readiness';
 import { createServices } from './config/services';
 import { startWorker } from './infrastructure/jobs/queue';
 import { createJobHandlers } from './jobs';
-import { createRuntimeClient } from './infrastructure/database/runtimeClient';
+import { createMemberClient, createRuntimeClient } from './infrastructure/database/runtimeClient';
 import { assertDatabaseUtc } from './infrastructure/database/timezone';
 import { log } from './infrastructure/logging/logger';
 import { initSentry } from './infrastructure/observability/sentry';
@@ -81,6 +81,7 @@ function createAuth(): SessionAuth | undefined {
   identity.startCleanup();
   return {
     runtimeClient: createRuntimeClient(databaseUrl),
+    memberClient: createMemberClient(databaseUrl),
     keys: identity.keys,
     sessionAlive: (sessionId) => identity!.sessionAlive(sessionId),
     identity,
@@ -122,7 +123,7 @@ async function start(): Promise<void> {
   process.once('SIGTERM', () => {
     server.close();
     void Promise.resolve(worker?.stop())
-      .then(() => Promise.all([auth?.runtimeClient.$disconnect(), identity?.close()]))
+      .then(() => Promise.all([auth?.runtimeClient.$disconnect(), auth?.memberClient?.$disconnect(), identity?.close()]))
       .finally(() => process.exit(0));
   });
 }

@@ -8,6 +8,7 @@ import { toNodeHandler } from 'better-auth/node';
 import { admin, jwt } from 'better-auth/plugins';
 import type { AuthEnv } from '../../config/auth';
 import { isProductionLike } from '../../config/environment';
+import { readPoolSettings } from '../../infrastructure/database/pool';
 import { createOutboxMailer } from '../../infrastructure/email/outbox';
 import { createUnavailableMailer, type Mailer } from '../../infrastructure/email/mailer';
 import { log } from '../../infrastructure/logging/logger';
@@ -114,7 +115,12 @@ const sha = (value: string) => createHash('sha256').update(value).digest('hex');
  */
 export function createIdentity({ env, limits: overrides, mailer: makeMailer, secureCookies }: IdentityOptions): Identity {
   const limits = { ...DEFAULT_LIMITS, ...overrides };
-  const pool = new Pool({ connectionString: env.databaseUrl, options: '-c search_path=auth', max: 10 });
+  const settings = readPoolSettings();
+  const pool = new Pool({
+    connectionString: env.databaseUrl, options: '-c search_path=auth', max: settings.authMax,
+    // Sin esto el driver espera una conexión libre para siempre.
+    connectionTimeoutMillis: settings.connectionTimeoutMs, idleTimeoutMillis: settings.idleTimeoutMs,
+  });
   // El outbox solo con MAIL_TRANSPORT=outbox explícito: nunca por falta de configuración.
   const mailer = makeMailer ? makeMailer(pool) : env.mailTransport === 'outbox' ? createOutboxMailer(pool) : createUnavailableMailer();
   if (!mailer.available) log({ level: 'warn', msg: 'Mails desactivados: falta MAIL_TRANSPORT=outbox (solo desarrollo). No salen recuperaciones ni invitaciones.' });
