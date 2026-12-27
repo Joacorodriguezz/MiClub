@@ -98,6 +98,7 @@ export const ROUTE_MATRIX: Record<string, Access> = {
   'GET /organization': 'staff',
   'GET /access': 'staff',
   'GET /cards/:code': 'staff',
+  'GET /transfer-details': 'staff',
   // Solo el dueño
   'GET /members': 'owner',
   'POST /members': 'owner',
@@ -108,6 +109,7 @@ export const ROUTE_MATRIX: Record<string, Access> = {
   'GET /members/invitations': 'owner',
   'GET /members/invitations/:id/link': 'owner',
   'DELETE /members/invitations/:id': 'owner',
+  'PUT /transfer-details': 'owner',
   'POST /mercado-pago/connect': 'owner',
   'POST /mercado-pago/callback': 'owner',
   'DELETE /mercado-pago': 'owner',

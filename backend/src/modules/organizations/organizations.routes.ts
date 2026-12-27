@@ -12,13 +12,14 @@ import { audit } from '../audit/audit.service';
 import { getUser, requireUser } from '../auth/requireUser';
 import type { SessionAuth } from '../../shared/types/session-auth';
 import { PERMISSION_KEYS } from '../memberships/permissions';
+import { getTransferDetails, saveTransferDetails, transferDetailsBody } from './transfer-details';
 
 /** Registros del equipo y de la configuración: solo los ve quien tiene «Configuración del club». */
-const STAFF_AUDIT_ENTITIES = ['membership', 'membership_permissions', 'membership_invitation', 'organization', 'payment_integration'] as const;
+const STAFF_AUDIT_ENTITIES = ['membership', 'membership_permissions', 'membership_invitation', 'organization', 'payment_integration', 'transfer_details'] as const;
 
 const color = z.string().trim().toLowerCase().regex(/^#[0-9a-f]{6}$/, 'El color no es válido');
 const newOrganization = z.object({ name: text(120), color: color.optional(), secondaryColor: color.nullish() });
-const settings = z.object({ name: text(120).optional(), dueDay: z.number().int().min(1).max(28).optional(), color: color.optional(), secondaryColor: color.nullish() });
+const settings = z.object({ name: text(120).optional(), dueDay: z.number().int().min(1).max(28).optional(), color: color.optional(), secondaryColor: color.nullish(), cardValidWithDebt: z.boolean().optional() });
 const auditPage = z.object({ cursor: uuid.optional(), limit: z.coerce.number().int().min(1).max(200).default(100) });
 const newMember = z.object({ email: text(200), role: z.enum(['OWNER', 'ADMIN']).default('ADMIN') });
 
@@ -63,7 +64,7 @@ export function createOrganizationsRouter(auth?: SessionAuth): Router {
       run((tx) =>
         tx.organization.findFirstOrThrow({
           where: { id: organizationId },
-          select: { id: true, name: true, dueDay: true, color: true, secondaryColor: true },
+          select: { id: true, name: true, dueDay: true, color: true, secondaryColor: true, cardValidWithDebt: true },
         }),
       ),
     ),
@@ -76,7 +77,7 @@ export function createOrganizationsRouter(auth?: SessionAuth): Router {
       ({ req, organizationId, run, userId }) => {
         const data = parseWith(settings, req.body);
         return run(async (tx) => {
-          const select = { id: true, name: true, dueDay: true, color: true, secondaryColor: true };
+          const select = { id: true, name: true, dueDay: true, color: true, secondaryColor: true, cardValidWithDebt: true };
           const before = await tx.organization.findFirstOrThrow({ where: { id: organizationId }, select });
           const after = await tx.organization.update({ where: { id: organizationId }, data, select });
           await audit(tx, organizationId, {
@@ -86,6 +87,19 @@ export function createOrganizationsRouter(auth?: SessionAuth): Router {
         });
       },
     ),
+  );
+
+  // A dónde transfieren los socios. Lo ve el equipo; lo cambia solo el dueño, porque define a dónde va la plata.
+  router.get(
+    '/transfer-details',
+    tenantRoute(auth, 'staff', async ({ organizationId, run }) => ({ transfer: await run((tx) => getTransferDetails(tx, organizationId)) })),
+  );
+  router.put(
+    '/transfer-details',
+    tenantRoute(auth, 'owner', async ({ req, organizationId, run, userId }) => {
+      const data = parseWith(transferDetailsBody, req.body);
+      return { transfer: await run(async (tx) => saveTransferDetails(tx, organizationId, await userId(tx), data)) };
+    }),
   );
 
   router.get(

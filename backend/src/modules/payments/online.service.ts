@@ -9,6 +9,8 @@ import type { Crypto } from '../../infrastructure/crypto/crypto';
 import { conflict, HttpError, isUniqueViolation, notFound } from '../../shared/errors/http-error';
 import { CURRENCY } from '../../shared/utils/money';
 import { audit, toJson } from '../audit/audit.service';
+import { getTransferDetails } from '../organizations/transfer-details';
+import { getIntentResult } from './intent-result';
 import { getAccountStatement, lockAccount, allocateOpenBalance, allocateToCharges } from '../finance/ledger.service';
 
 const LINK_DAYS = 90;
@@ -215,11 +217,13 @@ export async function publicStatement(services: Services, token: string, intentI
       await getAccountStatement(tx, organizationId, accountId),
     ];
     // Solo pagos de la cuenta de este link.
-    const intent = intentId && UUID.test(intentId)
-      ? await tx.paymentIntent.findFirst({ where: { organizationId, accountId, id: intentId }, select: { status: true } })
-      : null;
+    const result = intentId && UUID.test(intentId) ? await getIntentResult(tx, organizationId, accountId, intentId) : null;
+    const people = await tx.person.findMany({ where: { organizationId, accountId }, select: { id: true, firstName: true } });
+    const nameOf = new Map(people.map((p) => [p.id, p.firstName]));
     return {
-      paymentStatus: intent ? (intent.status === 'PAID' ? 'PAID' as const : 'PENDING' as const) : null,
+      paymentStatus: result?.status ?? null,
+      receipt: result?.receipt ?? null,
+      transfer: await getTransferDetails(tx, organizationId),
       organizationName: organization.name,
       organizationColor: organization.color,
       organizationSecondaryColor: organization.secondaryColor,
@@ -229,7 +233,8 @@ export async function publicStatement(services: Services, token: string, intentI
       charges: statement.charges
         .filter((c) => c.outstandingCents > 0n)
         .map((c) => ({
-          id: c.id, concept: c.concept, dueDate: c.dueDate, overdue: c.overdue, outstandingCents: c.outstandingCents,
+          id: c.id, concept: c.concept, dueDate: c.dueDate, period: c.period, overdue: c.overdue, outstandingCents: c.outstandingCents,
+          status: c.status, personId: c.personId, personName: (c.personId && nameOf.get(c.personId)) || null,
         })),
     };
   }, services.client);

@@ -1,17 +1,19 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import type { Services } from '../../config/services';
-import type { TenantTransaction } from '../../infrastructure/database/tenant';
+import { type TenantTransaction, withTenant } from '../../infrastructure/database/tenant';
 import { HttpError, notFound } from '../../shared/errors/http-error';
 import { asyncHandler } from '../../shared/http/async-handler';
 import { serialize } from '../../shared/http/routes';
 import type { SessionAuth } from '../../shared/types/session-auth';
-import { todayInArgentina } from '../../shared/utils/dates';
 import { parseWith, uuid } from '../../shared/validation/body';
 import { parseUuid } from '../../shared/validation/ids';
 import { getAccountStatement } from '../finance/ledger.service';
 import { getAccountLibreta, getPersonLibreta, yearQuery } from '../finance/libreta.service';
+import { getTransferDetails } from '../organizations/transfer-details';
+import { getIntentResult } from '../payments/intent-result';
 import { startAccountCheckout } from '../payments/online.service';
+import { cardDetails } from './card-status';
 import { authenticate } from '../auth/authenticate';
 import { getMember, requireMember } from '../auth/requireMember';
 import { sendAuthError } from '../auth/requireTenant';
@@ -178,6 +180,7 @@ export function createMemberRouter(services: Services | undefined, auth?: Sessio
 
   /**
    * Carnets de la familia. El código es aleatorio y no dice nada por sí mismo; el carnet se muestra aunque haya deuda.
+   * `valid` es falso solo si el club decidió que con cuotas vencidas no vale, así nadie se entera recién en la puerta.
    * La otra punta (alguien del equipo lo escanea) está en `cards.routes.ts`.
    */
   router.get(
@@ -185,7 +188,6 @@ export function createMemberRouter(services: Services | undefined, auth?: Sessio
     guard,
     asyncHandler(async (req, res) => {
       const member = getMember(req);
-      const today = new Date(`${todayInArgentina()}T00:00:00.000Z`);
       const people = await member.run((tx) =>
         tx.person.findMany({
           where: { organizationId: member.organizationId, status: { not: 'INACTIVE' } },
@@ -193,18 +195,55 @@ export function createMemberRouter(services: Services | undefined, auth?: Sessio
           select: {
             id: true, firstName: true, lastName: true, status: true, accountId: true, cardCode: true,
             category: { select: { name: true } },
-            enrollments: {
-              where: { startedOn: { lte: today }, OR: [{ endedOn: null }, { endedOn: { gte: today } }] },
-              select: { discipline: { select: { name: true } } },
-            },
           },
         }));
+      // La categoría sale de la fecha de nacimiento, que el rol del socio no lee: se calcula como club y solo para
+      // las personas que la consulta de arriba ya le dejó ver.
+      const { details, validWithDebt } = await withTenant(member.organizationId, async (tx) => ({
+        details: await cardDetails(tx, member.organizationId, people.map((p) => p.id)),
+        validWithDebt: (await tx.organization.findFirstOrThrow({ where: { id: member.organizationId }, select: { cardValidWithDebt: true } })).cardValidWithDebt,
+      }), auth!.runtimeClient);
       res.json({
-        cards: people.map(({ category, enrollments, id, cardCode, ...p }) => ({
+        cards: people.map(({ category, id, cardCode, ...p }) => ({
           ...p, personId: id, code: cardCode, categoryName: category.name,
-          disciplines: [...new Set(enrollments.map((e) => e.discipline.name))].sort((a, b) => a.localeCompare(b, 'es')),
+          sports: details.get(id)?.sports ?? [], valid: validWithDebt || (details.get(id)?.upToDate ?? false),
         })),
       });
+    }),
+  );
+
+  /**
+   * Cómo puede pagar: online, si el club conectó un medio, y a dónde transferir. Son datos del club, no de la persona:
+   * se leen como club, después de que `guard` comprobó que tiene un vínculo vigente ahí.
+   */
+  router.get(
+    '/me/payment-options',
+    guard,
+    asyncHandler(async (req, res) => {
+      const { organizationId } = getMember(req);
+      res.json(await withTenant(organizationId, async (tx) => ({
+        canPayOnline: Boolean(services?.payments)
+          && (await tx.paymentIntegration.count({ where: { organizationId, status: 'CONNECTED' } })) > 0,
+        transfer: await getTransferDetails(tx, organizationId),
+      }), auth!.runtimeClient));
+    }),
+  );
+
+  /** Cómo terminó un pago iniciado desde la app: si ya se acreditó, con su recibo. */
+  router.get(
+    '/me/accounts/:accountId/checkout/:intentId',
+    guard,
+    asyncHandler(async (req, res) => {
+      const member = getMember(req);
+      const accountId = parseUuid(req.params.accountId, 'accountId');
+      const intentId = parseUuid(req.params.intentId, 'intentId');
+      // Primero se comprueba, como socio y con RLS, que la cuenta es suya.
+      const visible = await member.run((tx) => tx.account.findFirst({ where: { id: accountId }, select: { id: true } }));
+      const result = visible && await withTenant(
+        member.organizationId, (tx) => getIntentResult(tx, member.organizationId, accountId, intentId), auth!.runtimeClient,
+      );
+      if (!result) throw notFound('No encontrado');
+      res.json(serialize(result));
     }),
   );
 
@@ -234,7 +273,7 @@ type Statement = Awaited<ReturnType<typeof getAccountStatement>>;
 
 /** Solo lo que el socio necesita: sin ids internos de usuario ni notas del club. */
 export const publicCharge = (c: Statement['charges'][number]) => ({
-  id: c.id, concept: c.concept, dueDate: c.dueDate, period: c.period, amountCents: c.amountCents, adjustedCents: c.adjustedCents,
+  id: c.id, personId: c.personId, concept: c.concept, dueDate: c.dueDate, period: c.period, amountCents: c.amountCents, adjustedCents: c.adjustedCents,
   paidCents: c.paidCents, outstandingCents: c.outstandingCents, overdue: c.overdue, status: c.status,
   // El motivo de una beca es una nota interna del club (p. ej. la situación familiar): el socio ve "Beca total" o
   // "Beca parcial (50 %)", no el texto que sigue a los dos puntos.

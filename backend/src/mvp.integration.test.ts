@@ -377,6 +377,10 @@ describe('Mercado Pago', () => {
     await runJobs();
     // Se acreditó aunque quede deuda. Un pago ajeno a esta cuenta no se informa.
     expect(await status(intentId)).toBe('PAID');
+    // Con el recibo de ese pago, sin datos personales.
+    const { receipt } = await ok(request(app).get(`/api/v1/public/pay/${token}`).query({ pago: intentId }));
+    expect(receipt).toMatchObject({ amountCents: 1_000_000, method: 'MERCADO_PAGO', externalReference: 'mp:1001', reversal: null });
+    expect(receipt.applied.length).toBeGreaterThan(0);
     const stranger = await db.account.findFirstOrThrow({ where: { organizationId: orgA, id: { not: accountId } } });
     const foreign = await db.paymentIntent.create({
       data: { organizationId: orgA, accountId: stranger.id, chargeIds: [], amountCents: 100n, expiresAt: new Date(Date.now() + 3600_000) },
@@ -546,6 +550,7 @@ describe('aislamiento de todas las tablas', () => {
       data: { organizationId: orgA, personId: person.id, valueType: 'PERCENT', percentBp: 5000, validFrom: new Date('2026-01-01'), reason: 'Beca de prueba', createdByUserId: owner.id },
     });
     await db.billingSettings.create({ data: { organizationId: orgA, stackDiscounts: false, updatedByUserId: owner.id } });
+    await db.transferDetails.create({ data: { organizationId: orgA, alias: 'aislamiento.club', holder: 'Club A', updatedByUserId: owner.id } });
     // Avisos de cobranza y promesas de pago: un caso por tabla nueva.
     await db.collectionNotice.create({ data: { organizationId: orgA, accountId: person.accountId, channel: 'WHATSAPP', createdByUserId: owner.id } });
     await db.paymentPromise.create({

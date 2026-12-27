@@ -469,3 +469,30 @@ describe('aislamiento multi-tenant de los registros de dinero (RLS)', () => {
     ).rejects.toThrow();
   });
 });
+
+describe('aislamiento de los datos para transferir (RLS)', () => {
+  const detailsOf = (organizationId: string, updatedByUserId: string, alias: string) => ({ organizationId, updatedByUserId, alias, holder: 'Titular' });
+  beforeAll(async () => {
+    await admin.transferDetails.createMany({ data: [detailsOf(orgA, userA, 'club.a.alias'), detailsOf(orgB, userB, 'club.b.alias')] });
+  });
+  afterAll(async () => {
+    await admin.transferDetails.deleteMany({ where: { organizationId: { in: [orgA, orgB] } } });
+  });
+
+  it('cada club ve solo los suyos, y sin club no se ve ninguno', async () => {
+    const seen = await withTenant(orgA, (tx) => tx.transferDetails.findMany({ select: { alias: true } }), app);
+    expect(seen).toEqual([{ alias: 'club.a.alias' }]);
+    // Falla cerrado: sin rol de club no hay permiso, o no hay filas.
+    const loose = await app.transferDetails.findMany().catch(() => []);
+    expect(loose).toEqual([]);
+  });
+
+  it('un club no cambia, no crea ni borra los de otro', async () => {
+    const { count } = await withTenant(orgA, (tx) => tx.transferDetails.updateMany({ where: { organizationId: orgB }, data: { alias: 'robado.alias' } }), app);
+    expect(count).toBe(0);
+    await expect(withTenant(orgA, (tx) => tx.transferDetails.update({ where: { organizationId: orgA }, data: { organizationId: orgB } }), app)).rejects.toThrow();
+    await admin.transferDetails.delete({ where: { organizationId: orgB } });
+    await expect(withTenant(orgA, (tx) => tx.transferDetails.create({ data: detailsOf(orgB, userA, 'robado.alias') }), app)).rejects.toThrow(/row-level security/);
+    await expect(withTenant(orgA, (tx) => tx.transferDetails.deleteMany(), app)).rejects.toThrow(/permission denied/);
+  });
+});

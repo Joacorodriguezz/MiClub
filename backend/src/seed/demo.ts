@@ -259,6 +259,16 @@ async function connectFakePayments(deps: Deps, organizationId: string, actorUser
       },
       update: {},
     }), deps.runtime);
+  // A dónde transferir por fuera de la app. Inventados: no son de nadie.
+  await withTenant(organizationId, (tx) =>
+    tx.transferDetails.upsert({
+      where: { organizationId },
+      create: {
+        organizationId, alias: 'demo.miclub.cuotas', cbu: '0000003100010000000009', holder: 'Datos de ejemplo',
+        notes: 'Es una demostración: no transfieras.', updatedByUserId: actorUserId,
+      },
+      update: {},
+    }), deps.runtime);
 }
 
 export async function seedDemo(deps: Deps): Promise<void> {
