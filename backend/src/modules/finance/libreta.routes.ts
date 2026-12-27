@@ -67,9 +67,10 @@ export function createLibretaRouter(auth?: SessionAuth): Router {
     return run((tx) => listDebtorFamilies(tx, organizationId, filter, { includePhone }));
   }));
 
-  router.get('/accounts/:accountId/collection', tenantRoute(auth, 'finance.view', ({ req, organizationId, run }) => {
+  router.get('/accounts/:accountId/collection', tenantRoute(auth, 'finance.view', async ({ req, organizationId, run, can }) => {
     const accountId = parseUuid(req.params.accountId, 'accountId');
-    return run((tx) => getAccountCollection(tx, organizationId, accountId));
+    const includePhone = (await can('debtors.notify')) || (await can('members.view'));
+    return run((tx) => getAccountCollection(tx, organizationId, accountId, undefined, includePhone));
   }));
 
   router.post('/accounts/:accountId/notices', tenantRoute(auth, 'debtors.notify', ({ req, organizationId, run, userId }) => {

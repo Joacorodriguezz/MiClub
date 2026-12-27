@@ -131,6 +131,8 @@ export async function getAccountCollection(
   organizationId: string,
   accountId: string,
   today: string = todayInArgentina(),
+  /** El teléfono solo viaja a quien tiene «Avisar deudores» o «Ver padrón». */
+  includePhone = false,
 ) {
   const account = await requireAccount(tx, organizationId, accountId);
   const [notices, promises, latest] = await Promise.all([
@@ -148,7 +150,7 @@ export async function getAccountCollection(
   const current = latest[0];
   return {
     accountId,
-    phone: account.phone,
+    phone: includePhone ? account.phone : null,
     notices: notices.map((n) => ({ ...serializeNotice(n), byEmail: n.createdBy.email })),
     promises: promises.map((p) => ({
       ...serializePromise(p, p.id === current?.promise_id ? current.status : 'SUPERSEDED'),

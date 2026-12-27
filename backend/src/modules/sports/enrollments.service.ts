@@ -111,13 +111,12 @@ export async function setCategoryException(
   return after;
 }
 
-/**
- * Quita la excepción de la temporada vigente y de las que vienen; las de temporadas anteriores quedan como historia.
- * Si solo hay una de una temporada anterior (la del puntero), se quita esa.
- */
-export async function clearCategoryException(tx: TenantTransaction, organizationId: string, id: string, userId: string) {
+/** Quita la excepción de la temporada vigente y de las que vienen; las de temporadas anteriores quedan como historia. */
+export async function clearCategoryException(
+  tx: TenantTransaction, organizationId: string, id: string, userId: string, today?: string,
+) {
   const before = await requireEnrollment(tx, organizationId, id);
-  const current = await currentSeason(tx, organizationId);
+  const current = await currentSeason(tx, organizationId, today);
   const stored = await tx.enrollmentSeasonException.findMany({
     where: { organizationId, enrollmentId: id, revokedAt: null },
     select: { id: true, season: { select: { year: true } } },
@@ -129,7 +128,7 @@ export async function clearCategoryException(tx: TenantTransaction, organization
     : null;
   const from = current?.year ?? 0;
   const revoke = stored.filter((s) => s.season.year >= from).map((s) => s.id);
-  const clearPointer = pointed !== null && (pointed.season.year >= from || revoke.length === 0);
+  const clearPointer = pointed !== null && pointed.season.year >= from;
   if (!clearPointer && revoke.length === 0) return before;
   if (revoke.length > 0) {
     await tx.enrollmentSeasonException.updateMany({

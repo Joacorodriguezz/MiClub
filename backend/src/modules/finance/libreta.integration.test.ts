@@ -246,6 +246,29 @@ describe('promesas y avisos', () => {
     expect(await status('2026-06-16')).toBe('OVERDUE');
   });
 
+  it('el mismo día de la promesa: sin hora cumple; con hora tiene que ser posterior', T, async () => {
+    // Promesa anotada el 2 de junio a las 15:00 de Argentina.
+    const promised = async (label: string) => {
+      const f = await fam(c, w, label, [{ first: 'Uno', birth: '2014-06-01' }]);
+      await db.paymentPromise.create({ data: {
+        organizationId: c.orgId, accountId: f.accountId, promisedOn: date('2026-06-15'), amountCents: 1_000n,
+        createdByUserId: c.userId, createdAt: new Date('2026-06-02T18:00:00.000Z'),
+      } });
+      return f.accountId;
+    };
+    const after = async (label: string, paidAt: string) => {
+      const accountId = await promised(label);
+      await pay(c, accountId, 1_000n, paidAt);
+      return (await c.as((tx) => getAccountCollection(tx, c.orgId, accountId, '2026-06-16'))).promises[0]!.status;
+    };
+    // Solo la fecha (transferencia: 12:00 de Argentina).
+    expect(await after('MismoDia', '2026-06-02T15:00:00.000Z')).toBe('FULFILLED');
+    expect(await after('Vispera', '2026-06-01T15:00:00.000Z')).toBe('OVERDUE');
+    // Con hora: antes de prometer no cuenta, después sí.
+    expect(await after('HoraAntes', '2026-06-02T17:00:00.000Z')).toBe('OVERDUE');
+    expect(await after('HoraDespues', '2026-06-02T19:00:00.000Z')).toBe('FULFILLED');
+  });
+
   it('una promesa nueva reemplaza a la anterior y no se promete en el pasado ni a más de 90 días', T, async () => {
     const second = await c.as((tx) => recordPromise(tx, c.orgId, acct.accountId, { promisedOn: date('2026-07-05'), amountCents: 500n }, c.userId, '2026-06-20'));
     const history = await c.as((tx) => getAccountCollection(tx, c.orgId, acct.accountId, '2026-06-21'));
@@ -482,12 +505,16 @@ describe('al cambiar de temporada', () => {
     expect(after.withoutCategory.items.map((i) => i.name)).toEqual(['Cambio, Ana']);
     expect(after.manualExceptions.total).toBe(0);
     expect(await db.auditLog.count({ where: { organizationId: c.orgId, entityId: enrBeto.id, action: 'copy-category-exception' } })).toBe(1);
-    // Quitar la excepción de la temporada vigente (2026) y de las siguientes.
-    await c.as((tx) => clearCategoryException(tx, c.orgId, enrBeto.id, c.userId));
-    for (const seasonId of [w.season, s2027]) {
-      const own = await c.as((tx) => listPersonEnrollments(tx, c.orgId, beto, seasonId));
-      expect(own.enrollments[0]!.category?.isException ?? false).toBe(false);
+    // Con 2027 vigente, quitar saca la de 2027 y la de 2026 queda como historia; repetirlo tampoco la toca.
+    const exception = async (seasonId: string) =>
+      (await c.as((tx) => listPersonEnrollments(tx, c.orgId, beto, seasonId))).enrollments[0]!.category?.isException ?? false;
+    for (let i = 0; i < 2; i += 1) {
+      await c.as((tx) => clearCategoryException(tx, c.orgId, enrBeto.id, c.userId, '2027-04-01'));
+      expect([await exception(w.season), await exception(s2027)]).toEqual([true, false]);
     }
+    // Con 2026 vigente se quita la de 2026.
+    await c.as((tx) => clearCategoryException(tx, c.orgId, enrBeto.id, c.userId, '2026-12-27'));
+    expect([await exception(w.season), await exception(s2027)]).toEqual([false, false]);
   });
 });
 
@@ -597,6 +624,10 @@ describe('aislamiento: el socio ve solo su familia y cada club solo lo suyo', ()
       expect(res.status, JSON.stringify(res.body)).toBe(200);
       expect(res.body.families.length).toBeGreaterThan(0);
       expect(res.body.families.every((f: { hasPhone: boolean }) => f.hasPhone)).toBe(true);
+      const history = await apiAs(app, staff, a.orgId).get(`/accounts/${propia.accountId}/collection`);
+      expect(history.status, JSON.stringify(history.body)).toBe(200);
+      const allowed = permissions.includes('members.view') || permissions.includes('debtors.notify');
+      expect(history.body.phone).toBe(allowed ? '221 555-0001' : null);
       return res.body.families.map((f: { phone: string | null }) => f.phone);
     };
     expect((await phonesWith(['finance.view'])).every((p: string | null) => p === null)).toBe(true);
