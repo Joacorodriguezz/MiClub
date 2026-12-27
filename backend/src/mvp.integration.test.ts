@@ -112,7 +112,7 @@ describe('club y permisos', () => {
     expect((await ok(apiAs(app, owner).get('/me/organizations'))).organizations).toEqual([]);
     orgA = (await ok(apiAs(app, owner).post('/organizations', { name: 'Club Atlético Á', color: '#123f8c' }), 201)).id;
     orgB = (await ok(apiAs(app, other).post('/organizations', { name: 'Club B' }), 201)).id;
-    expect((await ok(apiAs(app, owner).get('/me/organizations'))).organizations).toEqual([{ id: orgA, name: 'Club Atlético Á', role: 'OWNER', color: '#123f8c' }]);
+    expect((await ok(apiAs(app, owner).get('/me/organizations'))).organizations).toEqual([{ id: orgA, name: 'Club Atlético Á', role: 'OWNER', color: '#123f8c', secondaryColor: null }]);
     club = apiAs(app, owner, orgA);
   });
 
@@ -134,6 +134,10 @@ describe('club y permisos', () => {
     await ok(asAdmin.patch('/organization', { color: '#c8102e' }), 403);
     await ok(club.patch('/organization', { color: 'red' }), 400);
     expect(await ok(club.patch('/organization', { color: '#C8102E' }))).toMatchObject({ color: '#c8102e', dueDay: 15 });
+    // El segundo color es opcional: se guarda, se valida y se puede quitar.
+    await ok(club.patch('/organization', { secondaryColor: 'azul' }), 400);
+    expect(await ok(club.patch('/organization', { secondaryColor: '#FFD200' }))).toMatchObject({ color: '#c8102e', secondaryColor: '#ffd200' });
+    expect(await ok(club.patch('/organization', { secondaryColor: null }))).toMatchObject({ secondaryColor: null });
     const mine = (await ok(club.get('/me/organizations'))).organizations;
     expect(mine.find((o: { id: string }) => o.id === orgA).color).toBe('#c8102e');
     expect((await db.organization.findUniqueOrThrow({ where: { id: orgB } })).color).toBeNull();

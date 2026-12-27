@@ -35,8 +35,8 @@ export function createMemberRouter(services: Services | undefined, auth?: Sessio
     '/me/member-clubs',
     (req, res) => {
       authenticate(req, auth).then(async ({ authUserId }) => {
-        const clubs = await auth!.runtimeClient.$queryRaw<{ id: string; name: string; color: string | null }[]>`
-          SELECT id, name, color FROM app_member_clubs(${authUserId}::uuid)`;
+        const clubs = await auth!.runtimeClient.$queryRaw<{ id: string; name: string; color: string | null; secondaryColor: string | null }[]>`
+          SELECT id, name, color, secondary_color AS "secondaryColor" FROM app_member_clubs(${authUserId}::uuid)`;
         res.json({ clubs });
       }).catch((error: unknown) => sendAuthError(res, error));
     },
@@ -67,7 +67,7 @@ export function createMemberRouter(services: Services | undefined, auth?: Sessio
       const member = getMember(req);
       const result = await member.run(async (tx) => {
         const [club, accounts] = await Promise.all([
-          tx.organization.findFirstOrThrow({ select: { id: true, name: true, color: true } }),
+          tx.organization.findFirstOrThrow({ select: { id: true, name: true, color: true, secondaryColor: true } }),
           tx.account.findMany({
             where: { deletedAt: null },
             orderBy: { name: 'asc' },

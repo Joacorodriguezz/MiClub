@@ -13,8 +13,8 @@ import { getUser, requireUser } from '../auth/requireUser';
 import type { SessionAuth } from '../../shared/types/session-auth';
 
 const color = z.string().trim().toLowerCase().regex(/^#[0-9a-f]{6}$/, 'El color no es válido');
-const newOrganization = z.object({ name: text(120), color: color.optional() });
-const settings = z.object({ name: text(120).optional(), dueDay: z.number().int().min(1).max(28).optional(), color: color.optional() });
+const newOrganization = z.object({ name: text(120), color: color.optional(), secondaryColor: color.nullish() });
+const settings = z.object({ name: text(120).optional(), dueDay: z.number().int().min(1).max(28).optional(), color: color.optional(), secondaryColor: color.nullish() });
 const newMember = z.object({ email: text(200), role: z.enum(['OWNER', 'ADMIN']).default('ADMIN') });
 
 const slugOf = (name: string) =>
@@ -31,7 +31,7 @@ export function createOrganizationsRouter(auth?: SessionAuth): Router {
       const client = auth!.runtimeClient;
       // Deja al usuario registrado: así un dueño puede sumarlo por email a su club.
       await client.$queryRaw`SELECT app_ensure_user(${authUserId}::uuid, ${email}) AS id`;
-      const organizations = await client.$queryRaw`SELECT id, name, role, color FROM app_my_organizations(${authUserId}::uuid)`;
+      const organizations = await client.$queryRaw`SELECT id, name, role, color, secondary_color AS "secondaryColor" FROM app_my_organizations(${authUserId}::uuid)`;
       res.json({ organizations });
     }),
   );
@@ -41,14 +41,14 @@ export function createOrganizationsRouter(auth?: SessionAuth): Router {
     requireUser(auth),
     asyncHandler(async (req, res) => {
       const { authUserId, email } = getUser(req);
-      const { name, color } = parseWith(newOrganization, req.body);
+      const { name, color, secondaryColor } = parseWith(newOrganization, req.body);
       const rows = await auth!.runtimeClient.$queryRaw<{ id: string }[]>`
         SELECT app_create_organization(${authUserId}::uuid, ${email}, ${name}, ${slugOf(name)}) AS id`;
       const id = rows[0]!.id;
-      if (color) {
-        await withTenant(id, (tx) => tx.organization.update({ where: { id }, data: { color } }), auth!.runtimeClient);
+      if (color || secondaryColor) {
+        await withTenant(id, (tx) => tx.organization.update({ where: { id }, data: { color, secondaryColor } }), auth!.runtimeClient);
       }
-      res.status(201).json({ id, name, role: 'OWNER', color: color ?? null });
+      res.status(201).json({ id, name, role: 'OWNER', color: color ?? null, secondaryColor: secondaryColor ?? null });
     }),
   );
 
@@ -58,7 +58,7 @@ export function createOrganizationsRouter(auth?: SessionAuth): Router {
       run((tx) =>
         tx.organization.findFirstOrThrow({
           where: { id: organizationId },
-          select: { id: true, name: true, dueDay: true, color: true },
+          select: { id: true, name: true, dueDay: true, color: true, secondaryColor: true },
         }),
       ),
     ),
@@ -71,7 +71,7 @@ export function createOrganizationsRouter(auth?: SessionAuth): Router {
       ({ req, organizationId, run, userId }) => {
         const data = parseWith(settings, req.body);
         return run(async (tx) => {
-          const select = { id: true, name: true, dueDay: true, color: true };
+          const select = { id: true, name: true, dueDay: true, color: true, secondaryColor: true };
           const before = await tx.organization.findFirstOrThrow({ where: { id: organizationId }, select });
           const after = await tx.organization.update({ where: { id: organizationId }, data, select });
           await audit(tx, organizationId, {

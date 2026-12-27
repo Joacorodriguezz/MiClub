@@ -34,6 +34,8 @@ model Organization {
   dueDay    Int       @default(10) @map("due_day")
   /// Color del club, `#rrggbb` en minúsculas. Null = el de MiClub.
   color     String?
+  /// Segundo color, opcional. Null = la pantalla lo calcula a partir del principal.
+  secondaryColor String? @map("secondary_color")
   createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
   deletedAt DateTime? @map("deleted_at") @db.Timestamptz(6)
