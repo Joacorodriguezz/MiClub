@@ -190,6 +190,29 @@ marcan **rojo conocido**: se escriben primero, fallan, y se corrigen en un PR ap
 
 ---
 
+## Medición de la emisión de cuotas (2026-12-27)
+
+`npm run measure:issue -- 300 1500 5000` (ver `backend/src/testing/measure-issue.ts`). Postgres 16 en Docker,
+notebook de desarrollo (12 CPU), base local. Cada tiempo es una transacción completa de emisión, como la de
+`POST /billing-periods/:id/issue`. «Saldo a favor»: 30 % de las cuentas con un pago adelantado que la emisión aplica.
+
+| Cuentas | Camino | Cargos por período | Peor mes sin saldo | Con saldo a favor |
+|---|---|---|---|---|
+| 300 | por cuenta | 300 | 0,4 s | 0,5 s |
+| 300 (563 socios) | por disciplina | ~860 | 0,5 s | 0,8 s |
+| 1.500 | por cuenta | 1.500 | 0,8 s | 2,5 s |
+| 1.500 (2.813 socios) | por disciplina | ~4.200 | 2,3 s | 4,1 s |
+| 5.000 | por cuenta | 5.000 | 4,7 s | 5,5 s |
+| 5.000 (9.375 socios) | por disciplina | ~14.100 | 12,2 s | 8,2 s |
+
+Con el contenedor de la base limitado a **1 CPU**, los 5.000 dieron 4,1 / 6,9 s (por cuenta) y 11,2 / 9,9 s (por
+disciplina): manda el ida y vuelta entre la API y la base, no la CPU de la base. **No se optimizó:** el peor caso
+usa ~40 % de 30 s, y la ruta hoy permite 60 s (`ISSUE_TRANSACTION_TIMEOUT_MS`). No se midió contra Azure: con la
+base en otro host la latencia por consulta es mayor, así que conviene repetir la medición ahí antes de sumar un
+club de miles de cuentas. Si se acerca al límite, el primer paso es pasar la emisión a un trabajo de la cola.
+
+---
+
 ## 5. Test de aislamiento multi-tenant
 
 El test actual de `tenant.integration.test.ts` es bueno pero se hizo tabla por tabla a mano. La

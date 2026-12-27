@@ -1,5 +1,6 @@
 import { PrismaClient } from '@prisma/client';
 import { PrismaPg } from '@prisma/adapter-pg';
+import type { PoolTimeouts } from './pool';
 
 export type PrismaClientOptions = {
   /**
@@ -7,6 +8,8 @@ export type PrismaClientOptions = {
    * todas las queries pasen por la misma conexión.
    */
   maxConnections?: number;
+  /** Ver `PoolTimeouts`. Sin ellos, los del driver (espera sin límite) y los de Prisma. */
+  timeouts?: PoolTimeouts;
 };
 
 /**
@@ -15,9 +18,11 @@ export type PrismaClientOptions = {
  * El pool no conecta al construirse; un error de conexión aparece en la primera query.
  */
 export function createPrismaClient(databaseUrl: string | undefined, options?: PrismaClientOptions): PrismaClient {
+  const timeouts = options?.timeouts;
   const adapter = new PrismaPg({
     connectionString: databaseUrl,
     ...(options?.maxConnections !== undefined ? { max: options.maxConnections } : {}),
+    ...(timeouts ? { connectionTimeoutMillis: timeouts.connectionTimeoutMs, idleTimeoutMillis: timeouts.idleTimeoutMs } : {}),
   });
-  return new PrismaClient({ adapter });
+  return new PrismaClient({ adapter, ...(timeouts ? { transactionOptions: { maxWait: timeouts.transactionMaxWaitMs } } : {}) });
 }

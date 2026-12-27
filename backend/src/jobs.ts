@@ -2,7 +2,7 @@ import { assertPaymentsAllowed } from './config/demoMode';
 import type { Services } from './config/services';
 import { createServices } from './config/services';
 import { assertDemoDatabaseFromEnv } from './infrastructure/database/demoGuard';
-import { createRuntimeClient } from './infrastructure/database/runtimeClient';
+import { createJobsClient } from './infrastructure/database/runtimeClient';
 import { assertDatabaseUtc } from './infrastructure/database/timezone';
 import { drainJobs, enqueueReconciliations, type JobHandler } from './infrastructure/jobs/queue';
 import { log } from './infrastructure/logging/logger';
@@ -36,7 +36,7 @@ async function main(): Promise<void> {
   const url = process.env.RUNTIME_DATABASE_URL?.trim();
   if (!url) throw new Error('Falta RUNTIME_DATABASE_URL');
   assertPaymentsAllowed();
-  const client = createRuntimeClient(url);
+  const client = createJobsClient(url);
   try {
     // Nuestro mensaje (sin DSN ni datos): se muestra completo.
     await assertDatabaseUtc(client).catch((error: unknown) => {

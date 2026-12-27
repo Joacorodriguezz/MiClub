@@ -1336,6 +1336,71 @@ Claude Code (Sonnet), un agente revisor y el agente autor cerrando los puntos.
 
 ---
 
+## AID-047 · Pendientes de seguridad de la base: rol dueño, pools, presupuesto de IA y emisión
+
+**Fecha:** 2026-12-27 · **Responsable:** pendiente de revisión por el equipo
+
+**Problema abordado**
+En Azure el rol que migra no es superusuario: 24 tablas con `FORCE ROW LEVEL SECURITY` no tenían lectura para él, así que un
+backup lógico salía con esas tablas vacías y una migración de datos no encontraba filas. Los pools de conexiones no tenían
+límite pensado para una base chica ni espera máxima. El presupuesto de IA por club se miraba antes de llamar, sin reservar:
+varios trabajos a la vez lo pasaban.
+
+**Prompt / Herramienta**
+Claude Code (Claude Sonnet 5.6): lista de pendientes de seguridad con la consigna de verificar cada punto contra el código,
+con tests que fallen antes y pasen después.
+
+**Salida de la IA**
+(1) Política `FOR SELECT` para el dueño en esas tablas; sin escritura: una migración de datos que la necesite crea y borra su
+propia política. Test que aplica las migraciones en una base descartable con un dueño sin `SUPERUSER` ni `BYPASSRLS`.
+El backup del dueño se hace con `pg_dump --enable-row-security`; como objetivo de copias quedó perder hasta un día en la demo
+y hasta una hora con clubes reales (lo segundo necesita recuperación a un punto en el tiempo del servicio, no un dump diario).
+(2) Pools por réplica de 8 (runtime), 3 (socios, ahora con pool propio) y 4 (identidad), con esperas explícitas, por entorno.
+(3) Tabla `ai_reservations`: con un lock por club se reserva el máximo que puede gastar la llamada y al terminar se registra lo
+real y se libera. (4) Emisión medida con 300, 1.500 y 5.000 cuentas (doc 12): peor caso 12 s; no se optimizó.
+(5) `shared/http` sigue dependiendo de `auth` y `memberships`: moverlo toca unos 17 archivos que el PR #40 también modifica.
+
+**Validación y corrección humana**
+- **Aceptado:** pendiente de revisión humana del PR.
+- **Corregido:** la suite de integración completa se corrió además con pools de 1 conexión para descartar que un pedido pida
+  una segunda conexión mientras retiene la primera.
+- **Descartado:** `FOR ALL` para el dueño (escritura que no usa); quitar `FORCE` (dejaba al dueño sin ninguna política); contar
+  una reserva vencida como gastada (una caída del proceso castigaría al club todo el mes).
+
+---
+
+## AID-048 · Segundo factor opcional (TOTP) con Better Auth
+
+**Fecha:** 2026-12-27 · **Responsable:** pendiente de revisión por el equipo
+
+**Problema abordado**
+Una contraseña robada alcanzaba para entrar a la administración de un club. El dueño del proyecto decidió que el segundo
+factor sea **siempre opcional**, también para los OWNER.
+
+**Prompt / Herramienta**
+Claude Code (Claude Sonnet 5.6): solo backend y API, sobre la identidad existente.
+
+**Salida de la IA**
+Plugin `twoFactor` (TOTP y códigos de recuperación cifrados), sin códigos por mail ni SMS. La IP y el dispositivo se anotan
+como conocidos recién con el segundo paso hecho; activar o desactivar cierra las demás sesiones; cambiar o recuperar la
+contraseña olvida los dispositivos de confianza; límite por IP además de los de la librería (5 por desafío, 10 por cuenta).
+`npm run auth:reencrypt` para que la rotación del secreto no deje sin ingreso a quien tiene 2FA. Endpoints documentados en
+el README de `auth`.
+
+**Validación y corrección humana**
+- **Aceptado:** pendiente de revisión humana del PR.
+- **Corregido (por los tests):** una primera versión vaciaba todo `token` de las respuestas y rompía `/token` (el JWT).
+  De paso, `/change-password` devolvía el token de sesión en el body: ya no.
+- **Descartado:** exigirlo por configuración a los OWNER (decisión del dueño). Límites aceptados:
+  perder teléfono y códigos se resuelve en la base, no hay pantalla.
+- **Corregido (revisión del PR #43):** los topes de la librería miran antes de verificar y cuentan después, y en paralelo
+  se salteaban (300 de 300 intentos evaluados). Ahora se cuenta antes, atómico y por cuenta. También: un código TOTP
+  sirve una sola vez, `/get-session` y `/list-sessions` no devuelven el token, el recifrado repite e informa pendientes,
+  tope a la contraseña con sesión abierta, auditoría en `auth.security_event` y activación apagada por entorno
+  (`AUTH_TWO_FACTOR_ENABLED`) hasta que la web maneje el segundo paso.
+
+---
+
 ## AID-049 · CI, e2e, reconciliación programada y modo demo
 
 **Fecha:** 2026-12-27 · **Responsable:** pendiente de revisión por el equipo
