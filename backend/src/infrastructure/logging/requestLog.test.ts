@@ -1,8 +1,16 @@
 import request from 'supertest';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../../app';
+import { loggablePath } from './requestLog';
 
 const CLUB_ID = '22222222-2222-4222-8222-222222222222';
+
+describe('rutas con credenciales', () => {
+  it('oculta la clave del cobro simulado y el token del link', () => {
+    expect(loggablePath('/api/v1/public/simulated-checkouts/abc.def?x=1')).toBe('/api/v1/public/simulated-checkouts/[token]');
+    expect(loggablePath('/api/v1/public/pay/abc.def/checkout')).toBe('/api/v1/public/pay/[token]/checkout');
+  });
+});
 
 describe('request logger', () => {
   const lines: string[] = [];

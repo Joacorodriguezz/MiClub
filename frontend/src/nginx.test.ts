@@ -48,6 +48,17 @@ test('ningún location pisa los encabezados del server, salvo /api/ (que deja pa
   assert.match(conf, /proxy_pass \$\{API_UPSTREAM_URL\};/);
 });
 
+test('las claves que viajan en la URL no van al log de accesos', () => {
+  assert.match(conf, /access_log \S+ sin_claves;/);
+  const format = /log_format sin_claves '([^']*)'/.exec(conf)?.[1] ?? '';
+  assert.match(format, /\$log_uri/);
+  assert.doesNotMatch(format, /\$request(_uri)?\b|\$uri|\$args|\$http_referer/);
+  const map = /map \$request_uri \$log_uri \{([^}]*)\}/.exec(conf)?.[1] ?? '';
+  for (const path of ['pago-simulado', 'api/v1/public/simulated-checkouts/', 'api/v1/public/pay/', 'pagar/']) {
+    assert.ok(map.includes(`~^/${path}`), path);
+  }
+});
+
 function connectFor(dsn: string, extra = ''): string | null {
   const script = fileURLToPath(new URL('../csp-from-dsn.envsh', import.meta.url));
   const run = spawnSync('sh', ['-c', `. "$1"; printf %s "$CSP_CONNECT_EXTRA"`, 'sh', script], {

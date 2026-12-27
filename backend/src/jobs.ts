@@ -20,7 +20,9 @@ const field = (payload: unknown, name: string): string => {
 export function createJobHandlers(services: Services): Record<string, JobHandler> {
   return {
     'payments.sync': async (job) => {
-      const outcome = await syncPayment(services, job.organizationId, field(job.payload, 'resourceId'));
+      // Los trabajos encolados antes de ADR 0003 no dicen el proveedor.
+      const provider = (job.payload as { provider?: string } | null)?.provider;
+      const outcome = await syncPayment(services, job.organizationId, field(job.payload, 'resourceId'), provider);
       // El aviso puede llegar antes de que la API muestre el pago: se reintenta.
       if (outcome === 'not-found') throw new Error('El pago todavía no está disponible');
     },

@@ -1,7 +1,9 @@
 import { createHash, createHmac } from 'node:crypto';
 import { safeEqual } from '../crypto/crypto';
+import { MERCADO_PAGO } from './info';
 import {
-  type PaymentProvider, ProviderAuthError, ProviderError, type ProviderPayment, type ProviderTokens,
+  type NotificationRequest, type PaymentProvider, ProviderAuthError, ProviderError, type ProviderNotification,
+  type ProviderPayment, type ProviderTokens,
 } from './provider';
 
 const API = 'https://api.mercadopago.com';
@@ -53,6 +55,23 @@ export function verifySignature(
   if (!ts || !v1) return false;
   const manifest = `id:${resourceId.toLowerCase()};${requestId ? `request-id:${requestId};` : ''}ts:${ts};`;
   return safeEqual(createHmac('sha256', secret).update(manifest).digest(), Buffer.from(v1, 'hex'));
+}
+
+/** El aviso trae el recurso en la query (`data.id`) o en el cuerpo; la cuenta, en `user_id`. */
+export function readNotification(secret: string, { query, body, header }: NotificationRequest): ProviderNotification {
+  const data = (typeof body.data === 'object' && body.data !== null ? body.data : {}) as Json;
+  const resourceId = String(query['data.id'] ?? data.id ?? '');
+  if (!/^[\w-]{1,64}$/.test(resourceId)) return { kind: 'invalid' };
+  const valid = verifySignature(secret, {
+    signature: header('x-signature') ?? '', requestId: header('x-request-id') ?? '', resourceId,
+  });
+  if (!valid) return { kind: 'forged' };
+  const topic = String(body.type ?? query.type ?? '').slice(0, 50);
+  if (topic !== 'payment') return { kind: 'ignored' };
+  return {
+    kind: 'payment', topic, resourceId, accountId: String(body.user_id ?? ''),
+    eventKey: `${String(body.id ?? '')}:${String(body.action ?? '')}:${resourceId}`.slice(0, 200),
+  };
 }
 
 /** Null si faltan las credenciales de la aplicación. */
@@ -113,6 +132,10 @@ export function createMercadoPago(
   }
 
   return {
+    ...MERCADO_PAGO,
+    capabilities: { notifications: true, reconciliation: true },
+    // El token dura 180 días.
+    refreshBeforeMs: 15 * 24 * 3600_000,
     authorizationUrl(state, codeVerifier) {
       const query = new URLSearchParams({
         client_id: clientId,
@@ -144,7 +167,7 @@ export function createMercadoPago(
               },
             ],
             external_reference: request.intentId,
-            notification_url: `${apiUrl}/api/v1/webhooks/mercado-pago`,
+            notification_url: `${apiUrl}/api/v1/webhooks/${MERCADO_PAGO.webhookSlug}`,
             back_urls: { success: request.returnUrl, pending: request.returnUrl, failure: request.returnUrl },
             // auto_return exige una URL pública https: en local se vuelve con el botón.
             ...(request.returnUrl.startsWith('https://') ? { auto_return: 'approved' } : {}),
@@ -182,6 +205,6 @@ export function createMercadoPago(
       }
       throw new ProviderError('Demasiados pagos para reconciliar en una sola pasada');
     },
-    verifyNotification: (input) => verifySignature(webhookSecret, input),
+    readNotification: (input) => readNotification(webhookSecret, input),
   };
 }
