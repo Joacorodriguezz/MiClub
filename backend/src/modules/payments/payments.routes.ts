@@ -1,4 +1,5 @@
 import { type Request, type Response, Router } from 'express';
+import { z } from 'zod';
 import { badRequest, notFound } from '../../shared/errors/http-error';
 import { asyncHandler } from '../../shared/http/async-handler';
 import { tenantRoute } from '../../shared/http/routes';
@@ -7,8 +8,14 @@ import { tenantGuard } from '../auth/tenant-guard';
 import { requireAccess } from '../memberships/access';
 import { currentUserId, getTenant } from '../../shared/http/tenant-context';
 import { centsToNumber, parseAmountCents } from '../../shared/utils/money';
+import { advanceList } from '../../shared/validation/advance';
+import { parseWith, text } from '../../shared/validation/body';
 import { parseUuid } from '../../shared/validation/ids';
+import { advanceOptions, listPaymentReviews, releaseAdvance, resolvePaymentReview } from '../finance/advances.service';
+import { requireAccount } from '../people/people.service';
 import { type NewManualPayment, recordManualPayment, reverseManualPayment } from './payments.service';
+
+const reasonBody = z.object({ reason: text(1000) });
 
 const MANUAL_METHODS = ['CASH', 'TRANSFER', 'OTHER'] as const;
 // Fecha y hora ISO 8601 con zona explícita (Z u offset), para no adivinar el día.
@@ -47,6 +54,7 @@ function parseManualPayment(accountId: string, raw: Record<string, unknown>): Ne
     externalReference: optionalText(raw.externalReference, 'externalReference', 200),
     notes: optionalText(raw.notes, 'notes', 1000),
     ...(raw.chargeId ? { chargeId: parseUuid(raw.chargeId, 'chargeId') } : {}),
+    ...(raw.advance === undefined ? {} : { advance: parseWith(advanceList, raw.advance) }),
   };
 }
 
@@ -113,6 +121,39 @@ export function createPaymentsRouter(auth?: SessionAuth): Router {
         ),
       );
       res.json(reversal);
+    }),
+  );
+
+  // Lo que espera una decisión: dinero de más y adelantos con sobrante o sin cuota.
+  router.get(
+    '/payments/review',
+    tenantRoute(auth, 'finance.view', ({ organizationId, run }) => run((tx) => listPaymentReviews(tx, organizationId))),
+  );
+  router.post(
+    '/payments/:id/review/resolve',
+    tenantRoute(auth, 'payments.record', ({ req, organizationId, run, userId }) => {
+      const id = parseUuid(req.params.id, 'id');
+      const { reason } = parseWith(reasonBody, req.body);
+      return run(async (tx) => resolvePaymentReview(tx, organizationId, id, await userId(tx), reason));
+    }),
+  );
+  router.get(
+    '/accounts/:accountId/advance-options',
+    tenantRoute(auth, 'finance.view', ({ req, organizationId, run }) => {
+      const accountId = parseUuid(req.params.accountId, 'accountId');
+      return run(async (tx) => {
+        await requireAccount(tx, organizationId, accountId);
+        return advanceOptions(tx, organizationId, accountId);
+      });
+    }),
+  );
+  router.post(
+    '/accounts/:accountId/advances/:advanceId/release',
+    tenantRoute(auth, 'payments.record', ({ req, organizationId, run, userId }) => {
+      const accountId = parseUuid(req.params.accountId, 'accountId');
+      const advanceId = parseUuid(req.params.advanceId, 'advanceId');
+      const { reason } = parseWith(reasonBody, req.body);
+      return run(async (tx) => releaseAdvance(tx, organizationId, accountId, advanceId, await userId(tx), reason));
     }),
   );
 

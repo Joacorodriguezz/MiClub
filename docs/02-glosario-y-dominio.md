@@ -24,6 +24,7 @@ que no está acá, o la usa con otro sentido, el código está mal.
 | **Pago** | Dinero efectivamente recibido. Inmutable. | Un pago puede no estar asignado a ningún cargo todavía. |
 | **Aplicación** | Vínculo pago ↔ cargo por un monto. Permite pagos parciales y pagos que cubren varios cargos. | — |
 | **Saldo a favor** | Pago recibido sin cargo al cual aplicarlo. | No es un cargo negativo. |
+| **Adelanto** | Parte de un pago reservada para la cuota de un mes y concepto que todavía no se emitió. | No se paga «de más»: se adelantan cuotas. |
 | **Emisión** | Acto de generar los cargos de un período para todas las cuentas activas. | Es un evento con fecha y responsable, no un cron invisible. |
 | **Mora** | Estado de una cuenta con cargos vencidos e impagos. | El **recargo** por mora es un cargo aparte, no una modificación del cargo original. |
 | **Ajuste** | Reducción autorizada de lo que se debe de un cargo: descuento por dos disciplinas, precio hermano, beca (total o parcial) o bonificación. Se registra como asiento aparte, visible en el ledger, con motivo y autor. | No se edita el cargo ni el precio base. |
@@ -356,6 +357,34 @@ social (fecha de ingreso del socio) y para la cuota de cada disciplina (inicio d
   regla y vuelve a emitir ese mes (se ve en el resumen previo).
 - Las fechas de ingreso e inscripción valen como están cargadas. Importar el padrón o inscribir a socios antiguos sin
   fecha usa la de hoy, y con proporcional eso se cobra como alta de hoy: revisar el resumen antes de emitir.
+
+## DNI obligatorio
+
+- Todo socio tiene DNI, **único dentro de su club** entre los no dados de baja. Se normaliza (sin puntos, espacios,
+  guiones ni ceros a la izquierda) al crear, editar e importar.
+- Valen el DNI argentino (6 a 9 dígitos, incluidos los de extranjeros) y el documento o pasaporte extranjero con hasta
+  tres letras (`AAB123456`). Se rechazan todos los dígitos iguales y los rellenos como `12345678`.
+- Quien se cargó antes sin DNI no se rompe: se le emite y se le cobra igual, se lista como «falta el DNI», se puede
+  suspender o dar de baja, y **no se guarda una edición de sus datos sin completarlo**.
+- Importación: una fila sin DNI, con uno inválido, que ya está en el club o que comparten dos personas distintas queda
+  **pendiente** y no entra hasta que se corrija. Nunca se inventa ni se completa sola.
+
+## Adelanto de cuotas
+
+El caso principal es el socio que paga **desde la app** con el medio que conectó el club; efectivo y transferencia,
+cargados por el club, son el segundo camino. La regla es una sola para los dos.
+
+- **No se paga de más.** Un pago cargado por el club que supera la deuda se rechaza, salvo que diga qué cuotas se
+  adelantan; en ese caso es exactamente la deuda más esas cuotas (primero se cancela lo que se debe).
+- Se adelantan cuotas de meses **sin emitir** desde el mes en curso hasta **diciembre**, solo en los meses de cobro de
+  cada concepto. El precio lo calcula el servidor como la emisión (con descuentos y becas vigentes para ese mes).
+- El adelanto queda atado a mes y concepto y **no se consume en otra deuda**. Se aplica al emitirse esa cuota. Si
+  costó más, queda la diferencia a pagar; si costó menos, o no se emitió (baja), el dinero queda a la vista para que
+  alguien decida: liberarlo (vuelve a ser saldo a favor) o revertir el pago.
+- **Revertir el pago** deshace el adelanto y lo aplicado.
+- **Excedente técnico** (pago online duplicado, deuda que cambió antes de acreditarse, transferencia confirmada por más
+  de lo debido): no se rechaza porque la plata ya entró; queda como saldo a favor y marcado para revisar.
+- Los saldos a favor anteriores no se tocan: se siguen aplicando a los cargos que se emitan, del más viejo al más nuevo.
 
 ## Reglas de negocio a confirmar con clubes reales
 

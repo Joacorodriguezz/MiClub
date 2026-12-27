@@ -33,18 +33,28 @@ describe('importador de padrón', () => {
   it('aplica el plan: normaliza, agrupa familias, descarta con motivo y avisa', () => {
     const preview = applyPlan(sheets, rulesPlan(sheets), new Set(), TODAY);
     expect(preview.people.map((p) => [p.lastName, p.firstName, p.dni, p.birthDate, p.category])).toEqual([
-      ['Pérez', 'Ana', '30111222', '1985-03-25', 'Activo'],
-      ['Perez', 'Juan Cruz', null, '2015-02-01', 'Activo'],
       ['De la Cruz', 'María', '31222333', null, 'Vitalicio'],
     ]);
-    expect(preview.groups[0]).toMatchObject({ name: 'Familia Pérez', rows: [2, 3], reason: 'Mismo apellido y mismo teléfono' });
-    expect(preview.discarded.map((d) => d.reason)).toEqual(['Encabezado repetido', 'DNI repetido en el archivo', 'Fila de totales']);
-    expect(preview.people[2]?.warnings).toEqual(['Email no válido', 'Fecha de nacimiento no válida']);
+    // Sin DNI o con un DNI que comparten dos personas: no entran hasta que se corrijan.
+    expect(preview.pending.map((p) => [p.row, p.firstName, p.reason])).toEqual([
+      [2, 'Ana', 'DNI repetido en el archivo en personas distintas'],
+      [3, 'Juan Cruz', 'El DNI no es válido'],
+      [7, 'Luis', 'DNI repetido en el archivo en personas distintas'],
+    ]);
+    expect(preview.discarded.map((d) => d.reason)).toEqual(['Encabezado repetido', 'Fila de totales']);
+    expect(preview.people[0]?.warnings).toEqual(['Email no válido', 'Fecha de nacimiento no válida']);
+
+    const fixed = applyPlan(sheets, rulesPlan(sheets), new Set(), TODAY, { 3: '45.111.222', 7: '46111222' });
+    expect(fixed.people.map((p) => [p.firstName, p.dni])).toEqual([
+      ['Ana', '30111222'], ['Juan Cruz', '45111222'], ['María', '31222333'], ['Luis', '46111222'],
+    ]);
+    expect(fixed.pending).toEqual([]);
+    expect(fixed.groups[0]).toMatchObject({ name: 'Familia Pérez', rows: [2, 3], reason: 'Mismo apellido y mismo teléfono' });
   });
 
   it('no repite socios que ya están en el club', () => {
     const preview = applyPlan(sheets, rulesPlan(sheets), new Set(['31222333']), TODAY);
-    expect(preview.discarded.map((d) => d.reason)).toContain('Ya hay un socio con ese DNI en el club');
+    expect(preview.pending.map((p) => p.reason)).toContain('Ya hay un socio con ese DNI en el club');
   });
 
   it('interpreta años de dos dígitos y rechaza fechas futuras o imposibles', () => {
@@ -78,10 +88,11 @@ describe('importador de padrón', () => {
   });
 
   it('una celda suelta con una nota no se importa como socio, pero una persona sin más datos sí', () => {
-    const rows = [['Apellido', 'Nombre', 'DNI'], ['Luna', 'Leandro', '90111011'], ['Observaciones: revisar bajas de marzo', '', ''], ['Maidana', '', '']];
+    const rows = [['Apellido', 'Nombre', 'DNI'], ['Luna', 'Leandro', '90111011'], ['Observaciones: revisar bajas de marzo', '', ''], ['Maidana', '', '90111012'], ['Maidana', '', '90.111.012']];
     const sheets = [{ name: 'S', rows }];
     const preview = applyPlan(sheets, rulesPlan(sheets), new Set(), TODAY);
     expect(preview.people.map((p) => p.lastName)).toEqual(['Luna', 'Maidana']);
-    expect(preview.discarded).toMatchObject([{ row: 2, reason: 'Parece una nota, no un socio' }]);
+    // La misma persona dos veces entra una sola.
+    expect(preview.discarded).toMatchObject([{ row: 2, reason: 'Parece una nota, no un socio' }, { row: 4, reason: 'Fila repetida' }]);
   });
 });

@@ -9,7 +9,7 @@ import { parseUuid } from '../../shared/validation/ids';
 import type { SessionAuth } from '../../shared/types/session-auth';
 import { listBalances } from '../finance/balances.service';
 import {
-  addPerson, createAccount, createCategory, deleteCategory, listCategories, requireAccount, setPrice,
+  addPerson, createAccount, createCategory, deleteCategory, listCategories, listPeopleMissingDni, requireAccount, setPrice,
   updateAccount, updatePerson,
 } from './people.service';
 
@@ -17,7 +17,7 @@ const dni = z.preprocess(
   (v) => (typeof v === 'string' && v.trim() === '' ? null : v),
   z.string().transform((value, ctx) => {
     const normalized = normalizeDni(value);
-    if (!normalized) ctx.addIssue({ code: 'custom', message: 'tiene que tener entre 6 y 9 dígitos' });
+    if (!normalized) ctx.addIssue({ code: 'custom', message: 'no es un DNI o documento válido' });
     return normalized;
   }).nullish(),
 );
@@ -118,7 +118,7 @@ export function createPeopleRouter(auth?: SessionAuth): Router {
         return {
           id, name, phone, email,
           people: people.map((p) => ({
-            id: p.id, firstName: p.firstName, lastName: p.lastName, dni: p.dni, status: p.status,
+            id: p.id, firstName: p.firstName, lastName: p.lastName, dni: p.dni, missingDni: p.dni === null && p.status !== 'INACTIVE', status: p.status,
             categoryId: p.categoryId, categoryName: p.category.name,
             birthDate: p.birthDate && formatDateOnly(p.birthDate),
             joinedOn: formatDateOnly(p.joinedOn), leftOn: p.leftOn && formatDateOnly(p.leftOn),
@@ -148,6 +148,11 @@ export function createPeopleRouter(auth?: SessionAuth): Router {
       },
       { status: 201 },
     ),
+  );
+
+  router.get(
+    '/people/missing-dni',
+    tenantRoute(auth, 'members.view', ({ organizationId, run }) => run((tx) => listPeopleMissingDni(tx, organizationId))),
   );
 
   router.patch(

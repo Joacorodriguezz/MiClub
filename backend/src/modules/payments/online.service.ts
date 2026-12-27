@@ -9,6 +9,8 @@ import type { Crypto } from '../../infrastructure/crypto/crypto';
 import { conflict, HttpError, isUniqueViolation, notFound } from '../../shared/errors/http-error';
 import { CURRENCY } from '../../shared/utils/money';
 import { audit, toJson } from '../audit/audit.service';
+import { type AdvanceSlot, flagExcess, listAdvances, slotKey } from '../finance/advances';
+import { advanceOptions, attachAdvances, resolveAdvances, totalOf } from '../finance/advances.service';
 import { getAccountStatement, lockAccount, allocateOpenBalance, allocateToCharges } from '../finance/ledger.service';
 
 const LINK_DAYS = 90;
@@ -230,14 +232,18 @@ export async function publicStatement(services: Services, token: string, intentI
         .map((c) => ({
           id: c.id, concept: c.concept, dueDate: c.dueDate, overdue: c.overdue, outstandingCents: c.outstandingCents,
         })),
+      advances: statement.advances,
+      advanceOptions: (await advanceOptions(tx, organizationId, accountId)).options,
     };
   }, services.client);
 }
 
 /** Pago desde el link público de la cuenta. */
-export async function startCheckout(services: Services, token: string, chosen: string[] | undefined) {
+export async function startCheckout(services: Services, token: string, chosen: string[] | undefined, advance?: AdvanceSlot[]) {
   const { organizationId, accountId } = await resolveLink(services, token);
-  return startAccountCheckout(services, organizationId, accountId, chosen, (intentId) => `${services.frontendUrl}/pagar/${token}?volver=${intentId}`);
+  return startAccountCheckout(
+    services, organizationId, accountId, chosen, (intentId) => `${services.frontendUrl}/pagar/${token}?volver=${intentId}`, advance,
+  );
 }
 
 /**
@@ -251,6 +257,7 @@ export async function startAccountCheckout(
   accountId: string,
   chosen: string[] | undefined,
   returnUrl: (intentId: string) => string,
+  advance: AdvanceSlot[] = [],
 ) {
   const online = requireOnline(services);
   const { client, payments } = online;
@@ -258,24 +265,36 @@ export async function startAccountCheckout(
   const intent = await withTenant(organizationId, async (tx) => {
     const { charges } = await getAccountStatement(tx, organizationId, accountId);
     const open = charges.filter((c) => c.outstandingCents > 0n && (!chosen || chosen.includes(c.id)));
-    if (open.length === 0) throw conflict('No hay nada pendiente de pago');
-    const amountCents = open.reduce((acc, c) => acc + c.outstandingCents, 0n);
+    const quotes = await resolveAdvances(tx, organizationId, accountId, advance);
+    if (open.length === 0 && quotes.length === 0) throw conflict('No hay nada pendiente de pago');
+    if (quotes.length > 0 && open.length !== charges.filter((c) => c.outstandingCents > 0n).length) {
+      throw conflict('Para adelantar cuotas primero hay que pagar todo lo que se debe');
+    }
+    // El importe lo calcula siempre el servidor.
+    const amountCents = open.reduce((acc, c) => acc + c.outstandingCents, 0n) + totalOf(quotes);
+    const advances = quotes.map(({ year, month, personId, disciplineId, amountCents: cents }) => ({
+      year, month, personId, disciplineId, amountCents: String(cents),
+    }));
     const chargeIds = open.map((c) => c.id);
     // Tocar "pagar" dos veces vuelve al mismo checkout.
-    const reusable = await tx.paymentIntent.findFirst({
+    const candidates = await tx.paymentIntent.findMany({
       where: {
         organizationId, accountId, amountCents, status: 'CREATED', chargeIds: { equals: chargeIds },
         checkoutUrl: { not: null }, expiresAt: { gt: new Date(Date.now() + 3600_000) },
       },
       orderBy: { createdAt: 'desc' },
     });
+    const signature = (list: StoredAdvance[]) => list.map((a) => `${slotKey(a)}:${a.amountCents}`).sort().join();
+    const reusable = candidates.find((c) => signature(storedAdvances(c.advances)) === signature(advances));
     if (reusable) return { ...reusable, title: '' };
     const created = await tx.paymentIntent.create({
       data: {
         organizationId, accountId, chargeIds, amountCents, expiresAt: new Date(Date.now() + CHECKOUT_HOURS * 3600_000),
+        ...(advances.length > 0 ? { advances } : {}),
       },
     });
-    return { ...created, title: open.length === 1 ? open[0]!.concept : `${open.length} cuotas del club` };
+    const count = open.length + quotes.length;
+    return { ...created, title: count === 1 && open[0] ? open[0].concept : `${count} cuotas del club` };
   }, client);
   if (intent.checkoutUrl) return { url: intent.checkoutUrl };
 
@@ -296,6 +315,37 @@ export async function startAccountCheckout(
 }
 
 // --- Aplicación de pagos informados por el proveedor ------------------------
+
+type StoredAdvance = AdvanceSlot & { amountCents: string };
+const storedAdvances = (value: unknown) => (value ?? []) as StoredAdvance[];
+
+/**
+ * Reserva lo que la intención adelantaba. No adelanta dos veces una cuota (si mientras tanto el club
+ * cargó el mismo adelanto) ni más de lo que entró: lo que quede afuera se marca como excedente.
+ */
+async function attachIntentAdvances(
+  tx: TenantTransaction,
+  organizationId: string,
+  intent: { accountId: string; advances: unknown },
+  paymentId: string,
+  amountCents: bigint,
+) {
+  const stored = storedAdvances(intent.advances);
+  if (stored.length === 0) return;
+  const taken = new Set(
+    (await listAdvances(tx, organizationId, { accountId: intent.accountId }))
+      .filter((a) => a.status !== 'RELEASED').map(slotKey),
+  );
+  let left = amountCents;
+  const quotes = [];
+  for (const a of stored) {
+    const cents = BigInt(a.amountCents);
+    if (taken.has(slotKey(a)) || cents > left) continue;
+    left -= cents;
+    quotes.push({ ...a, amountCents: cents, personName: null, disciplineName: null });
+  }
+  await attachAdvances(tx, organizationId, intent.accountId, paymentId, quotes);
+}
 
 export const providerReference = (paymentId: string) => `mp:${paymentId}`;
 
@@ -346,7 +396,10 @@ export async function applyProviderPayment(
       paidAt: payment.paidAt, externalReference: providerReference(payment.id),
     },
   });
+  await attachIntentAdvances(tx, organizationId, intent, created.id, created.amountCents);
   await allocateToCharges(tx, organizationId, intent.accountId, created.id, intent.chargeIds);
+  // Pago duplicado o deuda que cambió: la plata ya entró y queda identificada.
+  await flagExcess(tx, organizationId, created.id, 'ONLINE_EXCESS');
   await tx.paymentIntent.update({ where: { id: intent.id, organizationId }, data: { status: 'PAID' } });
   await audit(tx, organizationId, {
     userId: null, entity: 'payment', entityId: created.id, action: 'provider-payment', after: { amountCents: created.amountCents },

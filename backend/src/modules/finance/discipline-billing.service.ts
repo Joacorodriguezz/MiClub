@@ -104,13 +104,26 @@ const valueOf = (r: { valueType: 'PERCENT' | 'FIXED'; percentBp: number | null; 
 const monthLabel = (period: { year: number; month: number }) =>
   `${String(period.month).padStart(2, '0')}/${period.year}`;
 
+/** Un mes que se cotiza para una cuenta antes de emitirlo (adelanto de cuotas). `id` null si no hay período. */
+export interface QuoteTarget {
+  id: string | null;
+  year: number;
+  month: number;
+  dueDate: Date;
+  accountId: string;
+}
+
 export async function planDisciplineFees(
   tx: TenantTransaction,
   organizationId: string,
-  periodId: string,
+  target: string | QuoteTarget,
 ): Promise<DisciplineFeePlan> {
-  const period = await tx.billingPeriod.findFirst({ where: { organizationId, id: periodId } });
+  const period = typeof target === 'string'
+    ? await tx.billingPeriod.findFirst({ where: { organizationId, id: target } })
+    : target;
   if (!period) throw notFound('Período inexistente');
+  const periodId = period.id ?? '00000000-0000-0000-0000-000000000000';
+  const onlyAccount = typeof target === 'string' ? {} : { accountId: target.accountId };
   const dueDate = formatDateOnly(period.dueDate);
   const { first, last } = monthBounds(period.year, period.month);
   const firstDate = new Date(`${first}T00:00:00.000Z`);
@@ -118,7 +131,7 @@ export async function planDisciplineFees(
 
   const [people, joinedLaterCount, enrollments, prices, existing, scholarships, rules, settings] = await Promise.all([
     tx.person.findMany({
-      where: { organizationId, status: 'ACTIVE', joinedOn: { lte: lastDate }, account: { deletedAt: null } },
+      where: { organizationId, ...onlyAccount, status: 'ACTIVE', joinedOn: { lte: lastDate }, account: { deletedAt: null } },
       select: {
         id: true, accountId: true, firstName: true, lastName: true, categoryId: true, birthDate: true, joinedOn: true,
         account: { select: { name: true } }, category: { select: { name: true } },
@@ -128,7 +141,10 @@ export async function planDisciplineFees(
       where: { organizationId, status: 'ACTIVE', joinedOn: { gt: lastDate }, account: { deletedAt: null } },
     }),
     tx.enrollment.findMany({
-      where: { organizationId, startedOn: { lte: lastDate }, OR: [{ endedOn: null }, { endedOn: { gte: firstDate } }] },
+      where: {
+        organizationId, startedOn: { lte: lastDate }, OR: [{ endedOn: null }, { endedOn: { gte: firstDate } }],
+        ...(typeof target === 'string' ? {} : { person: { accountId: target.accountId } }),
+      },
       select: { id: true, personId: true, disciplineId: true, startedOn: true, endedOn: true, discipline: { select: { name: true } } },
     }),
     // El precio vigente al vencimiento; si todavía no regía, el primero cargado (igual que la emisión por cuenta).
@@ -139,7 +155,7 @@ export async function planDisciplineFees(
                CASE WHEN valid_from <= ${dueDate}::date THEN valid_from END DESC,
                valid_from ASC, created_at DESC`,
     tx.charge.findMany({
-      where: { organizationId, billingPeriodId: periodId, type: 'FEE' },
+      where: { organizationId, ...onlyAccount, billingPeriodId: periodId, type: 'FEE' },
       select: {
         personId: true, enrollmentId: true, disciplineId: true, accountId: true, amountCents: true,
         adjustments: { where: { type: 'VOID' }, select: { id: true } },

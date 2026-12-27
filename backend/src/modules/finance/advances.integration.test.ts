@@ -1,0 +1,318 @@
+import { randomBytes, randomUUID } from 'node:crypto';
+import type { Express } from 'express';
+import request from 'supertest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { createApp } from '../../app';
+import type { Services } from '../../config/services';
+import { createCrypto } from '../../infrastructure/crypto/crypto';
+import { type TenantTransaction, withTenant } from '../../infrastructure/database/tenant';
+import type { PaymentProvider, ProviderPayment } from '../../infrastructure/payments/provider';
+import { parseDateOnly, todayInArgentina } from '../../shared/utils/dates';
+import { adminClient, apiAs, createTokens, createUser, deleteOrganizations, runtimeClient, type TestUser } from '../../testing/helpers';
+import { applyProviderPayment, paymentLinks, startAccountCheckout } from '../payments/online.service';
+import { recordManualPayment, reverseManualPayment } from '../payments/payments.service';
+import { createAccount, createCategory, setPrice, updatePerson } from '../people/people.service';
+import { type AdvanceSlot, listAdvances } from './advances';
+import { advanceOptions, listPaymentReviews, releaseAdvance } from './advances.service';
+import { createBillingPeriod, issueBillingPeriod } from './billing-periods.service';
+import { createCharge, previewFees } from './fees.service';
+import { getAccountStatement } from './ledger.service';
+
+/**
+ * Adelanto de cuotas contra Postgres real. La temporada es la del año en curso, así que los meses se
+ * calculan desde hoy; en diciembre queda solo diciembre.
+ */
+const db = adminClient();
+const runtime = runtimeClient();
+const date = (value: string) => parseDateOnly(value, 'fecha');
+const [year, currentMonth] = todayInArgentina().split('-').map(Number) as [number, number];
+const orgs: string[] = [];
+const authUsers: string[] = [];
+const T = { timeout: 60_000 };
+const PRICE = 10_000n;
+
+const payments: PaymentProvider = {
+  authorizationUrl: () => '',
+  exchangeCode: async () => { throw new Error('no se usa'); },
+  refresh: async () => { throw new Error('no se usa'); },
+  createCheckout: async (_token, { intentId }) => ({ id: intentId, url: `https://mp.test/${intentId}` }),
+  getPayment: async () => null,
+  listPayments: async () => [],
+  verifyNotification: () => false,
+};
+const crypto = createCrypto(randomBytes(32).toString('base64'))!;
+const services: Services = { client: runtime, crypto, payments, ai: null, frontendUrl: 'https://miclub.test', wakeWorker: () => undefined };
+
+let app: Express;
+let tokens: Awaited<ReturnType<typeof createTokens>>;
+
+async function club() {
+  const org = await db.organization.create({ data: { name: 'Adelantos', slug: `adv-${randomUUID().slice(0, 12)}` } });
+  orgs.push(org.id);
+  const owner: TestUser = await createUser(tokens, 'duena');
+  authUsers.push(owner.authUserId);
+  const user = await db.user.create({ data: { authUserId: owner.authUserId, email: owner.email } });
+  await db.organizationMembership.create({ data: { organizationId: org.id, userId: user.id, role: 'OWNER' } });
+  await db.paymentIntegration.create({
+    data: {
+      organizationId: org.id, providerUserId: `mp-${randomUUID()}`, accessTokenEnc: crypto.encrypt('ACCESS', org.id),
+      tokenExpiresAt: new Date(Date.now() + 180 * 86400_000), connectedByUserId: user.id,
+    },
+  });
+  const as = <R>(fn: (tx: TenantTransaction) => Promise<R>) => withTenant(org.id, fn, runtime, { timeoutMs: 60_000 });
+  const category = (await as((tx) => createCategory(tx, org.id, { name: 'Activo', amountCents: PRICE, validFrom: date('2000-01-01') }, user.id))).id;
+  return { orgId: org.id, userId: user.id, as, category, api: apiAs(app, owner, org.id) };
+}
+type Club = Awaited<ReturnType<typeof club>>;
+
+let dni = 40_000_000;
+const member = (c: Club) =>
+  c.as(async (tx) => {
+    dni += 1;
+    const account = await createAccount(tx, c.orgId, {
+      people: [{ firstName: 'Ana', lastName: 'Adelanta', categoryId: c.category, dni: String(dni), joinedOn: date('2000-01-01') }],
+    }, c.userId);
+    return { accountId: account.id, personId: (await tx.person.findFirstOrThrow({ where: { accountId: account.id } })).id };
+  });
+
+const slot = (month: number): AdvanceSlot => ({ year, month, personId: null, disciplineId: null });
+
+const pay = (c: Club, accountId: string, amountCents: bigint, advance?: AdvanceSlot[], requestId?: string) =>
+  c.as((tx) => recordManualPayment(tx, c.orgId, {
+    accountId, amountCents, method: 'CASH', paidAt: null, externalReference: null, notes: null,
+    ...(advance ? { advance } : {}), ...(requestId ? { requestId } : {}),
+  }, c.userId));
+
+const issue = (c: Club, month: number) =>
+  c.as(async (tx) => {
+    const period = (await tx.billingPeriod.findFirst({ where: { organizationId: c.orgId, year, month } }))
+      ?? await createBillingPeriod(tx, c.orgId, { year, month, dueDate: date(`${year}-${String(month).padStart(2, '0')}-10`) });
+    const { items } = await previewFees(tx, c.orgId, period.id);
+    return issueBillingPeriod(tx, c.orgId, period.id, items, c.userId);
+  });
+
+const statement = (c: Club, accountId: string) => c.as((tx) => getAccountStatement(tx, c.orgId, accountId));
+
+const newPrice = (c: Club, amountCents: bigint) =>
+  c.as((tx) => setPrice(tx, c.orgId, c.category, amountCents, date(`${year}-01-01`), c.userId));
+
+const online = (c: Club, intentId: string, amountCents: bigint, id = randomUUID()) => {
+  const payment: ProviderPayment = {
+    id, status: 'APPROVED', amountCents, refundedCents: 0n, currency: 'ARS', paidAt: new Date(), externalReference: intentId,
+  };
+  return c.as((tx) => applyProviderPayment(tx, c.orgId, payment));
+};
+
+const checkout = async (c: Club, accountId: string, advance: AdvanceSlot[]) => {
+  await startAccountCheckout(services, c.orgId, accountId, undefined, (id) => id, advance);
+  return db.paymentIntent.findFirstOrThrow({ where: { accountId }, orderBy: { createdAt: 'desc' } });
+};
+
+beforeAll(async () => {
+  tokens = await createTokens();
+  app = createApp({ auth: { runtimeClient: runtime, keys: tokens.keys }, services });
+});
+
+afterAll(async () => {
+  await deleteOrganizations(db, orgs);
+  await db.user.deleteMany({ where: { authUserId: { in: authUsers } } });
+  await Promise.all([db.$disconnect(), runtime.$disconnect()]);
+});
+
+describe('adelanto de cuotas cargado por el club', () => {
+  it('sin decir qué se adelanta no se puede cobrar de más', T, async () => {
+    const c = await club();
+    const { accountId } = await member(c);
+    await expect(pay(c, accountId, PRICE)).rejects.toMatchObject({ status: 409 });
+    await expect(pay(c, accountId, PRICE - 1n, [slot(currentMonth)])).rejects.toMatchObject({ status: 409 });
+    await expect(pay(c, accountId, PRICE + 1n, [slot(currentMonth)])).rejects.toMatchObject({ status: 409 });
+    expect(await db.payment.count({ where: { accountId } })).toBe(0);
+  });
+
+  it('solo meses sin emitir de la temporada en curso', T, async () => {
+    const c = await club();
+    const { accountId } = await member(c);
+    const { options } = await c.as((tx) => advanceOptions(tx, c.orgId, accountId));
+    expect(options.map((o) => o.month)).toEqual(Array.from({ length: 13 - currentMonth }, (_, i) => currentMonth + i));
+    expect(options[0]).toMatchObject({ amountCents: PRICE, status: 'AVAILABLE' });
+    await expect(pay(c, accountId, PRICE, [{ ...slot(1), year: year + 1 }])).rejects.toMatchObject({ status: 409 });
+    await issue(c, currentMonth);
+    const after = await c.as((tx) => advanceOptions(tx, c.orgId, accountId));
+    expect(after.options.map((o) => o.month)).not.toContain(currentMonth);
+  });
+
+  it('queda reservado, no se consume en otra deuda y se aplica al emitir', T, async () => {
+    const c = await club();
+    const { accountId } = await member(c);
+    await pay(c, accountId, PRICE, [slot(currentMonth)]);
+    await c.as(async (tx) => {
+      await createCharge(tx, c.orgId, { accountId, type: 'EXTRAORDINARY', concept: 'Rifa', amountCents: 500n, dueDate: date(`${year}-01-01`) }, c.userId);
+    });
+    let s = await statement(c, accountId);
+    expect(s.totals).toMatchObject({ debtCents: 500n, creditCents: PRICE, advanceCents: PRICE });
+    expect(s.advances).toMatchObject([{ month: currentMonth, status: 'PENDING', amountCents: PRICE }]);
+    // Adelantar dos veces el mismo mes no.
+    await expect(pay(c, accountId, PRICE + 500n, [slot(currentMonth)])).rejects.toMatchObject({ status: 409 });
+
+    await issue(c, currentMonth);
+    await issue(c, currentMonth);
+    s = await statement(c, accountId);
+    expect(s.advances).toMatchObject([{ status: 'APPLIED', appliedCents: PRICE, heldCents: 0n }]);
+    expect(s.totals).toMatchObject({ debtCents: 500n, creditCents: 0n, advanceCents: 0n });
+  });
+
+  it('si el precio sube queda la diferencia; si baja, el sobrante espera una decisión', T, async () => {
+    const up = await club();
+    const a = await member(up);
+    await pay(up, a.accountId, PRICE, [slot(currentMonth)]);
+    await newPrice(up, PRICE + 2_000n);
+    await issue(up, currentMonth);
+    expect((await statement(up, a.accountId)).totals).toMatchObject({ debtCents: 2_000n, advanceCents: 0n });
+
+    const down = await club();
+    const b = await member(down);
+    await pay(down, b.accountId, PRICE, [slot(currentMonth)]);
+    await newPrice(down, PRICE - 3_000n);
+    await issue(down, currentMonth);
+    const s = await statement(down, b.accountId);
+    expect(s.advances).toMatchObject([{ status: 'SURPLUS', appliedCents: PRICE - 3_000n, heldCents: 3_000n }]);
+    expect(s.totals).toMatchObject({ debtCents: 0n, creditCents: 3_000n });
+    const review = await down.as((tx) => listPaymentReviews(tx, down.orgId));
+    expect(review.advances).toMatchObject([{ accountId: b.accountId, status: 'SURPLUS', heldCents: 3_000n }]);
+
+    await down.as((tx) => releaseAdvance(tx, down.orgId, b.accountId, review.advances[0]!.id, down.userId, 'Queda para otra cuota'));
+    expect((await statement(down, b.accountId)).totals).toMatchObject({ creditCents: 3_000n, advanceCents: 0n });
+  });
+
+  it('si la persona se da de baja el dinero queda visible', T, async () => {
+    const c = await club();
+    const { accountId, personId } = await member(c);
+    await pay(c, accountId, PRICE, [slot(currentMonth)]);
+    await c.as((tx) => updatePerson(tx, c.orgId, personId, { status: 'INACTIVE' }, c.userId));
+    const review = await c.as((tx) => listPaymentReviews(tx, c.orgId));
+    expect(review.advances).toMatchObject([{ accountId, status: 'NO_CHARGE', heldCents: PRICE }]);
+  });
+
+  it('anular el pago deshace el adelanto y lo ya aplicado', T, async () => {
+    const c = await club();
+    const { accountId } = await member(c);
+    const before = await pay(c, accountId, PRICE, [slot(currentMonth)]);
+    await c.as((tx) => reverseManualPayment(tx, c.orgId, accountId, before.payment.id, c.userId, 'Error'));
+    expect((await statement(c, accountId)).advances).toEqual([]);
+
+    const again = await pay(c, accountId, PRICE, [slot(currentMonth)]);
+    await issue(c, currentMonth);
+    expect((await statement(c, accountId)).totals.debtCents).toBe(0n);
+    await c.as((tx) => reverseManualPayment(tx, c.orgId, accountId, again.payment.id, c.userId, 'Error'));
+    const s = await statement(c, accountId);
+    expect(s.totals).toMatchObject({ debtCents: PRICE, creditCents: 0n, advanceCents: 0n });
+    expect(s.advances).toEqual([]);
+  });
+
+  it('un reintento con la misma clave no adelanta dos veces', T, async () => {
+    const c = await club();
+    const { accountId } = await member(c);
+    const key = randomUUID();
+    const first = await pay(c, accountId, PRICE, [slot(currentMonth)], key);
+    const second = await pay(c, accountId, PRICE, [slot(currentMonth)], key);
+    expect(second).toMatchObject({ replayed: true, payment: { id: first.payment.id } });
+    await expect(pay(c, accountId, PRICE, undefined, key)).rejects.toMatchObject({ status: 409 });
+    expect(await db.paymentAdvance.count({ where: { accountId } })).toBe(1);
+  });
+
+  it('emisión y pago a la vez: la cuota queda paga o el adelanto se rechaza, nunca plata perdida', T, async () => {
+    for (let round = 0; round < 4; round += 1) {
+      const c = await club();
+      const { accountId } = await member(c);
+      const [paid, issued] = await Promise.allSettled([pay(c, accountId, PRICE, [slot(currentMonth)]), issue(c, currentMonth)]);
+      expect(issued.status).toBe('fulfilled');
+      const s = await statement(c, accountId);
+      if (paid.status === 'fulfilled') {
+        expect(s.totals).toMatchObject({ debtCents: 0n, creditCents: 0n, advanceCents: 0n });
+      } else {
+        expect(paid.reason).toMatchObject({ status: 409 });
+        expect(s.totals).toMatchObject({ debtCents: PRICE, creditCents: 0n });
+      }
+    }
+  });
+
+  it('dos cargas simultáneas del mismo mes: entra una sola', T, async () => {
+    const c = await club();
+    const { accountId } = await member(c);
+    const results = await Promise.allSettled([pay(c, accountId, PRICE, [slot(currentMonth)]), pay(c, accountId, PRICE, [slot(currentMonth)])]);
+    expect(results.map((r) => r.status).sort()).toEqual(['fulfilled', 'rejected']);
+    expect(await db.paymentAdvance.count({ where: { accountId } })).toBe(1);
+  });
+});
+
+describe('adelanto pagando desde la app', () => {
+  it('el servidor calcula el importe y el adelanto se acredita una sola vez', T, async () => {
+    const c = await club();
+    const { accountId } = await member(c);
+    const intent = await checkout(c, accountId, [slot(currentMonth)]);
+    expect(intent.amountCents).toBe(PRICE);
+    // Tocar pagar dos veces vuelve al mismo checkout.
+    expect((await checkout(c, accountId, [slot(currentMonth)])).id).toBe(intent.id);
+    const id = randomUUID();
+    expect(await online(c, intent.id, PRICE, id)).toBe('recorded');
+    expect(await online(c, intent.id, PRICE, id)).toBe('unchanged');
+    const s = await statement(c, accountId);
+    expect(s.advances).toMatchObject([{ status: 'PENDING', amountCents: PRICE }]);
+    expect((await c.as((tx) => listPaymentReviews(tx, c.orgId))).excess).toEqual([]);
+  });
+
+  it('si el club cargó el mismo adelanto en efectivo, el pago online entra y queda para revisar', T, async () => {
+    const c = await club();
+    const { accountId } = await member(c);
+    const intent = await checkout(c, accountId, [slot(currentMonth)]);
+    await pay(c, accountId, PRICE, [slot(currentMonth)]);
+    expect(await online(c, intent.id, PRICE)).toBe('recorded');
+    expect(await db.paymentAdvance.count({ where: { accountId } })).toBe(1);
+    const { excess } = await c.as((tx) => listPaymentReviews(tx, c.orgId));
+    expect(excess).toMatchObject([{ accountId, reason: 'ONLINE_EXCESS', excessCents: PRICE }]);
+    await c.api.post(`/payments/${excess[0]!.paymentId}/review/resolve`, { reason: 'Se devuelve en caja' }).expect(200);
+    expect((await c.as((tx) => listPaymentReviews(tx, c.orgId))).excess).toEqual([]);
+  });
+
+  it('si el mes se emitió y se pagó antes de acreditarse, el dinero queda como sobrante', T, async () => {
+    const c = await club();
+    const { accountId } = await member(c);
+    const intent = await checkout(c, accountId, [slot(currentMonth)]);
+    await issue(c, currentMonth);
+    await pay(c, accountId, PRICE);
+    expect(await online(c, intent.id, PRICE)).toBe('recorded');
+    const review = await c.as((tx) => listPaymentReviews(tx, c.orgId));
+    expect(review.advances).toMatchObject([{ accountId, status: 'SURPLUS', heldCents: PRICE }]);
+    expect((await statement(c, accountId)).totals).toMatchObject({ debtCents: 0n, creditCents: PRICE });
+  });
+
+  it('link público y API del club: opciones, pago y libreta', T, async () => {
+    const c = await club();
+    const { accountId } = await member(c);
+    const link = (await c.as((tx) => paymentLinks(tx, services, c.orgId, [accountId]))).get(accountId)!;
+    const token = link.split('/').pop()!;
+    const open = await request(app).get(`/api/v1/public/pay/${token}`).expect(200);
+    expect(open.body.advanceOptions[0]).toMatchObject({ month: currentMonth, amountCents: Number(PRICE), status: 'AVAILABLE' });
+    await request(app).post(`/api/v1/public/pay/${token}/checkout`).send({ advance: [slot(currentMonth)] }).expect(200);
+
+    const options = await c.api.get(`/accounts/${accountId}/advance-options`).expect(200);
+    expect(options.body.year).toBe(year);
+    const res = await c.api.post(`/accounts/${accountId}/payments`, {
+      method: 'CASH', amountCents: Number(PRICE), externalReference: randomUUID(), advance: [slot(currentMonth)],
+    });
+    expect(res.status, JSON.stringify(res.body)).toBe(201);
+    const libreta = await c.api.get(`/accounts/${accountId}/libreta`).expect(200);
+    expect(libreta.body.advances).toMatchObject([{ month: currentMonth, status: 'PENDING' }]);
+  });
+
+  it('un club no puede adelantar ni ver adelantos de otro', T, async () => {
+    const [a, b] = [await club(), await club()];
+    const { accountId } = await member(a);
+    await pay(a, accountId, PRICE, [slot(currentMonth)]);
+    await expect(pay(b, accountId, PRICE, [slot(currentMonth)])).rejects.toMatchObject({ status: 404 });
+    expect(await b.as((tx) => listAdvances(tx, a.orgId))).toEqual([]);
+    expect(await b.as((tx) => tx.paymentAdvance.count())).toBe(0);
+    await b.api.get(`/accounts/${accountId}/advance-options`).expect(404);
+    expect((await b.as((tx) => listPaymentReviews(tx, b.orgId)))).toEqual({ excess: [], advances: [] });
+  });
+});

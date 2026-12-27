@@ -6,7 +6,7 @@ import { withMember } from '../../infrastructure/database/member';
 import { createPrismaClient } from '../../infrastructure/database/prismaClient';
 import { type TenantTransaction, withTenant } from '../../infrastructure/database/tenant';
 import { parseDateOnly } from '../../shared/utils/dates';
-import { adminClient, apiAs, createTokens, createUser, deleteOrganizations, runtimeClient, type TestUser } from '../../testing/helpers';
+import { adminClient, apiAs, createTokens, createUser, deleteOrganizations, runtimeClient, type TestUser, testDni } from '../../testing/helpers';
 import { recordManualPayment, reverseManualPayment } from '../payments/payments.service';
 import type { Permission } from '../memberships/permissions';
 import { createAccount, createCategory } from '../people/people.service';
@@ -71,7 +71,7 @@ async function fam(c: Club, w: World, label: string, kids: { first: string; birt
   return c.as(async (tx) => {
     const account = await createAccount(tx, c.orgId, {
       name: `Familia ${label}`, phone,
-      people: kids.map((k) => ({ firstName: k.first, lastName: label, categoryId: w.cat, birthDate: date(k.birth), joinedOn: date('2025-01-01') })),
+      people: kids.map((k) => ({ firstName: k.first, lastName: label, dni: testDni(), categoryId: w.cat, birthDate: date(k.birth), joinedOn: date('2025-01-01') })),
     }, c.userId);
     return { accountId: account.id, people: await tx.person.findMany({ where: { accountId: account.id }, orderBy: { firstName: 'asc' } }) };
   });
@@ -83,7 +83,7 @@ const issue = (c: Club, periodId: string) => c.as((tx) => issueDisciplineFees(tx
 const pay = (c: Club, accountId: string, amountCents: bigint, paidAt: string | null) =>
   c.as((tx) => recordManualPayment(tx, c.orgId, {
     accountId, amountCents, method: 'CASH', paidAt: paidAt ? new Date(paidAt) : null, externalReference: null, notes: null,
-  }, c.userId));
+  }, c.userId, { acceptExcess: true }));
 const enrollIn = (c: Club, personId: string, disciplineId: string, leagueId: string, startedOn: string) =>
   c.as((tx) => enroll(tx, c.orgId, personId, { disciplineId, leagueId, startedOn: date(startedOn) }, c.userId));
 

@@ -8,6 +8,7 @@ import { badRequest, HttpError } from '../../shared/errors/http-error';
 import { asyncHandler } from '../../shared/http/async-handler';
 import { serialize, tenantRoute } from '../../shared/http/routes';
 import { whatsappNumber } from '../../shared/utils/text';
+import { advanceList } from '../../shared/validation/advance';
 import { parseWith, text, uuid } from '../../shared/validation/body';
 import type { SessionAuth } from '../../shared/types/session-auth';
 import { listBalances } from '../finance/balances.service';
@@ -16,7 +17,7 @@ import {
 } from './online.service';
 
 const callback = z.object({ code: text(500), state: text(500) });
-const checkout = z.object({ chargeIds: z.array(uuid).min(1).max(200).optional() });
+const checkout = z.object({ chargeIds: z.array(uuid).min(1).max(200).optional(), advance: advanceList.optional() });
 const collection = z.object({ accountIds: z.array(uuid).min(1).max(500).optional() });
 
 const pesos = new Intl.NumberFormat('es-AR', { style: 'currency', currency: 'ARS' });
@@ -134,8 +135,8 @@ export function createPublicRouter(services: Services | undefined): Router {
     '/public/pay/:token/checkout',
     limit(10),
     asyncHandler(async (req, res) => {
-      const { chargeIds } = parseWith(checkout, req.body);
-      res.json(await startCheckout(services, req.params.token ?? '', chargeIds));
+      const { chargeIds, advance } = parseWith(checkout, req.body);
+      res.json(await startCheckout(services, req.params.token ?? '', chargeIds, advance));
     }),
   );
 

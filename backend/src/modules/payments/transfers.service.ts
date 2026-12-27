@@ -5,6 +5,7 @@ import { enqueue } from '../../infrastructure/jobs/queue';
 import { conflict, notFound } from '../../shared/errors/http-error';
 import { formatDateOnly } from '../../shared/utils/dates';
 import { normalizeText } from '../../shared/utils/text';
+import type { AdvanceSlot } from '../finance/advances';
 import { runAiTask } from '../ai/ai.service';
 import { audit, toJson } from '../audit/audit.service';
 import { listBalances } from '../finance/balances.service';
@@ -94,7 +95,7 @@ export async function confirmTransfer(
   tx: TenantTransaction,
   organizationId: string,
   id: string,
-  input: { accountId: string; remember: boolean },
+  input: { accountId: string; remember: boolean; advance?: AdvanceSlot[] },
   userId: string,
 ) {
   const transfer = await lockPending(tx, organizationId, id);
@@ -106,8 +107,11 @@ export async function confirmTransfer(
       // Mediodía en Argentina: la fecha no se corre.
       paidAt: new Date(transfer.occurredOn.getTime() + 15 * 3600_000),
       externalReference: transfer.externalReference, notes: transfer.description,
+      ...(input.advance ? { advance: input.advance } : {}),
     },
     userId,
+    // La transferencia ya entró: lo que sobre no se rechaza, queda para revisar.
+    { acceptExcess: true },
   );
   await tx.transfer.update({
     where: { id, organizationId },

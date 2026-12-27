@@ -7,6 +7,7 @@ import { requireAccount } from '../people/people.service';
 import { billsInMonth } from './billing-months';
 import { type ChargeToIssue, defaultChargeConcept } from './billing-periods.service';
 import { getJoinProration } from './collection-rules.service';
+import type { QuoteTarget } from './discipline-billing.service';
 import { allocateOpenBalance, lockAccount } from './ledger.service';
 import { chargeForJoin, prorationLabel } from './proration';
 
@@ -35,16 +36,20 @@ export interface FeePreview {
 export async function previewFees(
   tx: TenantTransaction,
   organizationId: string,
-  periodId: string,
+  target: string | QuoteTarget,
 ): Promise<FeePreview> {
-  const period = await tx.billingPeriod.findFirst({ where: { organizationId, id: periodId } });
+  const period = typeof target === 'string'
+    ? await tx.billingPeriod.findFirst({ where: { organizationId, id: target } })
+    : target;
   if (!period) throw notFound('Período inexistente');
+  const periodId = period.id ?? '00000000-0000-0000-0000-000000000000';
+  const onlyAccount = typeof target === 'string' ? {} : { accountId: target.accountId };
   const dueDate = formatDateOnly(period.dueDate);
   const lastDay = new Date(Date.UTC(period.year, period.month, 0));
 
   const [people, prices, issued, joinedLaterCount] = await Promise.all([
     tx.person.findMany({
-      where: { organizationId, status: 'ACTIVE', joinedOn: { lte: lastDay }, account: { deletedAt: null } },
+      where: { organizationId, ...onlyAccount, status: 'ACTIVE', joinedOn: { lte: lastDay }, account: { deletedAt: null } },
       orderBy: [{ lastName: 'asc' }, { firstName: 'asc' }],
       select: {
         accountId: true, firstName: true, categoryId: true, joinedOn: true,
@@ -59,7 +64,7 @@ export async function previewFees(
                CASE WHEN valid_from <= ${dueDate}::date THEN valid_from END DESC,
                valid_from ASC, created_at DESC`,
     tx.charge.findMany({
-      where: { organizationId, billingPeriodId: periodId, type: 'FEE' },
+      where: { organizationId, ...onlyAccount, billingPeriodId: periodId, type: 'FEE' },
       select: { accountId: true },
     }),
     tx.person.count({

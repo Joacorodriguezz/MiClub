@@ -1,13 +1,15 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import type { Services } from '../../config/services';
-import type { TenantTransaction } from '../../infrastructure/database/tenant';
+import { type TenantTransaction, withTenant } from '../../infrastructure/database/tenant';
 import { HttpError, notFound } from '../../shared/errors/http-error';
 import { asyncHandler } from '../../shared/http/async-handler';
 import { serialize } from '../../shared/http/routes';
 import type { SessionAuth } from '../../shared/types/session-auth';
+import { advanceList } from '../../shared/validation/advance';
 import { parseWith, uuid } from '../../shared/validation/body';
 import { parseUuid } from '../../shared/validation/ids';
+import { advanceOptions } from '../finance/advances.service';
 import { getAccountStatement } from '../finance/ledger.service';
 import { getAccountLibreta, getPersonLibreta, yearQuery } from '../finance/libreta.service';
 import { startAccountCheckout } from '../payments/online.service';
@@ -15,7 +17,7 @@ import { authenticate } from '../auth/authenticate';
 import { getMember, requireMember } from '../auth/requireMember';
 import { sendAuthError } from '../auth/requireTenant';
 
-const checkout = z.object({ chargeIds: z.array(uuid).min(1).max(200).optional() });
+const checkout = z.object({ chargeIds: z.array(uuid).min(1).max(200).optional(), advance: advanceList.optional() });
 
 /**
  * La cuenta del socio: `/api/v1/me/...`, SOLO LECTURA sobre el ledger (el único camino de
@@ -107,7 +109,11 @@ export function createMemberRouter(services: Services | undefined, auth?: Sessio
       const s = await member.run((tx) => statementOf(tx, member.organizationId, accountId));
       res.json(serialize({
         status: s.status,
-        totals: { debtCents: s.totals.debtCents, overdueCents: s.totals.overdueCents, creditCents: s.totals.creditCents },
+        totals: {
+          debtCents: s.totals.debtCents, overdueCents: s.totals.overdueCents, creditCents: s.totals.creditCents,
+          advanceCents: s.totals.advanceCents,
+        },
+        advances: s.advances,
         charges: s.charges.map(publicCharge),
         payments: s.payments.map(publicPayment),
       }));
@@ -162,6 +168,23 @@ export function createMemberRouter(services: Services | undefined, auth?: Sessio
     }),
   );
 
+  /** Las cuotas que la cuenta puede adelantar, con su precio. */
+  router.get(
+    '/me/accounts/:accountId/advance-options',
+    guard,
+    asyncHandler(async (req, res) => {
+      const member = getMember(req);
+      if (!services) throw new HttpError(503, 'Servicio no configurado');
+      const accountId = parseUuid(req.params.accountId, 'accountId');
+      // Primero se comprueba, como socio y con RLS, que la cuenta es suya. El precio lo calcula el club
+      // (el socio no lee precios ni becas) y solo sale el importe.
+      await member.run((tx) => statementOf(tx, member.organizationId, accountId));
+      res.json(serialize(await withTenant(
+        member.organizationId, (tx) => advanceOptions(tx, member.organizationId, accountId), services.client,
+      )));
+    }),
+  );
+
   /** Inicia el pago de la cuenta propia reutilizando el flujo del link de pago. */
   router.post(
     '/me/accounts/:accountId/checkout',
@@ -170,12 +193,12 @@ export function createMemberRouter(services: Services | undefined, auth?: Sessio
       const member = getMember(req);
       if (!services) throw new HttpError(503, 'Servicio no configurado');
       const accountId = parseUuid(req.params.accountId, 'accountId');
-      const { chargeIds } = parseWith(checkout, req.body);
+      const { chargeIds, advance } = parseWith(checkout, req.body);
       // Primero se comprueba, como socio y con RLS, que la cuenta es suya.
       await member.run((tx) => statementOf(tx, member.organizationId, accountId));
       const result = await startAccountCheckout(
         services, member.organizationId, accountId, chargeIds,
-        (intentId) => `${services.frontendUrl}/socio?volver=${intentId}`,
+        (intentId) => `${services.frontendUrl}/socio?volver=${intentId}`, advance,
       );
       res.json(result);
     }),

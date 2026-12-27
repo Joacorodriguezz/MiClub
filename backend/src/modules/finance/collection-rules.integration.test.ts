@@ -7,7 +7,7 @@ import { type TenantTransaction, withTenant } from '../../infrastructure/databas
 import { drainJobs, enqueueLateFees } from '../../infrastructure/jobs/queue';
 import { createJobHandlers } from '../../jobs';
 import { parseDateOnly } from '../../shared/utils/dates';
-import { adminClient, apiAs, createTokens, createUser, deleteOrganizations, runtimeClient, type TestUser } from '../../testing/helpers';
+import { adminClient, apiAs, createTokens, createUser, deleteOrganizations, runtimeClient, type TestUser, testDni } from '../../testing/helpers';
 import { recordManualPayment, reverseManualPayment } from '../payments/payments.service';
 import { createAccount, createCategory } from '../people/people.service';
 import { endEnrollment, enroll } from '../sports/enrollments.service';
@@ -48,7 +48,7 @@ const member = (c: Club, first = 'Ana', joinedOn = '2090-01-01') =>
   c.as(async (tx) => {
     const account = await createAccount(tx, c.orgId, {
       name: `Familia ${first}`,
-      people: [{ firstName: first, lastName: 'Regla', categoryId: c.category, joinedOn: date(joinedOn), birthDate: date('2085-05-05') }],
+      people: [{ firstName: first, lastName: 'Regla', dni: testDni(), categoryId: c.category, joinedOn: date(joinedOn), birthDate: date('2085-05-05') }],
     }, c.userId);
     return { accountId: account.id, personId: (await tx.person.findFirstOrThrow({ where: { accountId: account.id } })).id };
   });
@@ -72,7 +72,7 @@ const fees = (accountId: string) => db.charge.findMany({ where: { accountId, typ
 const pay = (c: Club, accountId: string, amountCents: bigint, paidAt: string) =>
   c.as((tx) => recordManualPayment(tx, c.orgId, {
     accountId, amountCents, method: 'CASH', paidAt: new Date(paidAt), externalReference: null, notes: null,
-  }, c.userId));
+  }, c.userId, { acceptExcess: true }));
 const statement = (c: Club, accountId: string, today: string) => c.as((tx) => getAccountStatement(tx, c.orgId, accountId, today));
 
 afterAll(async () => {

@@ -27,6 +27,12 @@ export const ROUTE_MATRIX: Record<string, Access> = {
   'GET /imports/:id': 'members.edit',
   'PUT /imports/:id/plan': 'members.edit',
   'POST /imports/:id/confirm': 'members.edit',
+  'PUT /imports/:id/rows/:row/dni': 'members.edit',
+  'GET /payments/review': 'finance.view',
+  'POST /payments/:id/review/resolve': 'payments.record',
+  'GET /accounts/:accountId/advance-options': 'finance.view',
+  'POST /accounts/:accountId/advances/:advanceId/release': 'payments.record',
+  'GET /people/missing-dni': 'members.view',
   // Deudas y pagos
   'GET /dashboard': 'finance.view',
   'GET /home': 'finance.view',

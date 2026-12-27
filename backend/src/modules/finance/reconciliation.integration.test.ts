@@ -81,7 +81,7 @@ describe('los números cierran sobre todo el seed', () => {
     }
     // 5. Saldo a favor: pagos mayores a lo que se debe.
     for (const accountId of pick(100, 10)) {
-      await as((tx) => recordManualPayment(tx, org.id, { accountId, amountCents: 50_000_000n, method: 'CASH', paidAt: new Date('2026-12-04T15:00:00.000Z'), externalReference: null, notes: null }, user.id));
+      await as((tx) => recordManualPayment(tx, org.id, { accountId, amountCents: 50_000_000n, method: 'CASH', paidAt: new Date('2026-12-04T15:00:00.000Z'), externalReference: null, notes: null }, user.id, { acceptExcess: true }));
     }
     // 6. Inscripciones cerradas antes de hoy: su deuda sigue contando.
     await db.$executeRaw`UPDATE enrollments SET ended_on = '2026-10-31' WHERE id IN (

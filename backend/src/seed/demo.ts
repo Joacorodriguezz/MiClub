@@ -177,8 +177,8 @@ async function seedClubContent(
           phone: '221 000 1001', email: mail('familia.ibarra'),
           people: [
             { firstName: 'Marcela', lastName: 'Ibarra', categoryId: activo.id, dni: dni(), joinedOn },
-            { firstName: 'Tomás', lastName: 'Ibarra', categoryId: cadete.id, birthDate: day(year - 12, 5, 3), joinedOn },
-            { firstName: 'Lola', lastName: 'Ibarra', categoryId: cadete.id, birthDate: day(year - 9, 9, 21), joinedOn },
+            { firstName: 'Tomás', lastName: 'Ibarra', categoryId: cadete.id, birthDate: day(year - 12, 5, 3), dni: dni(), joinedOn },
+            { firstName: 'Lola', lastName: 'Ibarra', categoryId: cadete.id, birthDate: day(year - 9, 9, 21), dni: dni(), joinedOn },
           ],
         }, actorUserId);
         accounts.push({ id: account.id, payPattern: FAMILY_PATTERN });

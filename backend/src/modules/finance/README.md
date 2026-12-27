@@ -87,3 +87,22 @@ Las reglas están en el doc 02. Montos en centavos, porcentajes en puntos básic
 El resumen de emisión suma `deferredCount` y, en el modo por disciplinas, `items[].proration`
 (`{ days, monthDays, fullCents }` o `null`). En el estado de cuenta un recargo es un cargo `type: LATE_FEE` con
 `lateFee: { sourceChargeId, sourcePaidInTime }`. `late-fees.service.ts` lo aplica desde el job `finance.late-fees`.
+
+### Adelanto de cuotas y revisión de pagos
+
+Las reglas están en el doc 02. `advance` es `[{ year, month, personId?, disciplineId? }]`: el importe nunca viaja.
+
+| Método | Ruta | Permiso | Qué hace |
+|---|---|---|---|
+| GET | `/accounts/:accountId/advance-options` | `finance.view` | `{ year, options: [{ year, month, personId, disciplineId, personName, disciplineName, amountCents, status: AVAILABLE\|ADVANCED }] }` |
+| POST | `/accounts/:accountId/payments` | `payments.record` | acepta `advance` |
+| POST | `/transfers/:id/confirm` | `transfers.reconcile` | acepta `advance` |
+| POST | `/accounts/:accountId/advances/:advanceId/release` | `payments.record` | `{ reason }`: el sobrante vuelve a ser saldo a favor |
+| GET | `/payments/review` | `finance.view` | `{ excess: [...], advances: [...] }` |
+| POST | `/payments/:id/review/resolve` | `payments.record` | `{ reason }` |
+
+Socio: `GET /me/accounts/:accountId/advance-options` y `POST .../checkout` con `advance`. Link público: `GET
+/public/pay/:token` trae `advanceOptions` y `advances`; `POST .../checkout` acepta `advance`. El estado de cuenta y la
+libreta traen `advances: [{ id, paymentId, year, month, personId, disciplineId, personName, disciplineName,
+amountCents, appliedCents, heldCents, status: PENDING\|APPLIED\|SURPLUS\|NO_CHARGE\|RELEASED }]` y el estado de cuenta
+suma `totals.advanceCents`.

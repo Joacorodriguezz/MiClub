@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import type { Services } from '../../config/services';
 import { tenantRoute } from '../../shared/http/routes';
+import { advanceList } from '../../shared/validation/advance';
 import { cents, dateOnly, optionalText, parseWith, text, uuid } from '../../shared/validation/body';
 import { parseUuid } from '../../shared/validation/ids';
 import { aiMetrics } from '../ai/ai.service';
@@ -14,7 +15,7 @@ const newTransfers = z.object({
     .min(1)
     .max(200, 'hasta 200 por vez'),
 });
-const confirmation = z.object({ accountId: uuid, remember: z.boolean().default(true) });
+const confirmation = z.object({ accountId: uuid, remember: z.boolean().default(true), advance: advanceList.optional() });
 
 /** Conciliación de transferencias (IA-2). Sugerir es del sistema; aplicar, de una persona. */
 export function createTransfersRouter(services: Services | undefined, auth?: SessionAuth): Router {

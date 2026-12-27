@@ -21,6 +21,7 @@ const NOTICES = {
 
 const sheetsOf = (batch: ImportBatch) => batch.rows as unknown as Sheet[];
 const planOf = (batch: ImportBatch) => batch.plan as unknown as Plan;
+const correctionsOf = (batch: ImportBatch) => (batch.dniCorrections ?? {}) as Record<string, string>;
 
 export async function findBatch(tx: TenantTransaction, organizationId: string, id: string): Promise<ImportBatch> {
   const batch = await tx.importBatch.findFirst({ where: { organizationId, id } });
@@ -78,7 +79,10 @@ export async function previewBatch(tx: TenantTransaction, organizationId: string
     sheets: sheets.map((s) => ({ name: s.name, rowCount: s.rows.length, head: s.rows.slice(0, 8) })),
   };
   if (batch.status === 'CONFIRMED' || problem) return { ...base, preview: null };
-  return { ...base, preview: applyPlan(sheets, plan, await existingDnis(tx, organizationId), todayInArgentina()) };
+  return {
+    ...base,
+    preview: applyPlan(sheets, plan, await existingDnis(tx, organizationId), todayInArgentina(), correctionsOf(batch)),
+  };
 }
 
 async function existingDnis(tx: TenantTransaction, organizationId: string): Promise<Set<string>> {
@@ -100,6 +104,18 @@ export async function correctPlan(tx: TenantTransaction, organizationId: string,
   return tx.importBatch.update({
     where: { id, organizationId }, data: { plan: toJson(plan), status: 'READY', report: { correctedColumns: corrected } },
   });
+}
+
+/** Una persona corrige el DNI de una fila del archivo. Vacío deshace la corrección. */
+export async function correctRowDni(tx: TenantTransaction, organizationId: string, id: string, row: number, dni: string) {
+  await tx.$queryRaw`SELECT id FROM import_batches WHERE id = ${id}::uuid AND organization_id = ${organizationId}::uuid FOR UPDATE`;
+  const batch = await findBatch(tx, organizationId, id);
+  if (batch.status === 'CONFIRMED') throw conflict('La importación ya se confirmó');
+  if (!sheetsOf(batch)[planOf(batch).sheet]?.rows[row]) throw badRequest('La fila no existe');
+  const corrections = { ...correctionsOf(batch) };
+  if (dni.trim()) corrections[row] = dni.trim();
+  else delete corrections[row];
+  return tx.importBatch.update({ where: { id, organizationId }, data: { dniCorrections: corrections } });
 }
 
 /**
@@ -165,9 +181,11 @@ export async function confirmBatch(
     excludedByUser: preview.people.length - people.length,
     // Sin el contenido de la fila: son datos de personas que no entraron.
     discarded: preview.discarded.map(({ row, reason }) => ({ row: row + 1, reason })),
+    // Socios que quedaron afuera por el DNI: hay que cargarlos aparte.
+    pending: preview.pending.map(({ row, reason }) => ({ row: row + 1, reason })),
   };
   await tx.importBatch.update({
-    where: { id, organizationId }, data: { status: 'CONFIRMED', confirmedAt: new Date(), rows: [], report },
+    where: { id, organizationId }, data: { status: 'CONFIRMED', confirmedAt: new Date(), rows: [], dniCorrections: {}, report },
   });
   await audit(tx, organizationId, { userId, entity: 'import', entityId: id, action: 'confirm', after: report });
   return report;

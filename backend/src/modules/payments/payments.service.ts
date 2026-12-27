@@ -1,6 +1,8 @@
 import type { Payment, PaymentMethod } from '@prisma/client';
 import type { TenantTransaction } from '../../infrastructure/database/tenant';
 import { conflict, isUniqueViolation, notFound } from '../../shared/errors/http-error';
+import { type AdvanceSlot, flagExcess, slotKey } from '../finance/advances';
+import { attachAdvances, checkAmountCovers, resolveAdvances } from '../finance/advances.service';
 import type { Allocation } from '../finance/allocation';
 import { requireAccount } from '../people/people.service';
 import { allocateOpenBalance, allocateToCharges, lockAccount } from '../finance/ledger.service';
@@ -16,6 +18,8 @@ export interface NewManualPayment {
   notes: string | null;
   /** Cargo a cancelar primero. Lo que sobre se aplica del más viejo al más nuevo. */
   chargeId?: string;
+  /** Cuotas futuras que este pago adelanta. */
+  advance?: AdvanceSlot[];
 }
 
 export interface RecordedPayment {
@@ -47,8 +51,9 @@ export function samePayment(
 
 /**
  * Registra un pago manual (efectivo, transferencia) y lo aplica a los cargos
- * abiertos de la cuenta, de los más viejos a los más nuevos. Lo que sobra queda
- * como saldo a favor y se aplica cuando se emitan cargos nuevos.
+ * abiertos de la cuenta, de los más viejos a los más nuevos. No se paga de más: un
+ * importe mayor a la deuda exige decir qué cuotas se adelantan (`checkAmountCovers`).
+ * Con `acceptExcess` (una transferencia que ya entró) se acepta y queda para revisar.
  *
  * Con `requestId` (Idempotency-Key) es idempotente: un reintento con la misma
  * clave y los mismos datos devuelve el pago ya registrado y sus aplicaciones.
@@ -61,6 +66,7 @@ export async function recordManualPayment(
   organizationId: string,
   input: NewManualPayment,
   recordedByUserId: string | null,
+  options: { acceptExcess?: boolean } = {},
 ): Promise<RecordedPayment> {
   await requireAccount(tx, organizationId, input.accountId);
   await lockAccount(tx, input.accountId);
@@ -71,11 +77,12 @@ export async function recordManualPayment(
   if (input.requestId) {
     const existing = await tx.payment.findFirst({
       where: { organizationId, requestId: input.requestId },
-      include: { allocations: { orderBy: { createdAt: 'asc' } } },
+      include: { allocations: { orderBy: { createdAt: 'asc' } }, advances: true },
     });
     if (existing) {
-      const { allocations, ...payment } = existing;
-      if (!samePayment(payment, input)) {
+      const { allocations, advances: advanced = [], ...payment } = existing;
+      const sameAdvances = advanced.map(slotKey).sort().join() === (input.advance ?? []).map(slotKey).sort().join();
+      if (!samePayment(payment, input) || !sameAdvances) {
         throw conflict(
           'La Idempotency-Key ya se usó para un pago con otros datos (cuenta, monto, método, fecha, referencia o notas)',
         );
@@ -92,9 +99,13 @@ export async function recordManualPayment(
     }
   }
 
-  const { chargeId, ...data } = input;
+  const { chargeId, advance, ...data } = input;
   if (chargeId && !(await tx.charge.findFirst({ where: { organizationId, accountId: input.accountId, id: chargeId } }))) {
     throw notFound('Cargo inexistente en esta cuenta');
+  }
+  const quotes = await resolveAdvances(tx, organizationId, input.accountId, advance ?? []);
+  if (quotes.length > 0 || !options.acceptExcess) {
+    await checkAmountCovers(tx, organizationId, input.accountId, input.amountCents, quotes, options.acceptExcess);
   }
   let payment: Payment;
   try {
@@ -108,9 +119,12 @@ export async function recordManualPayment(
     throw err;
   }
 
+  // Antes de aplicar: lo adelantado queda reservado.
+  await attachAdvances(tx, organizationId, input.accountId, payment.id, quotes);
   const allocations = await allocateToCharges(
     tx, organizationId, input.accountId, payment.id, chargeId ? [chargeId] : [],
   );
+  if (options.acceptExcess) await flagExcess(tx, organizationId, payment.id, 'TRANSFER_EXCESS');
   return { payment, allocations, replayed: false };
 }
 

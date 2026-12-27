@@ -5,7 +5,7 @@ import { createApp } from '../../app';
 import { withMember } from '../../infrastructure/database/member';
 import { type TenantTransaction, withTenant } from '../../infrastructure/database/tenant';
 import { parseDateOnly } from '../../shared/utils/dates';
-import { adminClient, apiAs, createTokens, createUser, deleteOrganizations, runtimeClient, type TestUser } from '../../testing/helpers';
+import { adminClient, apiAs, createTokens, createUser, deleteOrganizations, runtimeClient, type TestUser, testDni } from '../../testing/helpers';
 import { createBillingPeriod } from '../finance/billing-periods.service';
 import { disciplineSummary, listDebtors } from '../finance/debtors.service';
 import { issueDisciplineFees, planDisciplineFees } from '../finance/discipline-billing.service';
@@ -97,7 +97,7 @@ describe('categorías por liga y temporada', () => {
 
     const person = await asA(async (tx) => {
       const account = await createAccount(tx, orgA, {
-        people: [{ firstName: 'Tomás', lastName: 'Ibarra', categoryId: ids.activo, birthDate: date('2013-06-01'), joinedOn: date('2026-01-01') }],
+        people: [{ firstName: 'Tomás', lastName: 'Ibarra', dni: testDni(), categoryId: ids.activo, birthDate: date('2013-06-01'), joinedOn: date('2026-01-01') }],
       }, userA);
       const p = await tx.person.findFirstOrThrow({ where: { accountId: account.id } });
       await enroll(tx, orgA, p.id, { disciplineId: ids.futbol, leagueId: ids.regional, startedOn: date('2026-03-01') }, userA);
@@ -123,7 +123,7 @@ describe('categorías por liga y temporada', () => {
   it('la fecha de nacimiento es obligatoria para inscribirse, en la API y en la base', { timeout: TEST_TIMEOUT }, async () => {
     const person = await asA(async (tx) => {
       const account = await createAccount(tx, orgA, {
-        people: [{ firstName: 'Sin', lastName: 'Fecha', categoryId: ids.activo, joinedOn: date('2026-01-01') }],
+        people: [{ firstName: 'Sin', lastName: 'Fecha', dni: testDni(), categoryId: ids.activo, joinedOn: date('2026-01-01') }],
       }, userA);
       return tx.person.findFirstOrThrow({ where: { accountId: account.id } });
     });
@@ -196,7 +196,7 @@ async function family(label: string, people: { first: string; birth: string; cat
   return asA(async (tx) => {
     const account = await createAccount(tx, orgA, {
       name: `Familia ${label}`,
-      people: people.map((p) => ({ firstName: p.first, lastName: label, categoryId: p.categoryId, birthDate: date(p.birth), joinedOn: date('2025-01-01') })),
+      people: people.map((p) => ({ firstName: p.first, lastName: label, dni: testDni(), categoryId: p.categoryId, birthDate: date(p.birth), joinedOn: date('2025-01-01') })),
     }, userA);
     const found = await tx.person.findMany({ where: { accountId: account.id }, orderBy: { firstName: 'asc' } });
     return { accountId: account.id, people: found };
@@ -544,8 +544,8 @@ describe('aislamiento entre clubes y rol del socio', () => {
         const category = await createCategory(tx, legacy.orgId, { name: 'Activo', amountCents: 8_000n, validFrom: date('2026-01-01') }, legacy.userId);
         await setPrice(tx, legacy.orgId, category.id, 9_000n, date('2026-06-01'), legacy.userId);
         await createAccount(tx, legacy.orgId, { people: [
-          { firstName: 'A', lastName: 'Uno', categoryId: category.id, joinedOn: date('2026-01-01') },
-          { firstName: 'B', lastName: 'Uno', categoryId: category.id, joinedOn: date('2026-01-01') },
+          { firstName: 'A', lastName: 'Uno', dni: testDni(), categoryId: category.id, joinedOn: date('2026-01-01') },
+          { firstName: 'B', lastName: 'Uno', dni: testDni(), categoryId: category.id, joinedOn: date('2026-01-01') },
         ] }, legacy.userId);
         const p = await createBillingPeriod(tx, legacy.orgId, { year: 2026, month: 7, dueDate: date('2026-07-10') });
         const preview = await previewFees(tx, legacy.orgId, p.id);
@@ -611,9 +611,9 @@ describe('API HTTP', () => {
     const prices = (await ok(api.get(`/disciplines/${futbol}/prices`))).categories;
     expect(prices[0]).toMatchObject({ categoryName: 'Activo', currentPriceCents: 20000, currentMonths: [3, 4, 5, 6, 7, 8, 9, 10, 11, 12] });
 
-    const account = await ok(api.post('/accounts', { people: [{ firstName: 'Ana', lastName: 'Paz', categoryId: category, birthDate: '2014-02-02', joinedOn: '2026-01-01' }] }), 201);
+    const account = await ok(api.post('/accounts', { people: [{ firstName: 'Ana', lastName: 'Paz', dni: testDni(), categoryId: category, birthDate: '2014-02-02', joinedOn: '2026-01-01' }] }), 201);
     const personId = (await ok(api.get(`/accounts/${account.id}`))).people[0].id;
-    const noBirth = await ok(api.post('/accounts', { people: [{ firstName: 'Sin', lastName: 'Fecha', categoryId: category, joinedOn: '2026-01-01' }] }), 201);
+    const noBirth = await ok(api.post('/accounts', { people: [{ firstName: 'Sin', lastName: 'Fecha', dni: testDni(), categoryId: category, joinedOn: '2026-01-01' }] }), 201);
     const noBirthPerson = (await ok(api.get(`/accounts/${noBirth.id}`))).people[0].id;
     await ok(api.post(`/people/${noBirthPerson}/enrollments`, { disciplineId: futbol, leagueId: liga }), 400);
     await ok(api.patch(`/people/${personId}`, { birthDate: null }), 200); // todavía sin inscripciones: se puede

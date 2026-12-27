@@ -1366,3 +1366,31 @@ el descuento fijo no se prorratea.
 - **Corregido:** <qué estaba mal: alucinación, ineficiencia, riesgo de seguridad>
 - **Descartado:** <qué se rechazó y con qué argumento>
 ```
+
+---
+
+## AID-055 · DNI obligatorio y adelanto de cuotas
+
+**Fecha:** 2026-12-27 · **Responsable:** Joaquín (asistido por IA)
+
+**Problema abordado**
+El dueño decidió que todo socio tiene DNI y que no existe «pagar de más», sino adelantar cuotas, pagando desde la app o
+en el club.
+
+**Prompt / Herramienta**
+Claude Code (Sonnet): implementar las dos decisiones en backend y API, con el menor cambio posible al ledger.
+
+**Salida de la IA**
+El adelanto no es una aplicación de pago: es una reserva (`payment_advances`) que el reparto FIFO respeta y que se cruza
+con su cuota dentro de `allocateOpenBalances`, el único lugar por donde pasan todas las aplicaciones. Cargos, pagos y
+aplicaciones no cambian; los cruces, liberaciones y revisiones son tablas nuevas. El precio se cotiza con las mismas
+funciones de la emisión sobre un mes sin emitir. El DNI se exige en la aplicación (la columna sigue nulable por los
+socios que ya existen).
+
+**Validación y corrección humana**
+- **Aceptado:** pendiente de revisión humana del PR.
+- **Corregido:** —
+- **Descartado:** un contraasiento o un cargo por adelantado (emitir antes de tiempo falsea la deuda y la emisión);
+  `NOT NULL` en `people.dni` (rompería a los socios sin DNI).
+- **Criterios que el dueño puede cambiar:** al adelantar se exige cancelar toda la deuda; la temporada llega hasta
+  diciembre del año en curso; el documento extranjero admite hasta tres letras.

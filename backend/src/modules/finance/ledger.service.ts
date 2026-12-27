@@ -2,6 +2,7 @@ import type { AdjustmentKind, ChargeAdjustmentType, PaymentMethod } from '@prism
 import type { TenantTransaction } from '../../infrastructure/database/tenant';
 import { formatDateOnly, todayInArgentina } from '../../shared/utils/dates';
 import { CURRENCY } from '../../shared/utils/money';
+import { type AdvanceView, heldByPayment, listAdvances, slotKey } from './advances';
 import { compareCharges } from './charge-order';
 import {
   allocateFifo,
@@ -67,6 +68,10 @@ export async function allocateOpenBalances(
       dueDate: true,
       createdAt: true,
       concept: true,
+      type: true,
+      personId: true,
+      disciplineId: true,
+      billingPeriod: { select: { year: true, month: true } },
       discipline: { select: { name: true } },
       amountCents: true,
       allocations: effectiveAllocations,
@@ -74,18 +79,22 @@ export async function allocateOpenBalances(
     },
   })).sort(compareCharges);
 
+  const available = new Map(payments.map((p) => [p.id, p.amountCents - sum(p.allocations.map((a) => a.amountCents))]));
+  const outstanding = new Map(charges.map((c) => [
+    c.id,
+    c.amountCents - sum(c.adjustments.map((a) => a.amountCents)) - sum(c.allocations.map((a) => a.amountCents)),
+  ]));
+
+  // Primero los adelantos cuya cuota ya se emitió: van a su cuota, y solo a esa.
+  const advanced = await settleAdvances(tx, organizationId, payments.map((p) => p.id), charges, available, outstanding);
+  const held = await heldByPayment(tx, organizationId, payments.map((p) => p.id));
+
   const allocations = allocateFifoByAccount(
-    payments.map((p) => ({
-      accountId: p.accountId,
-      id: p.id,
-      availableCents: p.amountCents - sum(p.allocations.map((a) => a.amountCents)),
-    })),
-    charges.map((c) => ({
-      accountId: c.accountId,
-      id: c.id,
-      outstandingCents:
-        c.amountCents - sum(c.adjustments.map((a) => a.amountCents)) - sum(c.allocations.map((a) => a.amountCents)),
-    })),
+    payments.map((p) => {
+      const free = available.get(p.id)! - (held.get(p.id) ?? 0n);
+      return { accountId: p.accountId, id: p.id, availableCents: free > 0n ? free : 0n };
+    }),
+    charges.map((c) => ({ accountId: c.accountId, id: c.id, outstandingCents: outstanding.get(c.id)! })),
   );
 
   if (allocations.length > 0) {
@@ -94,6 +103,53 @@ export async function allocateOpenBalances(
     });
   }
 
+  return [...advanced, ...allocations];
+}
+
+/**
+ * Cruza cada adelanto pendiente con su cuota (cuenta, mes y concepto). Aplica lo que se pueda y deja
+ * asentado el cruce: lo que no se aplicó queda reservado hasta que alguien decida.
+ */
+async function settleAdvances(
+  tx: TenantTransaction,
+  organizationId: string,
+  paymentIds: string[],
+  charges: {
+    id: string; accountId: string; type: string; personId: string | null; disciplineId: string | null;
+    billingPeriod: { year: number; month: number } | null;
+  }[],
+  available: Map<string, bigint>,
+  outstanding: Map<string, bigint>,
+): Promise<Allocation[]> {
+  const pending = await tx.paymentAdvance.findMany({
+    where: { organizationId, paymentId: { in: paymentIds }, settlement: { is: null }, release: { is: null } },
+    orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+  });
+  if (pending.length === 0) return [];
+  const bySlot = new Map(
+    charges
+      .filter((c) => c.type === 'FEE' && c.billingPeriod)
+      .map((c) => [`${c.accountId}|${slotKey({ ...c.billingPeriod!, personId: c.personId, disciplineId: c.disciplineId })}`, c.id]),
+  );
+  const allocations: Allocation[] = [];
+  const settlements: { advanceId: string; organizationId: string; chargeId: string; appliedCents: bigint }[] = [];
+  for (const advance of pending) {
+    const chargeId = bySlot.get(`${advance.accountId}|${slotKey(advance)}`);
+    if (!chargeId) continue;
+    const limits = [advance.amountCents, outstanding.get(chargeId)!, available.get(advance.paymentId)!];
+    const applied = limits.reduce((min, v) => (v < min ? v : min));
+    const appliedCents = applied > 0n ? applied : 0n;
+    if (appliedCents > 0n) {
+      allocations.push({ paymentId: advance.paymentId, chargeId, amountCents: appliedCents });
+      outstanding.set(chargeId, outstanding.get(chargeId)! - appliedCents);
+      available.set(advance.paymentId, available.get(advance.paymentId)! - appliedCents);
+    }
+    settlements.push({ advanceId: advance.id, organizationId, chargeId, appliedCents });
+  }
+  if (allocations.length > 0) {
+    await tx.paymentAllocation.createMany({ data: allocations.map((a) => ({ organizationId, ...a })) });
+  }
+  if (settlements.length > 0) await tx.paymentAdvanceSettlement.createMany({ data: settlements });
   return allocations;
 }
 
@@ -123,11 +179,13 @@ export async function allocateToCharges(
     }),
   ]);
 
+  // Lo adelantado no se usa en los cargos elegidos.
+  const held = await heldByPayment(tx, organizationId, [paymentId]);
   const chosen = allocateFifo(
-    payments.map((p) => ({
-      id: p.id,
-      availableCents: p.amountCents - sum(p.allocations.map((a) => a.amountCents)),
-    })),
+    payments.map((p) => {
+      const free = p.amountCents - sum(p.allocations.map((a) => a.amountCents)) - (held.get(p.id) ?? 0n);
+      return { id: p.id, availableCents: free > 0n ? free : 0n };
+    }),
     [...charges].sort(compareCharges).map((c) => ({
       id: c.id,
       outstandingCents:
@@ -204,7 +262,11 @@ export interface AccountStatement {
     /** Deuda − saldo a favor. Positivo = la cuenta debe. */
     balanceCents: bigint;
     overdueCents: bigint;
+    /** Parte del saldo a favor reservada para cuotas adelantadas. */
+    advanceCents: bigint;
   };
+  /** Cuotas adelantadas y su estado. */
+  advances: AdvanceView[];
   charges: StatementCharge[];
   payments: StatementPayment[];
 }
@@ -279,6 +341,7 @@ export async function getAccountStatement(
     }),
   ]);
 
+  const advances = await listAdvances(tx, organizationId, { accountId });
   const lateFees = view === 'club' ? await lateFeeSources(tx, organizationId, accountId) : new Map<string, never>();
 
   const statementCharges: StatementCharge[] = charges.map((c) => {
@@ -342,7 +405,9 @@ export async function getAccountStatement(
       creditCents,
       balanceCents: debtCents - creditCents,
       overdueCents,
+      advanceCents: sum(advances.map((a) => a.heldCents)),
     },
+    advances,
     charges: statementCharges,
     payments: statementPayments,
   };
