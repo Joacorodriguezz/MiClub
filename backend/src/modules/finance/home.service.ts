@@ -147,8 +147,13 @@ export function sameHeightLastMonth(today: string): { first: string; last: strin
   return { first, last, cutoff: `${first.slice(0, 8)}${String(Math.min(day, lastDay)).padStart(2, '0')}` };
 }
 
-export const getClubHome = (tx: TenantTransaction, organizationId: string, options: { today?: string } = {}) =>
-  withHashJoins(tx, () => home(tx, organizationId, options.today ?? todayInArgentina()));
+export async function getClubHome(tx: TenantTransaction, organizationId: string, options: { today?: string } = {}) {
+  const data = await withHashJoins(tx, () => home(tx, organizationId, options.today ?? todayInArgentina()));
+  // Los recargos a revisar se cuentan fuera de este bloque: la consulta maneja sola su planificación. Se prueba en
+  // `collection-rules.integration.test.ts`.
+  const lateFeesToReview = (await lateFeeIdsToReview(tx, organizationId)).length;
+  return { ...data, tasks: { ...data.tasks, lateFeesToReview } };
+}
 
 async function home(tx: TenantTransaction, organizationId: string, today: string) {
   const org = Prisma.sql`${organizationId}::uuid`;
@@ -254,8 +259,6 @@ async function home(tx: TenantTransaction, organizationId: string, today: string
       unnoticedFamilies: h.unnoticed,
       noPhoneFamilies: h.no_phone,
       debtorFamilies: h.debtor_families,
-      /** Recargos puestos sobre cuotas pagadas en término: ver `GET /late-fees/review`. */
-      lateFeesToReview: (await lateFeeIdsToReview(tx, organizationId)).length,
     },
     progress: {
       percent,

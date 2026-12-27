@@ -338,7 +338,8 @@ del vencimiento. Lo aplica el job `finance.late-fees` (`npm run jobs` o el worke
 - **Orden de los pagos:** cubren primero las cuotas y después los recargos (ver «Pago parcial»). Si no, un solo
   atraso dejaría corta la cuota siguiente y habría recargo todos los meses.
 - **Pagada en término según la fecha del pago** (transferencia identificada tarde, pago corregido): el recargo no se
-  borra solo. Queda en **recargos a revisar** (`GET /late-fees/review`, y su cantidad en «Pendientes» de Inicio) y
+  borra solo. «En término» cuenta, de los pagos con fecha anterior al recargo, lo que fue a esa cuota o quedó sin
+  aplicar; lo que la familia eligió pagar de otro cargo no cuenta. Queda en **recargos a revisar** (`GET /late-fees/review`, y su cantidad en «Pendientes» de Inicio) y
   lo anula quien tiene «Anular pagos y cargos».
 - **Pago revertido:** la cuota vuelve a deber; si no tenía recargo, la próxima corrida lo aplica sobre lo que falte.
   Un recargo ya aplicado no se recalcula.

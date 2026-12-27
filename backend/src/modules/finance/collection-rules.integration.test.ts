@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
 import type { Express } from 'express';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -17,7 +18,7 @@ import { type CollectionRulesInput, updateCollectionRules } from './collection-r
 import { issueDisciplineFees, planDisciplineFees } from './discipline-billing.service';
 import { listDebtors } from './debtors.service';
 import { listDebtorFamilies } from './families.service';
-import { adjustCharge, previewFees } from './fees.service';
+import { adjustCharge, createCharge, previewFees } from './fees.service';
 import { getClubHome } from './home.service';
 import { listLateFeesToReview } from './late-fee-review';
 import { applyLateFees } from './late-fees.service';
@@ -357,6 +358,57 @@ describe('recargos: orden de pago, libreta, deudores, inicio y revisión', () =>
     await run(own, '2099-08-20');
     await pay(own, other.accountId, 10_000n, '2099-08-05T12:00:00Z');
     expect((await review(own)).items.map((i) => i.accountId)).toContain(other.accountId);
+  });
+
+  it('lo pagado a otro cargo elegido no cuenta para la cuota que se pagó tarde', T, async () => {
+    const own = await club('Recargo con elegido');
+    await rules(own, percent(1000));
+    const { accountId } = await member(own, 'Elige');
+    await fee(own, accountId, 6);
+    const extra = await own.as((tx) => createCharge(tx, own.orgId, {
+      accountId, type: 'EXTRAORDINARY', concept: 'Rifa', amountCents: 10_000n, dueDate: date('2099-06-30'),
+    }, own.userId));
+    await own.as((tx) => recordManualPayment(tx, own.orgId, {
+      accountId, amountCents: 10_000n, method: 'CASH', paidAt: new Date('2099-06-05T12:00:00Z'), externalReference: null,
+      notes: null, chargeId: extra.id,
+    }, own.userId));
+    await run(own, '2099-06-15');
+    await pay(own, accountId, 10_000n, '2099-06-16T12:00:00Z');
+    expect((await review(own)).count).toBe(0);
+    expect((await statement(own, accountId, '2099-06-20')).charges.find((x) => x.lateFee)!.lateFee!.sourcePaidInTime).toBe(false);
+  });
+
+  it('el conteo de recargos a revisar: fuera del bloque del Inicio y sin subconsultas por fila', T, async () => {
+    // Sin medir tiempos: se mira cuántos bloques `withHashJoins` hay abiertos al correr la consulta y su plan.
+    const open: number[] = [];
+    const plans: string[] = [];
+    await c.as(async (tx) => {
+      let depth = 0;
+      const spy = new Proxy(tx, {
+        get(target, property) {
+          if (property === '$executeRaw') {
+            return (strings: TemplateStringsArray, ...values: unknown[]) => {
+              if (strings.join('').includes("set_config('enable_nestloop'")) depth += strings.join('').includes("'off'") ? 1 : -1;
+              return target.$executeRaw(strings, ...values);
+            };
+          }
+          if (property !== '$queryRaw') return Reflect.get(target, property) as unknown;
+          return async (strings: TemplateStringsArray, ...values: unknown[]) => {
+            if (strings.join('').includes('late-fee-review')) {
+              open.push(depth);
+              const query = Prisma.sql(strings, ...values);
+              const plan = await target.$queryRawUnsafe<{ 'QUERY PLAN': string }[]>(`EXPLAIN ${query.text}`, ...query.values);
+              plans.push(plan.map((row) => row['QUERY PLAN']).join('\n'));
+            }
+            return target.$queryRaw(strings, ...values);
+          };
+        },
+      });
+      await getClubHome(spy, c.orgId, { today: '2099-09-21' });
+    });
+    expect(open).toEqual([1]);
+    expect(plans[0]).toContain('CTE');
+    expect(plans[0]).not.toContain('SubPlan');
   });
 
   it('cuota bonificada y sin pagos: no «pagó en término»', T, async () => {

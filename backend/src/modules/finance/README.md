@@ -82,7 +82,7 @@ Las reglas están en el doc 02. Montos en centavos, porcentajes en puntos básic
 | Método | Ruta | Permiso | Qué hace |
 |---|---|---|---|
 | GET | `/collection-rules` | `finance.view` o `pricing.manage` | `{ lateFee: { enabled, type, fixedCents, percentBp, daysAfterDue, enabledOn }, joinProration }` |
-| GET | `/late-fees/review` | `finance.view` | `{ count, items: [{ chargeId, sourceChargeId, accountId, accountName, personId, personName, concept, period: { year, month }, amountCents, paidCents, outstandingCents, dueDate }] }`: recargos sobre cuotas pagadas en término |
+| GET | `/late-fees/review` | `finance.view` | `{ count, items: [{ chargeId, sourceChargeId, accountId, accountName, personId, personName, concept, period: { year, month }, amountCents, paidCents, outstandingCents, dueDate }] }`: recargos sobre cuotas pagadas en término. `count` es el total; `items`, los 200 más viejos |
 | PUT | `/collection-rules` | `pricing.manage` | `{ lateFee?: { enabled, type?: FIXED\|PERCENT, fixedCents?, percentBp?, daysAfterDue? }, joinProration?: FULL_MONTH\|PRORATED\|NEXT_MONTH }`. `lateFee` se reemplaza entero |
 
 El resumen de emisión suma `deferredCount` y, en el modo por disciplinas, `items[].proration`
@@ -93,4 +93,6 @@ El resumen de emisión suma `deferredCount` y, en el modo por disciplinas, `item
   `{ id, amountCents, releasedCents }`. `releasedCents` es lo que ya estaba pago y queda a favor.
 - Libreta: cada casillero suma `lateFee` (otro casillero, o `null`); `lines[].totals` incluye los recargos y suma
   `lateFeeDebtCents`.
+- `GET /payments/:id/receipt`: `applied` va sumado por cargo y sin ceros, y suma `creditCents` (lo que queda a favor).
+  Toda otra vista de recibo usa `payments/receipt.ts`.
 - `GET /home`: suma `tasks.lateFeesToReview` y `collection.lateFeesMissingThisMonthCents`.
