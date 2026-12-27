@@ -8,7 +8,9 @@ async function main(): Promise<void> {
   if (!env?.secrets) throw new Error('Falta la configuración de identidad con BETTER_AUTH_SECRETS');
   const identity = createIdentity({ env });
   try {
-    log({ level: 'info', msg: `segundo factor: ${await identity.reencryptTwoFactor()} cuentas vueltas a cifrar` });
+    const { changed, pending } = await identity.reencryptTwoFactor();
+    log({ level: 'info', msg: `segundo factor: ${changed} cuentas vueltas a cifrar` });
+    if (pending > 0) throw new Error(`Quedan ${pending} cuentas con el secreto viejo: NO retirarlo`);
   } finally {
     await identity.close();
   }

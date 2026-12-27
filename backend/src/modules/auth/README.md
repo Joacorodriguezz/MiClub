@@ -64,6 +64,10 @@ Identidad propia de MiClub, dentro de la API (Better Auth 1.7.32, fijada). Ver e
 de Better Auth: código de 6 dígitos cada 30 s y 10 códigos de recuperación de un solo uso. Sin códigos por
 mail ni SMS. El secreto y los códigos se guardan **cifrados** (`auth."twoFactor"`).
 
+**Apagado por defecto** (`AUTH_TWO_FACTOR_ENABLED=true` lo enciende) hasta que la web tenga la pantalla del
+segundo paso. Apagado, `enable` y la primera confirmación responden `403 TWO_FACTOR_NOT_AVAILABLE`; quien ya lo
+tiene activo sigue con el segundo paso y puede desactivarlo.
+
 ### Endpoints (para armar la pantalla)
 
 Todos bajo `/api/auth`, mismo origen, con las cookies del navegador; los `POST` llevan JSON. Las respuestas
@@ -83,8 +87,18 @@ nunca traen el token de sesión.
 
 Errores del segundo paso: `401` código incorrecto (`INVALID_CODE`, `INVALID_BACKUP_CODE`) o desafío
 vencido (`INVALID_TWO_FACTOR_COOKIE`: volver a pedir la contraseña); `400`
-`TOO_MANY_ATTEMPTS_REQUEST_NEW_CODE` (5 códigos malos: volver a ingresar); `429` cuenta frenada 15 minutos
-(10 fallas seguidas) o más de 30 pedidos por minuto desde la IP.
+`TOO_MANY_ATTEMPTS_REQUEST_NEW_CODE` (5 códigos malos: volver a ingresar); `429` cuenta frenada
+(`ACCOUNT_TEMPORARILY_LOCKED`) o más de 30 pedidos por minuto desde la IP.
+
+### Topes por cuenta
+
+- **Segundo paso:** 10 fallas cada 15 minutos, sumando `verify-totp` y `verify-backup-code`. Se cuenta **antes** de
+  verificar, de forma atómica en la base (`auth.hit_attempt`) y por la cuenta de la sesión o de la cookie firmada del
+  desafío: pedidos en paralelo o desafíos nuevos no dan intentos de más. Un acierto devuelve solo su propio intento.
+- **Contraseña con la sesión abierta** (`enable`, `disable`, `get-totp-uri`, `generate-backup-codes`): 10 fallas cada
+  15 minutos, contador aparte.
+- **Cada código TOTP sirve una sola vez** por cuenta: se reserva antes de verificarlo. Después de activar, el primer
+  ingreso usa el código siguiente.
 
 ### Reglas
 
@@ -92,7 +106,15 @@ vencido (`INVALID_TWO_FACTOR_COOKIE`: volver a pedir la contraseña); `400`
 - Cambiar o recuperar la contraseña, activar y desactivar olvidan los dispositivos de confianza.
 - Recuperar la contraseña **no** saltea el segundo paso. Quien pierde el teléfono y los códigos necesita que
   quien administra la base borre su fila de `auth."twoFactor"` y ponga `twoFactorEnabled = false` (no hay pantalla).
-- Límite conocido: la librería no impide reusar un código TOTP dentro de su ventana (~90 s).
+- Activar (solo con `verify-totp`; `verify-backup-code` antes de activar responde `400` y no gasta el código),
+  desactivar, regenerar códigos y usar un código de recuperación quedan en `auth.security_event` (quién, cuándo,
+  qué; sin secretos; el rol de identidad solo puede leer y agregar).
+
+### Sesiones
+
+`/get-session`, `/list-sessions` y `/update-session` no devuelven el token de sesión: va solo en la cookie
+`HttpOnly`. Por eso `POST /revoke-session` (pide el token) **no se puede usar desde el navegador**; hoy nada lo usa.
+Para cerrar sesiones: `/sign-out`, `/revoke-other-sessions` o `/revoke-sessions`.
 
 ## Rotar `BETTER_AUTH_SECRET`
 
@@ -113,7 +135,8 @@ descifrar la clave guardada y **no emite ningún token**. Better Auth admite var
    Comprobación: `SELECT left("privateKey", 8) FROM auth.jwks;` debe mostrar `"$ba$2$`.
 4. **Volver a cifrar el segundo factor:** `npm run auth:reencrypt` (con las mismas variables del paso 2). Pasa los
    secretos TOTP y los códigos de recuperación a la versión nueva. Sin este paso, al retirar el viejo quienes tienen
-   2FA **no pueden ingresar**.
+   2FA **no pueden ingresar**. Repite hasta que no quede ninguna; si quedan, termina con error e informa cuántas:
+   no seguir con el paso 5.
 5. **Retirar el viejo**, recién ahora:
    ```
    BETTER_AUTH_SECRET=<NUEVO>

@@ -1373,7 +1373,12 @@ el README de `auth`.
 - **Corregido (por los tests):** una primera versión vaciaba todo `token` de las respuestas y rompía `/token` (el JWT).
   De paso, `/change-password` devolvía el token de sesión en el body: ya no.
 - **Descartado:** exigirlo por configuración a los OWNER (decisión del dueño). Límites aceptados: la librería no impide
-  reusar un código dentro de su ventana; perder teléfono y códigos se resuelve en la base, no hay pantalla.
+  perder teléfono y códigos se resuelve en la base, no hay pantalla.
+- **Corregido (revisión del PR #43):** los topes de la librería miran antes de verificar y cuentan después, y en paralelo
+  se salteaban (300 de 300 intentos evaluados). Ahora se cuenta antes, atómico y por cuenta. También: un código TOTP
+  sirve una sola vez, `/get-session` y `/list-sessions` no devuelven el token, el recifrado repite e informa pendientes,
+  tope a la contraseña con sesión abierta, auditoría en `auth.security_event` y activación apagada por entorno
+  (`AUTH_TWO_FACTOR_ENABLED`) hasta que la web maneje el segundo paso.
 
 ---
 

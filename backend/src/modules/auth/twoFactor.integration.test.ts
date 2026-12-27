@@ -30,12 +30,12 @@ function start(options: Partial<IdentityOptions> = {}) {
 }
 
 /** TOTP (RFC 6238, SHA-1, 6 dígitos, 30 s), como lo calcula una app de autenticación desde la URI. */
-function totp(uri: string): string {
+function totp(uri: string, step = 0): string {
   const base32 = new URL(uri).searchParams.get('secret')!;
   const bits = [...base32].map((c) => 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'.indexOf(c).toString(2).padStart(5, '0')).join('');
   const key = Buffer.from(bits.match(/.{8}/g)!.map((b) => parseInt(b, 2)));
   const counter = Buffer.alloc(8);
-  counter.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30_000)));
+  counter.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30_000) + step));
   const mac = createHmac('sha1', key).update(counter).digest();
   const offset = mac[mac.length - 1]! & 15;
   return String((mac.readUInt32BE(offset) & 0x7fffffff) % 1_000_000).padStart(6, '0');
@@ -74,11 +74,16 @@ async function enrolled(name: string) {
   const enable = await b.post('/two-factor/enable', { password: PASSWORD }).expect(200);
   const uri = enable.body.totpURI as string;
   await b.post('/two-factor/verify-totp', { code: totp(uri) }).expect(200);
+  await forgetUsedCodes();
   return { email, uri, backupCodes: enable.body.backupCodes as string[], device: b };
 }
 
+/** Como si hubiera pasado la ventana: un código TOTP ya usado vuelve a servir. */
+const forgetUsedCodes = () => db.$executeRawUnsafe("DELETE FROM auth.attempt_counter WHERE key LIKE '2fa:used:%'");
+
 /** Ingreso hasta el segundo paso. */
 async function challenge(email: string, on?: Express) {
+  await forgetUsedCodes();
   const b = browser(on);
   const res = await b.signIn(email).expect(200);
   expect(res.body).toMatchObject({ twoFactorRedirect: true });
@@ -92,10 +97,13 @@ const trustedLogins = async (email: string) => Number((await identity.pool.query
 beforeAll(() => {
   process.env.AUTH_BASE_URL = 'http://127.0.0.1:3100';
   process.env.BETTER_AUTH_SECRET = TEST_AUTH_SECRET;
+  // La activación está apagada por defecto (la web todavía no maneja el segundo paso).
+  process.env.AUTH_TWO_FACTOR_ENABLED = 'true';
   ({ identity, app } = start());
 });
 
 afterAll(async () => {
+  delete process.env.AUTH_TWO_FACTOR_ENABLED;
   for (const table of ['session', 'account', 'twoFactor']) {
     await db.$executeRawUnsafe(`DELETE FROM auth."${table}" WHERE "userId" IN (SELECT id FROM auth."user" WHERE email = ANY($1))`, emails);
   }
@@ -181,7 +189,8 @@ describe('ingreso con segundo paso', () => {
     expect(spent.status).toBe(400);
     expect(await first.session()).toBeNull();
     const second = await challenge(email);
-    for (let i = 0; i < 5; i += 1) await second.post('/two-factor/verify-totp', { code: wrongCode(uri) }).expect(401);
+    // El tope por cuenta (10) cuenta todo pedido, incluido el del desafío quemado.
+    for (let i = 0; i < 4; i += 1) await second.post('/two-factor/verify-totp', { code: wrongCode(uri) }).expect(401);
     const third = await challenge(email);
     await third.post('/two-factor/verify-totp', { code: totp(uri) }).expect(429);
   });
@@ -252,16 +261,154 @@ describe('dispositivo de confianza y revocación', () => {
 
 describe('rotación del secreto', () => {
   it('después de volver a cifrar, el segundo factor funciona sin el secreto viejo', async () => {
+    await enrolled('rota-mala');
     const { email, uri, backupCodes } = await enrolled('rota');
     const fresh = randomBytes(32).toString('hex');
     const env = readAuthEnv()!;
     const both = start({ env: { ...env, secrets: [{ version: 2, value: fresh }, { version: 1, value: TEST_AUTH_SECRET }] } });
-    expect(await both.identity.reencryptTwoFactor()).toBeGreaterThan(0);
-    expect(await both.identity.reencryptTwoFactor()).toBe(0);
+    const first = await both.identity.reencryptTwoFactor();
+    expect(first.changed).toBeGreaterThan(0);
+    expect(first.pending).toBe(0);
+    expect(await both.identity.reencryptTwoFactor()).toEqual({ changed: 0, pending: 0 });
+    // Una fila que no se puede descifrar queda contada: no se informa éxito.
+    await db.$executeRawUnsafe(`UPDATE auth."twoFactor" SET secret = 'roto' WHERE "userId" = (SELECT id FROM auth."user" WHERE email = $1)`, emails.at(-2));
+    expect((await both.identity.reencryptTwoFactor()).pending).toBe(1);
     const only = start({ env: { ...env, secret: fresh, secrets: [{ version: 2, value: fresh }] } });
     const b = await challenge(email, only.app);
     await b.post('/two-factor/verify-totp', { code: totp(uri) }).expect(200);
     const c = await challenge(email, only.app);
     await c.post('/two-factor/verify-backup-code', { code: backupCodes[0] }).expect(200);
+  });
+});
+
+/** N navegadores de la misma cuenta, cada uno con su desafío. */
+async function challenges(email: string, n: number) {
+  const all = [];
+  for (let i = 0; i < n; i += 1) all.push(await challenge(email));
+  return all;
+}
+const events = async (email: string) => (await identity.pool.query<{ event: string }>(
+  'SELECT e.event FROM auth.security_event e JOIN auth."user" u ON u.id = e.user_id WHERE u.email = $1 ORDER BY e.id', [email],
+)).rows.map((r) => r.event);
+
+describe('tope por cuenta con pedidos en paralelo', () => {
+  it.each([
+    ['verify-totp', 'INVALID_CODE', (i: number) => String(100_000 + i)],
+    ['verify-backup-code', 'INVALID_BACKUP_CODE', (i: number) => `nada${i}-nada${i}`],
+  ])('%s: 25 desafíos a la vez dan a lo sumo 10 intentos evaluados', { timeout: 60_000 }, async (path, evaluated, code) => {
+    const { email, uri } = await enrolled('rafaga');
+    const browsers = await challenges(email, 25);
+    const results = await Promise.all(browsers.map((b, i) => b.post(`/two-factor/${path}`, { code: code(i) })));
+    expect(results.filter((r) => r.body.code === evaluated).length).toBeLessThanOrEqual(10);
+    expect(results.filter((r) => r.status === 429).length).toBeGreaterThanOrEqual(15);
+    // Tampoco con el código bueno: la cuenta queda frenada hasta que pase la ventana.
+    const after = await challenge(email);
+    await after.post('/two-factor/verify-totp', { code: totp(uri) }).expect(429);
+  });
+
+  it('el tope es compartido entre los dos caminos y acertar no lo reinicia', { timeout: 60_000 }, async () => {
+    const { email, uri, backupCodes } = await enrolled('compartido');
+    for (const b of await challenges(email, 9)) await b.post('/two-factor/verify-totp', { code: wrongCode(uri) }).expect(401);
+    const good = await challenge(email);
+    await good.post('/two-factor/verify-backup-code', { code: backupCodes[0] }).expect(200);
+    const last = await challenge(email);
+    await last.post('/two-factor/verify-backup-code', { code: 'nadaa-nadaa' }).expect(401);
+    const locked = await challenge(email);
+    await locked.post('/two-factor/verify-totp', { code: totp(uri) }).expect(429);
+  });
+});
+
+describe('cada código TOTP sirve una sola vez', () => {
+  it('dos pedidos a la vez con el mismo código abren una sola sesión', async () => {
+    const { email, uri } = await enrolled('repetido');
+    const [a, b] = await challenges(email, 2);
+    const code = totp(uri);
+    const results = await Promise.all([a!, b!].map((x) => x.post('/two-factor/verify-totp', { code })));
+    expect(results.map((r) => r.status).sort()).toEqual([200, 401]);
+    // Y después tampoco (sin olvidar los códigos usados).
+    const c = browser();
+    await c.signIn(email).expect(200);
+    await c.post('/two-factor/verify-totp', { code }).expect(401);
+    await c.post('/two-factor/verify-totp', { code: totp(uri, 1) }).expect(200);
+  });
+});
+
+describe('contraseña con la sesión abierta', () => {
+  it.each(['enable', 'disable', 'get-totp-uri'])('%s: tope por cuenta, aunque lleguen juntos', async (path) => {
+    const { device } = await enrolled('clave');
+    const results = await Promise.all(Array.from({ length: 25 }, () => device.post(`/two-factor/${path}`, { password: randomSecret() })));
+    expect(results.filter((r) => r.status !== 429).length).toBeLessThanOrEqual(10);
+    await device.post(`/two-factor/${path}`, { password: PASSWORD }).expect(429);
+  });
+});
+
+describe('sin activar', () => {
+  it('un código de recuperación no se gasta ni corta sesiones', async () => {
+    const email = await newUser('pendiente');
+    const other = browser();
+    await other.signIn(email).expect(200);
+    const b = browser();
+    await b.signIn(email).expect(200);
+    const enable = await b.post('/two-factor/enable', { password: PASSWORD }).expect(200);
+    await b.post('/two-factor/verify-backup-code', { code: enable.body.backupCodes[0] }).expect(400);
+    expect((await other.session()).user.email).toBe(email);
+    await b.post('/two-factor/verify-totp', { code: totp(enable.body.totpURI) }).expect(200);
+    const later = await challenge(email);
+    await later.post('/two-factor/verify-backup-code', { code: enable.body.backupCodes[0] }).expect(200);
+  });
+});
+
+describe('el token de sesión no sale en ningún body', () => {
+  it('ni en get-session ni en list-sessions', async () => {
+    const email = await newUser('tokens');
+    const b = browser();
+    await b.signIn(email).expect(200);
+    const current = (await b.get('/get-session').expect(200)).body;
+    expect(current.session.id).toEqual(expect.any(String));
+    expect(current.session.token).toBeUndefined();
+    const list = (await b.get('/list-sessions').expect(200)).body;
+    expect(list.length).toBeGreaterThan(0);
+    for (const session of list) expect(session.token).toBeUndefined();
+    await b.post('/revoke-other-sessions').expect(200);
+  });
+});
+
+describe('auditoría', () => {
+  it('activar, regenerar, usar un código de recuperación y desactivar quedan anotados, sin secretos', async () => {
+    const { email, device } = await enrolled('audita');
+    const again = await device.post('/two-factor/generate-backup-codes', { password: PASSWORD }).expect(200);
+    const b = await challenge(email);
+    await b.post('/two-factor/verify-backup-code', { code: again.body.backupCodes[0] }).expect(200);
+    await b.post('/two-factor/disable', { password: PASSWORD }).expect(200);
+    expect(await events(email)).toEqual(['two_factor.enabled', 'two_factor.backup_codes_regenerated', 'two_factor.backup_code_used', 'two_factor.disabled']);
+    const { rows } = await identity.pool.query('SELECT * FROM auth.security_event LIMIT 1');
+    expect(Object.keys(rows[0]).sort()).toEqual(['created_at', 'event', 'id', 'user_id']);
+    await expect(identity.pool.query('DELETE FROM auth.security_event')).rejects.toThrow(/permission denied/);
+    await expect(identity.pool.query("UPDATE auth.security_event SET event = 'x'")).rejects.toThrow(/permission denied/);
+  });
+});
+
+describe('activación apagada (por defecto)', () => {
+  it('no se puede activar, pero quien ya lo tiene sigue con segundo paso y puede desactivarlo', async () => {
+    const already = await enrolled('previo');
+    delete process.env.AUTH_TWO_FACTOR_ENABLED;
+    const off = start();
+    process.env.AUTH_TWO_FACTOR_ENABLED = 'true';
+
+    const email = await newUser('apagado');
+    const b = browser(off.app);
+    await b.signIn(email).expect(200);
+    const res = await b.post('/two-factor/enable', { password: PASSWORD }).expect(403);
+    expect(res.body.code).toBe('TWO_FACTOR_NOT_AVAILABLE');
+
+    const c = await challenge(already.email, off.app);
+    await c.post('/two-factor/verify-totp', { code: totp(already.uri) }).expect(200);
+    await c.post('/two-factor/disable', { password: PASSWORD }).expect(200);
+  });
+
+  it('solo se enciende con AUTH_TWO_FACTOR_ENABLED=true', () => {
+    for (const value of [undefined, '', 'false', '1']) {
+      expect(readAuthEnv({ ...process.env, AUTH_TWO_FACTOR_ENABLED: value })!.twoFactorEnrollment).toBe(false);
+    }
   });
 });

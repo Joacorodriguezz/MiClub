@@ -17,6 +17,7 @@ import type { IdentityPort } from '../../shared/types/identity';
 import { CLIENT_IP_HEADER, stampClientIp } from './clientIp';
 import { AUTH_BASE_PATH, JWT_AUDIENCE, JWT_LIFETIME } from './identityConstants';
 import { PASSWORD_MAX, PASSWORD_MIN, passwordProblem } from './password';
+import { twoFactorGuards } from './twoFactorGuards';
 import { newDeviceId, sessionRules } from './twoFactorSession';
 
 export { AUTH_BASE_PATH, JWT_AUDIENCE, JWT_LIFETIME };
@@ -100,9 +101,10 @@ export interface Identity extends IdentityPort {
   purgeAttempts(): Promise<number>;
   /**
    * Rotación del secreto: vuelve a cifrar con la versión vigente los secretos TOTP y los códigos de
-   * recuperación guardados. Devuelve cuántas cuentas cambió. Ver el README del módulo.
+   * recuperación guardados, repitiendo hasta que no quede ninguno viejo. `pending` son las cuentas que
+   * siguen con el secreto viejo: si no es 0, NO retirar ese secreto. Ver el README del módulo.
    */
-  reencryptTwoFactor(): Promise<number>;
+  reencryptTwoFactor(): Promise<{ changed: number; pending: number }>;
   /** Corre `purgeAttempts` ahora y cada `everyMs` (10 minutos por defecto). `close()` lo detiene. */
   startCleanup(everyMs?: number): void;
   /** Solo tests y el seed. */
@@ -292,7 +294,20 @@ export function createIdentity({ env, limits: overrides, mailer: makeMailer, sec
   const revokeTrustedDevices = async (userId: string): Promise<void> => {
     await pool.query("DELETE FROM auth.verification WHERE value = $1 AND identifier LIKE 'trust-device-%'", [userId]);
   };
+  const guards = twoFactorGuards({
+    enrollment: env.twoFactorEnrollment,
+    hit,
+    refund,
+    forget: async (key) => {
+      await pool.query('DELETE FROM auth.attempt_counter WHERE key = $1', [key]);
+    },
+  });
   const rules = sessionRules({
+    audit: async (userId, event) => {
+      // La acción ya ocurrió: si el registro falla se avisa, no se deshace.
+      await pool.query('INSERT INTO auth.security_event (user_id, event) VALUES ($1, $2)', [userId, event])
+        .catch(() => log({ level: 'error', msg: `No se pudo auditar ${event}` }));
+    },
     revokeTrustedDevices,
     revokeOtherSessions: async (userId, keepSessionId) => {
       await pool.query('DELETE FROM auth.session WHERE "userId" = $1 AND id <> $2', [userId, keepSessionId]);
@@ -373,6 +388,7 @@ export function createIdentity({ env, limits: overrides, mailer: makeMailer, sec
     },
     hooks: {
       before: createAuthMiddleware(async (ctx) => {
+        await guards.before(ctx);
         const body = (ctx.body ?? {}) as Record<string, unknown>;
         if (ctx.path === '/sign-in/email') {
           const email = emailOf(body);
@@ -393,6 +409,7 @@ export function createIdentity({ env, limits: overrides, mailer: makeMailer, sec
         }
       }),
       after: createAuthMiddleware(async (ctx) => {
+        await guards.after(ctx);
         if (ctx.path !== '/sign-in/email') return;
         const returned = ctx.context.returned;
         const email = emailOf((ctx.body ?? {}) as Record<string, unknown>);
@@ -492,24 +509,35 @@ export function createIdentity({ env, limits: overrides, mailer: makeMailer, sec
     purgeAttempts,
     async reencryptTwoFactor() {
       const { secretConfig } = await auth.$context;
-      const current = typeof secretConfig === 'string' ? null : `$ba$${secretConfig.currentVersion}$`;
-      if (!current) return 0;
-      const { rows } = await pool.query<{ id: string; secret: string; backupCodes: string }>(
-        'SELECT id, secret, "backupCodes" FROM auth."twoFactor"',
-      );
+      if (typeof secretConfig === 'string') throw new Error('Falta BETTER_AUTH_SECRETS: no hay una versión vigente');
+      const current = `$ba$${secretConfig.currentVersion}$`;
+      const again = async (data: string) =>
+        symmetricEncrypt({ key: secretConfig, data: await symmetricDecrypt({ key: secretConfig, data }) });
+      const old = async () => (await pool.query<{ id: string; secret: string; backupCodes: string }>(
+        `SELECT id, secret, "backupCodes" FROM auth."twoFactor"
+         WHERE NOT starts_with(secret, $1) OR NOT starts_with("backupCodes", $1)`, [current],
+      )).rows;
       let changed = 0;
-      for (const row of rows) {
-        if (row.secret.startsWith(current) && row.backupCodes.startsWith(current)) continue;
-        const again = async (data: string) =>
-          symmetricEncrypt({ key: secretConfig, data: await symmetricDecrypt({ key: secretConfig, data }) });
-        // Solo si la fila sigue igual: un código de recuperación usado en el medio no se revive.
-        const { rowCount } = await pool.query(
-          'UPDATE auth."twoFactor" SET secret = $2, "backupCodes" = $3 WHERE id = $1 AND secret = $4 AND "backupCodes" = $5',
-          [row.id, await again(row.secret), await again(row.backupCodes), row.secret, row.backupCodes],
-        );
-        changed += rowCount ?? 0;
+      // Varias pasadas: mientras corre se puede usar un código de recuperación o activar alguien con el secreto viejo.
+      for (let pass = 0; pass < 5; pass += 1) {
+        const rows = await old();
+        if (rows.length === 0) break;
+        let progressed = 0;
+        for (const row of rows) {
+          try {
+            // Solo si la fila sigue igual: un código de recuperación usado en el medio no se revive.
+            const { rowCount } = await pool.query(
+              'UPDATE auth."twoFactor" SET secret = $2, "backupCodes" = $3 WHERE id = $1 AND secret = $4 AND "backupCodes" = $5',
+              [row.id, await again(row.secret), await again(row.backupCodes), row.secret, row.backupCodes],
+            );
+            progressed += rowCount ?? 0;
+          } catch {
+            log({ level: 'error', msg: `No se pudo volver a cifrar el segundo factor ${row.id}` });
+          }
+        }
+        changed += progressed;
       }
-      return changed;
+      return { changed, pending: (await old()).length };
     },
     startCleanup,
     close: () => {
