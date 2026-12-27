@@ -1,22 +1,159 @@
-# 14 — Propuestas de mejora y plan de muestra (febrero 2027)
+# 14 — Muestra: guion, plan B y preguntas (febrero 2027)
 
-**Fecha:** 2026-12-26 · **Base de revisión:** `origin/development` @ `8aa43e3`
-**Relacionados:** doc 01 (visión), doc 03 (MVP), doc 07 (roadmap), doc 08 (descubrimiento), doc 10 (TPI), doc 11 (traspaso y revisión), docs 12 (testing) y 13 (asistente de consultas), ambos en curso.
-**Estado:** propuesta para discusión. No es decisión de diseño; las decisiones que lo sean van a ADR.
+**Actualizado:** 2026-12-27. La muestra es en **febrero de 2027**, día sin definir. Las funciones se congelan
+**dos semanas antes**. Las decisiones están en el [doc 06](06-decisiones-abiertas.md).
 
-> **Nota sobre fuentes.** El doc 11 no existe en `development`: está en el commit `6d28342` de la rama `Joacorodriguezz/repo-code-quality-review`. Se leyó desde ahí. Los docs 12 y 13 todavía no están mergeados; se referencian solo por número y no se describe su contenido.
+## Antes de empezar
+
+1. `npm run local:init` (una vez) y `docker compose up --build`. La contraseña de las cuentas es la que
+   muestra `local:init` (`DEMO_PASSWORD` en tu `.env`).
+2. Para que los datos queden como recién cargados: `docker compose down -v` y `docker compose up`.
+3. Dos ventanas del navegador: una normal para la tesorería y una de incógnito, a 390 px, para el socio.
+4. Tener a mano [`docs/demo/padron-ejemplo.csv`](demo/padron-ejemplo.csv) y
+   [`docs/demo/transferencias-ejemplo.txt`](demo/transferencias-ejemplo.txt). Todo es inventado.
+
+| Cuenta (`@demo.miclub.test`) | Para qué |
+|---|---|
+| `dueno.alerces` | Recorrido principal |
+| `familia.ibarra` | El socio que paga (una titular y dos hijos) |
+| `cobrador.alerces` | Solo si preguntan por permisos |
+| `tesoreria.alerces`, `socio.doble`, `dueno.lagoazul` | Solo si preguntan por roles o por dos clubes |
+
+## Guion (9 minutos)
+
+Las pantallas nombradas son las de **la libreta** (PR #40, todavía en borrador). Si no se mergeó, usar la
+columna «Hoy en `development`». **Ensayar con la versión que se vaya a mostrar.**
+
+| Libreta (PR #40) | Hoy en `development` |
+|---|---|
+| Inicio («Para hacer hoy») y Deudores | Cobranza |
+| El club → Importar socios | Socios → Importar el padrón |
+| El club → Transferencias | Transferencias |
+
+### 0:00 — El problema (1 min)
+
+«Un club de barrio cobra con un Excel, mensajes uno por uno y transferencias sin nombre. El problema no es
+tener un sistema de socios: es la plata que no entra. Todo lo que van a ver son datos inventados.»
+
+### 1:00 — Quién debe y avisar (2 min) · `dueno.alerces`
+
+1. En **Inicio**, leer «Para hacer hoy»: cuántas familias deben y a cuántas nadie avisó.
+2. Entrar a **Deudores**. Mostrar el orden, buscar «Ibarra» y abrir la ficha: qué meses debe.
+3. Elegir la familia → **Avisar**. Mostrar el mensaje ya escrito, con el detalle y el link de pago.
+4. **Abrir WhatsApp** (o mostrar el texto): «lo manda la persona, desde su teléfono».
+
+### 3:00 — El socio paga desde el celular (2 min) · `familia.ibarra` en incógnito
+
+1. Ingresar: ve las cuotas suyas y las de sus dos hijos, y nada de otras familias.
+2. **Pagar** → **Pagar con Mercado Pago**.
+3. Aparece «Pago simulado». Decirlo: «acá iría Mercado Pago, con la plata entrando a la cuenta del club; en
+   la demo no se cobra nada y **este paso no registra el pago**».
+4. En la ventana de tesorería, abrir la ficha de la familia y **registrar un pago en efectivo** por una cuota.
+   Volver a la del socio y recargar: la cuota figura paga y tiene recibo.
+
+### 5:00 — Importar el padrón desde Excel (2 min) · `dueno.alerces`
+
+1. **El club → Importar socios** y subir `padron-ejemplo.csv`. Mostrar antes el archivo abierto: nombres en
+   una sola celda, mayúsculas mezcladas, un DNI con puntos, uno faltante, una fila de total.
+2. Mostrar qué entendió de cada columna, las familias que detectó y los avisos («Sin DNI»).
+3. **Todavía no se guardó nada.** Confirmar **Importar 8 socios**.
+4. Frase clave: «la IA propone cómo leer la planilla; una persona confirma».
+
+> Sin clave de un proveedor, la lectura es **por reglas** y la pantalla lo dice. No presentarla como IA.
+> Ver «Pendientes antes de la muestra».
+
+### 7:00 — Transferencias sin nombre (1 min 30 s)
+
+1. **Transferencias → Cargar transferencias** y pegar el contenido de `transferencias-ejemplo.txt`.
+2. «Marcela Ibarra»: propone la familia y explica por qué.
+3. «M Ibarra»: ofrece la familia como candidata; «sin datos»: ofrece las que deben ese importe.
+4. Confirmar la primera con **Recordar esta descripción**. «No se aplica un peso sin que alguien confirme.»
+
+### 8:30 — Cierre (30 s)
+
+«Cada club ve solo lo suyo, la deuda sale de un registro que no se puede editar y lo que falta es probar
+Mercado Pago real y validarlo con un club.»
+
+El carnet con QR y la parte técnica se muestran **solo como respuesta a preguntas**.
+
+## Plan B: se cae internet
+
+Todo el recorrido corre en la notebook, sin internet, **si las imágenes ya están construidas**.
+
+| Qué falla | Qué hacer |
+|---|---|
+| No hay internet | `docker compose up` (sin `--build`) y abrir `http://localhost:5180`. El socio se muestra en la ventana de incógnito a 390 px |
+| WhatsApp no abre | Mostrar el texto del mensaje o **Copiar mensaje** |
+| La IA no responde | Nada: el importador y las transferencias siguen con reglas |
+| Azure no anda | Pasar al compose local. No intentar arreglarlo en vivo |
+| La web da error después de reiniciar solo la API | `docker compose restart web` |
+| La notebook falla | Video del recorrido grabado la semana anterior (y en un pendrive) |
+
+## Semana de la muestra: lista de control
+
+Azure: tope **US$ 60** hasta la muestra, **una sola copia de la API**, dirección gratuita, encendido solo para
+probar y esa semana.
+
+**Siete días antes (primera publicación)**
+- [ ] Saldo de créditos y alerta de presupuesto al mail del dueño.
+- [ ] Publicar en [modo demo](../infra/README.md#modo-demo-nube-con-datos-inventados): `NODE_ENV=staging`, outbox y cobro simulado; contraseña de demo nueva por entorno.
+- [ ] Base exclusiva de la demo. Migraciones, roles y carga de datos.
+- [ ] Recorrer el guion entero contra la dirección pública, también desde un celular.
+- [ ] Probar la restauración de la copia (se acepta perder hasta un día).
+
+**Entre medio**
+- [ ] Ensayar dos veces con reloj, las dos personas que puedan presentar.
+- [ ] Probar el plan B con el wifi apagado. Grabar el video.
+- [ ] Apagar Azure si no se está probando.
+
+**El día**
+- [ ] Encender una hora antes y entrar con las dos cuentas (la primera respuesta puede tardar).
+- [ ] Datos recién cargados.
+- [ ] Compose local ya levantado, en otra pestaña.
+
+**Después**
+- [ ] Apagar o borrar los recursos y revisar el gasto.
+
+## Preguntas probables de la cátedra
+
+| Pregunta | Respuesta corta |
+|---|---|
+| ¿Cómo evitan que un club vea datos de otro? | Row Level Security en Postgres: la API se conecta con un rol que no puede saltarla. Un test en CI intenta leer el club B desde el A y espera cero filas |
+| ¿Por qué no hay una columna «saldo»? | La deuda se calcula desde cargos y pagos, que no se editan ni borran: se corrige con contraasientos y queda quién y cuándo |
+| ¿Qué pasa si Mercado Pago no avisa, o avisa cinco veces? | El aviso es idempotente y una reconciliación consulta a Mercado Pago por hora. Probado con un proveedor simulado; falta el sandbox real |
+| ¿Dónde está la IA? ¿Y si se cae? | Lectura de planillas y sugerencia de transferencias. Siempre confirma una persona y sin IA se usan reglas. El proveedor todavía no está elegido |
+| ¿Cómo controlan el costo de la IA? | Presupuesto por club y por mes, muestra chica de la planilla y caché |
+| ¿Por qué Azure y no Vercel o Supabase? | Todo en un proveedor, con créditos de estudiante, y el backend es un contenedor con Postgres estándar (ADR 0001) |
+| ¿Por qué login propio? | Para no depender de un servicio externo y poder correr todo en local; Better Auth dentro de la API (ADR 0002) |
+| ¿Está en producción? | No. Corre en local y en CI; la publicación en Azure es de demo, con datos inventados |
+| ¿Cómo escala? | Los datos, las sesiones y la cola de trabajos están en Postgres, así que se pueden sumar copias de la API; algún límite de pedidos hoy se cuenta por copia. En la demo hay una sola a propósito |
+| ¿Cómo se despliega? | Todavía a mano. CI valida cada PR; no hay despliegue continuo |
+| ¿Quién puede hacer qué dentro del club? | El dueño asigna permisos persona por persona (mostrar con `cobrador.alerces`) |
+| ¿Qué hay del carnet? | QR con un código opaco que verifica el equipo del club (está en el PR #40) |
+| ¿Qué corrigieron de lo que hizo la IA? | [AI-DECISIONS.md](../AI-DECISIONS.md): por ejemplo, el doble cobro en disciplinas (AID-038) o el límite de intentos que dejaba bloquear a otra persona (AID-039) |
+| ¿Hubo revisión cruzada? | En los primeros PR sí; en los últimos no (se integraron sin revisión de otra persona, con revisión asistida). Hay que corregirlo |
+| ¿Y los datos de menores? | Borrador de política en [docs/legal](legal/README.md), sin revisión legal; no se cargan datos reales hasta tenerla |
+
+## Pendientes antes de la muestra
+
+- **Elegir el proveedor de IA y probarlo.** El TPI exige la IA como diferencial y hoy la demo corre por reglas.
+  El modo demo permite activarlo con `DEEPSEEK_API_KEY` o la de Claude (datos inventados).
+- **Cómo mostrar un pago que se acredita solo.** El modo demo exige cobro simulado, que no registra pagos.
+  Mostrar el sandbox de Mercado Pago requiere credenciales y hacerlo en local, fuera del modo demo.
+- Decidir si el PR #40 entra, y ajustar este guion a la pantalla final.
+- Aprovisionar Azure: el Bicep del PR #33 (borrador) no contempla todavía el modo demo, el tope de US$ 60
+  ni la copia única de la API.
+- Confirmar la fecha con la cátedra.
 
 ---
 
-## Resumen ejecutivo
+# Anexo: propuestas de producto (26/12/2026)
 
-- El producto que existe hoy en `development` cubre **padrón básico, períodos, ledger con pagos manuales y cuenta corriente**, con RLS y tests de aislamiento. **No** cubre el cobro al socio: no hay link público, ni OAuth de Mercado Pago, ni webhooks, ni tabla `accounts`.
-- Casi todo lo que la muestra necesita para mostrar "el socio paga" vive en el **PR #17** (+8.790 líneas, abierto desde el 24/12, sin revisar). Su autor declara que no verificó la firma de MP, OAuth, Claude ni un padrón real. La muestra depende de cómo se resuelva ese PR.
-- **Propuesta de fecha para la muestra: viernes 12/02/2027**, con un corte de congelamiento de funcionalidades el 05/02/2027. Es una propuesta: **no** asumimos que la fecha de la muestra coincida con la entrega del TPI (ver Parte C).
+> Registro del análisis previo, escrito sobre `development` antes de integrar el MVP. Varias propuestas ya
+> están hechas (búsqueda de socios, sesión, deudores, importador, link de pago, explicación de movimientos,
+> permisos). Los competidores **no se verificaron** en los sitios de cada proveedor.
 
----
-
-## Parte A — Propuestas de mejora, por usuario
+## Propuestas — Propuestas de mejora, por usuario
 
 Convenciones: **Esfuerzo** S (≤ 1 semana de una persona part-time), M (1–3 semanas), L (> 3 semanas o depende de algo externo). **Momento**: `Muestra` (entra en febrero), `Después` (post-muestra o post-defensa).
 
@@ -96,139 +233,3 @@ Fuentes: resultados de búsqueda sobre agregadores (Capterra, GetApp, Mercado Li
 4. **Plata en la cuenta de Mercado Pago del club** (D1 de doc 06): MiClub no custodia fondos.
 
 Pendiente de verificar: si alguno de los competidores ya ofrece trazabilidad de movimientos o cierre de período. Se verifica con prueba gratuita o con la documentación pública de cada uno, no con listados.
-
----
-
-## Parte B — Priorización
-
-### B1. Matriz valor vs. esfuerzo y riesgo
-
-| | Esfuerzo/riesgo bajo | Esfuerzo/riesgo alto |
-|---|---|---|
-| **Valor alto** | **Quick wins:** T1, T2, T4, T6, A2, S3, D1 (versión mínima), O1 | **Apuestas:** S1 (link de pago), A1 (importador), T5 (explicación de movimientos), S2 (estado en vivo) |
-| **Valor bajo** | Relleno: T3, A5, D4 | Evitar en la muestra: S4, S5, O3, D2, A4 |
-
-Riesgo alto = depende de PR #17, de Mercado Pago en sandbox (I1–I3 sin resolver) o de la API de Claude.
-
-### B2. Las 10 más importantes, en orden
-
-1. **T1 + T2 — Buscador de socios y sesión restaurada** (PR #19). Sin esto, el tesorero no puede usar lo que ya existe. *S, bloqueante para cualquier demo.*
-2. **T4 — Lista de morosos** con días de atraso. Es la pregunta que el tesorero viene a responder.
-3. **S1 — Link público de pago por cuenta en Checkout Pro sandbox.** Es la historia que valida el modelo de negocio. *L, depende de PR #17, OAuth, webhook y tabla `accounts`.*
-4. **A1 — Importador inteligente con previsualización.** Ataca la barrera de adopción. *L, depende de PR #17 y de un padrón real o de ejemplo.*
-5. **T5 — Explicación de cada movimiento de la cuenta.** Es el diferencial visible y la defensa del ledger. *M.*
-6. **S2 — Estado del pago en vivo**, con webhook idempotente y reconciliación. Sin esto el socio no confía. *M.*
-7. **D1 — Resumen mensual de cierre exportable.** La comisión directiva es quien aprueba la compra. *M, versión mínima.*
-8. **O1 + O2 — Alta de club guiada y panel mínimo de salud de MP.** Sin esto cada club nuevo nos cuesta una tarde. *M.*
-9. **A2 — Baja lógica con motivo.** Requisito de la regla 6; barato y evita pérdida de historial. *S.*
-10. **T6 + S3 — Tamaños táctiles y presupuesto de peso del link.** Baratos y decisivos para el socio con 3G. *S.*
-
----
-
-## Parte C — Plan para la muestra de febrero de 2027
-
-### C1. Historias de usuario que la muestra debe cubrir
-
-Todas se ejecutan en el **entorno de demo** (Azure o Vercel/Supabase, según la decisión de nube de doc 11), con **datos ficticios** y **Mercado Pago sandbox**.
-
-**H1 — Tesorero importa un padrón de ejemplo.**
-Entra con su usuario, elige el club desde una lista, sube `padron-ejemplo-500.xlsx` (datos sucios: DNI faltante, mails repetidos, nombre en una celda), ve la previsualización del importador, corrige dos filas y confirma. Resultado: padrón usable y reporte de descartes. *Depende de A1 y T1/T2.*
-
-**H2 — Tesorero emite el período de febrero y ve morosos.**
-Emite el período; el sistema muestra resumen de impacto (cargos a crear, total) y pide confirmación. Vuelve a emitir el mismo período: no se duplica nada. Abre la lista de morosos ordenada por días de atraso. *Depende de la emisión ya existente y de T4.*
-
-**H3 — Tesorero registra un pago en efectivo y entiende el cambio de saldo.**
-Busca a un socio por nombre (no por UUID), registra un pago en efectivo, y en la cuenta corriente ve cada movimiento con su explicación. Revierte un pago con contraasiento y el saldo cambia con la razón visible. *Depende de T1, T5 y PR #13 (contraasientos).*
-
-**H4 — Socio paga con link de prueba en sandbox.**
-Recibe (en la muestra, por pantalla o por QR de la presentación) el link personal. Lo abre en un celular, ve cuánto debe y por qué, paga con una tarjeta de prueba de Mercado Pago. La página pasa a "Acreditado" sin recargar; el tesorero ve el cargo cancelado en la lista de morosos. *Depende de S1, S2, PR #17 (webhook con firma), tabla `accounts`.*
-
-**Historia de soporte (opcional, si hay tiempo) H5:** el operador da de alta un club nuevo con el checklist y ve el estado de MP en el panel interno (O1, O2).
-
-### C2. Qué NO se muestra, y cómo se presenta
-
-| No se muestra | Cómo se presenta |
-|---|---|
-| Clubes reales ni padrones reales | Club ficticio "Club Demo Barrio" con 500 socios generados. Se dice en voz alta al inicio. |
-| Pagos reales de Mercado Pago | Sandbox con tarjetas de prueba. Se muestra la pantalla de sandbox. |
-| Débito automático / suscripciones | Fuera de alcance (doc 03, fase 1.5). Se menciona como próximo paso. |
-| Portería / QR de acceso | Fase 2. Se muestra un mockup marcado como tal, o no se muestra. |
-| Eventos y venta de entradas | Fase 3. No se menciona salvo en el roadmap. |
-| Portal de autogestión del socio con login | Fuera de alcance (doc 03). El link sin login es la respuesta. |
-| Factura AFIP/ARCA | Investigar antes de prometer. MVP emite recibo. |
-| WhatsApp Business API | Fuera de alcance; el envío es `wa.me` semi-manual. |
-| Predicción de morosidad | Descartada (doc 06, D12). No se muestra. |
-| IA-2 (conciliación semántica) | Solo si está mergeada y probada con datos ficticios. Si no, se muestra como "en desarrollo" con la pantalla de propuesta mockeada y rotulada. |
-| Métricas de IA y costo | Se mencionan en la defensa; no se muestran en la muestra. |
-
-### C3. Cronograma desde hoy (26/12/2026) hasta la muestra
-
-Las semanas empiezan en lunes. La semana 1 es parcial (26/12 a 03/01). **Este cronograma asume dedicación part-time y no contempla el receso de enero del equipo**: si lo hay, se corre todo y se reduce el alcance.
-
-| Semana | Fechas | Trabajo | Depende de | Riesgo |
-|---|---|---|---|---|
-| S1 | 26/12 – 03/01 | Revisión por commit de **PR #17**. Decidir: partir en PRs chicos o cerrar. Resolver `accounts` (tabla con FK compuesta). | — | **PR #17 sin revisar: 8.790 líneas.** |
-| S2 | 04/01 – 10/01 | Mergear PR #19 (UX: T1, T2, T3). Test de aislamiento para `charges`, `payments`, `billing_periods`, `payment_allocations` (doc 11, seguridad). | S1 | Test de aislamiento incompleto |
-| S3 | 11/01 – 17/01 | `requireRole` en rutas de finanzas (OWNER ≠ ADMIN). Quitar `UPDATE(role)` de membresías. Lista de morosos (T4). | S2 | Modelo de roles sin decidir (doc 03: dos roles) |
-| S4 | 18/01 – 24/01 | Mercado Pago **sandbox**: OAuth con `state`, creación de preferencia, firma de webhook. Cerrar I1 e I2 por escrito. | S1 | **MP sin verificar en sandbox** (I1–I3 pendientes) |
-| S5 | 25/01 – 31/01 | Webhook idempotente (tabla de eventos con unique) + job de reconciliación + link público (S1, S2). | S4 | Reconciliación sin cron en Render/Vercel (doc 11) |
-| S6 | 01/02 – 07/02 | Importador IA-1 sobre el padrón de ejemplo (H1). Resumen de cierre (D1). **Congelamiento de funcionalidades el 05/02.** | S1, S3 | Claude API sin verificar con padrón real; emisión con posible timeout (doc 11) |
-| S7 | 08/02 – 12/02 | Ensayo de H1–H4 en el entorno de demo, datos de ejemplo cargados, guion. **Muestra el 12/02.** | S1–S6 | Sin tiempo de corrección si algo falla |
-
-**Lo que se corta primero si se atrasa:** IA-1 pasa a demo grabada; S2 se muestra con recarga manual; D1 se reduce a tres números sin exportar.
-
-**Dependencias críticas:** PR #17 → S1, S4, S5, S6. Sin PR #17 aprobado no hay H4 real.
-
-### C4. Riesgos
-
-| Riesgo | Probabilidad | Impacto | Mitigación |
-|---|---|---|---|
-| PR #17 con errores de firma o de aislamiento | Alta | Alto | Revisión por commit en S1; partir en PRs; test de aislamiento antes de mergear |
-| Mercado Pago sandbox distinto de lo documentado | Media | Alto | Probar en S4 con cuenta de prueba; si falla, la muestra usa un stub del proveedor rotulado como tal |
-| Falta de tabla `accounts` (cuentas sin FK) | Alta | Medio | Migración en S1 con FK compuesta |
-| Emisión de períodos supera el timeout de 5 s | Media | Medio | Medir con 500 socios en S3; set-based SQL si hace falta |
-| Test de aislamiento incompleto | Alta | Alto | Ampliar en S2; bloqueante en CI |
-| Costo de la API de Claude sin presupuesto | Media | Bajo | Límite por club y entorno de demo con cuota fija |
-| Equipo part-time y receso de enero | Alta | Alto | Alcance congelado el 05/02; cortes definidos en C3 |
-| Fecha del TPI distinta de la muestra | Desconocida | Alto | Ver C5 |
-
-### C5. Fecha de entrega del TPI: pregunta a la cátedra
-
-Los hitos del doc 10 (28/09, 09/11 y 30/11/2026) ya pasaron. El doc 11 los marca como vencidos. **No asumimos** que la cátedra haya cambiado las fechas, ni que la muestra de febrero coincida con una entrega académica.
-
-**Pregunta para la cátedra:** ¿cuál es la fecha vigente de entrega y defensa del TPI, y se acepta una muestra funcional en febrero de 2027 en lugar de la defensa original?
-
-Hasta tener respuesta: la muestra de febrero se planifica como hito del producto (doc 07), no como hito académico.
-
-### C6. Criterios de éxito de la muestra (medibles)
-
-1. **Las 4 historias H1–H4 se completan de punta a punta** en el entorno de demo, en una corrida ensayada, sin intervención manual de la base de datos.
-2. **Emitir el mismo período dos veces no duplica cargos**: test automatizado en CI y verificación en la demo.
-3. **Un webhook recibido 5 veces produce un solo pago**: test automatizado.
-4. **El pago sandbox aparece en el sistema en menos de 60 segundos** sin acción manual (criterio de doc 03).
-5. **Importación de 500 socios con datos sucios** termina en menos de 2 minutos y muestra un reporte de descartes (criterio de doc 03; el tiempo de 2 minutos es propuesta, **a validar**).
-6. **El link de pago carga en un celular de gama baja con red 3G simulada** en menos de 5 segundos hasta mostrar el importe (propuesta, **a validar**).
-7. **Suma de pagos aplicados = total liquidado en sandbox**: conciliación verificada en el entorno de prueba.
-8. **Test de aislamiento multi-tenant cubre las 7 tablas con datos** y pasa en CI (bloqueante).
-9. **Cero datos reales en el entorno de demo** (verificado con inventario de la base).
-10. **Dos de tres tesoreros o personas no técnicas** completan H2 sin ayuda en menos de 5 minutos (prueba de usabilidad con 3 personas, propuesta, **a validar**).
-
----
-
-## Parte D — Preguntas abiertas para el dueño del producto
-
-1. **¿Cuál es el club de diseño (D3)?** Sin padrón real, el importador se diseña contra un ejemplo inventado. ¿Hay alguno que acepte ver su Excel en enero?
-2. **¿Se aprueba PR #17 tal como está, o se parte?** Recomendación: partir en PRs de menos de 1.000 líneas, uno por módulo (importador, MP, webhook).
-3. **¿Cómo se cobra a los clubes (D2)?** Sin decisión no se puede mostrar un precio en la muestra. Se propone mostrar "precio por socio activo" sin cifra hasta resolver I1 e I2.
-4. **¿Qué se entrega a la cátedra y cuándo?** Ver C5.
-5. **¿Se mantiene el alcance de doc 03 (dos roles, sin débito)?** Propuesta: sí, sin cambios para la muestra.
-6. **¿Hay presupuesto para Claude API en la demo?** Propuesta: cuota fija mensual con límite por entorno.
-7. **Legal (doc 11):** política de privacidad, T&C y DPA no existen. ¿Quién los redacta? La muestra con datos ficticios no los exige, pero un club real sí.
-8. **¿Qué se responde si un club pregunta por ARCA (factura)?** Hoy: "recibo, no factura". ¿Se acepta?
-
-### Texto propuesto para otros documentos (no editado por este PR)
-
-- **docs/06 (D2):** agregar "Estado parcial: se propone precio por socio activo, sin cifra, hasta resolver I1 e I2 (ver doc 14, Parte D)".
-- **docs/07 (Fase 1, cierre):** agregar el hito "Muestra funcional, 12/02/2027 (propuesta, sin confirmar con la cátedra)".
-- **CLAUDE.md:** la línea "Estado: Fase 0 — definición. Todavía no hay código" está desactualizada. Proponer: "Estado: Fase 1 — MVP en desarrollo; ver doc 11 y doc 14".
-- **AI-DECISIONS.md:** entrada propuesta: "Este documento (doc 14) fue redactado con asistencia de IA; las cifras de competidores provienen de búsqueda web sobre agregadores y no fueron verificadas en sitios de proveedores."

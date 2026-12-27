@@ -20,11 +20,38 @@ La propuesta del checkpoint 01 (Vercel + Render + Supabase) queda como registro 
 | [`backend/Dockerfile`](../backend/Dockerfile) | Imagen de la API y de los trabajos (`node dist/jobs.js`). Corre en cualquier plataforma de contenedores; el destino es Azure Container Apps |
 | [`.github/workflows/backend-ci.yml`](../.github/workflows/backend-ci.yml) | Lint, typecheck, build, tests, migraciones en base efímera, drift, aislamiento y build de la imagen. **No migra ni despliega ningún ambiente** |
 | [`.github/workflows/frontend-ci.yml`](../.github/workflows/frontend-ci.yml) | Lint, tests y build del frontend. No publica |
+| [`.github/workflows/e2e.yml`](../.github/workflows/e2e.yml) | Playwright contra el compose; capturas y trazas si falla |
+| [`.github/workflows/audit.yml`](../.github/workflows/audit.yml) | `npm audit` de producción, con excepciones que vencen |
 | [`environments.md`](environments.md) | Registro de ambientes |
+
+## Modo demo (nube con datos inventados)
+
+Es la única forma de arrancar fuera de `development`/`test` sin un servicio de mails. Pide **las tres**
+variables (`backend/src/config/demoMode.ts`):
+
+```
+NODE_ENV=staging  MAIL_TRANSPORT=outbox  PAYMENTS_PROVIDER=fake
+```
+
+- Sigue valiendo lo de producción: cookies `Secure` (hace falta HTTPS), `BETTER_AUTH_SECRET` fuerte y propio,
+  `CORS_ORIGIN` obligatorio.
+- `NODE_ENV=production` **se niega a arrancar** con `outbox` o con cobro simulado, con test.
+- La base tiene que ser **solo para la demo**. No cargar datos reales.
+- La contraseña de las cuentas sale de `DEMO_PASSWORD`, que solo necesita el paso de carga
+  (`node dist/seed/demo.js`), después de las migraciones y los roles.
+- Además: `DATABASE_URL`, `RUNTIME_DATABASE_URL`, `AUTH_DATABASE_URL`, `AUTH_BASE_URL`, `FRONTEND_URL`,
+  `APP_ENCRYPTION_KEY`, `TRUST_PROXY` (ver abajo) y la base en UTC.
+
+## Reconciliación programada
+
+La API ya la corre con su worker (una por club conectado y por hora). El compose suma el servicio `jobs`
+(`node dist/scheduler.js`): cada `JOBS_INTERVAL_SECONDS` (900 por defecto) encola y vacía la cola, sin
+superponer corridas, y al recibir `SIGTERM` termina el trabajo en curso. `npm run jobs` sigue corriendo una
+sola vez. Sirve si la API no está siempre encendida o si se quieren separar los trabajos.
 
 ## Desarrollo local
 
-Ver [README](../README.md#correrlo-en-local): Node 22 y un PostgreSQL 16 local. Las variables
+Ver [README](../README.md#correrlo-en-local): alcanza con Docker. Las variables
 están en [`backend/.env.example`](../backend/.env.example) y [`frontend/.env.example`](../frontend/.env.example).
 
 - Los orígenes CORS salen **solo de configuración** (`CORS_ORIGIN`, y opcionalmente
