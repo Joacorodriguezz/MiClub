@@ -11,6 +11,7 @@ import {
   chargeStatus,
   type ChargeStatus,
 } from './allocation';
+import { providerOf } from '../payments/entry';
 
 /**
  * Ledger de una cuenta: aplicación de pagos y cuenta corriente.
@@ -184,6 +185,9 @@ export interface StatementPayment {
   amountCents: bigint;
   appliedCents: bigint;
   method: PaymentMethod;
+  /** Null en efectivo, transferencia y otros. */
+  provider: string | null;
+  providerName: string | null;
   paidAt: Date;
   externalReference: string | null;
   reversal: { userId: string | null; reason: string; createdAt: Date } | null;
@@ -246,7 +250,7 @@ export async function getAccountStatement(
       // `recorded_by_user_id`, `request_id` ni quién revirtió (permisos por columna, migraciones
       // member_payments_column_grants y member_ledger_column_grants).
       select: {
-        id: true, amountCents: true, method: true, paidAt: true, externalReference: true,
+        id: true, amountCents: true, method: true, provider: true, paidAt: true, externalReference: true,
         allocations: effectiveAllocations,
         reversal: { select: view === 'member' ? { reason: true, createdAt: true } : { userId: true, reason: true, createdAt: true } },
       },
@@ -288,6 +292,7 @@ export async function getAccountStatement(
     amountCents: p.amountCents,
     appliedCents: sum(p.allocations.map((a) => a.amountCents)),
     method: p.method,
+    ...providerOf(p),
     paidAt: p.paidAt,
     externalReference: p.externalReference,
     reversal: p.reversal && { userId: (p.reversal as { userId?: string | null }).userId ?? null, reason: p.reversal.reason, createdAt: p.reversal.createdAt },

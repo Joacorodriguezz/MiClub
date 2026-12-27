@@ -19,6 +19,7 @@ import { recordManualPayment } from '../modules/payments/payments.service';
 import { createAccount, createCategory } from '../modules/people/people.service';
 import { todayInArgentina } from '../shared/utils/dates';
 import { seedLargeClub } from './large';
+import { SIMULATED } from '../infrastructure/payments/info';
 
 /**
  * Datos de demostración para el entorno local (`docker compose up`). 100 % inventados:
@@ -239,15 +240,16 @@ async function seedClubContent(
     // Cobro simulado: el club queda "conectado" al proveedor falso del entorno local.
     const crypto = createCrypto(deps.encryptionKey);
     if (crypto) {
-      await withTenant(organizationId, (tx) =>
-        tx.paymentIntegration.upsert({
-          where: { organizationId },
-          create: {
-            organizationId, providerUserId: `demo-${organizationId}`, accessTokenEnc: crypto.encrypt('demo', organizationId),
-            tokenExpiresAt: day(year + 10, 1, 1), connectedByUserId: actorUserId,
+      await withTenant(organizationId, async (tx) => {
+        if (await tx.paymentIntegration.findFirst({ where: { organizationId } })) return;
+        await tx.paymentIntegration.create({
+          data: {
+            organizationId, provider: SIMULATED.id, providerUserId: `demo-${organizationId}`,
+            accessTokenEnc: crypto.encrypt('demo', organizationId), tokenExpiresAt: day(year + 10, 1, 1),
+            connectedByUserId: actorUserId,
           },
-          update: {},
-        }), deps.runtime);
+        });
+      }, deps.runtime);
     }
   }
 

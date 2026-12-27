@@ -1,10 +1,9 @@
-import { Router } from 'express';
+import { type Request, Router } from 'express';
 import { rateLimit } from 'express-rate-limit';
 import { z } from 'zod';
 import type { Services } from '../../config/services';
-import { withTenant } from '../../infrastructure/database/tenant';
 import { enqueue } from '../../infrastructure/jobs/queue';
-import { badRequest, HttpError } from '../../shared/errors/http-error';
+import { HttpError } from '../../shared/errors/http-error';
 import { asyncHandler } from '../../shared/http/async-handler';
 import { serialize, tenantRoute } from '../../shared/http/routes';
 import { whatsappNumber } from '../../shared/utils/text';
@@ -12,16 +11,23 @@ import { parseWith, text, uuid } from '../../shared/validation/body';
 import type { SessionAuth } from '../../shared/types/session-auth';
 import { listBalances } from '../finance/balances.service';
 import {
-  connectAccount, connectUrl, disconnectAccount, paymentLinks, publicStatement, requireOnline, startCheckout,
+  activateMethod, activeMethod, connectAccount, connectionAlerts, connectUrl, disconnectAccount, lastReconciliation, legacyProviderId,
+  listPaymentMethods, paymentLinks, publicStatement, receiveNotification, requireOnline, startCheckout,
 } from './online.service';
+import { resolveSimulatedCheckout, simulatedCheckout } from './simulated.service';
 
 const callback = z.object({ code: text(500), state: text(500) });
 const checkout = z.object({ chargeIds: z.array(uuid).min(1).max(200).optional() });
+const simulated = z.object({ result: z.enum(['approve', 'pending', 'reject']) });
+const provider = z.object({ provider: text(32) });
 const collection = z.object({ accountIds: z.array(uuid).min(1).max(500).optional() });
+
+/** Desconectar con cobros abiertos pide `?confirm=true`. */
+const confirmed = (req: Request) => req.query.confirm === 'true';
 
 const pesos = new Intl.NumberFormat('es-AR', { style: 'currency', currency: 'ARS' });
 
-/** Conexión con Mercado Pago, links de pago y mensajes de cobranza. Requieren sesión. */
+/** Conexión de los medios de cobro, links de pago y mensajes de cobranza. Requieren sesión. */
 export function createCollectionRouter(services: Services | undefined, auth?: SessionAuth): Router {
   const router = Router();
   const deps = () => {
@@ -29,62 +35,91 @@ export function createCollectionRouter(services: Services | undefined, auth?: Se
     return services;
   };
 
+  // --- Medios de cobro (ADR 0003) ---------------------------------------------
+  const complete = tenantRoute(
+    auth, 'owner',
+    ({ req, organizationId, authUserId, run, userId }) =>
+      connectAccount(deps(), organizationId, authUserId, parseWith(callback, req.body), run, userId),
+  );
+  const reconcileNow = tenantRoute(
+    auth, 'transfers.reconcile',
+    async ({ organizationId, run }) => {
+      requireOnline(deps());
+      // Una a pedido por minuto alcanza.
+      const minute = new Date().toISOString().slice(0, 16);
+      await run((tx) =>
+        enqueue(tx, organizationId, { type: 'payments.reconcile', payload: {}, dedupeKey: `reconcile:manual:${minute}` }),
+      );
+      deps().wakeWorker();
+    },
+    { status: 202 },
+  );
+
+  router.get(
+    '/payment-methods',
+    tenantRoute(auth, 'finance.view', ({ organizationId, run }) =>
+      run(async (tx) => ({ methods: await listPaymentMethods(tx, deps(), organizationId) })),
+    ),
+  );
+  router.get(
+    '/payment-methods/active',
+    tenantRoute(auth, 'staff', ({ organizationId, run }) =>
+      run(async (tx) => ({ paymentMethod: await activeMethod(tx, deps(), organizationId) })),
+    ),
+  );
+  router.put(
+    '/payment-methods/active',
+    tenantRoute(auth, 'owner', async ({ req, organizationId, run, userId }) => {
+      const { provider: id } = parseWith(provider, req.body);
+      await run(async (tx) => activateMethod(tx, deps(), organizationId, id, await userId(tx)));
+    }),
+  );
+  router.post('/payment-methods/callback', complete);
+  router.post('/payment-methods/reconcile', reconcileNow);
+  router.post(
+    '/payment-methods/:provider/connect',
+    tenantRoute(auth, 'owner', async ({ req, organizationId, authUserId }) =>
+      ({ url: connectUrl(deps(), organizationId, authUserId, req.params.provider ?? '') })),
+  );
+  router.delete(
+    '/payment-methods/:provider',
+    tenantRoute(auth, 'owner', ({ req, organizationId, run, userId }) =>
+      run(async (tx) => disconnectAccount(tx, organizationId, req.params.provider ?? '', await userId(tx), confirmed(req)))),
+  );
+
+  // Las rutas anteriores a ADR 0003, que usa el frontend actual: Mercado Pago (o el simulado en local).
   router.get(
     '/mercado-pago',
     tenantRoute(auth, 'finance.view', ({ organizationId, run }) =>
       run(async (tx) => {
+        const id = legacyProviderId(deps());
         const integration = await tx.paymentIntegration.findFirst({
-          where: { organizationId }, select: { status: true, providerUserId: true, connectedAt: true },
+          where: { organizationId, provider: id },
+          select: { status: true, providerUserId: true, connectedAt: true, authFailedAt: true },
         });
-        const lastRun = await tx.reconciliationRun.findFirst({ where: { organizationId }, orderBy: { createdAt: 'desc' } });
         return {
           available: Boolean(deps().crypto && deps().payments),
           status: integration?.status ?? 'NOT_CONNECTED',
           providerUserId: integration?.providerUserId ?? null,
           connectedAt: integration?.connectedAt ?? null,
-          lastReconciliation: lastRun && {
-            at: lastRun.createdAt, checkedCount: lastRun.checkedCount, createdCount: lastRun.createdCount,
-            discrepancies: lastRun.discrepancies,
-          },
+          ...(await connectionAlerts(tx, organizationId, id, integration)),
+          lastReconciliation: await lastReconciliation(tx, organizationId, id),
         };
       }),
     ),
   );
   router.post(
     '/mercado-pago/connect',
-    tenantRoute(auth, 'owner', async ({ organizationId, authUserId }) => ({ url: connectUrl(deps(), organizationId, authUserId) })),
+    tenantRoute(auth, 'owner', async ({ organizationId, authUserId }) =>
+      ({ url: connectUrl(deps(), organizationId, authUserId, legacyProviderId(deps())) })),
   );
-  router.post(
-    '/mercado-pago/callback',
-    tenantRoute(
-      auth, 'owner',
-      ({ req, organizationId, authUserId, run, userId }) =>
-        connectAccount(deps(), organizationId, authUserId, parseWith(callback, req.body), run, userId),
-    ),
-  );
+  router.post('/mercado-pago/callback', complete);
   router.delete(
     '/mercado-pago',
-    tenantRoute(
-      auth, 'owner',
-      ({ organizationId, run, userId }) => run(async (tx) => disconnectAccount(tx, organizationId, await userId(tx))),
-    ),
+    tenantRoute(auth, 'owner', ({ req, organizationId, run, userId }) =>
+      run(async (tx) => disconnectAccount(tx, organizationId, legacyProviderId(deps()), await userId(tx), confirmed(req)))),
   );
-  router.post(
-    '/mercado-pago/reconcile',
-    tenantRoute(
-      auth, 'transfers.reconcile',
-      async ({ organizationId, run }) => {
-        requireOnline(deps());
-        // Una a pedido por minuto alcanza.
-        const minute = new Date().toISOString().slice(0, 16);
-        await run((tx) =>
-          enqueue(tx, organizationId, { type: 'payments.reconcile', payload: {}, dedupeKey: `reconcile:manual:${minute}` }),
-        );
-        deps().wakeWorker();
-      },
-      { status: 202 },
-    ),
-  );
+  router.post('/mercado-pago/reconcile', reconcileNow);
 
   // Mensajes de WhatsApp con el link de cada cuenta. Los envía una persona, uno por uno.
   router.post(
@@ -116,7 +151,7 @@ export function createCollectionRouter(services: Services | undefined, auth?: Se
   return router;
 }
 
-/** Rutas sin sesión: el link de pago del socio y el aviso de Mercado Pago. */
+/** Rutas sin sesión: el link de pago del socio y los avisos de los proveedores. */
 export function createPublicRouter(services: Services | undefined): Router {
   const router = Router();
   if (!services) return router;
@@ -139,36 +174,30 @@ export function createPublicRouter(services: Services | undefined): Router {
     }),
   );
 
-  router.post(
-    '/webhooks/mercado-pago',
+  // La página de pago simulada (desarrollo y demo). Sin el proveedor simulado, 404.
+  router.get(
+    '/public/simulated-checkouts/:key',
+    limit(60),
     asyncHandler(async (req, res) => {
-      const { payments, client } = requireOnline(services);
-      const body = (typeof req.body === 'object' && req.body !== null ? req.body : {}) as Record<string, unknown>;
-      const data = (typeof body.data === 'object' && body.data !== null ? body.data : {}) as Record<string, unknown>;
-      const resourceId = String(req.query['data.id'] ?? data.id ?? '');
-      if (!/^[\w-]{1,64}$/.test(resourceId)) throw badRequest('Aviso sin recurso');
-      const valid = payments.verifyNotification({
-        signature: req.get('x-signature') ?? '', requestId: req.get('x-request-id') ?? '', resourceId,
-      });
-      if (!valid) throw new HttpError(401, 'Firma inválida');
+      res.json(serialize(await simulatedCheckout(services, req.params.key ?? '')));
+    }),
+  );
+  router.post(
+    '/public/simulated-checkouts/:key',
+    limit(20),
+    asyncHandler(async (req, res) => {
+      const { result } = parseWith(simulated, req.body);
+      res.json(await resolveSimulatedCheckout(services, req.params.key ?? '', result));
+    }),
+  );
 
-      const topic = String(body.type ?? req.query.type ?? '').slice(0, 50);
-      const [row] = await client.$queryRaw<{ id: string | null }[]>`
-        SELECT app_organization_by_provider_user(${String(body.user_id ?? '')}) AS id`;
-      const organizationId = row?.id;
-      // Un aviso de otro tema o de una cuenta que ya no está conectada se acepta y se ignora.
-      if (topic === 'payment' && organizationId) {
-        const eventKey = `${String(body.id ?? '')}:${String(body.action ?? '')}:${resourceId}`.slice(0, 200);
-        await withTenant(organizationId, async (tx) => {
-          await tx.webhookEvent.createMany({
-            data: [{ organizationId, eventKey, topic, resourceId }], skipDuplicates: true,
-          });
-          await enqueue(tx, organizationId, {
-            type: 'payments.sync', payload: { resourceId }, dedupeKey: `payment:${eventKey}`,
-          });
-        }, client);
-        services.wakeWorker();
-      }
+  router.post(
+    '/webhooks/:provider',
+    asyncHandler(async (req, res) => {
+      const body = (typeof req.body === 'object' && req.body !== null ? req.body : {}) as Record<string, unknown>;
+      await receiveNotification(services, req.params.provider ?? '', {
+        query: req.query as Record<string, unknown>, body, header: (name) => req.get(name),
+      });
       res.json({ ok: true });
     }),
   );

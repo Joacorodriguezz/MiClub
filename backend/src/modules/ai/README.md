@@ -27,6 +27,14 @@ para los dos.
 Cambiar de DeepSeek a Claude es cambiar variables y reiniciar: `AI_PROVIDER=claude`, `AI_MODEL`,
 `ANTHROPIC_API_KEY`.
 
+## Presupuesto con trabajos simultáneos
+
+Antes de llamar al proveedor, `runAiTask` **reserva** en `ai_reservations` lo máximo que la llamada
+puede gastar (dos intentos completos), con un lock por club: así dos trabajos a la vez no pasan el
+control juntos. Al terminar (bien o mal) registra lo gastado de verdad en `ai_calls` y libera la
+reserva en la misma transacción. Si el proceso muere, la reserva deja de contar a los 10 minutos.
+Consecuencia: cerca del tope, una llamada se rechaza aunque quizá hubiera entrado.
+
 ## Qué pasa cuando algo sale mal
 
 `runAiTask` nunca lanza. Devuelve `ok: false` con `disabled` (sin proveedor), `budget` (tope de
