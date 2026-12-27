@@ -74,3 +74,25 @@ Ver pide «Ver deudas y pagos»; registrar avisos y promesas, «Avisar deudores�
 | POST | `/accounts/:id/notices` | `{ channel, note?, requestId? }` (idempotente por `requestId`) |
 | POST | `/accounts/:id/promises` | `{ promisedOn, amountCents?, note?, requestId? }` |
 | POST | `/leagues/:id/equivalences/copy-exceptions` | Copia las excepciones manuales a la temporada nueva sin tocar la anterior |
+
+### Reglas de cobro (recargo por mora y alta a mitad de mes)
+
+Las reglas están en el doc 02. Montos en centavos, porcentajes en puntos básicos.
+
+| Método | Ruta | Permiso | Qué hace |
+|---|---|---|---|
+| GET | `/collection-rules` | `finance.view` o `pricing.manage` | `{ lateFee: { enabled, type, fixedCents, percentBp, daysAfterDue, enabledOn }, joinProration }` |
+| GET | `/late-fees/review` | `finance.view` | `{ count, items: [{ chargeId, sourceChargeId, accountId, accountName, personId, personName, concept, period: { year, month }, amountCents, paidCents, outstandingCents, dueDate }] }`: recargos sobre cuotas pagadas en término. `count` es el total; `items`, los 200 más viejos |
+| PUT | `/collection-rules` | `pricing.manage` | `{ lateFee?: { enabled, type?: FIXED\|PERCENT, fixedCents?, percentBp?, daysAfterDue? }, joinProration?: FULL_MONTH\|PRORATED\|NEXT_MONTH }`. `lateFee` se reemplaza entero |
+
+El resumen de emisión suma `deferredCount` y, en el modo por disciplinas, `items[].proration`
+(`{ days, monthDays, fullCents }` o `null`). En el estado de cuenta un recargo es un cargo `type: LATE_FEE` con
+`lateFee: { sourceChargeId, sourcePaidInTime }`. `late-fees.service.ts` lo aplica desde el job `finance.late-fees`.
+
+- Anular un recargo (aunque esté pago): `POST /charges/:chargeId/adjustments` `{ type: 'VOID', reason }` →
+  `{ id, amountCents, releasedCents }`. `releasedCents` es lo que ya estaba pago y queda a favor.
+- Libreta: cada casillero suma `lateFee` (otro casillero, o `null`); `lines[].totals` incluye los recargos y suma
+  `lateFeeDebtCents`.
+- `GET /payments/:id/receipt`: `applied` va sumado por cargo y sin ceros, y suma `creditCents` (lo que queda a favor).
+  Toda otra vista de recibo usa `payments/receipt.ts`.
+- `GET /home`: suma `tasks.lateFeesToReview` y `collection.lateFeesMissingThisMonthCents`.

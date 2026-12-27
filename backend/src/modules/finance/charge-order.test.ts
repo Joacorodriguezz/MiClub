@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { compareCharges, type OrderableCharge } from './charge-order';
 
 const at = (id: string, over: Partial<OrderableCharge>): OrderableCharge => ({
-  id, dueDate: new Date('2026-04-10T00:00:00Z'), createdAt: new Date('2026-04-01T12:00:00Z'), concept: id, discipline: null, ...over,
+  id, type: 'FEE', dueDate: new Date('2026-04-10T00:00:00Z'), createdAt: new Date('2026-04-01T12:00:00Z'), concept: id, discipline: null, ...over,
 });
 
 describe('orden en que un pago cancela cargos', () => {
@@ -19,6 +19,15 @@ describe('orden en que un pago cancela cargos', () => {
     const expected = ['vencida-marzo', 'social', 'basquet', 'z-futbol-ana', 'a-futbol-zoe', 'hockey'];
     expect(ids(list)).toEqual(expected);
     expect(ids([...list].reverse())).toEqual(expected);
+  });
+
+  it('los recargos van al final, aunque sean más viejos que la cuota', () => {
+    const list = [
+      at('recargo-enero', { type: 'LATE_FEE', dueDate: new Date('2026-01-15T00:00:00Z') }),
+      at('cuota-abril', {}),
+      at('matricula', { type: 'REGISTRATION', dueDate: new Date('2026-03-01T00:00:00Z') }),
+    ];
+    expect([...list].sort(compareCharges).map((c) => c.id)).toEqual(['matricula', 'cuota-abril', 'recargo-enero']);
   });
 
   it('con todo igual, el desempate es siempre el mismo (alta y después id)', () => {

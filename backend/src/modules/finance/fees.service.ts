@@ -6,7 +6,9 @@ import { audit } from '../audit/audit.service';
 import { requireAccount } from '../people/people.service';
 import { billsInMonth } from './billing-months';
 import { type ChargeToIssue, defaultChargeConcept } from './billing-periods.service';
+import { getJoinProration } from './collection-rules.service';
 import { allocateOpenBalance, lockAccount } from './ledger.service';
+import { chargeForJoin, prorationLabel } from './proration';
 
 export interface FeePreview {
   /** Cuotas nuevas que generaría la emisión. */
@@ -17,6 +19,8 @@ export interface FeePreview {
   exemptCount: number;
   /** Socios activos que ingresaron después de ese mes: no se les cobra. */
   joinedLaterCount: number;
+  /** Socios cuya cuota empieza el mes siguiente al alta. */
+  deferredCount: number;
   /** Categorías con socios activos y sin precio: bloquean la emisión. */
   categoriesWithoutPrice: string[];
 }
@@ -26,7 +30,7 @@ export interface FeePreview {
  * cada socio activo que ingresó hasta el fin del período. El precio es el vigente al
  * vencimiento; si la categoría todavía no tenía precio a esa fecha, el primero cargado.
  *
- * Sin prorrateo por alta a mitad de mes: es una decisión abierta del doc 02.
+ * El mes del alta de cada socio sigue la regla del club (`proration.ts`): completo, proporcional o desde el siguiente.
  */
 export async function previewFees(
   tx: TenantTransaction,
@@ -43,7 +47,7 @@ export async function previewFees(
       where: { organizationId, status: 'ACTIVE', joinedOn: { lte: lastDay }, account: { deletedAt: null } },
       orderBy: [{ lastName: 'asc' }, { firstName: 'asc' }],
       select: {
-        accountId: true, firstName: true, categoryId: true,
+        accountId: true, firstName: true, categoryId: true, joinedOn: true,
         account: { select: { name: true } }, category: { select: { name: true } },
       },
     }),
@@ -65,16 +69,27 @@ export async function previewFees(
 
   // Un precio con meses de cobro que no incluyen este período no genera cuota (no es un precio faltante).
   const priceOf = new Map(prices.map((p) => [p.category_id, billsInMonth(p.billing_months, period.month) ? p.amount_cents : 0n]));
+  const rule = await getJoinProration(tx, organizationId);
+  let deferredCount = 0;
   const alreadyIssued = new Set(issued.map((c) => c.accountId));
   const missing = new Set<string>();
-  const byAccount = new Map<string, { accountName: string; names: string[]; amountCents: bigint }>();
+  const byAccount = new Map<string, {
+    accountName: string; names: string[]; amountCents: bigint; prorated: boolean; deferred: number;
+  }>();
   for (const p of people) {
     const amount = priceOf.get(p.categoryId);
     if (amount === undefined) missing.add(p.category.name);
-    const entry = byAccount.get(p.accountId) ?? { accountName: p.account.name, names: [], amountCents: 0n };
+    const entry = byAccount.get(p.accountId)
+      ?? { accountName: p.account.name, names: [], amountCents: 0n, prorated: false, deferred: 0 };
     if (amount) {
-      entry.amountCents += amount;
-      entry.names.push(p.firstName);
+      const join = chargeForJoin(rule, amount, formatDateOnly(p.joinedOn), period.year, period.month);
+      if (join.deferred) {
+        entry.deferred += 1;
+      } else if (join.cents > 0n) {
+        entry.amountCents += join.cents;
+        entry.prorated ||= join.proration !== null;
+        entry.names.push(join.proration ? `${p.firstName}: ${prorationLabel(join.proration)}` : p.firstName);
+      }
     }
     byAccount.set(p.accountId, entry);
   }
@@ -82,13 +97,15 @@ export async function previewFees(
   const label = defaultChargeConcept(period);
   const items: FeePreview['items'] = [];
   let exemptCount = 0;
-  for (const [accountId, { accountName, names, amountCents }] of byAccount) {
+  for (const [accountId, { accountName, names, amountCents, prorated, deferred }] of byAccount) {
     if (alreadyIssued.has(accountId)) continue;
+    deferredCount += deferred;
     if (amountCents === 0n) {
-      exemptCount += 1;
+      if (deferred === 0) exemptCount += 1;
       continue;
     }
-    items.push({ accountId, accountName, amountCents, concept: names.length > 1 ? `${label} (${names.join(', ')})` : label });
+    const concept = names.length > 1 || prorated ? `${label} (${names.join(', ')})` : label;
+    items.push({ accountId, accountName, amountCents, concept });
   }
   items.sort((a, b) => a.accountName.localeCompare(b.accountName, 'es'));
   return {
@@ -97,6 +114,7 @@ export async function previewFees(
     alreadyIssuedCount: alreadyIssued.size,
     exemptCount,
     joinedLaterCount,
+    deferredCount,
     categoriesWithoutPrice: [...missing].sort(),
   };
 }
@@ -120,7 +138,13 @@ export async function createCharge(
 
 /**
  * Bonifica o anula lo que falta pagar de un cargo con un contraasiento. El cargo
- * original no cambia. Lo ya pagado no se toca: para eso se revierte el pago.
+ * original no cambia. Lo ya pagado de una cuota no se toca: para eso se revierte el pago.
+ *
+ * Un recargo por mora se puede anular aunque esté pago: lo aplicado se devuelve con una aplicación en negativo y
+ * queda como saldo a favor para la próxima cuota.
+ *
+ * Anular (`VOID`) una cuota anula también su recargo por mora: sin cuota no hay mora.
+ * Una bonificación no toca el recargo ya aplicado.
  */
 export async function adjustCharge(
   tx: TenantTransaction,
@@ -134,16 +158,60 @@ export async function adjustCharge(
   await lockAccount(tx, charge.accountId);
   const [row] = await tx.$queryRaw<{ outstanding: bigint }[]>`
     SELECT app_charge_outstanding(${organizationId}::uuid, ${chargeId}::uuid) AS outstanding`;
-  const outstanding = row?.outstanding ?? 0n;
+  const releasedCents = input.type === 'VOID' && charge.type === 'LATE_FEE'
+    ? await releaseAllocations(tx, organizationId, chargeId)
+    : 0n;
+  const outstanding = (row?.outstanding ?? 0n) + releasedCents;
   if (outstanding <= 0n) throw conflict('El cargo ya no tiene saldo pendiente');
   const amountCents = input.type === 'VOID' ? outstanding : input.amountCents;
   if (!amountCents) throw badRequest('amountCents: es obligatorio en una bonificación');
   if (amountCents > outstanding) throw badRequest('La bonificación supera lo que falta pagar del cargo');
   const adjustment = await tx.chargeAdjustment.create({
-    data: { organizationId, chargeId, type: input.type, amountCents, reason: input.reason, userId },
+    data: { organizationId, chargeId, type: input.type, amountCents, reason: releaseReason(input.reason, releasedCents), userId },
   });
   await audit(tx, organizationId, {
     userId, entity: 'charge', entityId: chargeId, action: input.type === 'VOID' ? 'void' : 'discount', after: adjustment,
   });
-  return { id: adjustment.id, amountCents };
+  let released = releasedCents;
+  if (input.type === 'VOID') released += await voidLateFee(tx, organizationId, chargeId, input.reason, userId);
+  // Lo devuelto va a las cuotas que estén abiertas; si no hay, espera la próxima.
+  if (released > 0n) await allocateOpenBalance(tx, organizationId, charge.accountId);
+  return { id: adjustment.id, amountCents, releasedCents: released };
+}
+
+/** Contraasiento de lo que cada pago le había aplicado a un recargo. Devuelve cuánto quedó a favor. */
+async function releaseAllocations(tx: TenantTransaction, organizationId: string, chargeId: string): Promise<bigint> {
+  const applied = await tx.paymentAllocation.groupBy({
+    by: ['paymentId'],
+    where: { organizationId, chargeId, payment: { reversal: null } },
+    _sum: { amountCents: true },
+  });
+  const releases = applied
+    .filter((a) => (a._sum.amountCents ?? 0n) > 0n)
+    .map((a) => ({ organizationId, paymentId: a.paymentId, chargeId, amountCents: -a._sum.amountCents! }));
+  if (releases.length > 0) await tx.paymentAllocation.createMany({ data: releases });
+  return releases.reduce((acc, r) => acc - r.amountCents, 0n);
+}
+
+const releaseReason = (reason: string, releasedCents: bigint) => releasedCents === 0n
+  ? reason
+  : `${reason} (lo que ya se había pagado, $ ${releasedCents / 100n},${String(releasedCents % 100n).padStart(2, '0')}, queda para la próxima cuota)`;
+
+async function voidLateFee(
+  tx: TenantTransaction, organizationId: string, sourceChargeId: string, reason: string, userId: string,
+): Promise<bigint> {
+  const fee = await tx.charge.findFirst({ where: { organizationId, sourceChargeId }, select: { id: true } });
+  if (!fee) return 0n;
+  const releasedCents = await releaseAllocations(tx, organizationId, fee.id);
+  const [row] = await tx.$queryRaw<{ outstanding: bigint }[]>`
+    SELECT app_charge_outstanding(${organizationId}::uuid, ${fee.id}::uuid) AS outstanding`;
+  if (!row || row.outstanding <= 0n) return releasedCents;
+  const adjustment = await tx.chargeAdjustment.create({
+    data: {
+      organizationId, chargeId: fee.id, type: 'VOID', amountCents: row.outstanding, userId,
+      reason: releaseReason(`Se anuló la cuota que originó el recargo: ${reason}`, releasedCents),
+    },
+  });
+  await audit(tx, organizationId, { userId, entity: 'charge', entityId: fee.id, action: 'void', after: adjustment });
+  return releasedCents;
 }

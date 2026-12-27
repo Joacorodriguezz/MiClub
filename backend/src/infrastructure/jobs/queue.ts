@@ -73,6 +73,11 @@ export async function enqueueReconciliations(client: PrismaClient): Promise<void
   await client.$queryRaw`SELECT 1 AS ok FROM app_enqueue_reconciliations()`;
 }
 
+/** Encola el recargo por mora de los clubes que lo tienen encendido. */
+export async function enqueueLateFees(client: PrismaClient): Promise<void> {
+  await client.$queryRaw`SELECT 1 AS ok FROM app_enqueue_late_fees()`;
+}
+
 /** Vacía la cola y termina. Para correr como tarea programada (`npm run jobs`). */
 export async function drainJobs(
   client: PrismaClient,
@@ -105,6 +110,7 @@ export function startWorker(
         again = false;
         if (Date.now() - lastReconcile > RECONCILE_CHECK_MS) {
           await enqueueReconciliations(client);
+          await enqueueLateFees(client);
           lastReconcile = Date.now();
         }
         while (!stopped && (await runNextJob(client, handlers)));
