@@ -465,6 +465,54 @@ describe('cuenta del socio', () => {
     expect((await as(socio, clubB.id).get('/me/cards')).status).toBe(404);
   });
 
+  it('el equipo verifica el carnet; un socio, otro club y un código inventado reciben lo mismo', async () => {
+    const codeOf = async (id: string) => (await db.person.findUniqueOrThrow({ where: { id } })).cardCode;
+    const code = await codeOf(clubA.family.titularId);
+    const ok = await as(ownerA, clubA.id).get(`/cards/${code.replaceAll('-', '').toUpperCase()}`);
+    expect(ok.status).toBe(200);
+    // Exactamente esto: ni montos, ni DNI, ni teléfono, ni ids.
+    expect(ok.body).toEqual({ firstName: 'Ana', lastName: expect.stringMatching(/^Ruiz/), categoryName: 'Activo', suspended: false, upToDate: false });
+
+    // Un administrador sin ningún permiso también puede.
+    const helper = await newAccount('portero');
+    const invited = await as(ownerA, clubA.id).post('/members/invitations', { email: helper.email, permissions: [] });
+    expect((await accept(invited.body.link.split('#')[1], undefined, helper)).status).toBe(201);
+    expect((await as(helper, clubA.id).get(`/cards/${code}`)).body).toEqual(ok.body);
+    expect((await as(helper, clubA.id).get('/accounts')).status).toBe(403);
+
+    const refused = await Promise.all([
+      as(ownerA, clubA.id).get(`/cards/${randomUUID()}`),
+      as(ownerA, clubA.id).get('/cards/cualquier-cosa'),
+      as(ownerA, clubA.id).get(`/cards/${await codeOf(clubB.family.titularId)}`),
+      as(ownerB, clubB.id).get(`/cards/${code}`),
+      as(ownerB, clubA.id).get(`/cards/${code}`),
+      as(socio, clubA.id).get(`/cards/${code}`),
+      as(socio, clubA.id).get(`/cards/${randomUUID()}`),
+    ]);
+    for (const res of refused) {
+      expect(res.status).toBe(404);
+      expect(res.body).toEqual({ error: 'Este carnet no corresponde a un socio de tu club' });
+    }
+    expect((await as(null, clubA.id).get(`/cards/${code}`)).status).toBe(401);
+  });
+
+  it('el carnet sigue al ledger: al día al anular la deuda, suspendido, y sin efecto con la baja', async () => {
+    const { personId, accountId, chargeId } = clubA.other;
+    const { cardCode } = await db.person.findUniqueOrThrow({ where: { id: personId } });
+    const check = () => as(ownerA, clubA.id).get(`/cards/${cardCode}`);
+    expect((await check()).body.upToDate).toBe(false);
+    expect((await as(ownerA, clubA.id).post(`/charges/${chargeId}/adjustments`, { type: 'VOID', reason: 'Prueba del carnet' })).status).toBeLessThan(300);
+    expect((await check()).body).toMatchObject({ upToDate: true, suspended: false });
+    // Lo que todavía no venció no lo saca de estar al día.
+    await db.charge.create({ data: { organizationId: clubA.id, accountId, type: 'EXTRAORDINARY', concept: 'Rifa', amountCents: 100_000n, dueDate: new Date(Date.now() + 10 * 86_400_000) } });
+    expect((await check()).body.upToDate).toBe(true);
+    await db.person.update({ where: { id: personId }, data: { status: 'SUSPENDED' } });
+    expect((await check()).body.suspended).toBe(true);
+    await db.person.update({ where: { id: personId }, data: { status: 'INACTIVE', leftOn: new Date() } });
+    expect((await check()).status).toBe(404);
+    await db.person.update({ where: { id: personId }, data: { status: 'ACTIVE', leftOn: null } });
+  });
+
   it('es socio de dos clubes con la misma cuenta, y además puede ser personal administrativo', async () => {
     const invited = await as(ownerB, clubB.id).post(`/people/${clubB.family.titularId}/invitations`, { email: socio.email });
     expect(invited.status).toBe(201);

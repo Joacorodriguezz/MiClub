@@ -6,6 +6,7 @@ import { OrganizationLayout, Page } from '../layouts/OrganizationLayout/Organiza
 import { AccountPage } from '../pages/AccountPage';
 import { AccountsPage } from '../pages/AccountsPage';
 import { ActivityPage } from '../pages/ActivityPage';
+import { CardCheckPage } from '../pages/CardCheckPage';
 import { CategoriesPage } from '../pages/CategoriesPage';
 import { ClubPage } from '../pages/ClubPage';
 import { ConnectPage } from '../pages/ConnectPage';
@@ -39,6 +40,7 @@ export default function AdminApp() {
         <Route path="restablecer" element={<ResetPage />} />
         <Route path="invitacion" element={<InvitationPage />} />
         <Route path="entrar" element={<EnterPage />} />
+        <Route path="c/:code" element={<CardCheckPage />} />
         <Route path="estado" element={<StatusPage />} />
         <Route path="socio" element={<MemberLayout />}>
           <Route index element={<MemberHomePage />} />

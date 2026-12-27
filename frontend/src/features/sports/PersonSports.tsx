@@ -162,7 +162,7 @@ function ScholarshipForm({ person, enrollments, saved, cancel }: FormProps & { p
         <select name="discipline"><option value="">Todo, también la cuota social</option>{enrollments.filter((e) => !e.endedOn).map((e) => <option key={e.id} value={e.disciplineId}>Solo {e.disciplineName}</option>)}</select>
       </Field>
       <Field label="Motivo" hint="Lo ve el club, no la familia."><input name="reason" required maxLength={1000} autoComplete="off" /></Field>
-      <div className="grid two">
+      <div className="grid">
         <Field label="Desde"><input name="validFrom" type="date" required defaultValue={today()} /></Field>
         <Field label="Hasta (opcional)"><input name="validTo" type="date" /></Field>
       </div>

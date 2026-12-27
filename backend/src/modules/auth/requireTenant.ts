@@ -31,12 +31,13 @@ declare global {
 /**
  * Valida el access token, comprueba la membresía y deja `req.withTenant`
  * atado a ese club y al cliente de runtime. No usa el cliente de migraciones.
+ * `outsider`: respuesta para quien no es del equipo, en vez del 403 «Sin acceso».
  */
-export function requireTenant(auth: SessionAuthConfig): RequestHandler {
+export function requireTenant(auth: SessionAuthConfig, outsider?: () => HttpError): RequestHandler {
   return (req, res, next) => {
     attachTenant(req, auth)
       .then(() => next())
-      .catch((error: unknown) => sendAuthError(res, error));
+      .catch((error: unknown) => sendAuthError(res, outsider && error instanceof ForbiddenError ? outsider() : error));
   };
 }
 

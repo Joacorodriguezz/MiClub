@@ -152,8 +152,10 @@ export interface MemberPayment {
 export interface MemberCard {
   personId: string; accountId: string; firstName: string; lastName: string; status: Person['status']; categoryName: string;
   disciplines: string[];
-  /** Aleatorio: no dice nada por sí mismo. Es lo único que lleva el QR. */
+  /** Aleatorio: no dice nada por sí mismo. El QR lleva una dirección de la app con este código. */
   code: string;
 }
+/** Lo que ve el equipo al escanear un carnet. */
+export interface CardCheck { firstName: string; lastName: string; categoryName: string; suspended: boolean; upToDate: boolean }
 export interface Invitation { id: string; email: string; expiresAt: string; role?: Role; relation?: string; permissions?: string[] }
 export interface InvitationCreated { id: string; email: string; expiresAt: string; link: string | null }

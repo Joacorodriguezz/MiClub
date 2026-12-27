@@ -7,6 +7,7 @@ import { requestLogger } from './infrastructure/logging/requestLog';
 import { captureError } from './infrastructure/observability/sentry';
 import { createSessionRouter, type SessionAuth } from './modules/auth/router';
 import { readTrustProxy } from './modules/auth/clientIp';
+import { createCardsRouter } from './modules/memberships/cards.routes';
 import { createInvitationsRouter, createPublicInvitationsRouter } from './modules/memberships/invitations.routes';
 import { createMemberRouter } from './modules/memberships/member.routes';
 import { createPermissionsRouter } from './modules/memberships/permissions.routes';
@@ -166,6 +167,7 @@ export function createApp(options?: {
     createInvitationsRouter(services, auth),
     createMemberRouter(services, auth),
     createPeopleRouter(auth),
+    createCardsRouter(auth),
     createFinanceRouter(auth),
     createSportsRouter(auth),
     createDisciplineBillingRouter(auth),

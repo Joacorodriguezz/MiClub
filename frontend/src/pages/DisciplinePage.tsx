@@ -34,13 +34,13 @@ function Detail({ discipline: d, changed }: { discipline: Discipline; changed: (
   const { run, busy, error } = useAction();
   return (
     <>
-      <p className="num">{d.activeEnrollments === 0 ? 'Todavía no hay nadie anotado.' : `${plural(d.activeEnrollments, 'socio anotado', 'socios anotados')}.`} Para anotar a alguien, abrí su ficha en <Link to="/cuentas">Socios</Link>.</p>
+      <p className="num">{d.activeEnrollments === 0 ? 'Todavía no hay nadie anotado.' : `${plural(d.activeEnrollments, 'socio anotado', 'socios anotados')}.`} Para anotar a alguien, abrí su ficha en «Socios».</p>
       <Done>{done}</Done>
       {can(['finance.view', 'pricing.manage']) && <Prices disciplineId={d.id} manage={manage} />}
       <Categories discipline={d} manage={manage} changed={changed} />
       {manage && (
         <div className="more-actions section">
-          <button type="button" className="link" onClick={() => { setDone(''); setNaming(true); }}>Cambiar el nombre</button>
+          <button type="button" className="link" onClick={() => { setDone(''); setNaming(true); }}>Cambiar el nombre de la disciplina</button>
           {d.activeEnrollments === 0 && <Confirm label="Dar de baja la disciplina" title={`Dar de baja ${d.name}`} question="Deja de ofrecerse y no se cobra más. Lo que ya se cobró queda." disabled={busy}
             onConfirm={() => void run(async () => { await api(`/disciplines/${d.id}`, { method: 'PATCH', body: { active: false } }); navigate('/disciplinas'); })} />}
         </div>

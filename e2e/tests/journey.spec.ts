@@ -205,7 +205,7 @@ test('cada persona del equipo ve solo lo que el dueño le dio, y el cambio rige 
     // El dueño le saca «Avisar deudores» al cobrador, con su sesión abierta.
     await login(page, OWNER);
     await expect(page).toHaveURL(/\/$/);
-    await page.goto('/club/configuracion');
+    await page.goto('/club/equipo');
     const row = page.getByRole('listitem').filter({ hasText: COLLECTOR });
     await row.getByRole('button', { name: 'Permisos' }).click();
     const dialog = page.getByRole('dialog');
@@ -226,6 +226,160 @@ test('cada persona del equipo ve solo lo que el dueño le dio, y el cambio rige 
     await page.getByRole('dialog').getByRole('checkbox', { name: /Avisar deudores/ }).check();
     await page.getByRole('dialog').getByRole('button', { name: 'Guardar permisos' }).click();
     await expect(page.getByText(/Rigen desde ahora/)).toBeVisible();
+  } finally {
+    await context.close();
+  }
+});
+
+test('un club nuevo se arma de cero: precios, disciplina, planilla, inscripción, beca y primera cuota', async ({ page, browser }) => {
+  test.slow();
+  const invited = `e2e-club-${Date.now()}@demo.miclub.test`;
+  await login(page, OWNER);
+  await expect(page).toHaveURL(/\/$/);
+  await page.goto('/club/equipo');
+  await page.getByRole('button', { name: 'Invitar a alguien' }).click();
+  await page.getByLabel('Email').fill(invited);
+  await page.getByRole('dialog').getByRole('button', { name: 'Invitar', exact: true }).click();
+  const link = await page.getByLabel('Link de la invitación').inputValue();
+
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: 'es-AR' });
+  try {
+    const club = await context.newPage();
+    const dialog = club.getByRole('dialog');
+    await club.goto(link);
+    await club.getByLabel('Elegí tu contraseña').fill('una-clave-propia-2026');
+    await club.getByRole('button', { name: 'Crear mi cuenta y aceptar' }).click();
+
+    // Sin permisos en el club que lo invitó, igual puede crear el suyo.
+    await expect(club.getByRole('heading', { name: 'El club' })).toBeVisible();
+    await club.goto('/club/configuracion');
+    await club.getByRole('button', { name: 'Crear otro club' }).click();
+    await dialog.getByLabel('Nombre del club').fill('Club de Prueba');
+    await dialog.getByText('Azul', { exact: true }).first().click();
+    await dialog.getByRole('button', { name: 'Crear club' }).click();
+    await expect(dialog).toHaveCount(0);
+    await club.goto('/');
+    await expect(club.getByRole('heading', { name: /Primeros pasos/ })).toBeVisible();
+    await expectNoHorizontalScroll(club);
+
+    await club.goto('/categorias');
+    await club.getByRole('button', { name: 'Agregar tipo de socio' }).click();
+    await dialog.getByLabel('Nombre').fill('Activo');
+    await dialog.getByLabel('Precio por mes').fill('10.000');
+    await dialog.getByRole('button', { name: 'Crear tipo de socio' }).click();
+    await expect(club.getByText('Tipo de socio creado.')).toBeVisible();
+
+    // Disciplina, liga, temporada, categorías por edad y precio.
+    await club.goto('/disciplinas');
+    await club.getByRole('button', { name: 'Agregar disciplina' }).click();
+    await dialog.getByLabel('Nombre').fill('Vóley');
+    await dialog.getByRole('button', { name: 'Crear disciplina' }).click();
+    await expect(club.getByRole('heading', { name: 'Vóley' })).toBeVisible();
+    await club.getByRole('button', { name: 'Agregar liga' }).last().click();
+    await dialog.getByLabel('Nombre').fill('Interna');
+    await dialog.getByRole('button', { name: 'Agregar liga' }).click();
+    await club.getByRole('button', { name: /^Crear la temporada/ }).click();
+    const year = Number(await dialog.getByLabel('Año').inputValue());
+    await dialog.getByRole('button', { name: 'Crear temporada' }).click();
+    await club.getByRole('button', { name: 'Agregar categoría' }).click();
+    await dialog.getByLabel('Nombre').fill('Sub 12');
+    await dialog.getByLabel('Nacidos desde').fill(String(year - 12));
+    await dialog.getByLabel('Hasta').fill(String(year - 11));
+    await dialog.getByRole('button', { name: 'Agregar', exact: true }).click();
+    // La siguiente ya propone los dos años anteriores.
+    await expect(dialog.getByLabel('Nacidos desde')).toHaveValue(String(year - 14));
+    await dialog.getByLabel('Nombre').fill('Sub 14');
+    await dialog.getByRole('button', { name: 'Agregar otra' }).click();
+    await expect(dialog.getByText('Ya cargaste Sub 12, Sub 14.')).toBeVisible();
+    await dialog.getByRole('button', { name: 'Cerrar' }).click();
+    await club.getByRole('button', { name: 'Confirmar categorías' }).click();
+    await expect(club.getByText(`Categorías ${year} confirmadas.`)).toBeVisible();
+    await club.getByRole('button', { name: 'Poner precio de Activo' }).click();
+    await dialog.getByLabel('Precio por mes').fill('8.000');
+    await dialog.getByRole('button', { name: 'Guardar precio' }).click();
+    await expect(club.getByText('Precio de Activo guardado.')).toBeVisible();
+    await expectNoHorizontalScroll(club);
+
+    // La planilla entra a 390 px, con todo a la vista antes de confirmar.
+    await club.goto('/importar');
+    await club.locator('input[type=file]').setInputFiles({
+      name: 'padron.csv', mimeType: 'text/csv',
+      buffer: Buffer.from(`Apellido,Nombre,DNI,Nacimiento,Categoría,Teléfono\nPrueba,Ana,50111222,10/05/${year - 13},Activo,2215550101\nPrueba,Bruno,50111223,02/08/${year - 9},Activo,2215550101\nTotales,,,,,\n`),
+    });
+    await club.getByRole('button', { name: 'Leer planilla' }).click();
+    await expect(club.getByText('Prueba, Ana')).toBeVisible({ timeout: 20_000 });
+    await expectNoHorizontalScroll(club);
+    await club.getByRole('button', { name: 'Importar 2 socios' }).click();
+    await expect(club.getByText(/Se importaron 2 socios/)).toBeVisible();
+
+    // Se anota desde la ficha: la categoría sale sola del año de nacimiento.
+    await club.goto('/cuentas?buscar=Prueba');
+    await club.locator('.person').first().click();
+    await club.getByRole('listitem').filter({ hasText: 'Prueba, Ana' }).getByRole('button', { name: 'Disciplinas y becas' }).click();
+    await dialog.getByRole('button', { name: 'Anotar en una disciplina' }).click();
+    await dialog.getByRole('button', { name: 'Anotar', exact: true }).click();
+    await expect(dialog.getByText('Vóley Sub 14')).toBeVisible();
+    await dialog.getByRole('button', { name: 'Dar una beca' }).click();
+    await dialog.getByLabel('Porcentaje que se descuenta').fill('50');
+    await dialog.getByLabel('Sobre qué').selectOption({ label: 'Solo Vóley' });
+    await dialog.getByLabel('Motivo').fill('Prueba del recorrido');
+    await dialog.getByRole('button', { name: 'Dar la beca' }).click();
+    await expect(dialog.getByText('50 % menos en Vóley')).toBeVisible();
+    await expectNoHorizontalScroll(club);
+
+    // La cuota: dos sociales y vóley a mitad de precio.
+    await club.goto('/cuotas');
+    await club.getByRole('button', { name: /^Preparar / }).click();
+    await dialog.getByRole('button', { name: /^Emitir 3 cuotas por \$\s24\.000$/ }).click();
+    await expect(club.getByText(/Se emitieron 3 cuotas/)).toBeVisible();
+
+    // La actividad se lee sin saber de sistemas.
+    await club.goto('/club/actividad');
+    await expect(club.getByText('Dio una beca')).toBeVisible();
+    await expect(club.getByText('Agregó una disciplina: Vóley')).toBeVisible();
+    await expect(club.locator('body')).not.toContainText(/set-price|category_equivalence|confirm-equivalences/);
+    await expectNoHorizontalScroll(club);
+  } finally {
+    await context.close();
+  }
+
+  // Quien lo invitó lo saca del equipo: la demo queda como estaba.
+  await page.reload();
+  await page.getByRole('listitem').filter({ hasText: invited }).getByRole('button', { name: 'Quitar' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Quitar' }).click();
+  await expect(page.getByRole('listitem').filter({ hasText: invited })).toHaveCount(0);
+});
+
+test('el QR del carnet: sin sesión pide ingresar y vuelve; el equipo ve si está al día y un socio no ve nada', async ({ page, browser }) => {
+  await login(page, FAMILY);
+  const cards = page.waitForResponse((r) => r.url().includes('/me/cards') && r.ok());
+  await page.goto('/socio/carnet');
+  const [card] = ((await (await cards).json()) as { cards: { code: string; firstName: string; lastName: string }[] }).cards;
+  const url = `/c/${card!.code.replaceAll('-', '')}`;
+
+  // Un socio, aunque el carnet sea suyo, recibe lo mismo que con un código inventado.
+  await page.goto(url);
+  await expect(page.getByRole('heading', { name: 'No encontramos este carnet' })).toBeVisible();
+  const own = await page.locator('main').innerText();
+  await page.goto(`/c/${'0'.repeat(32)}`);
+  await expect(page.getByRole('heading', { name: 'No encontramos este carnet' })).toBeVisible();
+  expect(await page.locator('main').innerText()).toBe(own);
+  expect(own).not.toContain(card!.lastName);
+
+  // El cobrador lo abre con la cámara, sin haber ingresado.
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: 'es-AR' });
+  try {
+    const staff = await context.newPage();
+    await staff.goto(url);
+    await expect(staff).toHaveURL(/\/ingresar\?volver=/);
+    await staff.getByLabel('Email').fill('cobrador.alerces@demo.miclub.test');
+    await staff.getByLabel('Contraseña').fill(PASSWORD);
+    await staff.getByRole('button', { name: 'Ingresar', exact: true }).click();
+    await expect(staff).toHaveURL(new RegExp(`${url}$`));
+    await expect(staff.getByRole('heading', { level: 1 })).toContainText(card!.firstName);
+    await expect(staff.getByRole('status')).toContainText(/^(Al día|No está al día)/);
+    await expect(staff.locator('main')).not.toContainText(/\$|DNI/);
+    await expectNoHorizontalScroll(staff);
   } finally {
     await context.close();
   }
@@ -297,6 +451,24 @@ test.describe('club grande', () => {
     // Preparar no es avisar: solo cuenta la que se abrió.
     await expect(dialog.getByText('Quedó anotado el aviso a 1 familia.')).toBeVisible();
     expect(opened).toHaveLength(1);
+  });
+
+  test('el inicio suma lo mismo que deben las familias, y la actividad llega de a tramos', async ({ page }) => {
+    await login(page, BIG_OWNER);
+    const list = page.getByRole('region', { name: 'Por disciplina' });
+    await expect(list.getByText('Cuota social')).toBeVisible();
+    const cents = (text: string) => Number(text.replace(/[^\d,]/g, '').replace(',', '.'));
+    const rows = await list.locator('.fee-row .money').allTextContents();
+    const total = await list.locator('.fee-total .money').textContent();
+    expect(rows.reduce((sum, r) => sum + cents(r), 0)).toBeCloseTo(cents(total!), 2);
+    await page.goto('/deudores');
+    await expect(page.getByRole('status').filter({ hasText: /deben? \$/ })).toContainText(total!);
+
+    await page.goto('/club/actividad');
+    const entries = page.locator('#contenido .rows > li');
+    await expect(entries).toHaveCount(30);
+    await page.getByRole('button', { name: 'Ver más' }).click();
+    await expect.poll(() => entries.count()).toBeGreaterThan(30);
   });
 
   test('en la ficha registra un pago, lo revierte y anota una promesa', async ({ page }) => {

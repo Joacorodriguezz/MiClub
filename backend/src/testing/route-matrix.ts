@@ -97,6 +97,7 @@ export const ROUTE_MATRIX: Record<string, Access> = {
   // Cualquiera del equipo
   'GET /organization': 'staff',
   'GET /access': 'staff',
+  'GET /cards/:code': 'staff',
   // Solo el dueño
   'GET /members': 'owner',
   'POST /members': 'owner',

@@ -159,7 +159,8 @@ describe('matriz de rutas por permiso', () => {
     const failures: string[] = [];
     for (const [key] of entries) {
       const asSocio = await send(as(app, 'socio'), key);
-      if (asSocio.status !== 403 || JSON.stringify(asSocio.body).includes('permission')) failures.push(`socio ${key}: ${asSocio.status}`);
+      // El carnet contesta «no existe» a quien no es del equipo: no confirma que el código sea de alguien.
+      if (asSocio.status !== (key === 'GET /cards/:code' ? 404 : 403) || JSON.stringify(asSocio.body).includes('permission')) failures.push(`socio ${key}: ${asSocio.status}`);
       const anonymous = await send(apiAs(app, { ...people.socio!, token: 'no-es-un-token' }, orgs.a), key);
       if (anonymous.status !== 401) failures.push(`sin sesión ${key}: ${anonymous.status}`);
     }

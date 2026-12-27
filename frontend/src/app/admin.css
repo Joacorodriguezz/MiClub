@@ -201,6 +201,10 @@
 .card-face dt { font-size: 14px; }
 .card-face dd { font-size: 18px; font-weight: 700; }
 .qr { width: min(100%, 300px); aspect-ratio: 1; margin: 22px auto 0; border-radius: 10px; background: #fff; }
+.card-check { max-width: 30rem; min-height: 100dvh; margin: 0 auto; padding-bottom: var(--e6); }
+.card-check > :not(.card-face) { margin-inline: var(--lado); }
+.verdict { margin-block: var(--e5); }
+.verdict strong { font-size: 2rem; font-weight: 900; line-height: 1.1; letter-spacing: -0.03em; }
 .member-card .family { margin: 0; border-top: 2px solid var(--tinta); }
 
 /* Formularios */
@@ -219,7 +223,9 @@ input[type='file']::file-selector-button { min-height: 2rem; margin-right: var(-
 .inline { align-items: end; }
 .inline > button { justify-self: start; min-height: 48px; }
 .inline > .notice { grid-column: 1 / -1; margin: 0; }
-.grid.two { grid-template-columns: 1fr 1fr; gap: var(--e3); }
+.grid.two { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--e3); }
+.grid.two + .rows, .grid.two + * + .rows { margin-top: var(--e4); }
+.dialog-body > .dialog-actions { margin-top: var(--e5); }
 .months { display: grid; grid-template-columns: repeat(4, 1fr); gap: var(--e2); margin-top: var(--e3); }
 .months label { position: relative; display: grid; place-items: center; min-height: 48px; border-radius: 8px; background: var(--suelo); cursor: pointer; }
 .months input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }

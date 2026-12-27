@@ -90,11 +90,17 @@ export function useAuth(): Auth {
 
 /** Llamadas autenticadas. El JWT se pide en cada una: se renueva solo antes de vencer. */
 export function useRequest(clubId: string | null) {
+  const inClub = useClubRequest();
+  return useCallback((path: string, options?: RequestOptions) => inClub(clubId, path, options), [inClub, clubId]);
+}
+
+/** Igual, eligiendo el club en cada llamada. */
+export function useClubRequest() {
   const { getToken, forgetToken } = useAuth();
   return useCallback(
-    (path: string, options?: RequestOptions) =>
+    (clubId: string | null, path: string, options?: RequestOptions) =>
       callWithSession((token) => request(path, options, { token, clubId }), { get: getToken, forget: forgetToken }),
-    [getToken, forgetToken, clubId],
+    [getToken, forgetToken],
   );
 }
 

@@ -43,7 +43,7 @@ function Qr({ code, name }: { code: string; name: string }) {
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     let current = true;
-    import('../features/libreta/qr').then(({ qrPath }) => { if (current) setDrawn(qrPath(code)); }, () => { if (current) setFailed(true); });
+    import('../features/libreta/qr').then(({ cardUrl, qrPath }) => { if (current) setDrawn(qrPath(cardUrl(window.location.origin, code))); }, () => { if (current) setFailed(true); });
     return () => { current = false; };
   }, [code]);
   if (failed) return <Notice>No se pudo dibujar el código. Revisá la conexión y volvé a entrar.</Notice>;

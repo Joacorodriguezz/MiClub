@@ -178,8 +178,7 @@ export function createMemberRouter(services: Services | undefined, auth?: Sessio
 
   /**
    * Carnets de la familia. El código es aleatorio y no dice nada por sí mismo; el carnet se muestra aunque haya deuda.
-   * Falta la otra punta (alguien del club escanea y ve algo): no está hecha porque todavía no se definió qué muestra.
-   * Cuando se haga va del lado del club, dentro de `withTenant`, para que un código de otro club no exista.
+   * La otra punta (alguien del equipo lo escanea) está en `cards.routes.ts`.
    */
   router.get(
     '/me/cards',
