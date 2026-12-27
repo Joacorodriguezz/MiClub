@@ -8,7 +8,8 @@ import { fileURLToPath } from 'node:url';
  * Encabezados de seguridad del contenedor web (`nginx.conf` es la plantilla que usa la imagen).
  * Lo que cambie acá hay que repetirlo en el ingress de Azure: ver `infra/README.md`.
  */
-const conf = readFileSync(new URL('../nginx.conf', import.meta.url), 'utf8');
+// Con `core.autocrlf` en Windows el archivo llega con CRLF.
+const conf = readFileSync(new URL('../nginx.conf', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 const header = (name: string) => new RegExp(`add_header\\s+${name}\\s+"([^"]*)"\\s+always;`).exec(conf)?.[1];
 const directives = (csp: string) => new Map(csp.split(';').map((d) => d.trim()).filter(Boolean).map((d) => {
   const [name, ...values] = d.split(/\s+/);

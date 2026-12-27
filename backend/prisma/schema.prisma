@@ -325,6 +325,8 @@ model PaymentReversal {
   organizationId String   @map("organization_id") @db.Uuid
   /// Null solo si la devolución la informó Mercado Pago.
   userId         String?  @map("user_id") @db.Uuid
+  /// El dueño registró la devolución de un cobro de la app.
+  isRefund       Boolean  @default(false) @map("is_refund")
   reason         String
   createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
 
@@ -645,6 +647,10 @@ model WebhookEvent {
   processedAt    DateTime? @map("processed_at") @db.Timestamptz(6)
   outcome        String?
 
+  /// Del cobro que no se pudo acreditar, cuando se sabe cuál es.
+  intentId       String?   @map("intent_id") @db.Uuid
+  amountCents    BigInt?   @map("amount_cents")
+  paymentStatus  String?   @map("payment_status")
   organization Organization @relation(fields: [organizationId], references: [id])
 
   @@unique([organizationId, provider, eventKey])

@@ -28,9 +28,9 @@ const retainedCheckouts = (tx: TenantTransaction, organizationId: string, provid
   });
 
 /**
- * Se llama antes de reemplazar o desconectar una cuenta. Sin cobros abiertos no guarda nada. Con
- * `keepCredentials: false` (el dueño desconectó, o el proveedor las rechazaba) solo queda la marca
- * para guardar los avisos.
+ * Se llama antes de reemplazar o desconectar una cuenta. El registro queda siempre, para reconocer
+ * sus avisos (una devolución puede llegar meses después). Las credenciales solo se retienen con
+ * cobros abiertos y si `keepCredentials` (no cuando el dueño desconectó o el proveedor las rechazaba).
  */
 export async function retireAccount(
   tx: TenantTransaction,
@@ -39,12 +39,12 @@ export async function retireAccount(
 ) {
   const { organizationId, provider, providerUserId } = row;
   const latest = (await retainedCheckouts(tx, organizationId, provider, providerUserId))._max.expiresAt;
-  if (!latest) return;
+  const keep = keepCredentials && Boolean(latest);
   const data = {
-    accessTokenEnc: keepCredentials ? row.accessTokenEnc : null,
-    refreshTokenEnc: keepCredentials ? row.refreshTokenEnc : null,
-    tokenExpiresAt: keepCredentials ? row.tokenExpiresAt : null,
-    keepUntil: new Date(latest.getTime() + GRACE_MS),
+    accessTokenEnc: keep ? row.accessTokenEnc : null,
+    refreshTokenEnc: keep ? row.refreshTokenEnc : null,
+    tokenExpiresAt: keep ? row.tokenExpiresAt : null,
+    keepUntil: latest ? new Date(latest.getTime() + GRACE_MS) : new Date(),
     retiredAt: new Date(),
   };
   await tx.paymentRetiredAccount.upsert({
@@ -59,7 +59,7 @@ const NO_CREDENTIALS = { accessTokenEnc: null, refreshTokenEnc: null, tokenExpir
 /** La cuenta volvió a conectarse: la copia retenida sobra. */
 export const reinstateAccount = (tx: TenantTransaction, organizationId: string, provider: string, providerUserId: string) =>
   tx.paymentRetiredAccount.updateMany({
-    where: { organizationId, provider, providerUserId }, data: { ...NO_CREDENTIALS, keepUntil: new Date() },
+    where: { organizationId, provider, providerUserId }, data: { ...NO_CREDENTIALS },
   });
 
 /** Borra las credenciales retenidas que ya no tienen cobros abiertos. */
@@ -91,21 +91,34 @@ export async function withRetiredToken<T>(
   const row = await withTenant(organizationId, (tx) => tx.paymentRetiredAccount.findUnique({ where }), client);
   if (!row?.accessTokenEnc) return null;
   const context = { organizationId, accountId: providerUserId };
-  try {
-    try {
-      return await call(crypto.decrypt(row.accessTokenEnc, organizationId), context);
-    } catch (error) {
-      if (!(error instanceof ProviderAuthError) || !row.refreshTokenEnc) throw error;
-      const tokens = await provider.refresh(crypto.decrypt(row.refreshTokenEnc, organizationId));
-      await withTenant(organizationId, (tx) => tx.paymentRetiredAccount.update({
+  /** Renueva con la fila bloqueada: dos procesos no gastan el mismo refresh token. */
+  const refresh = (usedTokenEnc: string) =>
+    withTenant(organizationId, async (tx) => {
+      await tx.$queryRaw`SELECT organization_id FROM payment_retired_accounts
+        WHERE organization_id = ${organizationId}::uuid AND provider = ${provider.id}
+          AND provider_user_id = ${providerUserId} FOR UPDATE`;
+      const current = await tx.paymentRetiredAccount.findUnique({ where });
+      if (!current?.accessTokenEnc) return null;
+      if (current.accessTokenEnc !== usedTokenEnc) return crypto.decrypt(current.accessTokenEnc, organizationId);
+      if (!current.refreshTokenEnc) throw new ProviderAuthError('Sin refresh token');
+      const tokens = await provider.refresh(crypto.decrypt(current.refreshTokenEnc, organizationId));
+      await tx.paymentRetiredAccount.update({
         where,
         data: {
           accessTokenEnc: crypto.encrypt(tokens.accessToken, organizationId),
           ...(tokens.refreshToken ? { refreshTokenEnc: crypto.encrypt(tokens.refreshToken, organizationId) } : {}),
           tokenExpiresAt: tokens.expiresAt,
         },
-      }), client);
-      return await call(tokens.accessToken, context);
+      });
+      return tokens.accessToken;
+    }, client);
+  try {
+    try {
+      return await call(crypto.decrypt(row.accessTokenEnc, organizationId), context);
+    } catch (error) {
+      if (!(error instanceof ProviderAuthError)) throw error;
+      const renewed = await refresh(row.accessTokenEnc);
+      return renewed ? await call(renewed, context) : null;
     }
   } catch (error) {
     if (!(error instanceof ProviderAuthError)) throw error;

@@ -1549,6 +1549,10 @@ rutas con clave.
   otra; la reconciliación habría marcado como faltantes los cobros de la cuenta anterior.
 - **Descartado:** retener credenciales cuando el dueño desconecta (pidió dejar de usar la cuenta: se
   guardan solo los avisos); responder error al proveedor para que reintente.
+- **Tras la segunda revisión:** reconciliación por cuenta aislada; desconectar toma el lock; el club no
+  ve pagos ajenos de una cuenta compartida; la cuenta reemplazada se recuerda sin vencimiento; el dueño
+  registra devoluciones y cierra avisos. Una prueba existente frenó que el permiso de devolución
+  habilitara la anulación manual de un cobro de la app: se separó con `is_refund`.
 
 ---
 

@@ -1,0 +1,330 @@
+import { randomBytes, randomUUID } from 'node:crypto';
+import type { Express } from 'express';
+import request from 'supertest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { createApp } from '../../app';
+import type { Services } from '../../config/services';
+import { createCrypto } from '../../infrastructure/crypto/crypto';
+import { withTenant } from '../../infrastructure/database/tenant';
+import { drainJobs } from '../../infrastructure/jobs/queue';
+import { type PaymentProvider, ProviderAuthError, ProviderError, type ProviderPayment } from '../../infrastructure/payments/provider';
+import { createJobHandlers } from '../../jobs';
+import { adminClient, apiAs, createTokens, createUser, deleteOrganizations, runtimeClient, type TestUser } from '../../testing/helpers';
+import { reconcile, startCheckout } from './online.service';
+import { withRetiredToken } from './retired.service';
+
+/**
+ * Cuentas reemplazadas y avisos pendientes (ADR 0003). Cada caso usa clubes nuevos y una billetera
+ * de prueba cuyos pagos son por cuenta, como en un proveedor real.
+ */
+const db = adminClient();
+const client = runtimeClient();
+const crypto = createCrypto(randomBytes(32).toString('base64'))!;
+const payments = new Map<string, Map<string, ProviderPayment>>();
+const revoked = new Set<string>();
+const broken = new Set<string>();
+let nextAccount = '';
+
+const of = (account: string) => payments.get(account) ?? payments.set(account, new Map()).get(account)!;
+const tokens = (providerUserId: string) => ({
+  providerUserId, accessToken: 'ACCESS', refreshToken: null, expiresAt: new Date(Date.now() + 86400_000),
+});
+const wallet: PaymentProvider = {
+  id: 'test_wallet', displayName: 'Billetera de prueba', referencePrefix: 'tw', webhookSlug: 'test-wallet',
+  capabilities: { notifications: true, reconciliation: true },
+  refreshBeforeMs: 60_000,
+  authorizationUrl: (state) => `https://wallet.test/auth?state=${encodeURIComponent(state)}`,
+  exchangeCode: async () => tokens(nextAccount),
+  refresh: async () => {
+    throw new ProviderAuthError('revocado');
+  },
+  createCheckout: async (_token, { intentId }) => ({ id: `w-${intentId}`, url: `https://wallet.test/pay/${intentId}` }),
+  getPayment: async (_token, id, { accountId }) => {
+    if (revoked.has(accountId)) throw new ProviderAuthError('revocado');
+    return of(accountId).get(id) ?? null;
+  },
+  listPayments: async (_token, _since, { accountId }) => {
+    if (broken.has(accountId)) throw new ProviderError('caída');
+    return [...of(accountId).values()];
+  },
+  readNotification: ({ body }) => ({
+    kind: 'payment', topic: 'order', accountId: String(body.account), resourceId: String(body.id),
+    eventKey: `${String(body.id)}:${String(body.status)}`,
+  }),
+};
+const services: Services = {
+  client, crypto, payments: wallet, ai: null, frontendUrl: 'https://miclub.test', wakeWorker: () => undefined,
+};
+
+let app: Express;
+let keys: Awaited<ReturnType<typeof createTokens>>;
+const orgIds: string[] = [];
+const users: TestUser[] = [];
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+async function ok<T extends { status: number; body: any }>(pending: PromiseLike<T>, status = 200): Promise<any> {
+  const res = await pending;
+  expect(res.status, JSON.stringify(res.body)).toBe(status);
+  return res.body;
+}
+/* eslint-enable @typescript-eslint/no-explicit-any */
+
+const runJobs = () => drainJobs(client, createJobHandlers(services));
+const notify = async (account: string, id: string, status = 'APPROVED') => {
+  await ok(request(app).post('/api/v1/webhooks/test-wallet').send({ account, id, status }));
+  await runJobs();
+};
+const pay = (account: string, id: string, intent: { id: string; amountCents: bigint }, status: ProviderPayment['status'] = 'APPROVED') =>
+  of(account).set(id, {
+    id, status, amountCents: intent.amountCents, refundedCents: 0n, currency: 'ARS', paidAt: new Date(), externalReference: intent.id,
+  });
+const unique = (name: string) => `${name}-${randomUUID()}`;
+
+/** Un club con una familia que debe, su link y la billetera conectada a `account`. */
+async function club(account: string) {
+  const owner = await createUser(keys, 'avisos');
+  users.push(owner);
+  const id = (await ok(apiAs(app, owner).post('/organizations', { name: 'Avisos' }), 201)).id as string;
+  orgIds.push(id);
+  const api = apiAs(app, owner, id);
+  const { id: categoryId } = await ok(api.post('/categories', { name: 'Activo', amountCents: 100 }), 201);
+  const { id: accountId } = await ok(api.post('/accounts', { people: [{ firstName: 'Ana', lastName: 'Aviso', categoryId }] }), 201);
+  const charge = (amountCents: number) =>
+    ok(api.post(`/accounts/${accountId}/charges`, { type: 'REGISTRATION', concept: `Cuota ${randomUUID()}`, amountCents, dueDate: '2026-08-20' }), 201);
+  const connect = async (next: string) => {
+    nextAccount = next;
+    const { url } = await ok(api.post('/payment-methods/test_wallet/connect?confirm=true'));
+    await ok(api.post('/payment-methods/callback?confirm=true', { code: 'c', state: new URL(url).searchParams.get('state') }));
+    await runJobs();
+  };
+  await charge(10_000);
+  await connect(account);
+  const { messages } = await ok(api.post('/collection-messages', {}));
+  const token = messages[0].link.split('/').at(-1) as string;
+  return {
+    id, api, accountId, charge, connect,
+    /** El socio toca «pagar» en su link. */
+    async checkout() {
+      const { url } = await startCheckout(services, token, undefined);
+      return db.paymentIntent.findFirstOrThrow({ where: { id: url.split('/').at(-1)! } });
+    },
+    disconnect: () => ok(api.delete('/payment-methods/test_wallet?confirm=true')),
+    debt: async () => Number((await ok(api.get(`/accounts/${accountId}/statement`))).totals.debtCents),
+    method: async () => (await ok(api.get('/payment-methods'))).methods[0],
+    notices: async () => (await ok(api.get('/payment-methods/notices'))).accounts,
+    discrepancies: async () => (await db.reconciliationRun.findFirstOrThrow({ where: { organizationId: id }, orderBy: { createdAt: 'desc' } }))
+      .discrepancies as { reference: string; detail: string }[],
+    payments: () => db.payment.findMany({ where: { organizationId: id }, include: { reversal: true } }),
+  };
+}
+
+beforeAll(async () => {
+  keys = await createTokens();
+  app = createApp({ auth: { runtimeClient: client, keys: keys.keys }, services });
+});
+
+afterAll(async () => {
+  await deleteOrganizations(db, orgIds);
+  await db.user.deleteMany({ where: { authUserId: { in: users.map((u) => u.authUserId) } } });
+  await Promise.all([db.$disconnect(), client.$disconnect()]);
+});
+
+describe('reconciliación con más de una cuenta', () => {
+  it('que falle una cuenta retenida no frena a la actual, y el error sale al final', async () => {
+    const [a, b] = [unique('a'), unique('b')];
+    const c = await club(a);
+    await c.checkout();
+    await c.connect(b);
+    const intent = await c.checkout();
+    pay(b, unique('p'), intent);
+    broken.add(a);
+    await expect(reconcile(services, c.id)).rejects.toThrow('caída');
+    expect(await c.debt()).toBe(0);
+  });
+
+  it('A→B→A: solo se omite lo asentado antes del cambio; lo posterior que falte se informa', async () => {
+    const [a, b] = [unique('a'), unique('b')];
+    const c = await club(a);
+    const first = await c.checkout();
+    const old = unique('old');
+    pay(a, old, first);
+    await notify(a, old);
+    await c.connect(b);
+    await c.connect(a);
+    // El anterior se asentó mucho antes de los cambios.
+    await db.paymentRetiredAccount.updateMany({ where: { organizationId: c.id }, data: { retiredAt: new Date(Date.now() - 3600_000) } });
+    await c.charge(2_000);
+    const later = unique('later');
+    pay(a, later, await c.checkout());
+    await notify(a, later);
+    of(a).clear();
+    await reconcile(services, c.id);
+    // Los dos faltan en el proveedor: el asentado después del cambio se informa igual.
+    expect((await c.discrepancies()).map((d) => d.reference)).toContain(later);
+  });
+
+  it('con la cuenta retenida en un club y conectada en otro, ninguno ve pagos del otro', async () => {
+    const shared = unique('s');
+    const first = await club(shared);
+    await first.checkout();
+    await first.connect(unique('b'));
+    const second = await club(shared);
+    const intent = await second.checkout();
+    const id = unique('second');
+    pay(shared, id, intent);
+    await reconcile(services, first.id);
+    expect(JSON.stringify(await first.discrepancies())).not.toContain(id);
+    expect(await first.payments()).toHaveLength(0);
+    await reconcile(services, second.id);
+    expect(await second.debt()).toBe(0);
+  });
+});
+
+describe('la cuenta pasa a otro club', () => {
+  it('el pago con el link viejo llega como aviso al club del cobro, con familia y monto', async () => {
+    const shared = unique('s');
+    const first = await club(shared);
+    const intent = await first.checkout();
+    await first.disconnect();
+    const second = await club(shared);
+    const id = unique('viejo');
+    pay(shared, id, intent);
+    await notify(shared, id);
+    await reconcile(services, second.id);
+
+    expect(await second.discrepancies()).toEqual([]);
+    expect(await second.notices()).toEqual([]);
+    const [group] = await first.notices();
+    expect(group).toMatchObject({
+      provider: 'test_wallet', providerAccountId: shared, count: 1,
+      notices: [{ resourceId: id, paymentStatus: 'APPROVED', match: { family: { id: first.accountId }, amountCents: 10_000, paymentId: null } }],
+    });
+    expect(await first.debt()).toBe(10_000);
+  });
+});
+
+describe('cambiar de cuenta y desconectar a la vez', () => {
+  it('desconectar espera al link que se está generando', async () => {
+    const c = await club(unique('a'));
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let locked!: () => void;
+    const acquired = new Promise<void>((resolve) => (locked = resolve));
+    const holder = db.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`payment-method:${c.id}`}, 0))::text`;
+      locked();
+      await held;
+    }, { timeout: 20_000 });
+    await acquired;
+    let done = false;
+    const disconnecting = c.disconnect().then(() => { done = true; });
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(done).toBe(false);
+    release();
+    await Promise.all([holder, disconnecting]);
+    expect(done).toBe(true);
+  });
+
+  it('dos renovaciones a la vez de una cuenta retenida gastan un solo refresh token', async () => {
+    const c = await club(unique('a'));
+    const account = unique('retenida');
+    await db.paymentRetiredAccount.create({
+      data: {
+        organizationId: c.id, provider: 'test_wallet', providerUserId: account, keepUntil: new Date(Date.now() + 3600_000),
+        accessTokenEnc: crypto.encrypt('VIEJO', c.id), refreshTokenEnc: crypto.encrypt('R1', c.id), tokenExpiresAt: new Date(),
+      },
+    });
+    let refreshes = 0;
+    const provider: PaymentProvider = {
+      ...wallet,
+      refresh: async () => {
+        refreshes += 1;
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        return { providerUserId: account, accessToken: 'NUEVO', refreshToken: 'R2', expiresAt: new Date(Date.now() + 86400_000) };
+      },
+    };
+    const call = async (token: string) => {
+      if (token === 'VIEJO') throw new ProviderAuthError('vencido');
+      return token;
+    };
+    const results = await Promise.all([1, 2].map(() => withRetiredToken({ ...services, crypto }, c.id, provider, account, call)));
+    expect(results).toEqual(['NUEVO', 'NUEVO']);
+    expect(refreshes).toBe(1);
+  });
+});
+
+describe('devolución que el proveedor no puede informar', () => {
+  it('queda visible sin vencimiento, el dueño la registra una sola vez y no se duplica si llega después', async () => {
+    const [a, b] = [unique('a'), unique('b')];
+    const c = await club(a);
+    const id = unique('p');
+    pay(a, id, await c.checkout());
+    await notify(a, id);
+    expect(await c.debt()).toBe(0);
+    // Sin cobros abiertos: la cuenta queda registrada sin credenciales.
+    await db.paymentIntent.updateMany({ where: { organizationId: c.id }, data: { updatedAt: new Date(Date.now() - 2 * 3600_000) } });
+    await c.connect(b);
+    const retired = await db.paymentRetiredAccount.findFirstOrThrow({ where: { organizationId: c.id, providerUserId: a } });
+    expect(retired.accessTokenEnc).toBeNull();
+    await db.paymentRetiredAccount.updateMany({ where: { organizationId: c.id }, data: { keepUntil: new Date(0) } });
+
+    pay(a, id, { id: (await db.paymentIntent.findFirstOrThrow({ where: { organizationId: c.id } })).id, amountCents: 10_000n }, 'REVERSED');
+    await notify(a, id, 'REFUNDED');
+    const [payment] = await c.payments();
+    expect((await c.notices())[0]).toMatchObject({
+      providerAccountId: a, notices: [{ match: { family: { id: c.accountId }, amountCents: 10_000, paymentId: payment!.id, reversed: false } }],
+    });
+
+    const url = `/accounts/${c.accountId}/payments/${payment!.id}/refund`;
+    await ok(c.api.post(url, {}), 400);
+    const admin = await createUser(keys, 'avisos-adm');
+    users.push(admin);
+    await ok(apiAs(app, admin).get('/me/organizations'));
+    await ok(c.api.post('/members', { email: admin.email }), 201);
+    await ok(apiAs(app, admin, c.id).post(url, { reason: 'x' }), 403);
+    await ok(c.api.post(url, { reason: 'Le devolvimos en efectivo' }));
+    await ok(c.api.post(url, { reason: 'Otra vez' }));
+    expect(await c.debt()).toBe(10_000);
+    expect(await c.notices()).toEqual([]);
+    expect(await db.auditLog.count({ where: { organizationId: c.id, action: 'refund-recorded' } })).toBe(1);
+
+    await c.connect(a);
+    await notify(a, id, 'CHARGEBACK');
+    await reconcile(services, c.id);
+    const after = await c.payments();
+    expect(after).toHaveLength(1);
+    expect(after[0]!.reversal?.reason).toBe('Le devolvimos en efectivo');
+    expect(await c.debt()).toBe(10_000);
+  });
+});
+
+describe('cerrar avisos de una cuenta que no vuelve', () => {
+  it('solo el dueño, con motivo, confirmando si coinciden con un cobro, y sin borrar nada', async () => {
+    const a = unique('a');
+    const c = await club(a);
+    const id = unique('p');
+    pay(a, id, await c.checkout());
+    await notify(a, id);
+    await c.disconnect();
+    await db.paymentRetiredAccount.upsert({
+      where: { organizationId_provider_providerUserId: { organizationId: c.id, provider: 'test_wallet', providerUserId: a } },
+      create: { organizationId: c.id, provider: 'test_wallet', providerUserId: a, keepUntil: new Date() },
+      update: {},
+    });
+    await notify(a, id, 'REFUNDED');
+    await notify(a, unique('otra-venta'));
+    const body = { provider: 'test_wallet', providerAccountId: a, reason: 'Se cerró la cuenta' };
+    const url = '/payment-methods/notices/dismiss';
+    await ok(c.api.post(url, { ...body, reason: ' ' }), 400);
+    expect(await ok(c.api.post(url, body), 409)).toMatchObject({ matchedNotices: 1 });
+    expect((await c.method()).pendingNotices).toBe(2);
+    await ok(c.api.post(url, { ...body, providerAccountId: 'otra' }), 404);
+    expect(await ok(c.api.post(`${url}?confirm=true`, body))).toEqual({ dismissed: 2 });
+    expect(await c.notices()).toEqual([]);
+    const events = await withTenant(c.id, (tx) => tx.webhookEvent.findMany({ where: { outcome: 'dismissed' } }), client);
+    expect(events).toHaveLength(2);
+    const log = await db.auditLog.findFirstOrThrow({ where: { organizationId: c.id, action: 'dismiss' } });
+    expect(log.after).toMatchObject({ providerAccountId: a, count: 2, reason: 'Se cerró la cuenta' });
+    expect((log.after as { ids: string[] }).ids.sort()).toEqual(events.map((e) => e.id).sort());
+  });
+});

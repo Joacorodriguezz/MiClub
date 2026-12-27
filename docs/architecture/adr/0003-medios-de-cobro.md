@@ -57,18 +57,26 @@ Reglas:
   `callback` se vuelve a pedir solo si se abrió un cobro desde entonces, siempre **antes de canjear
   el código** (sirve una sola vez): la misma llamada con `?confirm=true` funciona. Después del canje
   ya no se rechaza.
-- **Cuenta reemplazada:** si tiene cobros abiertos, sus credenciales cifradas se guardan en
-  `payment_retired_accounts` para consultar y acreditar lo que se pague con un link ya entregado, y
-  la reconciliación también la recorre. Se borran cuando no quedan cobros abiertos (72 h después de
-  vencer, o una hora después de pagado). La fila queda hasta `keep_until` para reconocer avisos.
+- **Cuenta reemplazada o desconectada:** queda siempre registrada en `payment_retired_accounts`, sin
+  vencimiento, para reconocer sus avisos (una devolución puede llegar meses después). Si al
+  reemplazarla tenía cobros abiertos conserva sus credenciales cifradas, para consultar y acreditar
+  lo que se pague con un link ya entregado; la reconciliación también la recorre, por separado. Se
+  borran cuando no quedan cobros abiertos (72 h después de vencer, o una hora después de pagado).
+- **Si esa cuenta pasa a otro club**, el cobro se reconoce por su referencia: al club que lo generó le
+  queda el aviso con familia y monto, y el otro no ve nada.
 - **Si el proveedor rechaza las credenciales**, la conexión queda `REVOKED` con `auth_failed_at`.
   Los avisos se responden 200, se **guardan sin procesar** y se consultan al reconectar. Se eligió
   guardar y no responder error porque los reintentos del proveedor son pocos (Ualá documenta tres) y
   la reconciliación solo mira 72 h: el dueño puede tardar más en reconectar.
 - Cada aviso anota **de qué cuenta es**. Solo se consulta con las credenciales de esa cuenta; conectar
   otra no lo reencola ni lo cierra, y sigue contando en `pendingNotices`.
-- **Límites:** una devolución que llegue cuando las credenciales ya se borraron no se revierte sola:
-  queda como aviso pendiente hasta `keep_until`, y después se ignora.
+- **Avisos pendientes** (`GET /payment-methods/notices`): por cuenta, cruzados con el pago asentado o
+  el cobro iniciado. El dueño puede **registrar la devolución** de un cobro de la app (contraasiento
+  marcado `is_refund`, auditado, sin efecto si después la informa el proveedor) o **cerrar los avisos**
+  de una cuenta que no vuelve (`outcome='dismissed'`, con motivo, auditado, sin borrar; pide
+  confirmación si coinciden con un cobro).
+- **Límite:** sin credenciales no se sabe si un aviso es una devolución o un pago: lo decide el dueño
+  mirando su cuenta en el proveedor.
 - Un checkout solo se reutiliza si es de la misma cuenta del club.
 - Un pago que el proveedor informó devuelto no se acredita aunque después llegue como aprobado.
 - Cada intención, aviso, reconciliación y pago recuerda su proveedor. La referencia del ledger

@@ -1,0 +1,152 @@
+import type { Services } from '../../config/services';
+import { type TenantTransaction, withTenant } from '../../infrastructure/database/tenant';
+import { enqueue } from '../../infrastructure/jobs/queue';
+import { providerName } from '../../infrastructure/payments/info';
+import type { PaymentProvider, ProviderPayment } from '../../infrastructure/payments/provider';
+import { HttpError, notFound } from '../../shared/errors/http-error';
+import { audit } from '../audit/audit.service';
+
+/**
+ * Avisos guardados que hoy no se pueden consultar (ADR 0003): son de una cuenta sin credenciales
+ * usables. Se procesan cuando esa cuenta se vuelve a conectar, o el dueño los cierra. Los que están
+ * en la cola no cuentan.
+ */
+export async function stuckNotices(tx: TenantTransaction, organizationId: string, provider?: string) {
+  const [events, connected, retired] = [
+    await tx.webhookEvent.findMany({
+      where: { organizationId, processedAt: null, ...(provider ? { provider } : {}) }, orderBy: { receivedAt: 'asc' },
+    }),
+    await tx.paymentIntegration.findMany({
+      where: { organizationId, status: 'CONNECTED' }, select: { provider: true, providerUserId: true },
+    }),
+    await tx.paymentRetiredAccount.findMany({
+      where: { organizationId, accessTokenEnc: { not: null } }, select: { provider: true, providerUserId: true },
+    }),
+  ];
+  return events.filter((event) => {
+    // Sin cuenta anotada (anterior a guardarla): se consulta con la conectada.
+    if (event.providerUserId === null) return !connected.some((c) => c.provider === event.provider);
+    return ![...connected, ...retired].some((c) => c.provider === event.provider && c.providerUserId === event.providerUserId);
+  });
+}
+
+type StuckNotice = Awaited<ReturnType<typeof stuckNotices>>[number];
+
+/** Con qué pago asentado o cobro iniciado coincide un aviso: familia y monto. */
+async function matchNotices(
+  tx: TenantTransaction, organizationId: string, notices: StuckNotice[], providers: readonly PaymentProvider[],
+) {
+  const reference = (n: StuckNotice) => {
+    const prefix = providers.find((p) => p.id === n.provider)?.referencePrefix;
+    return prefix ? `${prefix}:${n.resourceId}` : null;
+  };
+  const payments = await tx.payment.findMany({
+    where: { organizationId, externalReference: { in: notices.flatMap((n) => reference(n) ?? []) } },
+    select: { id: true, externalReference: true, amountCents: true, account: { select: { id: true, name: true } }, reversal: { select: { paymentId: true } } },
+  });
+  const intents = await tx.paymentIntent.findMany({
+    where: { organizationId, id: { in: notices.flatMap((n) => n.intentId ?? []) } },
+    select: { id: true, amountCents: true, account: { select: { id: true, name: true } } },
+  });
+  return new Map(notices.map((n) => {
+    const payment = payments.find((p) => p.externalReference === reference(n));
+    const intent = intents.find((i) => i.id === n.intentId);
+    const match = payment
+      ? { family: payment.account, amountCents: payment.amountCents, paymentId: payment.id, reversed: Boolean(payment.reversal) }
+      : intent
+        ? { family: intent.account, amountCents: n.amountCents ?? intent.amountCents, paymentId: null, reversed: false }
+        : null;
+    return [n.id, match] as const;
+  }));
+}
+
+/** Los avisos pendientes, agrupados por la cuenta del proveedor a la que pertenecen. */
+export async function listNotices(tx: TenantTransaction, organizationId: string, providers: readonly PaymentProvider[]) {
+  const notices = await stuckNotices(tx, organizationId);
+  const matches = await matchNotices(tx, organizationId, notices, providers);
+  const groups = new Map<string, { provider: string; providerName: string; providerAccountId: string | null; notices: unknown[] }>();
+  for (const n of notices) {
+    const key = `${n.provider}|${n.providerUserId ?? ''}`;
+    const group = groups.get(key)
+      ?? { provider: n.provider, providerName: providerName(n.provider), providerAccountId: n.providerUserId, notices: [] };
+    group.notices.push({
+      id: n.id, resourceId: n.resourceId, topic: n.topic, receivedAt: n.receivedAt,
+      paymentStatus: n.paymentStatus, match: matches.get(n.id) ?? null,
+    });
+    groups.set(key, group);
+  }
+  return [...groups.values()].map((g) => ({ ...g, count: g.notices.length }));
+}
+
+/** Cierra los avisos de una cuenta que no va a volver. No se borran. */
+export async function dismissNotices(
+  tx: TenantTransaction,
+  organizationId: string,
+  providers: readonly PaymentProvider[],
+  input: { provider: string; providerAccountId: string | null; reason: string; confirmed: boolean },
+  userId: string,
+) {
+  const notices = (await stuckNotices(tx, organizationId, input.provider))
+    .filter((n) => n.providerUserId === input.providerAccountId);
+  if (notices.length === 0) throw notFound('No hay avisos pendientes de esa cuenta');
+  const matches = await matchNotices(tx, organizationId, notices, providers);
+  const matched = [...matches.values()].filter(Boolean).length;
+  if (matched > 0 && !input.confirmed) {
+    throw new HttpError(
+      409,
+      `${matched === 1 ? 'Un aviso coincide' : `${matched} avisos coinciden`} con un cobro de una familia. Revisalo antes; si igual querés cerrarlos, confirmá.`,
+      { matchedNotices: matched },
+    );
+  }
+  const ids = notices.map((n) => n.id);
+  await tx.webhookEvent.updateMany({
+    where: { organizationId, id: { in: ids }, processedAt: null }, data: { processedAt: new Date(), outcome: 'dismissed' },
+  });
+  await audit(tx, organizationId, {
+    userId, entity: 'payment_notices', entityId: organizationId, action: 'dismiss',
+    after: { provider: input.provider, providerAccountId: input.providerAccountId, ids, count: ids.length, reason: input.reason },
+  });
+  return { dismissed: ids.length };
+}
+
+/**
+ * Un pago consultado con la cuenta de un club que es de un cobro de otro (la misma cuenta del
+ * proveedor cambió de club). Devuelve true si es ajeno: al dueño del cobro se le deja el aviso, con
+ * lo que se sabe, y este club no ve nada.
+ */
+export async function routeToOwnerClub(
+  services: Services, organizationId: string, provider: PaymentProvider, account: string, payment: ProviderPayment,
+): Promise<boolean> {
+  const reference = payment.externalReference;
+  if (!reference || !/^[0-9a-f-]{36}$/i.test(reference)) return false;
+  const [row] = await services.client.$queryRaw<{ id: string | null }[]>`
+    SELECT app_organization_by_payment_intent(${reference}::uuid, ${provider.id}, ${account}) AS id`;
+  const owner = row?.id;
+  if (!owner || owner === organizationId) return false;
+  if (payment.status === 'OTHER') return true;
+  await withTenant(owner, async (tx) => {
+    const recorded = await tx.payment.findFirst({
+      where: { organizationId: owner, externalReference: `${provider.referencePrefix}:${payment.id}` },
+      select: { reversal: { select: { paymentId: true } } },
+    });
+    // Ya reflejado en su ledger: no hay nada que avisar.
+    if (payment.status === 'APPROVED' ? recorded : !recorded || recorded.reversal) return;
+    const eventKey = `routed:${payment.id}:${payment.status}`;
+    const { count } = await tx.webhookEvent.createMany({
+      data: [{
+        organizationId: owner, provider: provider.id, eventKey, topic: 'payment', resourceId: payment.id,
+        providerUserId: account, intentId: reference, amountCents: payment.amountCents, paymentStatus: payment.status,
+      }],
+      skipDuplicates: true,
+    });
+    // Si todavía conserva las credenciales de la cuenta, lo acredita solo.
+    if (count > 0) {
+      await enqueue(tx, owner, {
+        type: 'payments.sync', payload: { resourceId: payment.id, provider: provider.id, account },
+        dedupeKey: `payment:${provider.id}:${eventKey}`,
+      });
+    }
+  }, services.client);
+  services.wakeWorker();
+  return true;
+}

@@ -13,12 +13,15 @@ import { CURRENCY } from '../../shared/utils/money';
 import { audit, toJson } from '../audit/audit.service';
 import { getAccountStatement, lockAccount, allocateOpenBalance, allocateToCharges } from '../finance/ledger.service';
 import { appMethodFor, isAppPayment } from './entry';
+import { routeToOwnerClub, stuckNotices } from './notices.service';
 import { purgeRetiredAccounts, reinstateAccount, retireAccount, withRetiredToken } from './retired.service';
 
 const LINK_DAYS = 90;
 const LINK_MIN_DAYS_LEFT = 30;
 const CHECKOUT_HOURS = 24;
 const RECONCILE_WINDOW_MS = 72 * 3600_000;
+/** Cuánto después de cambiar de cuenta puede asentarse todavía un pago de la anterior. */
+const CHANGE_MARGIN_MS = 5 * 60_000;
 const STATE_MINUTES = 15;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -112,31 +115,8 @@ export async function connectionAlerts(
     openCheckouts: row && (row.status === 'CONNECTED' || reconnectRequired)
       ? await openCheckouts(tx, organizationId, provider, row.providerUserId) : 0,
     reconnectRequired,
-    pendingNotices: await stuckNotices(tx, organizationId, provider, row),
+    pendingNotices: (await stuckNotices(tx, organizationId, provider)).length,
   };
-}
-
-/**
- * Avisos guardados que hoy no se pueden consultar: son de una cuenta sin credenciales usables. Se
- * procesan cuando esa cuenta se vuelve a conectar. Los que están en la cola no cuentan.
- */
-async function stuckNotices(
-  tx: TenantTransaction, organizationId: string, provider: string,
-  row: { status: string; providerUserId: string } | null | undefined,
-) {
-  const retired = await tx.paymentRetiredAccount.findMany({
-    where: { organizationId, provider, accessTokenEnc: { not: null } }, select: { providerUserId: true },
-  });
-  const current = row?.status === 'CONNECTED' ? row.providerUserId : null;
-  const usable = [...retired.map((r) => r.providerUserId), ...(current ? [current] : [])];
-  const foreign = { providerUserId: { notIn: usable } };
-  return tx.webhookEvent.count({
-    where: {
-      organizationId, provider, processedAt: null,
-      // Sin cuenta anotada (anterior a guardarla): se consulta con la conectada.
-      ...(current ? { AND: [{ providerUserId: { not: null } }, foreign] } : { OR: [{ providerUserId: null }, foreign] }),
-    },
-  });
 }
 
 /**
@@ -257,8 +237,8 @@ export async function connectAccount(
       const replaced = await tx.paymentIntegration.findFirst({
         where: { organizationId, provider: provider.id },
       });
-      // Otra cuenta: la anterior se conserva mientras tenga cobros abiertos.
-      if (replaced && replaced.providerUserId !== tokens.providerUserId && (replaced.status === 'CONNECTED' || replaced.authFailedAt)) {
+      // Otra cuenta: la anterior queda registrada, con credenciales solo mientras tenga cobros abiertos.
+      if (replaced && replaced.providerUserId !== tokens.providerUserId) {
         await retireAccount(tx, replaced, replaced.status === 'CONNECTED');
       }
       await reinstateAccount(tx, organizationId, provider.id, tokens.providerUserId);
@@ -308,12 +288,14 @@ const sealed = (crypto: Crypto, organizationId: string, tokens: ProviderTokens) 
 
 /**
  * Desconectar. Con `userId` lo pide el dueño: si quedan cobros abiertos hace falta confirmarlo,
- * porque sus avisos se van a descartar. Sin `userId` es el proveedor que rechazó el acceso: la
+ * porque sus pagos no se van a acreditar solos. Sin `userId` es el proveedor que rechazó el acceso: la
  * conexión queda marcada y los avisos se siguen guardando hasta que se reconecte.
  */
 export async function disconnectAccount(
   tx: TenantTransaction, organizationId: string, providerId: string, userId: string | null, confirmed = false,
 ) {
+  // Un link que se está generando termina antes, y sus cobros cuentan.
+  await lockPaymentMethod(tx, organizationId);
   const row = await tx.paymentIntegration.findFirst({
     where: {
       organizationId, provider: providerId,
@@ -694,6 +676,10 @@ export async function syncPayment(
   const outcome = payment
     ? await withTenant(organizationId, (tx) => applyProviderPayment(tx, organizationId, provider, payment), services.client)
     : 'not-found';
+  const usedAccount = account ?? current?.providerUserId;
+  if (payment && usedAccount && outcome === 'unknown-reference') {
+    await routeToOwnerClub(services, organizationId, provider, usedAccount, payment);
+  }
   await withTenant(organizationId, (tx) =>
     tx.webhookEvent.updateMany({
       where: {
@@ -750,34 +736,73 @@ async function reconcileProvider(
 ) {
   const since = new Date(Date.now() - RECONCILE_WINDOW_MS);
   const list = (token: string, context: ProviderContext) => provider.listPayments(token, since, context);
-  const lists: (ProviderPayment[] | null)[] = [];
-  if (connected) lists.push(await withAccessToken(services, organizationId, provider, list));
-  for (const account of retired) lists.push(await withRetiredToken(services, organizationId, provider, account, list));
-  if (lists.every((l) => l === null)) return;
-  const payments = [...new Map(lists.flatMap((l) => l ?? []).map((p) => [p.id, p])).values()];
+  const current = connected
+    ? await withTenant(organizationId, (tx) => tx.paymentIntegration.findFirst({
+      where: { organizationId, provider: provider.id }, select: { providerUserId: true },
+    }), services.client)
+    : null;
+  // Cada cuenta por separado: si una falla, las demás igual se concilian y el error sale al final.
+  const sources = [
+    ...(current ? [{ account: current.providerUserId, retired: false }] : []),
+    ...retired.map((account) => ({ account, retired: true })),
+  ];
+  const failures: unknown[] = [];
+  const found = new Map<string, { payment: ProviderPayment; account: string; retired: boolean }>();
+  let listed = 0;
+  for (const source of sources) {
+    try {
+      const page = source.retired
+        ? await withRetiredToken(services, organizationId, provider, source.account, list)
+        : await withAccessToken(services, organizationId, provider, list);
+      if (!page) continue;
+      listed += 1;
+      for (const payment of page) if (!found.has(payment.id)) found.set(payment.id, { payment, ...source });
+    } catch (error) {
+      failures.push(error);
+    }
+  }
+  if (listed === 0) {
+    if (failures.length > 0) throw failures[0];
+    return;
+  }
 
   const discrepancies: { reference: string; amountCents: bigint; detail: string }[] = [];
   let createdCount = 0;
-  for (const payment of payments) {
+  let checkedCount = 0;
+  for (const { payment, account, retired: fromRetired } of found.values()) {
     const outcome = await withTenant(
       organizationId, (tx) => applyProviderPayment(tx, organizationId, provider, payment), services.client,
     );
+    // Lo que no es de este club no se le muestra: puede ser de otro que hoy usa la misma cuenta.
+    if (outcome === 'unknown-reference') {
+      const foreign = await routeToOwnerClub(services, organizationId, provider, account, payment);
+      if (foreign || fromRetired) continue;
+    }
+    checkedCount += 1;
     if (outcome === 'recorded') createdCount += 1;
     const detail = discrepancyOf(provider, outcome);
     if (detail) discrepancies.push({ reference: payment.id, amountCents: payment.amountCents, detail });
   }
 
   await withTenant(organizationId, async (tx) => {
-    const seen = new Set(payments.map((p) => providerReference(provider, p.id)));
+    const seen = new Set([...found.keys()].map((id) => providerReference(provider, id)));
     const prefix = providerReference(provider, '');
-    // Si hubo un cambio de cuenta reciente que ya no se puede consultar, "no lo informa" no prueba nada.
-    const unlisted = await tx.paymentRetiredAccount.count({
-      where: { organizationId, provider: provider.id, keepUntil: { gt: since }, accessTokenEnc: null, retiredAt: { gt: since } },
+    // Lo asentado antes de un cambio pudo ser de una cuenta que ya no se consulta: que no aparezca
+    // no prueba nada. Lo posterior se sigue comprobando.
+    const change = await tx.paymentRetiredAccount.aggregate({
+      where: {
+        organizationId, provider: provider.id, accessTokenEnc: null,
+        ...(current ? { providerUserId: { not: current.providerUserId } } : {}),
+      },
+      _max: { retiredAt: true },
     });
-    const recorded = unlisted > 0 ? [] : await tx.payment.findMany({
+    const unlistedUntil = change._max.retiredAt && new Date(change._max.retiredAt.getTime() + CHANGE_MARGIN_MS);
+    // Con una cuenta sin responder tampoco se puede afirmar que falte.
+    const recorded = failures.length > 0 ? [] : await tx.payment.findMany({
       where: {
         organizationId, method: appMethodFor(provider.id), externalReference: { startsWith: prefix },
         reversal: null, paidAt: { gte: since },
+        ...(unlistedUntil ? { createdAt: { gt: unlistedUntil } } : {}),
       },
       select: { externalReference: true, amountCents: true },
     });
@@ -790,7 +815,8 @@ async function reconcileProvider(
       }
     }
     await tx.reconciliationRun.create({
-      data: { organizationId, provider: provider.id, checkedCount: payments.length, createdCount, discrepancies: toJson(discrepancies) },
+      data: { organizationId, provider: provider.id, checkedCount, createdCount, discrepancies: toJson(discrepancies) },
     });
   }, services.client);
+  if (failures.length > 0) throw failures[0];
 }

@@ -39,6 +39,9 @@ Un reintento de reversión devuelve el asiento original. La cuenta corriente con
 | `GET /payment-methods` | `finance.view` | Medios disponibles: estado, activo, listo, `openCheckouts`, `reconnectRequired`, `pendingNotices`, última reconciliación |
 | `GET /payment-methods/active` | equipo | `{ paymentMethod: {id, name, ready} \| null }` |
 | `POST /payment-methods/:provider/connect` | dueño | `{ url }` de autorización |
+| `GET /payment-methods/notices` | dueño | Avisos que no se pueden consultar, por cuenta, con familia y monto si se conocen |
+| `POST /payment-methods/notices/dismiss` | dueño | `{provider, providerAccountId, reason}`; 409 `{matchedNotices}` hasta `?confirm=true` |
+| `POST /accounts/:accountId/payments/:paymentId/refund` | dueño | `{reason}`: registra la devolución de un cobro de la app |
 | `POST /payment-methods/callback` | dueño | `{ code, state }` |
 | `PUT /payment-methods/active` | dueño | `{ provider }`: volver a uno ya conectado |
 | `DELETE /payment-methods/:provider` | dueño | Desconecta. Con cobros abiertos, 409 `{error, openCheckouts}` hasta `?confirm=true` |

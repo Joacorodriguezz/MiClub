@@ -7,14 +7,17 @@ import { HttpError } from '../../shared/errors/http-error';
 import { asyncHandler } from '../../shared/http/async-handler';
 import { serialize, tenantRoute } from '../../shared/http/routes';
 import { whatsappNumber } from '../../shared/utils/text';
+import { parseUuid } from '../../shared/validation/ids';
 import { parseWith, text, uuid } from '../../shared/validation/body';
 import type { SessionAuth } from '../../shared/types/session-auth';
 import { listBalances } from '../finance/balances.service';
 import {
   activateMethod, activeMethod, connectAccount, connectionAlerts, connectUrl, disconnectAccount, lastReconciliation, legacyProviderId,
-  listPaymentMethods, paymentLinks, publicStatement, receiveNotification, requireConfirmationToReconnect,
+  listPaymentMethods, paymentLinks, providersOf, publicStatement, receiveNotification, requireConfirmationToReconnect,
   requireOnline, startCheckout,
 } from './online.service';
+import { dismissNotices, listNotices } from './notices.service';
+import { recordAppRefund } from './payments.service';
 import { resolveSimulatedCheckout, simulatedCheckout } from './simulated.service';
 
 const callback = z.object({ code: text(500), state: text(500) });
@@ -22,6 +25,9 @@ const checkout = z.object({ chargeIds: z.array(uuid).min(1).max(200).optional() 
 const simulated = z.object({ result: z.enum(['approve', 'pending', 'reject']) });
 const provider = z.object({ provider: text(32) });
 const collection = z.object({ accountIds: z.array(uuid).min(1).max(500).optional() });
+
+const dismissal = z.object({ provider: text(32), providerAccountId: text(200).nullable(), reason: text(500) });
+const refund = z.object({ reason: text(1000) });
 
 /** Desconectar o reconectar con cobros abiertos pide `?confirm=true`. */
 const confirmed = (req: Request) => req.query.confirm === 'true';
@@ -73,6 +79,29 @@ export function createCollectionRouter(services: Services | undefined, auth?: Se
     tenantRoute(auth, 'owner', async ({ req, organizationId, run, userId }) => {
       const { provider: id } = parseWith(provider, req.body);
       await run(async (tx) => activateMethod(tx, deps(), organizationId, id, await userId(tx)));
+    }),
+  );
+  router.get(
+    '/payment-methods/notices',
+    tenantRoute(auth, 'owner', ({ organizationId, run }) =>
+      run(async (tx) => ({ accounts: await listNotices(tx, organizationId, providersOf(deps())) }))),
+  );
+  router.post(
+    '/payment-methods/notices/dismiss',
+    tenantRoute(auth, 'owner', ({ req, organizationId, run, userId }) => {
+      const input = parseWith(dismissal, req.body);
+      return run(async (tx) => dismissNotices(
+        tx, organizationId, providersOf(deps()), { ...input, confirmed: confirmed(req) }, await userId(tx),
+      ));
+    }),
+  );
+  router.post(
+    '/accounts/:accountId/payments/:paymentId/refund',
+    tenantRoute(auth, 'owner', ({ req, organizationId, run, userId }) => {
+      const accountId = parseUuid(req.params.accountId, 'accountId');
+      const paymentId = parseUuid(req.params.paymentId, 'paymentId');
+      const { reason } = parseWith(refund, req.body);
+      return run(async (tx) => recordAppRefund(tx, organizationId, accountId, paymentId, await userId(tx), reason));
     }),
   );
   router.post('/payment-methods/callback', complete);
