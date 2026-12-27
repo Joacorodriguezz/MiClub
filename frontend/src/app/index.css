@@ -149,3 +149,6 @@ label.due { cursor: pointer; }
 @media (prefers-reduced-motion: reduce) {
   *, ::before, ::after { animation: none !important; transition: none !important; }
 }
+
+/* El sello entra más grande de lo que queda: que no ensanche la página. */
+#contenido { overflow-x: clip; }
