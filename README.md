@@ -50,7 +50,7 @@ Detalle en [docs/09-ia-en-el-producto.md](docs/09-ia-en-el-producto.md).
 | Persistencia | **PostgreSQL 16** con Row Level Security |
 | Auth | **Propia**: Better Auth dentro de la API (JWT ES256 de 5 minutos), tablas en el esquema `auth` ([ADR 0002](docs/architecture/adr/0002-autenticacion.md)) |
 | Nube (destino) | **Azure** ([ADR 0001](docs/architecture/adr/0001-nube-demo-y-produccion.md)). No se usan Vercel, Render ni Supabase |
-| Jobs | Cola en Postgres + worker en el proceso de la API (`npm run jobs` para correrlos aparte) |
+| Jobs | Cola en Postgres + worker en el proceso de la API, y reconciliación programada (servicio `jobs`) |
 | IA | Claude API con salida estructurada |
 | Pagos | Mercado Pago en modo marketplace (OAuth) |
 
@@ -130,7 +130,10 @@ Empezar por [CLAUDE.md](CLAUDE.md): contexto del proyecto y **reglas no negociab
 | [08 · Descubrimiento](docs/08-descubrimiento-club.md) | Guion de entrevista para hablar con clubes |
 | [09 · IA en el producto](docs/09-ia-en-el-producto.md) | Diseño de las funciones asistidas por IA |
 | [10 · Entrega académica](docs/10-entrega-academica.md) | Requisitos del TPI, hitos y estándares de ingeniería |
-| [11 · Migración a otra nube](docs/11-migracion-cloud.md) | Qué implica pasar a Google Cloud o Azure |
+| [11 · Migración a otra nube](docs/11-migracion-cloud.md) | Análisis previo de pasar a Google Cloud o Azure (histórico) |
+| [14 · Muestra](docs/14-propuestas-y-muestra.md) | Guion, plan B y preguntas probables |
+| [15 · Roadmap a producción](docs/15-roadmap-a-produccion.md) | Qué falta para salir |
+| [Legal](docs/legal/README.md) | Borradores de privacidad y términos, sin revisión legal |
 
 ## Reglas no negociables
 

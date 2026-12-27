@@ -1,0 +1,10 @@
+Apellido y nombre;Documento;Categoría;Celular;Correo;Fecha de nacimiento;Grupo familiar
+AGUIRRE, Paula;80111001;Activo;221 555 0001;paula.aguirre@demo.miclub.test;14/03/1987;Aguirre
+Aguirre Santino;80111002;Cadete;221 555 0001;paula.aguirre@demo.miclub.test;02/08/2016;Aguirre
+benitez, oscar;80111003;Activo;221 555 0002;;23/11/1975;
+CABRERA María Laura;80111004;activo;2215550003;mlcabrera@demo.miclub.test;5/6/1990;
+"Domínguez, Ramiro";80.111.005;Cadete;;;17/01/2014;Domínguez
+"Domínguez, Julieta";80111006;cadete;221 555 0004;familia.dominguez@demo.miclub.test;30/09/2011;Domínguez
+Escobar, Hernán;80111007;Vitalicio;221 555 0005;hescobar@demo.miclub.test;08/04/1958;
+FIGUEROA, Agustina;80111008;Activo;221 555 0006;agus.figueroa@demo.miclub.test;12/12/2001;
+TOTAL DE SOCIOS: 8;;;;;;

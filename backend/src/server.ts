@@ -6,9 +6,11 @@ import { startWorker } from './infrastructure/jobs/queue';
 import { createJobHandlers } from './jobs';
 import { createMemberClient, createRuntimeClient } from './infrastructure/database/runtimeClient';
 import { assertDatabaseUtc } from './infrastructure/database/timezone';
+import { assertDemoDatabase } from './infrastructure/database/demoGuard';
 import { log } from './infrastructure/logging/logger';
 import { initSentry } from './infrastructure/observability/sentry';
 import { readAuthEnv, validateAuthProductionEnv } from './config/auth';
+import { isDemoMode } from './config/demoMode';
 import { isProductionLike } from './config/environment';
 import { createIdentity, readLimitOverrides, type Identity } from './modules/auth/identity';
 import type { SessionAuth } from './shared/types/session-auth';
@@ -31,6 +33,10 @@ const authEnvError = validateAuthProductionEnv();
 if (authEnvError) {
   log({ level: 'error', msg: authEnvError });
   process.exit(1);
+}
+
+if (isDemoMode()) {
+  log({ level: 'warn', msg: 'MODO DEMO: datos inventados, cobro simulado y mails sin enviar. No cargar datos reales.' });
 }
 
 try {
@@ -99,6 +105,15 @@ async function start(): Promise<void> {
       await assertDatabaseUtc(auth.runtimeClient);
     } catch (error) {
       log({ level: 'error', msg: error instanceof Error ? error.message : 'No se pudo comprobar la zona horaria de la base.' });
+      process.exit(1);
+    }
+  }
+  // En modo demo hay auth sí o sí (la demo es production-like): la base no puede tener clubes reales.
+  if (auth && identity && isDemoMode()) {
+    try {
+      await assertDemoDatabase(auth.runtimeClient, identity.pool);
+    } catch (error) {
+      log({ level: 'error', msg: error instanceof Error ? error.message : 'No se pudo comprobar la base de la demo.' });
       process.exit(1);
     }
   }

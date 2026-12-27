@@ -1,5 +1,7 @@
 # 11 — Migrar a Google Cloud o Azure
 
+> **Histórico (2026-12-27).** Ya se decidió Azure (ADR 0001) y el login es propio: la columna «Hoy» no vale.
+
 Evaluación hecha sobre el código del 2026-12-24. **Dificultad: baja para la API y la base,
 media si también se reemplaza el login.** Es el momento más barato: no hay clubes ni datos
 reales que mover.
