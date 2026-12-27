@@ -1418,35 +1418,15 @@ el descuento fijo no se prorratea.
 
 **Validación y corrección humana**
 - **Aceptado:** pendiente de revisión humana del PR.
-- **Corregido:** —
+- **Corregido:** la revisión del PR encontró que un solo atraso generaba recargo todos los meses (el pago siguiente
+  cubría primero el recargo), que el recargo no figuraba en el integrante ni el mes en la libreta, que contaba como
+  «mes que debe» y corría de mes en Inicio, un falso «pagó en término» con cuota bonificada, un deadlock entre emitir
+  las que faltan y el job (`FOR UPDATE` sobre el período) y que un recargo pago no se podía anular. Ahora los pagos
+  cubren primero las cuotas; anular un recargo pago lo desaplica con una fila en negativo y queda a favor.
 - **Descartado:** anular solo el recargo al cargar un pago con fecha anterior (exige un contraasiento sin persona y
   tocar el permiso de ajustes): queda marcado para que alguien decida. Guardar la configuración en `billing_settings`
   (el job necesita una política nueva y no se tocan las de tablas existentes).
 
-
----
-
-## Plantilla para nuevas entradas
-
-```markdown
-## AID-NNN · <título corto>
-
-**Fecha:** AAAA-MM-DD · **Responsable:** <nombre>
-
-**Problema abordado**
-<qué se necesitaba resolver y por qué>
-
-**Prompt / Herramienta**
-<asistente empleado e instrucción enviada, resumida o textual>
-
-**Salida de la IA**
-<qué propuso, sin adornos>
-
-**Validación y corrección humana**
-- **Aceptado:** <qué y por qué>
-- **Corregido:** <qué estaba mal: alucinación, ineficiencia, riesgo de seguridad>
-- **Descartado:** <qué se rechazó y con qué argumento>
-```
 
 ---
 
@@ -1475,3 +1455,29 @@ socios que ya existen).
   `NOT NULL` en `people.dni` (rompería a los socios sin DNI).
 - **Criterios que el dueño puede cambiar:** al adelantar se exige cancelar toda la deuda; la temporada llega hasta
   diciembre del año en curso; el documento extranjero admite hasta tres letras.
+
+---
+
+## Plantilla para nuevas entradas
+
+```markdown
+## AID-NNN · <título corto>
+
+**Fecha:** AAAA-MM-DD · **Responsable:** <nombre>
+
+**Problema abordado**
+<qué se necesitaba resolver y por qué>
+
+**Prompt / Herramienta**
+<asistente empleado e instrucción enviada, resumida o textual>
+
+**Salida de la IA**
+<qué propuso, sin adornos>
+
+**Validación y corrección humana**
+- **Aceptado:** <qué y por qué>
+- **Corregido:** <qué estaba mal: alucinación, ineficiencia, riesgo de seguridad>
+- **Descartado:** <qué se rechazó y con qué argumento>
+```
+
+---

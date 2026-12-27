@@ -143,9 +143,12 @@ export async function createCharge(
 
 /**
  * Bonifica o anula lo que falta pagar de un cargo con un contraasiento. El cargo
- * original no cambia. Lo ya pagado no se toca: para eso se revierte el pago.
+ * original no cambia. Lo ya pagado de una cuota no se toca: para eso se revierte el pago.
  *
- * Anular (`VOID`) una cuota anula también lo que falte pagar de su recargo por mora: sin cuota no hay mora.
+ * Un recargo por mora se puede anular aunque esté pago: lo aplicado se devuelve con una aplicación en negativo y
+ * queda como saldo a favor para la próxima cuota.
+ *
+ * Anular (`VOID`) una cuota anula también su recargo por mora: sin cuota no hay mora.
  * Una bonificación no toca el recargo ya aplicado.
  */
 export async function adjustCharge(
@@ -160,34 +163,60 @@ export async function adjustCharge(
   await lockAccount(tx, charge.accountId);
   const [row] = await tx.$queryRaw<{ outstanding: bigint }[]>`
     SELECT app_charge_outstanding(${organizationId}::uuid, ${chargeId}::uuid) AS outstanding`;
-  const outstanding = row?.outstanding ?? 0n;
+  const releasedCents = input.type === 'VOID' && charge.type === 'LATE_FEE'
+    ? await releaseAllocations(tx, organizationId, chargeId)
+    : 0n;
+  const outstanding = (row?.outstanding ?? 0n) + releasedCents;
   if (outstanding <= 0n) throw conflict('El cargo ya no tiene saldo pendiente');
   const amountCents = input.type === 'VOID' ? outstanding : input.amountCents;
   if (!amountCents) throw badRequest('amountCents: es obligatorio en una bonificación');
   if (amountCents > outstanding) throw badRequest('La bonificación supera lo que falta pagar del cargo');
   const adjustment = await tx.chargeAdjustment.create({
-    data: { organizationId, chargeId, type: input.type, amountCents, reason: input.reason, userId },
+    data: { organizationId, chargeId, type: input.type, amountCents, reason: releaseReason(input.reason, releasedCents), userId },
   });
   await audit(tx, organizationId, {
     userId, entity: 'charge', entityId: chargeId, action: input.type === 'VOID' ? 'void' : 'discount', after: adjustment,
   });
-  if (input.type === 'VOID') await voidLateFee(tx, organizationId, chargeId, input.reason, userId);
-  return { id: adjustment.id, amountCents };
+  let released = releasedCents;
+  if (input.type === 'VOID') released += await voidLateFee(tx, organizationId, chargeId, input.reason, userId);
+  // Lo devuelto va a las cuotas que estén abiertas; si no hay, espera la próxima.
+  if (released > 0n) await allocateOpenBalance(tx, organizationId, charge.accountId);
+  return { id: adjustment.id, amountCents, releasedCents: released };
 }
+
+/** Contraasiento de lo que cada pago le había aplicado a un recargo. Devuelve cuánto quedó a favor. */
+async function releaseAllocations(tx: TenantTransaction, organizationId: string, chargeId: string): Promise<bigint> {
+  const applied = await tx.paymentAllocation.groupBy({
+    by: ['paymentId'],
+    where: { organizationId, chargeId, payment: { reversal: null } },
+    _sum: { amountCents: true },
+  });
+  const releases = applied
+    .filter((a) => (a._sum.amountCents ?? 0n) > 0n)
+    .map((a) => ({ organizationId, paymentId: a.paymentId, chargeId, amountCents: -a._sum.amountCents! }));
+  if (releases.length > 0) await tx.paymentAllocation.createMany({ data: releases });
+  return releases.reduce((acc, r) => acc - r.amountCents, 0n);
+}
+
+const releaseReason = (reason: string, releasedCents: bigint) => releasedCents === 0n
+  ? reason
+  : `${reason} (lo que ya se había pagado, $ ${releasedCents / 100n},${String(releasedCents % 100n).padStart(2, '0')}, queda para la próxima cuota)`;
 
 async function voidLateFee(
   tx: TenantTransaction, organizationId: string, sourceChargeId: string, reason: string, userId: string,
-) {
+): Promise<bigint> {
   const fee = await tx.charge.findFirst({ where: { organizationId, sourceChargeId }, select: { id: true } });
-  if (!fee) return;
+  if (!fee) return 0n;
+  const releasedCents = await releaseAllocations(tx, organizationId, fee.id);
   const [row] = await tx.$queryRaw<{ outstanding: bigint }[]>`
     SELECT app_charge_outstanding(${organizationId}::uuid, ${fee.id}::uuid) AS outstanding`;
-  if (!row || row.outstanding <= 0n) return;
+  if (!row || row.outstanding <= 0n) return releasedCents;
   const adjustment = await tx.chargeAdjustment.create({
     data: {
       organizationId, chargeId: fee.id, type: 'VOID', amountCents: row.outstanding, userId,
-      reason: `Se anuló la cuota que originó el recargo: ${reason}`,
+      reason: releaseReason(`Se anuló la cuota que originó el recargo: ${reason}`, releasedCents),
     },
   });
   await audit(tx, organizationId, { userId, entity: 'charge', entityId: fee.id, action: 'void', after: adjustment });
+  return releasedCents;
 }

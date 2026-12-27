@@ -4,6 +4,7 @@ import { formatDateOnly, todayInArgentina } from '../../shared/utils/dates';
 import { CURRENCY } from '../../shared/utils/money';
 import { type AdvanceView, heldByPayment, listAdvances, slotKey } from './advances';
 import { compareCharges } from './charge-order';
+import { accountLateFees } from './late-fee-review';
 import {
   allocateFifo,
   allocateFifoByAccount,
@@ -65,10 +66,10 @@ export async function allocateOpenBalances(
     select: {
       id: true,
       accountId: true,
+      type: true,
       dueDate: true,
       createdAt: true,
       concept: true,
-      type: true,
       personId: true,
       disciplineId: true,
       billingPeriod: { select: { year: true, month: true } },
@@ -169,7 +170,7 @@ export async function allocateToCharges(
     tx.charge.findMany({
       where: { organizationId, accountId, id: { in: chargeIds } },
       select: {
-        id: true, dueDate: true, createdAt: true, concept: true, discipline: { select: { name: true } },
+        id: true, type: true, dueDate: true, createdAt: true, concept: true, discipline: { select: { name: true } },
         amountCents: true, allocations: effectiveAllocations, adjustments: { select: { amountCents: true } },
       },
     }),
@@ -271,34 +272,6 @@ export interface AccountStatement {
   payments: StatementPayment[];
 }
 
-/**
- * Recargos de una cuenta, por id del cargo de recargo. «En término» = los pagos no revertidos con fecha anterior a la
- * del recargo (en hora de Argentina) alcanzan para lo que se cobraba de la cuota.
- */
-async function lateFeeSources(tx: TenantTransaction, organizationId: string, accountId: string) {
-  const fees = await tx.charge.findMany({
-    where: { organizationId, accountId, sourceChargeId: { not: null } },
-    select: {
-      id: true, sourceChargeId: true, dueDate: true,
-      sourceCharge: {
-        select: {
-          amountCents: true,
-          adjustments: { select: { amountCents: true } },
-          allocations: { where: { payment: { reversal: null } }, select: { amountCents: true, payment: { select: { paidAt: true } } } },
-        },
-      },
-    },
-  });
-  return new Map(fees.map((f) => {
-    const source = f.sourceCharge!;
-    const appliedBefore = sum(source.allocations
-      .filter((a) => todayInArgentina(a.payment.paidAt) < formatDateOnly(f.dueDate))
-      .map((a) => a.amountCents));
-    const net = source.amountCents - sum(source.adjustments.map((a) => a.amountCents));
-    return [f.id, { sourceChargeId: f.sourceChargeId!, sourcePaidInTime: appliedBefore >= net }] as const;
-  }));
-}
-
 /** Cuenta corriente de una cuenta, calculada desde el ledger. */
 export async function getAccountStatement(
   tx: TenantTransaction,
@@ -342,7 +315,7 @@ export async function getAccountStatement(
   ]);
 
   const advances = await listAdvances(tx, organizationId, { accountId });
-  const lateFees = view === 'club' ? await lateFeeSources(tx, organizationId, accountId) : new Map<string, never>();
+  const lateFees = view === 'club' ? await accountLateFees(tx, organizationId, accountId) : new Map<string, never>();
 
   const statementCharges: StatementCharge[] = charges.map((c) => {
     const paidCents = sum(c.allocations.map((a) => a.amountCents));

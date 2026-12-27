@@ -393,6 +393,7 @@ describe('inicio del club', () => {
       unnoticedFamilies: 1, // la casa 3 tiene teléfono y nadie la avisó (la 2 sí, y la 1 no debe nada)
       noPhoneFamilies: 1, // la casa 4
       debtorFamilies: 3,
+      lateFeesToReview: 0,
     });
     expect(home.progress).toMatchObject({ percent: 25, previousPercent: 50, deltaPoints: -25, chargedCents: 4_000n });
     expect(home.collection).toMatchObject({

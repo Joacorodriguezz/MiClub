@@ -209,7 +209,9 @@ deuda anterior queda: la baja corta cargos futuros, no perdona los emitidos.
 
 ### Pago parcial
 
-Se aplica a la deuda más vieja primero, por fecha de vencimiento (FIFO). Ya funciona así
+**Primero las cuotas, de la más vieja a la más nueva, y recién después los recargos por mora.** Un pago del socio
+que elige cargos concretos se respeta. Los cargos sueltos (matrícula, extraordinarias) van con las cuotas, por
+fecha de vencimiento. Ya funciona así
 en `backend/src/modules/finance/ledger.service.ts` (`allocateOpenBalances`, hoy en
 `development`). El club no elige disciplina.
 
@@ -334,12 +336,20 @@ del vencimiento. Lo aplica el job `finance.late-fees` (`npm run jobs` o el worke
   tienen recargo.
 - **Pagos parciales:** recargo sobre el saldo. El **saldo a favor** se aplica antes de calcular.
 - **Pagos informados sin confirmar** (transferencia sin conciliar, checkout sin acreditar): no frenan el recargo.
-- **Pago cargado después con fecha anterior:** el recargo no se borra solo. El estado de cuenta lo marca
-  (`lateFee.sourcePaidInTime`) y lo anula quien tiene «Anular pagos y cargos».
+- **Orden de los pagos:** cubren primero las cuotas y después los recargos (ver «Pago parcial»). Si no, un solo
+  atraso dejaría corta la cuota siguiente y habría recargo todos los meses.
+- **Pagada en término según la fecha del pago** (transferencia identificada tarde, pago corregido): el recargo no se
+  borra solo. Queda en **recargos a revisar** (`GET /late-fees/review`, y su cantidad en «Pendientes» de Inicio) y
+  lo anula quien tiene «Anular pagos y cargos».
 - **Pago revertido:** la cuota vuelve a deber; si no tenía recargo, la próxima corrida lo aplica sobre lo que falte.
   Un recargo ya aplicado no se recalcula.
 - **Anular** el recargo: `POST /charges/:id/adjustments` como cualquier cargo (`VOID` con «Anular pagos y cargos»,
-  `DISCOUNT` con «Descuentos y becas»). Anular la **cuota** anula también lo que falte de su recargo; bonificarla no.
+  `DISCOUNT` con «Descuentos y becas»). Anular la **cuota** anula también su recargo; bonificarla no.
+- **Anular un recargo ya pagado:** lo aplicado se devuelve con una aplicación en negativo (contraasiento) y queda
+  como saldo a favor para la próxima cuota; el motivo de la anulación lo explica.
+- **Dónde se ve:** en la libreta, en el integrante y el mes de su cuota, aparte (`lateFee`). No cuenta como «mes que
+  debe»: quien solo debe recargos sigue en la lista de deudores. En Inicio pertenece al mes de su cuota y no se
+  mezcla con lo cobrado de la cuota del mes.
 
 ### Alta a mitad de mes
 

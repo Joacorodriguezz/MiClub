@@ -25,8 +25,10 @@ export interface LibretaLine {
   /** Null en la cuota social. */
   disciplineId: string | null;
   name: string;
-  months: LibretaCell[];
-  totals: { paidCents: bigint; debtCents: bigint; overdueCents: bigint };
+  /** `lateFee`: el recargo por mora de la cuota del casillero. El resto del casillero describe solo la cuota. */
+  months: (LibretaCell & { lateFee: LibretaCell | null })[];
+  /** Incluyen los recargos; `lateFeeDebtCents` dice cuánto de la deuda son recargos. */
+  totals: { paidCents: bigint; debtCents: bigint; overdueCents: bigint; lateFeeDebtCents: bigint };
 }
 
 export interface PersonLibreta {
@@ -64,8 +66,9 @@ export interface Libreta {
 interface CellRow {
   person_id: string | null;
   discipline_id: string | null;
-  /** Cuota emitida en un período (no un cargo suelto). */
+  /** Cuota emitida en un período, o su recargo (no un cargo suelto). */
   is_fee: boolean;
+  is_late: boolean;
   /** Del período; en un cargo suelto, los de su vencimiento. */
   year: number;
   month: number;
@@ -86,13 +89,14 @@ async function loadCharges(tx: TenantTransaction, organizationId: string, where:
   return tx.$queryRaw<CellRow[]>`
     WITH chs AS MATERIALIZED (
       SELECT c.id, c.person_id, c.discipline_id, c.due_date, c.amount_cents,
-             (c.type = 'FEE' AND bp.id IS NOT NULL) AS is_fee,
+             (c.type IN ('FEE', 'LATE_FEE') AND bp.id IS NOT NULL) AS is_fee,
+             (c.type = 'LATE_FEE') AS is_late,
              COALESCE(bp.year, EXTRACT(YEAR FROM c.due_date)::int) AS year,
              COALESCE(bp.month, EXTRACT(MONTH FROM c.due_date)::int) AS month
       FROM charges c
       LEFT JOIN billing_periods bp ON bp.organization_id = c.organization_id AND bp.id = c.billing_period_id
       WHERE c.organization_id = ${organizationId}::uuid AND ${where})
-    SELECT chs.person_id, chs.discipline_id, chs.is_fee, chs.year, chs.month, chs.due_date, chs.amount_cents,
+    SELECT chs.person_id, chs.discipline_id, chs.is_fee, chs.is_late, chs.year, chs.month, chs.due_date, chs.amount_cents,
            COALESCE(adj.total, 0)::bigint AS adjusted, COALESCE(adj.has_void, false) AS has_void,
            COALESCE(adj.has_scholarship, false) AS has_scholarship,
            COALESCE(al.total, 0)::bigint AS paid, to_char(al.last_paid, 'YYYY-MM-DD') AS paid_on
@@ -136,9 +140,20 @@ const addOwed = (list: readonly Owed[]): Owed => ({
 });
 
 function toLine(disciplineId: string | null, name: string, rows: readonly CellRow[], issued: Set<number>, today: string): LibretaLine {
-  const months = Array.from({ length: 12 }, (_, i) =>
-    resolveCell(i + 1, rows.filter((r) => r.month === i + 1).map(toCharge), issued.has(i + 1), today));
-  return { disciplineId, name, months, totals: { paidCents: rows.reduce((acc, r) => acc + r.paid, 0n), ...owed(rows, today) } };
+  const months = Array.from({ length: 12 }, (_, i) => {
+    const ofMonth = rows.filter((r) => r.month === i + 1);
+    const cell = resolveCell(i + 1, ofMonth.filter((r) => !r.is_late).map(toCharge), issued.has(i + 1), today);
+    const late = ofMonth.filter((r) => r.is_late);
+    // El recargo se resuelve como un casillero aparte, con los mismos estados.
+    return { ...cell, lateFee: late.length === 0 ? null : resolveCell(i + 1, late.map(toCharge), true, today) };
+  });
+  return {
+    disciplineId, name, months,
+    totals: {
+      paidCents: rows.reduce((acc, r) => acc + r.paid, 0n), ...owed(rows, today),
+      lateFeeDebtCents: owed(rows.filter((r) => r.is_late), today).debtCents,
+    },
+  };
 }
 
 /**
@@ -161,7 +176,7 @@ export async function buildLibretas(
     loaded
       ? loaded.filter((r) => r.is_fee && r.year === year && r.person_id !== null && ids.includes(r.person_id))
       : ids.length === 0 ? [] : loadCharges(tx, organizationId,
-          Prisma.sql`c.person_id = ANY(${ids}::uuid[]) AND c.type = 'FEE' AND bp.year = ${year}`),
+          Prisma.sql`c.person_id = ANY(${ids}::uuid[]) AND c.type IN ('FEE', 'LATE_FEE') AND bp.year = ${year}`),
     issuedMonths(tx, organizationId, year),
     ids.length === 0
       ? []
