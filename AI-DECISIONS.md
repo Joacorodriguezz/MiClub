@@ -1408,6 +1408,11 @@ familia y, en el celular, la lista «Qué debe». El color del club queda en el 
 - **Decidido:** «la cuota del mes» son las cuotas del período, venzan cuando venzan, en Inicio y en Cuotas. Los cargos sueltos del mes figuran aparte. Un test compara las dos pantallas con los mismos datos.
 - **Salida:** ingreso e invitación con el nombre del club, contraseña que se puede mostrar y qué hacer si el link no sirve; guías cortas de cobrar, avisar, importar e identificar transferencias, y cómo pagar para el socio. Sin chat ni IA. docs/16 reescrito.
 
+**Ampliación (reglas de cobro de AID-054 en pantalla)**
+- **Decidido:** el recargo va siempre en su renglón, con su nombre, y no cuenta como otro mes que se debe. Un mes con la cuota paga y el recargo sin pagar no se muestra solo con un tilde. Activarlo muestra un ejemplo con la cuota más común del club y aclara que no es para atrás.
+- **Corregido al integrar:** el Inicio de #42 contaba por vencimiento; quedó por período, como Cuotas. La miniatura de deudores tomaba el recargo de un integrante como un cargo de la cuenta.
+- **Validación:** el e2e activa el recargo, corre el trabajo real que lo aplica y lo mira del lado del socio; para no esperar días, retrasa en la base la fecha de emisión de una sola familia de ejemplo.
+
 ---
 
 ## AID-047 · Pendientes de seguridad de la base: rol dueño, pools, presupuesto de IA y emisión

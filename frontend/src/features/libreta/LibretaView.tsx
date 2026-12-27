@@ -2,19 +2,20 @@ import type { ReactNode } from 'react';
 import { ChevronIcon } from '../../shared/components/icons';
 import { Money } from '../../shared/components/ui';
 import { capital, monthName, pesos, shortMonth } from '../../shared/utils/format';
-import { activeMonths, cellVoice, type Group, groupsOf, type Libreta, type LibretaCell, owedMonths } from './libreta';
+import { activeMonths, cellVoice, groupsOf, type Libreta, type LibretaCell, owedRows } from './libreta';
 
 /** Importe de una celda: sin el signo, que se repetiría en cada mes. */
 const amount = (cents: number) => pesos(cents).slice(2);
 
-function Cell({ cell }: { cell: LibretaCell | undefined }) {
+function Cell({ cell }: { cell: (LibretaCell & { lateFee: LibretaCell | null }) | undefined }) {
   if (!cell || cell.state === 'NOT_ISSUED') return <td className="num" />;
+  const late = cell.lateFee?.remainingCents ?? 0;
   const shown: Record<Exclude<LibretaCell['state'], 'NOT_ISSUED'>, ReactNode> = {
     PAID: '✓', NO_CHARGE: '–', SCHOLARSHIP: 'beca', VOIDED: 'anulado',
     DUE: cell.overdue ? <b>{amount(cell.remainingCents)}</b> : amount(cell.remainingCents),
     PARTIAL: <><b>{amount(cell.remainingCents)}</b><small>de {amount(cell.netCents)}</small></>,
   };
-  return <td className="num"><span className="sr">{cellVoice(cell)}</span><span aria-hidden="true">{shown[cell.state]}</span></td>;
+  return <td className="num"><span className="sr">{cellVoice(cell)}</span><span aria-hidden="true">{shown[cell.state]}{late > 0 && <small className="late">+ <b>{amount(late)}</b> recargo</small>}</span></td>;
 }
 
 /** Las cuotas del año: una fila por cuota, agrupadas por integrante, y solo los meses con movimiento. */
@@ -24,7 +25,8 @@ export function YearTable({ libreta: l }: { libreta: Libreta }) {
   const other = l.otherYears.debtCents;
   if (groups.length === 0 && other === 0) return <p>Todavía no hay cuotas en {l.year}. Aparecen acá cuando el club emite un mes.</p>;
   const states = new Set(groups.flatMap((g) => g.lines.flatMap((line) => line.months.filter((c) => months.includes(c.month)).map((c) => c.state))));
-  const legend = [states.has('PAID') && '✓ pagado', states.has('NO_CHARGE') && '– no se cobra', states.has('PARTIAL') && '«de»: ya pagó una parte'].filter(Boolean).join(', ');
+  const legend = [states.has('PAID') && '✓ pagado', states.has('NO_CHARGE') && '– no se cobra', states.has('PARTIAL') && '«de»: ya pagó una parte',
+    groups.some((g) => g.lines.some((line) => line.totals.lateFeeDebtCents > 0)) && '«recargo»: recargo por mora, aparte de la cuota'].filter(Boolean).join(', ');
   const owes = (cents: number) => <td className="num">{cents > 0 ? <b>{amount(cents)}</b> : '0'}</td>;
   return (
     <>
@@ -58,15 +60,14 @@ export function YearTable({ libreta: l }: { libreta: Libreta }) {
 /** Lo mismo, solo con lo que falta pagar: para el celular. Un desplegable por integrante. */
 export function OwedList({ libreta: l }: { libreta: Libreta }) {
   const groups = groupsOf(l).filter((g) => g.debtCents > 0);
-  const owed = (g: Group) => g.lines.filter((line) => line.totals.debtCents > 0);
   return (
     <div className="owed">
-      {groups.map((g, i) => g.key === '' ? (
-        <p key={g.key}><span>{g.name}<small>{owedMonths(g.lines[0]!)}</small></span><Money cents={g.debtCents} strong /></p>
-      ) : (
+      {groups.map((g, i) => g.key === '' ? owedRows(g).map((r) => (
+        <p key={r.key}><span>{r.name}<small>{r.detail}</small></span><Money cents={r.cents} strong /></p>
+      )) : (
         <details key={g.key} open={i === 0}>
           <summary><span><ChevronIcon size={16} />{g.name}</span><Money cents={g.debtCents} /></summary>
-          {owed(g).map((line) => <p key={line.disciplineId ?? ''}><span>{line.name}<small>{owedMonths(line)}</small></span>{owed(g).length > 1 && <Money cents={line.totals.debtCents} />}</p>)}
+          {owedRows(g).map((r, _, rows) => <p key={r.key}><span>{r.name}<small>{r.detail}</small></span>{rows.length > 1 && <Money cents={r.cents} />}</p>)}
         </details>
       ))}
       {l.otherYears.debtCents > 0 && <p><span>De otros años</span><Money cents={l.otherYears.debtCents} strong /></p>}

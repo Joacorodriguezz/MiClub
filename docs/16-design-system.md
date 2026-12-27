@@ -14,7 +14,7 @@ Código: `frontend/src/app/index.css` (tokens y lo que ve quien paga), `app/admi
 | Club, celular | Inicio, Deudores, Socios, Más |
 | Socio | Inicio, Recibos, Carnet, Ayuda |
 
-En Configuración: tipos de socio, descuentos y becas, importar, medio de cobro, equipo y permisos, actividad, datos del
+En Configuración: tipos de socio, descuentos y becas, reglas de cobro, importar, medio de cobro, equipo y permisos, actividad, datos del
 club y ayuda. Cada ítem aparece solo con su permiso. Lo secundario está a un clic, con dos niveles como máximo.
 
 ## Color y tipografía
@@ -66,6 +66,8 @@ abre algo lleva `row-link` y un solo link o botón `open`, que ocupa todo el ren
 - `Dialog.tsx`: `Dialog` y `Confirm`. `lists.tsx`: `SearchBar` y `Chips` (filtros activos). `Menu.tsx`: acciones
   secundarias. `Split.tsx`: lista y ficha, una por vez; al volver, la lista queda donde estaba.
 - `features/libreta/LibretaView.tsx`: `YearTable` (la familia mes por mes) y `OwedList` (qué debe cada integrante).
+- `features/accounts/forms.tsx`: `VoidLateFeeForm`, anular un recargo (dice qué pasa con lo ya pagado), y los demás formularios
+  de la cuenta. `features/rules/rules.ts`: los ejemplos en pesos de las reglas de cobro.
 - `features/payments/`: `Dues` (elegir y pagar), `PaymentReturn` (cómo terminó un pago), `OfflineWays` (transferencia y
   efectivo) y `useOpenCheckouts` (confirmar cuando la API frena un cambio por cobros abiertos).
 - `features/auth/PasswordField.tsx`: contraseña con «Mostrar». `Gate` (`LoginPage.tsx`): marco del ingreso.
@@ -76,7 +78,9 @@ abre algo lleva `row-link` y un solo link o botón `open`, que ocupa todo el ren
 
 1. Un dato se muestra una sola vez, y el mismo dato da el mismo número en todas las pantallas. Los totales los calcula la
    API; `pesos()` y `parsePesos()` son la única conversión de centavos.
-2. «La cuota de un mes» son las cuotas de ese período, venzan cuando venzan. Los demás cargos se cuentan aparte.
+2. «La cuota de un mes» son las cuotas de ese período, venzan cuando venzan. Los recargos y los demás cargos se cuentan
+   aparte. Un mes con la cuota paga y el recargo sin pagar dice cuánto falta de «recargo»: el tilde solo no alcanza.
+   Una regla que cambia lo que se cobra muestra un ejemplo en pesos antes de guardar.
 3. Un botón principal por pantalla. Sin tarjetas apiladas, sellos, bloques negros ni íconos que no agreguen información.
 4. Celular primero: 390 y 360 px sin desborde y 44 px para lo que se toca.
 5. AA, foco visible, teclado, `<dialog>` con título y `prefers-reduced-motion`. Ningún estado se dice solo con color.
@@ -91,6 +95,6 @@ abre algo lleva `row-link` y un solo link o botón `open`, que ocupa todo el ren
     socio, no de la familia. Lo que es de la cuenta cuenta para quien figura como titular o, si no hay, para el adulto de
     más edad, nunca para un menor; si no se puede saber, no marca a nadie y el equipo ve «La familia tiene un cargo sin
     pagar». Con cuotas vencidas el carnet vale y avisa, salvo que el club elija lo contrario.
-12. Se escribe en rioplatense con «vos», en frases llanas. Se dice «recibo», nunca «factura», y «por adelantado», nunca
-    «saldo a favor». Los roles van en castellano (`roles.ts`): ADMIN no equivale a tesorero.
+12. Se escribe en rioplatense con «vos», en frases llanas. Se dice «recibo», nunca «factura», y «por adelantado» o «a
+    favor para la próxima cuota», nunca «saldo a favor». Los roles van en castellano (`roles.ts`): ADMIN no equivale a tesorero.
 13. Un color o tamaño nuevo entra como token. Si depende del club, se calcula en `theme.ts` con su test.

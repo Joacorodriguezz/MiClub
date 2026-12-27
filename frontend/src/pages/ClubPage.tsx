@@ -15,6 +15,7 @@ const WORK: Place[] = [
 const SETTINGS: Place[] = [
   { to: '/categorias', title: 'Tipos de socio', detail: 'Cuánto paga cada uno de cuota social', permission: 'members.view' },
   { to: '/descuentos', title: 'Descuentos y becas', detail: 'Hermanos, dos disciplinas y becados', permission: ['finance.view', 'pricing.manage'] },
+  { to: '/club/reglas', title: 'Reglas de cobro', detail: 'Recargo por mora y altas a mitad de mes', permission: ['finance.view', 'pricing.manage'] },
   { to: '/importar', title: 'Importar', detail: 'Socios, desde la planilla que ya usan', permission: 'members.edit' },
   { to: '/club/cobro', title: 'Medio de cobro', detail: 'Con qué pagan los socios y a dónde transfieren' },
   { to: '/club/equipo', title: 'Equipo y permisos', detail: 'Quiénes administran y qué puede hacer cada uno' },

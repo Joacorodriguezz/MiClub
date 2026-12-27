@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useClubQuery } from '../features/auth/AuthContext';
-import { AdjustForm, ChargeForm, ContactForm, PaymentForm, PromiseForm, ReversalForm } from '../features/accounts/forms';
+import { AdjustForm, PAID_IN_TIME, VoidLateFeeForm, ChargeForm, ContactForm, PaymentForm, PromiseForm, ReversalForm } from '../features/accounts/forms';
 import { useList } from '../features/accounts/ListContext';
 import { People } from '../features/accounts/People';
 import { NoticeFlow } from '../features/debtors/NoticeFlow';
@@ -116,13 +116,14 @@ function Balance({ statement: { totals, charges } }: { statement: Statement }) {
   const open = charges.filter((c) => c.outstandingCents > 0);
   const overdue = open.filter((c) => c.overdue);
   const first = (overdue.length > 0 ? overdue : open).map((c) => c.dueDate).sort()[0];
-  const months = new Set(overdue.flatMap((c) => (c.period ? [`${c.period.year}-${c.period.month}`] : []))).size;
+  // Un recargo no es otro mes que se debe.
+  const months = new Set(overdue.filter((c) => !c.lateFee).flatMap((c) => (c.period ? [`${c.period.year}-${c.period.month}`] : []))).size;
   return (
     <div className="owes" role="group" aria-label="Deuda">
       <p><Money cents={debtCents} big /></p>
       <p>
         {debtCents === 0 ? 'Al día' : overdue.length === 0 ? `Vence el ${shortDay(first!)}`
-          : months > 0 ? `Debe ${plural(months, 'mes', 'meses')}, desde el ${shortDay(first!)}` : `Debe desde el ${shortDay(first!)}`}
+          : months > 0 ? `Debe ${plural(months, 'mes', 'meses')}, desde el ${shortDay(first!)}` : overdue.every((c) => c.lateFee) ? 'Debe solo recargos por mora' : `Debe desde el ${shortDay(first!)}`}
         {overdueCents > 0 && overdueCents < debtCents && `. ${pesos(debtCents - overdueCents)} todavía no venció`}
         {creditCents > 0 && `. Pagó ${pesos(creditCents)} por adelantado`}
       </p>
@@ -201,8 +202,11 @@ function Payments({ accountId, statement: s, saved }: { accountId: string; state
 
 function ChargeDetail({ charge: c, saved }: { charge: Statement['charges'][number]; saved: Saved }) {
   const { can } = useAccess();
-  const [adjusting, setAdjusting] = useState(false);
-  if (adjusting) return <AdjustForm charge={c} saved={saved} />;
+  const [step, setStep] = useState<'adjust' | 'void' | null>(null);
+  if (step === 'adjust') return <AdjustForm charge={c} saved={saved} />;
+  if (step === 'void') return <VoidLateFeeForm fee={{ ...c, chargeId: c.id }} saved={saved} reason={c.lateFee?.sourcePaidInTime ? PAID_IN_TIME : undefined} />;
+  const canVoidFee = c.lateFee !== undefined && c.outstandingCents + c.paidCents > 0 && can('payments.void');
+  const canAdjust = c.outstandingCents > 0 && can(c.lateFee ? 'discounts.manage' : ['discounts.manage', 'payments.void']);
   return (
     <>
       <dl className="sum">
@@ -212,8 +216,12 @@ function ChargeDetail({ charge: c, saved }: { charge: Statement['charges'][numbe
         <div><dt>{c.outstandingCents > 0 ? 'Falta pagar' : 'No falta nada'}</dt><dd><Money cents={c.outstandingCents} /></dd></div>
       </dl>
       <p>{c.dueDate < today() ? 'Venció' : 'Vence'} el {day(c.dueDate)}.</p>
-      {c.outstandingCents > 0 && can(['discounts.manage', 'payments.void']) && (
-        <div className="dialog-actions"><button type="button" className="secondary" onClick={() => setAdjusting(true)}>Bonificar o anular</button></div>
+      {c.lateFee?.sourcePaidInTime && c.outstandingCents + c.paidCents > 0 && <Notice kind="info">La cuota se pagó antes de este recargo, pero el pago se cargó después. Fijate si corresponde anularlo.</Notice>}
+      {(canAdjust || canVoidFee) && (
+        <div className="dialog-actions">
+          {canAdjust && <button type="button" className="secondary" onClick={() => setStep('adjust')}>{c.lateFee ? 'Bonificar' : 'Bonificar o anular'}</button>}
+          {canVoidFee && <button type="button" className="secondary" onClick={() => setStep('void')}>Anular el recargo</button>}
+        </div>
       )}
     </>
   );

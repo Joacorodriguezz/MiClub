@@ -24,7 +24,7 @@
 .nav .count { color: var(--gris); font-weight: 400; }
 .switch { position: relative; }
 .switch span { text-decoration: underline; text-underline-offset: 4px; }
-.switch select { position: absolute; inset: -8px 0; width: 100%; min-height: 0; height: auto; opacity: 0; cursor: pointer; }
+.switch select { position: absolute; inset: -12px 0; width: 100%; min-height: 0; height: auto; opacity: 0; cursor: pointer; }
 .switch:has(:focus-visible) { outline: 2px solid currentcolor; outline-offset: 4px; }
 
 /* Menú de acciones secundarias */
@@ -125,6 +125,7 @@ tfoot :is(th, td) { border-bottom: 0; font-weight: 650; }
 .year-table thead th:first-child { font-size: 0.8125rem; }
 .year-table :is(th, td) { padding-right: 10px; }
 .year-table td { color: var(--gris); }
+.year-table .late { white-space: nowrap; }
 .year-table td b, .year-table td:last-child { color: var(--tinta); }
 .year-table .group th { padding-top: 18px; font-weight: 650; }
 .year-table .group td { padding-top: 18px; }
@@ -288,6 +289,9 @@ dl.data { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--
 .password input:not([type='checkbox'], [type='radio']) { padding-right: 5.5rem; }
 .password button { position: absolute; inset: 0 0 0 auto; min-width: 44px; padding: 0 var(--e3); }
 
+/* Reglas de cobro */
+.form > .section > .grid { margin: var(--e4) 0; }
+
 /* Guías de ayuda: pasos numerados, para leer de corrido */
 .guide ol { max-width: 60ch; margin: var(--e4) 0; padding-left: 1.5rem; list-style: decimal; }
 .guide li { padding: var(--e1) 0 var(--e1) var(--e1); }
@@ -319,6 +323,7 @@ dl.data { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--
   .stack .under { grid-column: -3 / -2; color: var(--gris); font-size: 0.875rem; text-align: left; }
   .stack .side ~ .main { grid-row: 1; }
   .stack .side { grid-column: -2 / -1; grid-row: 2; align-self: start; color: var(--gris); font-size: 0.875rem; }
+  .stack .name > a:not(.open) { display: inline-block; margin: -10px 0; padding: 10px 0; }
   .stack .off-phone { display: none; }
   .stack tbody .full { grid-column: 1 / -1; }
   .stack .act { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 0 var(--e5); width: auto; text-align: left; }

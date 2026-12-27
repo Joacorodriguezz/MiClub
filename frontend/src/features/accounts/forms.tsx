@@ -7,6 +7,8 @@ import { afterPayment, parsePesos, pesos, shortDay, today } from '../../shared/u
 import { useClub } from '../auth/AuthContext';
 import { useAccess } from '../permissions/AccessContext';
 
+/** Motivo que se propone al anular un recargo que la API marcó para revisar. */
+export const PAID_IN_TIME = 'La cuota se pagó en término';
 const AMOUNT_HELP = 'Escribí el importe así: 15.000 o 15000,50';
 
 export function AdjustForm({ charge: c, saved }: { charge: Statement['charges'][number]; saved: (message: string) => void }) {
@@ -31,15 +33,47 @@ export function AdjustForm({ charge: c, saved }: { charge: Statement['charges'][
         <legend>Qué querés hacer</legend>
         <div className="segments">
           {can('discounts.manage') && <label><input type="radio" name="type" checked={type === 'DISCOUNT'} onChange={() => setType('DISCOUNT')} />Bonificar</label>}
-          {can('payments.void') && <label><input type="radio" name="type" checked={type === 'VOID'} onChange={() => setType('VOID')} />Anular lo que falta</label>}
+          {can('payments.void') && !c.lateFee && <label><input type="radio" name="type" checked={type === 'VOID'} onChange={() => setType('VOID')} />Anular lo que falta</label>}
         </div>
       </fieldset>
+      {type === 'VOID' && c.period && <p>Si la cuota tiene un recargo por mora, también se anula.</p>}
       {type === 'DISCOUNT' && <Field label="Importe a bonificar" hint="Puede ser una parte o todo lo que falta."><input name="amount" required inputMode="decimal" /></Field>}
       <Field label="Motivo" hint="Queda escrito en la cuenta."><input name="reason" required maxLength={1000} /></Field>
       <Notice>{error}</Notice>
       <div className="dialog-actions">
         <button className={type === 'VOID' ? 'danger' : undefined} disabled={busy}>{type === 'VOID' ? `Anular ${pesos(c.outstandingCents)}` : 'Bonificar'}</button>
       </div>
+    </form>
+  );
+}
+
+/**
+ * Anular un recargo por mora. A diferencia de una cuota, se puede aunque ya esté pago: lo pagado pasa a lo que la familia
+ * deba o queda para la próxima cuota. Los importes finales los dice la API.
+ */
+export function VoidLateFeeForm({ fee: f, reason, saved }: {
+  fee: { chargeId: string; concept: string; paidCents: number; outstandingCents: number }; reason?: string; saved: (message: string) => void;
+}) {
+  const { api } = useClub();
+  const { run, busy, error } = useAction();
+  const amount = pesos(f.paidCents + f.outstandingCents);
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const written = new FormData(event.currentTarget).get('reason');
+    void run(async () => {
+      const { releasedCents } = await api<{ releasedCents: number }>(`/charges/${f.chargeId}/adjustments`, { method: 'POST', body: { type: 'VOID', reason: written } });
+      saved(`Se anuló el recargo de ${amount}.${releasedCents > 0 ? ` ${pesos(releasedCents)} que ya había pagado quedan a favor de la familia.` : ''}`);
+    });
+  }
+  return (
+    <form className="form" onSubmit={submit}>
+      <p>{f.concept}</p>
+      {f.outstandingCents > 0 && <p>La familia deja de deber <Money cents={f.outstandingCents} strong />.</p>}
+      {f.paidCents > 0 && <p>Ya pagó <Money cents={f.paidCents} strong /> de este recargo. No se devuelve en plata: se descuenta de lo que deba o, si está al día, queda a favor para la próxima cuota.</p>}
+      <p>La cuota no cambia, y no se le vuelve a poner recargo.</p>
+      <Field label="Motivo" hint="Queda escrito en la cuenta."><input name="reason" required maxLength={1000} defaultValue={reason} /></Field>
+      <Notice>{error}</Notice>
+      <div className="dialog-actions"><button className="danger" disabled={busy}>{busy ? 'Anulando…' : `Anular ${amount}`}</button></div>
     </form>
   );
 }

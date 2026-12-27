@@ -79,6 +79,7 @@ function Issue({ period, issued }: { period: Period; issued: (text: string) => v
       {(p) => {
         const count = plural(p.items.length, 'cuota', 'cuotas');
         // Lo que se confirma es lo que van a pagar: el precio menos los descuentos.
+        const prorated = p.items.filter((i) => i.proration).length;
         const toCollect = p.netCents ?? p.totalCents;
         const missing = p.categoriesWithoutPrice.map((name) => name.replace(' · ', ', '));
         return (
@@ -99,6 +100,9 @@ function Issue({ period, issued }: { period: Period; issued: (text: string) => v
             )}
             {p.alreadyIssuedCount > 0 && <p>Ya emitidas, no se duplican: {p.alreadyIssuedCount.toLocaleString('es-AR')}.</p>}
             {p.exemptCount > 0 && <p>No pagan cuota: {p.exemptCount.toLocaleString('es-AR')}.</p>}
+            {prorated > 0 && <p>{prorated === 1 ? 'Una cuota es más baja: el socio entró a mitad de mes y paga' : `${prorated.toLocaleString('es-AR')} cuotas son más bajas: esos socios entraron a mitad de mes y pagan`} solo los días que faltaban.</p>}
+            {p.deferredCount > 0 && <p>{p.deferredCount === 1 ? 'Un alta de este mes no paga' : `${p.deferredCount.toLocaleString('es-AR')} altas de este mes no pagan`} ahora: {p.deferredCount === 1 ? 'empieza' : 'empiezan'} con la cuota del mes que viene.</p>}
+            {(prorated > 0 || p.deferredCount > 0) && <p className="muted">Es lo que el club eligió en <Link to="/club/reglas">Reglas de cobro</Link>.</p>}
             {p.joinedLaterCount > 0 && (
               <Notice kind="info">
                 {p.joinedLaterCount} {p.joinedLaterCount === 1 ? 'socio queda' : 'socios quedan'} afuera por tener fecha de ingreso posterior a {periodName(period)}. Si no es así, corregí la fecha en su cuenta.
@@ -110,7 +114,7 @@ function Issue({ period, issued }: { period: Period; issued: (text: string) => v
                 <ul className="rows">
                   {p.items.slice(0, shown).map((i) => (
                     <li key={i.key ?? i.accountId} className="line price-line">
-                      <div><b>{i.personName ?? i.accountName}</b><small>{i.concept}{i.discounts && i.discounts.length > 0 && `. ${i.discounts.map((d) => d.reason).join(', ')}`}</small></div>
+                      <div><b>{i.personName ?? i.accountName}</b><small>{i.concept}{i.discounts && i.discounts.length > 0 && `. ${i.discounts.map((d) => d.reason).join(', ')}`}{i.proration && `. El mes completo es ${pesos(i.proration.fullCents)}`}</small></div>
                       <Money cents={i.netCents ?? i.amountCents} />
                     </li>
                   ))}
@@ -126,7 +130,7 @@ function Issue({ period, issued }: { period: Period; issued: (text: string) => v
                   const result = await api<{ createdCount: number; allocatedCount: number }>(`/billing-periods/${period.id}/issue`, {
                     method: 'POST', body: { expectedTotalCents: p.totalCents },
                   });
-                  issued(`Se emitieron ${plural(result.createdCount, 'cuota', 'cuotas')} de ${periodName(period)}.${result.allocatedCount > 0 ? ` En ${result.allocatedCount} casos se usó el saldo a favor.` : ''}`);
+                  issued(`Se emitieron ${plural(result.createdCount, 'cuota', 'cuotas')} de ${periodName(period)}.${result.allocatedCount > 0 ? ` En ${result.allocatedCount} casos se usó lo que ya habían pagado por adelantado.` : ''}`);
                 })}>{busy ? 'Emitiendo…' : `Emitir ${count} por ${pesos(toCollect)}`}</button>
               )}
             </div>

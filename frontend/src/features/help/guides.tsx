@@ -26,6 +26,7 @@ export const GUIDES: Guide[] = [
     notes: [
       { title: 'Si paga desde la app', text: 'No tenés que anotar nada: el pago se acredita solo y en la ficha dice que entró por la app.' },
       { title: 'Si paga una parte', text: 'Se descuenta de lo más viejo primero. En «Más datos» podés elegir a qué cuota va.' },
+      { title: 'Si tiene un recargo por mora', text: 'El pago cubre primero las cuotas y después los recargos. Si no corresponde, abrilo en «Todos los movimientos» y tocá «Anular el recargo».' },
       { title: 'Si te equivocaste', text: 'Abrí el pago en la ficha y tocá «Revertir». Queda en la historia con el motivo y la deuda se vuelve a abrir. Hace falta el permiso para anular pagos.' },
     ],
   },

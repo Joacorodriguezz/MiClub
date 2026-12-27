@@ -24,9 +24,13 @@ export interface FeePreview {
   items: {
     accountId: string; accountName: string; amountCents: number; concept: string;
     key?: string; personName?: string; netCents?: number; discounts?: { reason: string }[];
+    /** Entró a mitad de mes y el club cobra proporcional. */
+    proration?: { days: number; monthDays: number; fullCents: number } | null;
   }[];
   discountCents?: number; netCents?: number;
-  totalCents: number; alreadyIssuedCount: number; exemptCount: number; joinedLaterCount: number; categoriesWithoutPrice: string[];
+  totalCents: number; alreadyIssuedCount: number; exemptCount: number; joinedLaterCount: number;
+  /** Entraron este mes y, por la regla del club, pagan desde el que viene. */ deferredCount: number;
+  categoriesWithoutPrice: string[];
 }
 export interface Statement {
   status: 'UP_TO_DATE' | 'IN_ARREARS';
@@ -37,6 +41,8 @@ export interface Statement {
     outstandingCents: number; overdue: boolean; status: 'PENDING' | 'PARTIAL' | 'PAID' | 'VOIDED' | 'WAIVED';
     /** `kind` null: lo hizo una persona. Con valor, es un descuento automático o una beca. */
     adjustments: { type: 'VOID' | 'DISCOUNT'; kind: string | null; amountCents: number; reason: string; createdAt: string }[];
+    /** Es un recargo por mora. `sourcePaidInTime`: la cuota se pagó antes, pero el pago se cargó después. */
+    lateFee?: { sourceChargeId: string; sourcePaidInTime: boolean };
   }[];
   payments: {
     id: string; amountCents: number; appliedCents: number; method: PaymentMethod; provider: string | null; providerName: string | null;
@@ -54,10 +60,10 @@ export interface ClubHome {
   month: { year: number; month: number };
   tasks: {
     unidentifiedTransfers: { count: number; totalCents: number };
-    overduePromises: number; unnoticedFamilies: number; noPhoneFamilies: number; debtorFamilies: number;
+    overduePromises: number; unnoticedFamilies: number; noPhoneFamilies: number; debtorFamilies: number; lateFeesToReview: number;
   };
   progress: { percent: number | null; previousPercent: number | null; chargedCents: number; previousChargedCents: number };
-  collection: { collectedCents: number; missingThisMonthCents: number; /** Del mes, sin ser cuotas. */ otherMissingThisMonthCents: number; missingPreviousMonthsCents: number; receivedThisMonthCents: number };
+  collection: { collectedCents: number; missingThisMonthCents: number; /** Del mes, sin ser cuotas. */ otherMissingThisMonthCents: number; /** Recargos de las cuotas del mes. */ lateFeesMissingThisMonthCents: number; missingPreviousMonthsCents: number; receivedThisMonthCents: number };
   disciplines: { disciplineId: string; name: string; enrolled: number; debtorPeople: number; overdueCents: number; monthPercent: number | null }[];
   /** Cuota social: lo que se le cobra a cada socio sin disciplina. `debtors` son socios. */
   socialFee: OtherFees;
@@ -66,6 +72,11 @@ export interface ClubHome {
   outliers: { disciplineId: string; disciplineName: string; leagueId: string; category: string; enrolled: number; overdueCents: number; overdueRatioBp: number; clubRatioBp: number }[];
 }
 interface OtherFees { billedCents: number; overdueCents: number; monthPercent: number | null; debtors: number }
+/** Un recargo que quizás no corresponde: la cuota se pagó en término, según la fecha del pago. */
+export interface LateFeeToReview {
+  chargeId: string; accountId: string; accountName: string; personName: string | null; concept: string;
+  period: { year: number; month: number } | null; amountCents: number; paidCents: number; outstandingCents: number; dueDate: string;
+}
 export interface DisciplinesSummary {
   disciplines: { disciplineId: string; disciplineName: string; enrolled: number }[];
   categories: { disciplineId: string; leagueId: string; leagueName: string; category: string | null; enrolled: number; debtors: number; overdueCents: number }[];
@@ -160,7 +171,7 @@ export interface PaymentResult { status: 'PAID' | 'PENDING'; receipt: Omit<Recei
 export interface Receipt {
   id: string; organizationName: string; accountId: string; accountName: string; amountCents: number;
   method: PaymentMethod; provider: string | null; providerName: string | null; paidAt: string; externalReference: string | null;
-  reversal: { reason: string } | null; applied: { concept: string; amountCents: number }[];
+  reversal: { reason: string } | null; applied: { concept: string; amountCents: number }[]; /** Lo que no cubrió ninguna cuota todavía. */ creditCents: number;
 }
 
 /** Cuenta del socio (`/me/...`): solo lo suyo. */
@@ -176,7 +187,7 @@ export interface MemberCharge {
 export interface MemberPayment {
   id: string; amountCents: number; appliedCents: number; method: PaymentMethod; provider: string | null; providerName: string | null;
   paidAt: string; externalReference: string | null; reversal: { reason: string } | null;
-  applied: { concept: string; amountCents: number }[];
+  applied: { concept: string; amountCents: number }[]; /** Lo que no cubrió ninguna cuota todavía. */ creditCents: number;
 }
 export interface MemberCard {
   personId: string; accountId: string; firstName: string; lastName: string; status: Person['status']; categoryName: string;

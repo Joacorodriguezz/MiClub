@@ -62,6 +62,7 @@ function useTasks({ tasks: t, month }: ClubHome): Task[] {
       && { to: '/cuotas', count: 1, text: `mes sin emitir: ${periodName(month)}` },
     can('transfers.reconcile') && t.unidentifiedTransfers.count > 0
       && { to: '/transferencias', ...one(t.unidentifiedTransfers.count, 'transferencia sin identificar', 'transferencias sin identificar'), cents: t.unidentifiedTransfers.totalCents },
+    t.lateFeesToReview > 0 && { to: '/recargos', ...one(t.lateFeesToReview, 'recargo por mora para revisar', 'recargos por mora para revisar') },
     t.overduePromises > 0 && { to: '/deudores?aviso=promesa', ...one(t.overduePromises, 'promesa de pago vencida', 'promesas de pago vencidas') },
     can('debtors.notify') && t.unnoticedFamilies > 0 && { to: '/deudores?aviso=sin', ...one(t.unnoticedFamilies, 'familia debe y no fue avisada', 'familias que deben y no fueron avisadas') },
     t.noPhoneFamilies > 0 && { to: '/deudores?aviso=sintel', ...one(t.noPhoneFamilies, 'familia debe y no tiene teléfono', 'familias que deben y no tienen teléfono') },
@@ -75,16 +76,17 @@ function Overview({ home: h }: { home: ClubHome }) {
   const { percent } = h.progress;
   const month = monthName(h.month.month);
   // Dos preguntas distintas: cómo viene la cuota de este mes, y cuánta plata entró en el mes, sea de la cuota que sea.
-  const kpis: [string, number, string][] = [
+  const { otherMissingThisMonthCents: others, lateFeesMissingThisMonthCents: late } = h.collection;
+  const kpis: [string, number, ...(string | false)[]][] = [
     [`Cuota de ${month} cobrada`, h.collection.collectedCents, percent === null ? 'Todavía no se emitió' : `${percent} % de lo emitido`],
-    [`Falta cobrar de ${month}`, h.collection.missingThisMonthCents, h.collection.otherMissingThisMonthCents > 0 ? `Aparte, ${pesos(h.collection.otherMissingThisMonthCents)} de otros cargos` : ''],
+    [`Falta cobrar de ${month}`, h.collection.missingThisMonthCents, late > 0 && `Aparte, ${pesos(late)} de recargos`, others > 0 && `Aparte, ${pesos(others)} de otros cargos`],
     ['Deuda anterior', h.collection.missingPreviousMonthsCents, 'De meses ya pasados'],
     [`Plata que entró en ${month}`, h.collection.receivedThisMonthCents, 'De cualquier mes'],
   ];
   return (
     <>
       <header><h1>{capital(periodName(h.month))}</h1><p className="muted">{longDate(h.today)}</p></header>
-      <dl className="kpi">{kpis.map(([name, cents, note]) => <div key={name}><dt>{name}</dt><dd><Money cents={cents} />{note && <small>{note}</small>}</dd></div>)}</dl>
+      <dl className="kpi">{kpis.map(([name, cents, ...notes]) => <div key={name}><dt>{name}</dt><dd><Money cents={cents} />{notes.map((note) => note && <small key={note}>{note}</small>)}</dd></div>)}</dl>
       <Section title="Pendientes">
         {tasks.length === 0 ? <p>No queda nada pendiente.</p> : (
           <ul className="pending">

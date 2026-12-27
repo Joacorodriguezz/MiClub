@@ -8,8 +8,11 @@ export interface LibretaCell {
   paidCents: number; remainingCents: number; paidOn: string | null; overdue: boolean;
 }
 export interface LibretaLine {
-  disciplineId: string | null; name: string; months: LibretaCell[];
-  totals: { paidCents: number; debtCents: number; overdueCents: number };
+  disciplineId: string | null; name: string;
+  /** `lateFee`: el recargo por mora de esa cuota, aparte. */
+  months: (LibretaCell & { lateFee: LibretaCell | null })[];
+  /** Con los recargos; `lateFeeDebtCents` es la parte de la deuda que son recargos. */
+  totals: { paidCents: number; debtCents: number; overdueCents: number; lateFeeDebtCents: number };
 }
 export interface Owed { debtCents: number; overdueCents: number }
 export interface PersonLibreta { personId: string; name: string; status: 'ACTIVE' | 'SUSPENDED' | 'INACTIVE'; lines: LibretaLine[]; totals: Owed }
@@ -24,7 +27,12 @@ export interface Libreta {
 export const hasCharges = (line: LibretaLine) => line.months.some((c) => c.state !== 'NO_CHARGE' && c.state !== 'NOT_ISSUED');
 
 /** Un mes de la tabla, dicho para un lector de pantalla. */
-export function cellVoice(cell: LibretaCell): string {
+export function cellVoice(cell: LibretaCell & { lateFee?: LibretaCell | null }): string {
+  const late = cell.lateFee?.remainingCents ?? 0;
+  return `${feeVoice(cell)}${late > 0 ? `. Debe ${pesos(late)} de recargo por mora` : ''}`;
+}
+
+function feeVoice(cell: LibretaCell): string {
   const month = monthName(cell.month);
   switch (cell.state) {
     case 'PAID': return `${month}: ${cell.paidOn ? `pagó el ${shortDay(cell.paidOn)}` : 'pago'}`;
@@ -53,9 +61,22 @@ export function activeMonths(groups: Group[]): number[] {
   return [...new Set(months)].sort((a, b) => a - b);
 }
 
-/** «sep a dic, 4 meses», «may y jul, 2 meses» o «marzo». */
-export function owedMonths(line: LibretaLine): string {
-  const months = line.months.filter((c) => c.remainingCents > 0).map((c) => c.month);
+/** Lo que falta pagar de un grupo, un renglón por cuota y otro por su recargo por mora. */
+export function owedRows(group: Group): { key: string; name: string; detail: string; cents: number }[] {
+  return group.lines.flatMap((line) => {
+    const late = line.totals.lateFeeDebtCents;
+    const fees = line.totals.debtCents - late;
+    const key = line.disciplineId ?? '';
+    return [
+      ...(fees > 0 ? [{ key, name: line.name, detail: owedMonths(line), cents: fees }] : []),
+      ...(late > 0 ? [{ key: `${key}+`, name: 'Recargo por mora', detail: `${line.name}, ${owedMonths(line, true)}`, cents: late }] : []),
+    ];
+  });
+}
+
+/** «sep a dic, 4 meses», «may y jul, 2 meses» o «marzo». Con `late`, los meses con recargo por mora sin pagar. */
+export function owedMonths(line: LibretaLine, late = false): string {
+  const months = line.months.filter((c) => (late ? c.lateFee?.remainingCents ?? 0 : c.remainingCents) > 0).map((c) => c.month);
   if (months.length <= 1) return months.map(monthName).join('');
   const names = months.map(shortMonth);
   const together = months.at(-1)! - months[0]! === months.length - 1;
@@ -79,7 +100,8 @@ export interface Movement {
 export function movements(statement: Pick<Statement, 'charges' | 'payments'>): Movement[] {
   const rows: (Omit<Movement, 'balanceCents'> & { order: number })[] = [];
   for (const c of statement.charges) {
-    const date = c.period ? `${c.period.year}-${String(c.period.month).padStart(2, '0')}-01` : c.dueDate;
+    // Un recargo va en su fecha, no al principio del mes de la cuota.
+    const date = c.period && !c.lateFee ? `${c.period.year}-${String(c.period.month).padStart(2, '0')}-01` : c.dueDate;
     const automatic = c.adjustments.filter((a) => a.kind !== null).reduce((sum, a) => sum + a.amountCents, 0);
     if (c.amountCents - automatic > 0) rows.push({ key: c.id, date, order: 0, text: c.concept, amountCents: c.amountCents - automatic, chargeId: c.id });
     c.adjustments.forEach((a, i) => {

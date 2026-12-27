@@ -17,8 +17,11 @@ export function ReceiptView({ receipt: r, nested }: { receipt: Omit<Receipt, 'ac
           <div><dt>Medio</dt><dd>{paidThrough(r)}</dd></div>
           {r.externalReference && <div><dt>Comprobante</dt><dd>{r.externalReference}</dd></div>}
         </dl>
-        {r.applied.length > 0 && !r.reversal && (
-          <><h2>Se aplicó a</h2><dl>{r.applied.map((a, i) => <div key={i}><dt>{a.concept}</dt><dd><Money cents={a.amountCents} /></dd></div>)}</dl></>
+        {(r.applied.length > 0 || r.creditCents > 0) && !r.reversal && (
+          <><h2>Se aplicó a</h2><dl>
+            {r.applied.map((a, i) => <div key={i}><dt>{a.concept}</dt><dd><Money cents={a.amountCents} /></dd></div>)}
+            {r.creditCents > 0 && <div><dt>A favor para la próxima cuota</dt><dd><Money cents={r.creditCents} /></dd></div>}
+          </dl></>
         )}
         <small>Documento no válido como factura. Identificador: {r.id}</small>
       </article>

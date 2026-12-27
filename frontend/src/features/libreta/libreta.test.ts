@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Statement } from '../../shared/types/api';
-import { activeMonths, cellVoice, groupsOf, type Libreta, type LibretaCell, type LibretaLine, movements, owedMonths } from './libreta.ts';
+import { activeMonths, cellVoice, groupsOf, type Libreta, type LibretaCell, type LibretaLine, movements, owedMonths, owedRows } from './libreta.ts';
 
 const cell = (month: number, state: LibretaCell['state'], extra: Partial<LibretaCell> = {}): LibretaCell => ({
   month, state, dueDate: '2026-05-10', amountCents: 0, adjustedCents: 0, netCents: 0, paidCents: 0, remainingCents: 0, paidOn: null, overdue: false, ...extra,
 });
-const line = (months: LibretaCell[]): LibretaLine => ({ disciplineId: null, name: 'Fútbol', months, totals: { paidCents: 0, debtCents: 0, overdueCents: 0 } });
+const line = (months: LibretaCell[]): LibretaLine => ({ disciplineId: null, name: 'Fútbol', months: months.map((c) => ({ lateFee: null, ...c })), totals: { paidCents: 0, debtCents: 0, overdueCents: 0, lateFeeDebtCents: 0 } });
 type Charge = Statement['charges'][number];
 const charge = (id: string, month: number, amountCents: number, extra: Partial<Charge> = {}): Charge => ({
   id, period: { year: 2026, month }, personId: null, disciplineId: null, concept: `Cuota ${month}`, dueDate: `2026-0${month}-10`, amountCents,
@@ -42,7 +42,7 @@ test('un pago cerca de la medianoche cuenta en el día de Argentina', () => {
 });
 
 test('la tabla del año agrupa por integrante, deja afuera lo que no se cobró y muestra solo los meses con movimiento', () => {
-  const owing = { ...line([cell(3, 'PAID'), cell(4, 'DUE', { remainingCents: 500 }), cell(5, 'NOT_ISSUED')]), totals: { paidCents: 0, debtCents: 500, overdueCents: 500 } };
+  const owing = { ...line([cell(3, 'PAID'), cell(4, 'DUE', { remainingCents: 500 }), cell(5, 'NOT_ISSUED')]), totals: { paidCents: 0, debtCents: 500, overdueCents: 500, lateFeeDebtCents: 0 } };
   const none = line([cell(1, 'NO_CHARGE'), cell(3, 'NOT_ISSUED')]);
   const nothing = { debtCents: 0, overdueCents: 0 };
   const libreta: Libreta = {
@@ -70,4 +70,14 @@ test('los meses que debe se dicen corto', () => {
 test('cada mes se dice con palabras', () => {
   assert.match(cellVoice(cell(5, 'PARTIAL', { remainingCents: 950_000 })), /^mayo: pagó una parte, falta \$\s9\.500$/);
   assert.match(cellVoice(cell(5, 'PAID', { paidOn: '2020-05-03' })), /^mayo: pagó el 3\/5\/2020$/);
+});
+
+test('un mes con la cuota paga y el recargo sin pagar lo dice, y el recargo va en su renglón', () => {
+  const late = cell(9, 'DUE', { remainingCents: 100_000, overdue: true });
+  const paid = { ...cell(9, 'PAID', { paidOn: '2026-10-02' }), lateFee: late };
+  assert.match(cellVoice(paid).replaceAll('\u00a0', ' '), /^septiembre: pagó .*\. Debe \$ 1\.000 de recargo por mora$/);
+  const owing = { ...line([]), months: [paid, { ...cell(10, 'DUE', { remainingCents: 1_500_000 }), lateFee: null }], totals: { paidCents: 0, debtCents: 1_600_000, overdueCents: 1_600_000, lateFeeDebtCents: 100_000 } };
+  assert.deepEqual(owedRows({ key: 'p', name: 'Ana', debtCents: 1_600_000, lines: [owing] }).map((r) => [r.name, r.detail, r.cents]), [
+    ['Fútbol', 'octubre', 1_500_000], ['Recargo por mora', 'Fútbol, septiembre', 100_000],
+  ]);
 });

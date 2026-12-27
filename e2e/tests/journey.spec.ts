@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
@@ -798,4 +799,90 @@ test.describe('club grande', () => {
     for (const known of [card!.firstName, card!.lastName, card!.personId]) expect(card!.code.toLowerCase()).not.toContain(known.toLowerCase());
     await expectNoHorizontalScroll(page);
   });
+});
+
+/** Un recargo tarda días en llegar: se corre hacia atrás la cuenta de una familia y se corre el trabajo que los aplica. */
+function daysPass(accountName: string) {
+  const compose = (args: string[], input?: string) => execFileSync('docker', ['compose', 'exec', '-T', ...args], { cwd: join(__dirname, '..', '..'), input, stdio: ['pipe', 'pipe', 'inherit'] });
+  compose(['db', 'psql', '-q', '-U', 'postgres', '-d', 'miclub', '-v', 'ON_ERROR_STOP=1', '-v', `account=${accountName}`], `
+    BEGIN;
+    -- Los cargos no se pueden modificar: solo acá, y sin sus controles, para simular que se emitieron en su mes.
+    SET LOCAL session_replication_role = replica;
+    CREATE TEMP TABLE target ON COMMIT DROP AS
+      SELECT a.id, a.organization_id FROM accounts a JOIN organizations o ON o.id = a.organization_id
+      WHERE o.name = 'Club Atlético Los Alerces' AND a.name = :'account';
+    UPDATE charges SET created_at = due_date - 9 WHERE type = 'FEE' AND account_id IN (SELECT id FROM target);
+    UPDATE collection_rules SET late_fee_enabled_on = current_date - 120 WHERE organization_id IN (SELECT organization_id FROM target);
+    DELETE FROM jobs WHERE type = 'finance.late-fees';
+    COMMIT;`);
+  compose(['jobs', 'node', 'dist/jobs.js']);
+}
+
+test('el recargo por mora: el dueño lo activa viendo un ejemplo, el socio lo ve aparte, y se anula si pagó en término', async ({ page, browser }) => {
+  await login(page, OWNER);
+  await expect(page).toHaveURL(/\/$/);
+  await page.goto('/club');
+  await page.getByRole('link', { name: /^Reglas de cobro/ }).click();
+  await page.getByLabel('Monto fijo').check();
+  await page.getByLabel('Recargo en pesos').fill('1.500');
+  await page.getByLabel('Días después del vencimiento').fill('5');
+  await expect(page.getByRole('status').filter({ hasText: 'Ejemplo' })).toContainText('suma $\u00a01.500 de recargo');
+  await expect(page.getByText('A las que ya vencieron no se les suma nada')).toBeVisible();
+  await expectNoHorizontalScroll(page);
+  await page.getByRole('button', { name: 'Guardar reglas' }).click();
+  await expect(page.getByText('Reglas guardadas')).toBeVisible();
+
+  const context = await browser.newContext({ viewport: { width: 360, height: 740 }, locale: 'es-AR' });
+  try {
+    const member = await context.newPage();
+    const goToClub = async () => {
+      await login(member, 'socio.doble@demo.miclub.test');
+      await member.waitForURL(/\/(socio|entrar)/);
+      const clubs = member.getByRole('combobox').first();
+      if (await clubs.isVisible().catch(() => false)) await clubs.selectOption({ label: 'Club Atlético Los Alerces' });
+    };
+    await goToClub();
+    const accountName = (await member.getByRole('heading', { level: 1 }).textContent())!;
+    daysPass(accountName);
+    await member.reload();
+    const owed = member.getByRole('region', { name: 'Qué debés' });
+    await expect(owed.getByText('Recargo por mora').first()).toBeVisible();
+    // Uno por cuota atrasada: dos o tres, según si la de este mes ya venció hace cinco días.
+    await expect(owed).toContainText(/Recargo por mora.*\$\u00a0(3\.000|4\.500)/);
+    await expectNoHorizontalScroll(member);
+
+    // Había pagado la cuota más vieja en término, pero el club lo carga recién ahora: queda para revisar.
+    await page.goto('/cuentas');
+    await page.getByRole('searchbox').fill('Funes');
+    await page.getByRole('link', { name: /Funes/ }).first().click();
+    await page.getByRole('button', { name: 'Registrar pago' }).first().click();
+    const payment = page.getByRole('dialog');
+    await payment.getByRole('button', { name: /^Solo Cuota/ }).click();
+    const [year, month] = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Argentina/Buenos_Aires' }).format(new Date()).split('-').map(Number) as [number, number];
+    await payment.getByLabel('Fecha').fill(new Date(Date.UTC(year, month - 3, 5)).toISOString().slice(0, 10));
+    await payment.getByRole('button', { name: /^Registrar \$/ }).click();
+    await expect(page.getByText('Se registró el pago')).toBeVisible();
+
+    await page.goto('/');
+    await page.getByRole('link', { name: /recargo por mora para revisar/ }).click();
+    const row = page.getByRole('row').filter({ hasText: 'Funes' });
+    await expect(row).toContainText('Recargo por mora');
+    await expectNoHorizontalScroll(page);
+    await row.getByRole('button', { name: /^Anular/ }).click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toContainText('La familia deja de deber $\u00a01.500');
+    await dialog.getByRole('button', { name: /^Anular \$/ }).click();
+    await expect(page.getByText('Se anuló el recargo de $\u00a01.500')).toBeVisible();
+    await expect(page.getByText('No hay recargos para revisar')).toBeVisible();
+
+    // Al apagarlo, los que ya se cobraron siguen en la cuenta.
+    await page.goto('/club/reglas');
+    await page.getByLabel('Sin recargo').check();
+    await page.getByRole('button', { name: 'Guardar reglas' }).click();
+    await expect(page.getByText('Reglas guardadas')).toBeVisible();
+    await member.reload();
+    await expect(owed.getByText('Recargo por mora').first()).toBeVisible();
+  } finally {
+    await context.close();
+  }
 });
