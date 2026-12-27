@@ -7,6 +7,7 @@ import type { Services } from '../../config/services';
 import { createCrypto } from '../../infrastructure/crypto/crypto';
 import { type TenantTransaction, withTenant } from '../../infrastructure/database/tenant';
 import type { PaymentProvider, ProviderPayment } from '../../infrastructure/payments/provider';
+import { MERCADO_PAGO } from '../../infrastructure/payments/info';
 import { parseDateOnly, todayInArgentina } from '../../shared/utils/dates';
 import { adminClient, apiAs, createTokens, createUser, deleteOrganizations, runtimeClient, type TestUser } from '../../testing/helpers';
 import { applyProviderPayment, paymentLinks, startAccountCheckout } from '../payments/online.service';
@@ -36,13 +37,16 @@ const T = { timeout: 60_000 };
 const PRICE = 10_000n;
 
 const payments: PaymentProvider = {
+  ...MERCADO_PAGO,
+  capabilities: { notifications: true, reconciliation: true },
+  refreshBeforeMs: 60_000,
   authorizationUrl: () => '',
   exchangeCode: async () => { throw new Error('no se usa'); },
   refresh: async () => { throw new Error('no se usa'); },
   createCheckout: async (_token, { intentId }) => ({ id: intentId, url: `https://mp.test/${intentId}` }),
   getPayment: async () => null,
   listPayments: async () => [],
-  verifyNotification: () => false,
+  readNotification: () => ({ kind: 'forged' }),
 };
 const crypto = createCrypto(randomBytes(32).toString('base64'))!;
 const services: Services = { client: runtime, crypto, payments, ai: null, frontendUrl: 'https://miclub.test', wakeWorker: () => undefined };
@@ -104,7 +108,7 @@ const online = (c: Club, intentId: string, amountCents: bigint, id = randomUUID(
   const payment: ProviderPayment = {
     id, status: 'APPROVED', amountCents, refundedCents: 0n, currency: 'ARS', paidAt: new Date(), externalReference: intentId,
   };
-  return c.as((tx) => applyProviderPayment(tx, c.orgId, payment));
+  return c.as((tx) => applyProviderPayment(tx, c.orgId, payments, payment));
 };
 
 const checkout = async (c: Club, accountId: string, advance: AdvanceSlot[]) => {

@@ -8,6 +8,8 @@ import type { IdentityPort } from './identity';
  */
 export type SessionAuth = {
   runtimeClient: PrismaClient;
+  /** Pool de las rutas del socio. Sin él se usa `runtimeClient` (tests). */
+  memberClient?: PrismaClient;
   /** Claves públicas para validar el JWT (las de la propia identidad). Sin esto, el token no se valida. */
   keys?: JWTVerifyGetKey;
   /**

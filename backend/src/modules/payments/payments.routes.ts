@@ -11,8 +11,11 @@ import { centsToNumber, parseAmountCents } from '../../shared/utils/money';
 import { advanceList } from '../../shared/validation/advance';
 import { parseWith, text } from '../../shared/validation/body';
 import { parseUuid } from '../../shared/validation/ids';
+import { listAdvances } from '../finance/advances';
 import { advanceOptions, listPaymentReviews, releaseAdvance, resolvePaymentReview } from '../finance/advances.service';
 import { requireAccount } from '../people/people.service';
+import { providerOf } from './entry';
+import { receiptCredit, receiptLines } from './receipt';
 import { type NewManualPayment, recordManualPayment, reverseManualPayment } from './payments.service';
 
 const reasonBody = z.object({ reason: text(1000) });
@@ -169,15 +172,19 @@ export function createPaymentsRouter(auth?: SessionAuth): Router {
             organization: { select: { name: true } },
             account: { select: { name: true } },
             reversal: { select: { reason: true, createdAt: true } },
-            allocations: { orderBy: { createdAt: 'asc' }, select: { amountCents: true, charge: { select: { concept: true } } } },
+            allocations: { orderBy: { createdAt: 'asc' }, select: { chargeId: true, amountCents: true, charge: { select: { concept: true } } } },
           },
         });
         if (!payment) throw notFound('Pago inexistente');
+        const applied = receiptLines(payment.allocations);
+        // Lo reservado para cuotas adelantadas no está «a favor»: tiene mes.
+        const advances = await listAdvances(tx, organizationId, { paymentId: id });
+        const reserved = advances.map((a) => ({ amountCents: a.heldCents }));
         return {
           id, organizationName: payment.organization.name, accountId: payment.accountId, accountName: payment.account.name,
-          amountCents: payment.amountCents, method: payment.method, paidAt: payment.paidAt,
+          amountCents: payment.amountCents, method: payment.method, ...providerOf(payment), paidAt: payment.paidAt,
           externalReference: payment.externalReference, reversal: payment.reversal,
-          applied: payment.allocations.map((a) => ({ concept: a.charge.concept, amountCents: a.amountCents })),
+          applied, advances, creditCents: receiptCredit(payment, [...applied, ...reserved]),
         };
       });
     }),

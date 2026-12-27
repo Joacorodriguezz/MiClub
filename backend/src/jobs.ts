@@ -3,7 +3,7 @@ import { withTenant } from './infrastructure/database/tenant';
 import type { Services } from './config/services';
 import { createServices } from './config/services';
 import { assertDemoDatabaseFromEnv } from './infrastructure/database/demoGuard';
-import { createRuntimeClient } from './infrastructure/database/runtimeClient';
+import { createJobsClient } from './infrastructure/database/runtimeClient';
 import { assertDatabaseUtc } from './infrastructure/database/timezone';
 import { drainJobs, enqueueLateFees, enqueueReconciliations, type JobHandler } from './infrastructure/jobs/queue';
 import { log } from './infrastructure/logging/logger';
@@ -22,7 +22,9 @@ const field = (payload: unknown, name: string): string => {
 export function createJobHandlers(services: Services): Record<string, JobHandler> {
   return {
     'payments.sync': async (job) => {
-      const outcome = await syncPayment(services, job.organizationId, field(job.payload, 'resourceId'));
+      // Los trabajos encolados antes de ADR 0003 no dicen el proveedor.
+      const provider = (job.payload as { provider?: string } | null)?.provider;
+      const outcome = await syncPayment(services, job.organizationId, field(job.payload, 'resourceId'), provider);
       // El aviso puede llegar antes de que la API muestre el pago: se reintenta.
       if (outcome === 'not-found') throw new Error('El pago todavía no está disponible');
     },
@@ -41,7 +43,7 @@ async function main(): Promise<void> {
   const url = process.env.RUNTIME_DATABASE_URL?.trim();
   if (!url) throw new Error('Falta RUNTIME_DATABASE_URL');
   assertPaymentsAllowed();
-  const client = createRuntimeClient(url);
+  const client = createJobsClient(url);
   try {
     // Nuestro mensaje (sin DSN ni datos): se muestra completo.
     await assertDatabaseUtc(client).catch((error: unknown) => {

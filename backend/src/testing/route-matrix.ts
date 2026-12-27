@@ -51,6 +51,7 @@ export const ROUTE_MATRIX: Record<string, Access> = {
   'GET /debtors': 'finance.view',
   'GET /disciplines-summary': 'finance.view',
   'GET /mercado-pago': 'finance.view',
+  'GET /payment-methods': 'finance.view',
   'GET /audit-logs': ['club.settings', 'finance.view'],
   // Cargar y anular
   'POST /accounts/:accountId/payments': 'payments.record',
@@ -74,6 +75,7 @@ export const ROUTE_MATRIX: Record<string, Access> = {
   'POST /transfers/:id/confirm': 'transfers.reconcile',
   'POST /transfers/:id/discard': 'transfers.reconcile',
   'POST /mercado-pago/reconcile': 'transfers.reconcile',
+  'POST /payment-methods/reconcile': 'transfers.reconcile',
   // Precios y disciplinas
   'POST /categories': 'pricing.manage',
   'POST /categories/:id/prices': 'pricing.manage',
@@ -106,6 +108,7 @@ export const ROUTE_MATRIX: Record<string, Access> = {
   // Cualquiera del equipo
   'GET /organization': 'staff',
   'GET /access': 'staff',
+  'GET /payment-methods/active': 'staff',
   // Solo el dueño
   'GET /members': 'owner',
   'POST /members': 'owner',
@@ -119,4 +122,8 @@ export const ROUTE_MATRIX: Record<string, Access> = {
   'POST /mercado-pago/connect': 'owner',
   'POST /mercado-pago/callback': 'owner',
   'DELETE /mercado-pago': 'owner',
+  'PUT /payment-methods/active': 'owner',
+  'POST /payment-methods/callback': 'owner',
+  'POST /payment-methods/:provider/connect': 'owner',
+  'DELETE /payment-methods/:provider': 'owner',
 };

@@ -4,6 +4,7 @@ import type { Express } from 'express';
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from 'jose';
 import request from 'supertest';
 import { createPrismaClient } from '../infrastructure/database/prismaClient';
+import { createRuntimeClient } from '../infrastructure/database/runtimeClient';
 
 /** Utilidades de los tests de integración. No entran en el build. */
 
@@ -27,7 +28,7 @@ function url(name: 'DATABASE_URL' | 'RUNTIME_DATABASE_URL'): string {
 /** Rol de migraciones: solo siembra y limpia. */
 export const adminClient = () => createPrismaClient(url('DATABASE_URL'));
 /** Rol de la API, sin BYPASSRLS. */
-export const runtimeClient = () => createPrismaClient(url('RUNTIME_DATABASE_URL'));
+export const runtimeClient = () => createRuntimeClient(url('RUNTIME_DATABASE_URL'));
 
 /**
  * Borra todo lo de esos clubes. El ledger no se puede borrar ni como dueño: hay que

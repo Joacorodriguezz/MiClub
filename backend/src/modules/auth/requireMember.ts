@@ -34,7 +34,7 @@ export function requireMember(auth: SessionAuth | undefined): RequestHandler {
   return (req, res, next) => {
     void (async () => {
       const { authUserId } = await authenticate(req, auth);
-      const client = auth!.runtimeClient;
+      const client = auth!.memberClient ?? auth!.runtimeClient;
       const organizationId = req.get('X-Organization-Id')?.trim();
       if (!organizationId || !UUID_PATTERN.test(organizationId)) throw new BadRequestError();
       await assertRuntimeConnection(client).catch(() => {

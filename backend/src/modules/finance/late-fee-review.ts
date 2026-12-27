@@ -1,15 +1,21 @@
 import { Prisma } from '@prisma/client';
 import type { TenantTransaction } from '../../infrastructure/database/tenant';
 import { formatDateOnly } from '../../shared/utils/dates';
-import { arDate } from './ledger-sql';
+import { arDate, withHashJoins } from './ledger-sql';
 
 /**
  * Recargos que quedaron puestos sobre una cuota pagada en término **según la fecha del pago**: una transferencia que
  * se identificó tarde, o un pago que se revirtió para corregirlo y se volvió a cargar con su fecha. No se anulan
- * solos: se listan para que una persona los revise. Una cuota está paga en término si tiene algún pago aplicado y
- *  - los pagos anteriores al día del recargo que se le aplicaron alcanzan para lo que se cobraba, o
- *  - la plata que la cuenta había pagado antes de ese día alcanzaba para todas sus cuotas hasta esa (sin contar lo
- *    que se fue en recargos anteriores). Esto cubre que los pagos se hayan cargado en otro orden.
+ * solos: se listan para que una persona los revise.
+ *
+ * La cuota está paga en término si tiene algún pago aplicado y, de cada pago con fecha anterior al recargo, alcanza
+ * sumando: lo aplicado a esa cuota o a ese recargo, lo que quedó sin aplicar, y lo que fue a otros cargos solo hasta
+ * el importe que la cuota **ya tenía cubierto cuando ese pago se cargó** (se fue a otro lado por el orden de carga, no
+ * porque la familia lo haya elegido).
+ *
+ * La corre el Inicio: es una sola consulta por conjuntos, sin subconsultas por fila, y con su propio `withHashJoins`
+ * (sin estadísticas al día, por ejemplo después de una carga masiva, el planificador elige loops anidados y tarda
+ * segundos en vez de décimas).
  */
 
 interface Row {
@@ -18,46 +24,78 @@ interface Row {
   paid_in_time: boolean;
 }
 
-const lateFeeRows = (tx: TenantTransaction, organizationId: string, scope: Prisma.Sql) => tx.$queryRaw<Row[]>`
-  WITH fees AS (
-    SELECT f.id, f.organization_id, f.account_id, f.source_charge_id, f.due_date AS fee_date, s.due_date AS source_due,
-           s.amount_cents - COALESCE((SELECT SUM(d.amount_cents) FROM charge_adjustments d
-             WHERE d.organization_id = f.organization_id AND d.charge_id = s.id), 0) AS source_net,
-           bp.year * 12 + bp.month AS source_month,
-           EXISTS (SELECT 1 FROM payment_allocations a WHERE a.organization_id = f.organization_id AND a.charge_id = s.id
-             AND NOT EXISTS (SELECT 1 FROM payment_reversals r WHERE r.payment_id = a.payment_id)) AS source_has_payment
+const lateFeeRows = (tx: TenantTransaction, organizationId: string, scope: Prisma.Sql) => withHashJoins(tx, async () => tx.$queryRaw<Row[]>`
+  /* late-fee-review */
+  WITH adj AS MATERIALIZED (
+    SELECT charge_id, SUM(amount_cents) AS total FROM charge_adjustments
+    WHERE organization_id = ${organizationId}::uuid GROUP BY charge_id),
+  fees AS MATERIALIZED (
+    SELECT f.id, f.account_id, f.source_charge_id, f.due_date AS fee_date,
+           s.amount_cents - COALESCE(sa.total, 0) AS source_net, bp.year * 12 + bp.month AS source_month
     FROM charges f
     JOIN charges s ON s.organization_id = f.organization_id AND s.id = f.source_charge_id
     JOIN billing_periods bp ON bp.organization_id = s.organization_id AND bp.id = s.billing_period_id
-    WHERE f.organization_id = ${organizationId}::uuid AND f.source_charge_id IS NOT NULL ${scope})
+    LEFT JOIN adj sa ON sa.charge_id = s.id
+    LEFT JOIN adj fa ON fa.charge_id = f.id
+    WHERE f.organization_id = ${organizationId}::uuid AND f.source_charge_id IS NOT NULL ${scope}),
+  pay AS MATERIALIZED (
+    SELECT p.id, p.account_id, p.amount_cents, p.created_at, ${arDate(Prisma.sql`p.paid_at`)} AS paid_on
+    FROM payments p
+    LEFT JOIN payment_reversals r ON r.payment_id = p.id
+    WHERE p.organization_id = ${organizationId}::uuid AND r.payment_id IS NULL
+      AND p.account_id IN (SELECT account_id FROM fees)),
+  al AS MATERIALIZED (
+    SELECT a.payment_id, a.charge_id, SUM(a.amount_cents) AS total
+    FROM payment_allocations a
+    JOIN pay ON pay.id = a.payment_id
+    WHERE a.organization_id = ${organizationId}::uuid
+    GROUP BY a.payment_id, a.charge_id),
+  used AS (SELECT payment_id, SUM(total) AS total FROM al GROUP BY payment_id),
+  source AS MATERIALIZED (
+    SELECT fees.id AS fee_id, al.payment_id, al.total, pay.created_at
+    FROM fees JOIN al ON al.charge_id = fees.source_charge_id JOIN pay ON pay.id = al.payment_id),
+  -- Lo adelantado para meses posteriores no estaba disponible para esta cuota.
+  advanced AS MATERIALIZED (
+    SELECT fees.id AS fee_id, v.payment_id, SUM(v.amount_cents) AS total
+    FROM fees
+    JOIN payment_advances v ON v.organization_id = ${organizationId}::uuid AND v.account_id = fees.account_id
+      AND v.year * 12 + v.month > fees.source_month
+    LEFT JOIN payment_advance_releases x ON x.advance_id = v.id
+    WHERE x.advance_id IS NULL
+    GROUP BY fees.id, v.payment_id),
+  intime AS MATERIALIZED (
+    SELECT fees.id AS fee_id, pay.id AS payment_id, pay.created_at,
+           pay.amount_cents - COALESCE(used.total, 0) AS unapplied, COALESCE(used.total, 0) AS applied,
+           COALESCE(src.total, 0) AS to_source, COALESCE(own.total, 0) AS to_fee, COALESCE(advanced.total, 0) AS advanced
+    FROM fees
+    JOIN pay ON pay.account_id = fees.account_id AND pay.paid_on < fees.fee_date
+    LEFT JOIN used ON used.payment_id = pay.id
+    LEFT JOIN al src ON src.payment_id = pay.id AND src.charge_id = fees.source_charge_id
+    LEFT JOIN al own ON own.payment_id = pay.id AND own.charge_id = fees.id
+    LEFT JOIN advanced ON advanced.fee_id = fees.id AND advanced.payment_id = pay.id),
+  -- Cuánto tenía cubierto la cuota antes de que se cargara cada pago.
+  events AS (
+    SELECT fee_id, NULL::uuid AS payment_id, created_at, total AS covers FROM source
+    UNION ALL
+    SELECT fee_id, payment_id, created_at, 0 FROM intime),
+  covered AS (
+    SELECT fee_id, payment_id,
+           COALESCE(SUM(covers) OVER (PARTITION BY fee_id ORDER BY created_at
+             GROUPS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING), 0) AS before
+    FROM events),
+  counted AS (
+    SELECT i.fee_id,
+           SUM(i.to_source + i.to_fee
+             + GREATEST(i.unapplied + LEAST(i.applied - i.to_source - i.to_fee, c.before) - i.advanced, 0)) AS total
+    FROM intime i JOIN covered c ON c.fee_id = i.fee_id AND c.payment_id = i.payment_id
+    GROUP BY i.fee_id),
+  has_payment AS (SELECT fee_id, SUM(total) AS total FROM source GROUP BY fee_id)
   SELECT fees.id, fees.source_charge_id,
-         (fees.source_has_payment AND fees.source_net > 0 AND (
-            COALESCE((SELECT SUM(a.amount_cents) FROM payment_allocations a JOIN payments p ON p.id = a.payment_id
-               WHERE a.organization_id = fees.organization_id AND a.charge_id = fees.source_charge_id
-                 AND ${arDate(Prisma.sql`p.paid_at`)} < fees.fee_date
-                 AND NOT EXISTS (SELECT 1 FROM payment_reversals r WHERE r.payment_id = p.id)), 0) >= fees.source_net
-            OR
-            COALESCE((SELECT SUM(p.amount_cents - COALESCE((SELECT SUM(a.amount_cents) FROM payment_allocations a
-                          JOIN charges l ON l.organization_id = a.organization_id AND l.id = a.charge_id AND l.type = 'LATE_FEE'
-                            AND l.due_date < fees.fee_date
-                          WHERE a.organization_id = p.organization_id AND a.payment_id = p.id), 0)
-               -- Lo adelantado para meses posteriores no estaba disponible para esta cuota.
-               - COALESCE((SELECT SUM(v.amount_cents) FROM payment_advances v
-                   WHERE v.organization_id = p.organization_id AND v.payment_id = p.id
-                     AND v.year * 12 + v.month > fees.source_month
-                     AND NOT EXISTS (SELECT 1 FROM payment_advance_releases x
-                       WHERE x.organization_id = v.organization_id AND x.advance_id = v.id)), 0))
-               FROM payments p
-               WHERE p.organization_id = fees.organization_id AND p.account_id = fees.account_id
-                 AND ${arDate(Prisma.sql`p.paid_at`)} < fees.fee_date
-                 AND NOT EXISTS (SELECT 1 FROM payment_reversals r WHERE r.payment_id = p.id)), 0)
-            >= (SELECT SUM(c.amount_cents - COALESCE((SELECT SUM(d.amount_cents) FROM charge_adjustments d
-                          WHERE d.organization_id = c.organization_id AND d.charge_id = c.id), 0))
-                FROM charges c
-                WHERE c.organization_id = fees.organization_id AND c.account_id = fees.account_id
-                  AND c.type <> 'LATE_FEE' AND c.due_date <= fees.source_due)
-         )) AS paid_in_time
-  FROM fees`;
+         (fees.source_net > 0 AND COALESCE(has_payment.total, 0) > 0
+           AND COALESCE(counted.total, 0) >= fees.source_net) AS paid_in_time
+  FROM fees
+  LEFT JOIN counted ON counted.fee_id = fees.id
+  LEFT JOIN has_payment ON has_payment.fee_id = fees.id`);
 
 /** Recargos de una cuenta, por id del cargo de recargo. */
 export async function accountLateFees(tx: TenantTransaction, organizationId: string, accountId: string) {
@@ -68,16 +106,19 @@ export async function accountLateFees(tx: TenantTransaction, organizationId: str
 /** Ids de los recargos a revisar de todo el club: pagados en término y todavía sin anular. */
 export async function lateFeeIdsToReview(tx: TenantTransaction, organizationId: string): Promise<string[]> {
   const rows = await lateFeeRows(tx, organizationId, Prisma.sql`
-    AND f.amount_cents > COALESCE((SELECT SUM(d.amount_cents) FROM charge_adjustments d
-      WHERE d.organization_id = f.organization_id AND d.charge_id = f.id), 0)`);
+    AND f.amount_cents > COALESCE(fa.total, 0)`);
   return rows.filter((r) => r.paid_in_time).map((r) => r.id);
 }
+
+/** Cuántos se devuelven con detalle: `count` es el total. Se resuelven de a uno, del más viejo al más nuevo. */
+export const LATE_FEE_REVIEW_LIMIT = 200;
 
 /** Lista para revisar. Anular uno: `POST /charges/:chargeId/adjustments` con `type: VOID`, aunque ya esté pago. */
 export async function listLateFeesToReview(tx: TenantTransaction, organizationId: string) {
   const ids = await lateFeeIdsToReview(tx, organizationId);
   const fees = await tx.charge.findMany({
     where: { organizationId, id: { in: ids } },
+    take: LATE_FEE_REVIEW_LIMIT,
     orderBy: [{ dueDate: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
     select: {
       id: true, accountId: true, personId: true, concept: true, amountCents: true, dueDate: true, sourceChargeId: true,
@@ -98,5 +139,5 @@ export async function listLateFeesToReview(tx: TenantTransaction, organizationId
       outstandingCents: netCents - paidCents, dueDate: formatDateOnly(f.dueDate),
     };
   });
-  return { count: items.length, items };
+  return { count: ids.length, items };
 }

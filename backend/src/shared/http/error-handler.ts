@@ -2,7 +2,7 @@ import type { ErrorRequestHandler, NextFunction, Request, Response } from 'expre
 import { isProductionLike } from '../../config/environment';
 import { clubIdFromHeader } from '../../infrastructure/logging/logger';
 import { captureError, moduleFromPath } from '../../infrastructure/observability/sentry';
-import { isUniqueViolation } from '../errors/http-error';
+import { HttpError, isUniqueViolation } from '../errors/http-error';
 
 /**
  * La base frenó una acción de dinero por falta de permiso (trigger con 42501): al dueño le sacaron el
@@ -51,6 +51,8 @@ export const errorHandler: ErrorRequestHandler = (
   const body: { error: string; permission?: unknown; stack?: string } = { error: message };
   // El 403 por un permiso que falta dice cuál: la pantalla lo muestra.
   if (status === 403 && typeof err === 'object' && err !== null && 'permission' in err) body.permission = err.permission;
+
+  if (status < 500 && err instanceof HttpError && err.details) Object.assign(body, err.details);
 
   if (
     !isProductionLike() &&

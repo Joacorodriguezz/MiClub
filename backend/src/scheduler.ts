@@ -1,7 +1,7 @@
 import { assertPaymentsAllowed } from './config/demoMode';
 import { createServices } from './config/services';
 import { assertDemoDatabaseFromEnv } from './infrastructure/database/demoGuard';
-import { createRuntimeClient } from './infrastructure/database/runtimeClient';
+import { createJobsClient } from './infrastructure/database/runtimeClient';
 import { assertDatabaseUtc } from './infrastructure/database/timezone';
 import { drainJobs, enqueueReconciliations } from './infrastructure/jobs/queue';
 import { log } from './infrastructure/logging/logger';
@@ -82,7 +82,7 @@ async function main(): Promise<void> {
   process.once('SIGTERM', stop);
   process.once('SIGINT', stop);
 
-  const client = createRuntimeClient(url);
+  const client = createJobsClient(url);
   try {
     await assertDatabaseUtc(client);
     await assertDemoDatabaseFromEnv(client);

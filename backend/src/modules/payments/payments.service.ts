@@ -6,12 +6,13 @@ import { attachAdvances, checkAmountCovers, resolveAdvances } from '../finance/a
 import type { Allocation } from '../finance/allocation';
 import { requireAccount } from '../people/people.service';
 import { allocateOpenBalance, allocateToCharges, lockAccount } from '../finance/ledger.service';
+import { isAppPayment } from './entry';
 
 export interface NewManualPayment {
   requestId?: string;
   accountId: string;
   amountCents: bigint;
-  method: Exclude<PaymentMethod, 'MERCADO_PAGO'>;
+  method: Exclude<PaymentMethod, 'MERCADO_PAGO' | 'ONLINE'>;
   /** `null` si el cliente no mandó `paidAt`: se usa la hora del servidor al crear. */
   paidAt: Date | null;
   externalReference: string | null;
@@ -59,7 +60,7 @@ export function samePayment(
  * clave y los mismos datos devuelve el pago ya registrado y sus aplicaciones.
  * La misma clave con otros datos es un conflicto.
  *
- * Los pagos de Mercado Pago entran por el webhook (módulo de pagos online), no acá.
+ * Los pagos hechos desde la app entran por el webhook (módulo de pagos online), no acá.
  */
 export async function recordManualPayment(
   tx: TenantTransaction,
@@ -142,7 +143,7 @@ export async function reverseManualPayment(
     include: { reversal: true },
   });
   if (!payment) throw notFound('Pago inexistente');
-  if (payment.method === 'MERCADO_PAGO') throw conflict('Se requiere un pago manual');
+  if (isAppPayment(payment.method)) throw conflict('Se requiere un pago manual');
   if (payment.reversal) return payment.reversal;
 
   const reversal = await tx.paymentReversal.create({
