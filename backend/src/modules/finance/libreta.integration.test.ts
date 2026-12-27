@@ -443,6 +443,21 @@ describe('inicio del club', () => {
     expect(home.disciplines).toEqual([]);
   });
 
+  it('la plata que entró en el mes va por fecha de pago en Argentina, de la cuota que sea, y sin lo revertido', T, async () => {
+    const c = await club('Inicio Entró');
+    const w = await world(c);
+    const f = await fam(c, w, 'Entró', [{ first: 'Uno', birth: '2014-06-01' }]);
+    await issue(c, await period(c, 5));
+    await issue(c, await period(c, 6));
+    await pay(c, f.accountId, 300n, '2026-06-01T02:59:00.000Z'); // todavía 31 de mayo en Argentina
+    await pay(c, f.accountId, 500n, '2026-06-01T03:01:00.000Z'); // ya es 1 de junio, y paga mayo
+    await pay(c, f.accountId, 70n, '2026-06-10T15:00:00.000Z');
+    const wrong = await db.payment.findFirstOrThrow({ where: { organizationId: c.orgId, amountCents: 70n } });
+    await db.paymentReversal.create({ data: { organizationId: c.orgId, paymentId: wrong.id, userId: c.userId, reason: 'Era de otra familia' } });
+    const home = await c.as((tx) => getClubHome(tx, c.orgId, { today: TODAY }));
+    expect(home.collection).toMatchObject({ receivedThisMonthCents: 500n, collectedCents: 0n });
+  });
+
   it('las disciplinas de peor a mejor y las categorías fuera de lo normal, con la regla escrita', T, async () => {
     const c = await club('Inicio Disc');
     const w = await world(c);
