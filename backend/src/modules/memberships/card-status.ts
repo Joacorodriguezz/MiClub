@@ -8,27 +8,35 @@ import { currentSeason } from '../sports/sports.service';
 interface FamilyMember {
   id: string;
   birthDate: Date | null;
+  /** Figura como titular: el club le dio acceso a la app con «Es el titular». */
+  titular?: boolean;
 }
 
 /**
- * A quién se le atribuye lo que es de la cuenta y no de una persona (una cuota por familia, un cargo suelto): al
- * titular, que es el adulto de más edad de la cuenta. Un menor nunca carga con eso. Si no se sabe de ningún adulto
- * porque faltan fechas de nacimiento, solo se le atribuye a quien está solo en la cuenta; si son varios, a nadie: es
- * preferible no marcar a un chico por error, y la deuda se sigue viendo en la ficha de la familia.
+ * A quién se le atribuye lo que es de la cuenta y no de una persona (una cuota por familia, un cargo suelto): a quien
+ * figura como titular y, si no figura nadie, al adulto de más edad. Un menor nunca carga con eso, ni aunque figure
+ * como titular (es la opción que viene elegida al invitar). Si no se puede saber porque faltan fechas de nacimiento,
+ * a nadie: es preferible no marcar a un chico por error. Quien verifica el carnet ve que la familia debe (`familyDebt`).
  */
 export function accountHolder(people: readonly FamilyMember[], today: string): string | null {
   const adultBefore = `${Number(today.slice(0, 4)) - 18}${today.slice(4)}`;
   const born = (p: FamilyMember) => p.birthDate?.toISOString().slice(0, 10) ?? null;
-  const adults = people
-    .filter((p) => born(p) !== null && born(p)! <= adultBefore)
-    .sort((a, b) => born(a)!.localeCompare(born(b)!) || a.id.localeCompare(b.id));
-  if (adults[0]) return adults[0].id;
-  return people.length === 1 && people[0]!.birthDate === null ? people[0]!.id : null;
+  const eldest = (list: readonly FamilyMember[]) => {
+    const adults = list
+      .filter((p) => born(p) !== null && born(p)! <= adultBefore)
+      .sort((a, b) => born(a)!.localeCompare(born(b)!) || a.id.localeCompare(b.id));
+    if (adults[0]) return adults[0].id;
+    // Una sola persona posible y sin fecha: es ella.
+    return list.length === 1 && list[0]!.birthDate === null ? list[0]!.id : null;
+  };
+  return eldest(people.filter((p) => p.titular)) ?? eldest(people);
 }
 
 export interface CardDetails {
   /** Sin cuotas vencidas PROPIAS: lo que deba un hermano no cuenta. Derivado del ledger (regla 5). */
   upToDate: boolean;
+  /** Hay un cargo vencido de la cuenta y no se sabe de quién es: no marca a nadie, pero el equipo lo tiene que ver. */
+  familyDebt: boolean;
   /** Disciplina con su categoría por edad, si la tiene: «Fútbol Quinta». */
   sports: string[];
 }
@@ -42,9 +50,11 @@ export async function cardDetails(
   const accountIds = [...new Set(people.map((p) => p.accountId))];
   const family = await tx.person.findMany({
     where: { organizationId, accountId: { in: accountIds }, status: { not: 'INACTIVE' } },
-    select: { id: true, accountId: true, birthDate: true },
+    select: { id: true, accountId: true, birthDate: true, userLinks: { where: { relation: 'TITULAR', revokedAt: null }, select: { id: true }, take: 1 } },
   });
-  const holders = new Map(accountIds.map((id) => [id, accountHolder(family.filter((p) => p.accountId === id), today)]));
+  const holders = new Map(accountIds.map((id) => [
+    id, accountHolder(family.filter((p) => p.accountId === id).map((p) => ({ ...p, titular: p.userLinks.length > 0 })), today),
+  ]));
   // Quien cambió de cuenta puede tener cuotas suyas en la anterior.
   const charged = await tx.charge.findMany({
     where: { organizationId, personId: { in: personIds } }, distinct: ['accountId'], select: { accountId: true },
@@ -66,6 +76,7 @@ export async function cardDetails(
   return new Map(people.map((p) => [p.id, {
     upToDate: !overdue.some((o) => o.person_id === p.id
       || (o.person_id === null && o.account_id === p.accountId && holders.get(p.accountId) === p.id)),
+    familyDebt: holders.get(p.accountId) === null && overdue.some((o) => o.person_id === null && o.account_id === p.accountId),
     sports: sports.filter((s) => s.person_id === p.id).map((s) => s.label),
   }]));
 }

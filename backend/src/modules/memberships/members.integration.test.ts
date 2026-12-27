@@ -516,7 +516,7 @@ describe('cuenta del socio', () => {
     const ok = await as(ownerA, clubA.id).get(`/cards/${code.replaceAll('-', '').toUpperCase()}`);
     expect(ok.status).toBe(200);
     // Exactamente esto: ni montos, ni DNI, ni teléfono, ni ids.
-    expect(ok.body).toEqual({ firstName: 'Ana', lastName: expect.stringMatching(/^Ruiz/), categoryName: 'Activo', sports: [], suspended: false, upToDate: false, valid: true });
+    expect(ok.body).toEqual({ firstName: 'Ana', lastName: expect.stringMatching(/^Ruiz/), categoryName: 'Activo', sports: [], suspended: false, upToDate: false, familyDebt: false, valid: true });
 
     // Un administrador sin ningún permiso también puede.
     const helper = await newAccount('portero');
@@ -570,6 +570,27 @@ describe('cuenta del socio', () => {
     expect((await check(childId)).upToDate).toBe(false);
     await as(ownerA, clubA.id).post(`/charges/${own.id}/adjustments`, { type: 'VOID', reason: 'Prueba del carnet' });
     expect((await check(childId)).upToDate).toBe(true);
+  });
+
+  it('sin fechas ni titular la deuda de la cuenta no marca a nadie, pero el equipo ve que la familia debe', async () => {
+    const { titularId, childId } = clubA.family;
+    const check = async (id: string) => (await as(ownerA, clubA.id).get(`/cards/${(await db.person.findUniqueOrThrow({ where: { id } })).cardCode}`)).body;
+    const before = await db.person.findMany({ where: { id: { in: [titularId, childId] } }, select: { id: true, birthDate: true } });
+    const links = await db.personUserLink.findMany({ where: { personId: { in: [titularId, childId] }, relation: 'TITULAR', revokedAt: null } });
+    await db.person.updateMany({ where: { id: { in: [titularId, childId] } }, data: { birthDate: null } });
+    await db.personUserLink.updateMany({ where: { id: { in: links.map((l) => l.id) } }, data: { relation: 'TUTOR' } });
+    try {
+      for (const id of [titularId, childId]) expect(await check(id)).toMatchObject({ upToDate: true, familyDebt: true, valid: true });
+      // En cuanto alguien figura como titular, la deuda es suya y deja de ser de nadie.
+      const by = (await db.user.findFirstOrThrow({ where: { authUserId: ownerA.authUserId } })).id;
+      const link = await db.personUserLink.create({ data: { organizationId: clubA.id, personId: titularId, userId: by, relation: 'TITULAR' } });
+      expect(await check(titularId)).toMatchObject({ upToDate: false, familyDebt: false });
+      expect(await check(childId)).toMatchObject({ upToDate: true, familyDebt: false });
+      await db.personUserLink.delete({ where: { id: link.id } });
+    } finally {
+      for (const p of before) await db.person.update({ where: { id: p.id }, data: { birthDate: p.birthDate } });
+      await db.personUserLink.updateMany({ where: { id: { in: links.map((l) => l.id) } }, data: { relation: 'TITULAR' } });
+    }
   });
 
   it('el club decide si el carnet con deuda vale, y el cambio queda auditado', async () => {

@@ -16,7 +16,7 @@ export function parseCardCode(value: unknown): string | null {
 /**
  * Verificación del carnet: la persona del equipo abre con la cámara la dirección del QR.
  * Es `staff` a propósito: el dueño decidió que alcance con ser del equipo, sin permiso puntual. Por eso responde lo
- * mínimo (nombre, tipo de socio, deporte y categoría, si está al día y si vale) y nunca montos, DNI, teléfono ni ids.
+ * mínimo (nombre, tipo de socio, deporte y categoría, si está al día, si la familia debe algo que no se sabe de quién es, y si vale) y nunca montos, DNI, teléfono ni ids.
  */
 export function createCardsRouter(auth?: SessionAuth): Router {
   const router = Router();
@@ -32,12 +32,12 @@ export function createCardsRouter(auth?: SessionAuth): Router {
         });
         if (!person) throw cardNotFound();
         // «Al día» es de esta persona, no de la familia: a un chico no lo marca la cuota de un hermano.
-        const { upToDate, sports } = (await cardDetails(tx, organizationId, [person.id])).get(person.id)!;
+        const { upToDate, familyDebt, sports } = (await cardDetails(tx, organizationId, [person.id])).get(person.id)!;
         const club = await tx.organization.findFirstOrThrow({ where: { id: organizationId }, select: { cardValidWithDebt: true } });
         return {
           firstName: person.firstName, lastName: person.lastName, categoryName: person.category.name,
           sports,
-          suspended: person.status === 'SUSPENDED', upToDate,
+          suspended: person.status === 'SUSPENDED', upToDate, familyDebt,
           // Lo decide el club en su configuración: por defecto, con cuotas vencidas vale igual.
           valid: upToDate || club.cardValidWithDebt,
         };

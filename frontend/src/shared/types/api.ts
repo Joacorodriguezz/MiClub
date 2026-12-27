@@ -182,7 +182,7 @@ export interface MemberCard {
   /** Aleatorio: no dice nada por sí mismo. El QR lleva una dirección de la app con este código. */
   code: string;
 }
-/** Lo que ve el equipo al escanear un carnet. */
-export interface CardCheck { firstName: string; lastName: string; categoryName: string; sports: string[]; suspended: boolean; upToDate: boolean; valid: boolean }
+/** Lo que ve el equipo al escanear un carnet. `familyDebt`: la cuenta debe algo que no se sabe de quién es. */
+export interface CardCheck { firstName: string; lastName: string; categoryName: string; sports: string[]; suspended: boolean; upToDate: boolean; familyDebt: boolean; valid: boolean }
 export interface Invitation { id: string; email: string; expiresAt: string; role?: Role; relation?: string; permissions?: string[] }
 export interface InvitationCreated { id: string; email: string; expiresAt: string; link: string | null }

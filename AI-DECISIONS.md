@@ -1391,7 +1391,7 @@ familia y, en el celular, la lista «Qué debe». El color del club queda en el 
 - **Regla:** «acreditado» lo dice solo la API, cuando el pago está en el ledger. Rechazado y pendiente salen de la dirección con la que vuelve el medio de cobro y no cambian nada.
 - **Datos para transferir:** los cambia solo el dueño porque definen a dónde va la plata; se valida el dígito verificador del CBU o CVU y cada cambio queda auditado con el valor anterior y el nuevo.
 - **Decidido por el dueño:** «al día» se mira por socio y no por familia; el carnet con deuda vale y avisa, salvo que el club elija lo contrario.
-- **Propuesto por la IA, a confirmar:** la deuda que es de la cuenta y no de una persona cuenta para el titular, que es el adulto de más edad. Sin ningún adulto conocido solo cuenta para quien está solo en la cuenta y no tiene fecha de nacimiento; si son varios, no marca a nadie.
+- **Deuda de la cuenta que no es de una persona:** cuenta para quien figura como titular (el vínculo «Es el titular» de su acceso) y, si no hay, para el adulto de más edad. Un menor nunca carga con ella, aunque figure como titular, porque es la opción que viene elegida al invitar. Si no se puede saber, no marca a nadie y quien verifica el carnet lee «La familia tiene un cargo sin pagar».
 - **Corregido al probar:** abrir una ficha apenas se terminaba de escribir en el buscador devolvía a la lista.
 
 ---

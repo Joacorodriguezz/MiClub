@@ -8,6 +8,14 @@ describe('a quién se le atribuye lo que es de la cuenta', () => {
   it('al adulto de más edad', () => {
     expect(accountHolder([p('hijo', '2015-03-01'), p('madre', '1985-05-05'), p('padre', '1982-01-01')], TODAY)).toBe('padre');
   });
+  it('primero a quien figura como titular, salvo que sea menor', () => {
+    const titular = (person: ReturnType<typeof p>) => ({ ...person, titular: true });
+    expect(accountHolder([titular(p('madre', '1985-05-05')), p('padre', '1982-01-01')], TODAY)).toBe('madre');
+    expect(accountHolder([titular(p('madre')), p('hijo', '2015-03-01')], TODAY)).toBe('madre');
+    expect(accountHolder([titular(p('madre')), titular(p('padre'))], TODAY)).toBeNull();
+    expect(accountHolder([titular(p('hijo', '2015-03-01')), p('padre', '1982-01-01')], TODAY)).toBe('padre');
+    expect(accountHolder([titular(p('hijo', '2015-03-01')), p('sin-fecha')], TODAY)).toBeNull();
+  });
   it('cumplir 18 hoy ya cuenta; mañana, todavía no', () => {
     expect(accountHolder([p('a', '2008-12-27')], TODAY)).toBe('a');
     expect(accountHolder([p('a', '2008-12-28')], TODAY)).toBeNull();
