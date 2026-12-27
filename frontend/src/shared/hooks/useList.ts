@@ -1,14 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 
 /** Filtros en la dirección: se pueden compartir y al volver de una ficha siguen puestos. */
 export function useFilters() {
-  const [params, setParams] = useSearchParams();
+  const [params] = useSearchParams();
+  const navigate = useNavigate();
   const set = (changes: Record<string, string>) => {
     // Se parte de la dirección y no de `params`: dos cambios seguidos, antes de volver a dibujar, no se pisan.
     const next = new URLSearchParams(window.location.search);
     for (const [name, value] of Object.entries(changes)) if (value) next.set(name, value); else next.delete(name);
-    setParams(next, { replace: true });
+    // La búsqueda espera a que se deje de tipear: si mientras tanto se abrió una ficha, no hay que cerrarla.
+    void navigate({ pathname: window.location.pathname, search: next.toString() }, { replace: true });
   };
   // Lo escrito se ve al instante; la consulta espera a que se deje de tipear.
   const inUrl = params.get('buscar') ?? '';
