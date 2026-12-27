@@ -25,6 +25,21 @@ El valor del log está en la auditoría, no en el registro.
 
 Convención de identificadores: `AID-NNN`, correlativo, nunca reutilizado.
 
+## Estado de las entradas (revisado el 2026-12-27)
+
+Lo que falta no se completó después: nadie puede reconstruir una revisión que no quedó registrada.
+
+| Qué falta | Entradas |
+|---|---|
+| Revisión humana: la sección de validación dice «pendiente» o «a completar» | 008, 010 a 018, 019, 020 a 024, 027 a 039, 042, 043, 051 |
+| Alguna parte de la validación sin completar o sin verificar | 006, 025, 026 |
+| Responsable no registrado | 007, 024 |
+
+**Numeración.** El log tuvo dos `AID-019` y dos `AID-023`. Quedó `AID-019` para el claim `exp` (se había
+anotado como «019 bis»), `AID-023` para la reversión de pagos y el ledger pasó a `AID-051`. Las entradas
+no están en orden numérico porque llegaron desde ramas distintas. No existe `AID-044`, `046`, `047` ni `048`
+en esta rama: pueden estar en ramas sin mergear.
+
 ---
 
 ## AID-001 · Documentación del dominio y modelo de datos
@@ -222,7 +237,7 @@ tres contextos Platform/Organization/Portal + `shared/`), más `docs/architectur
 
 ## AID-007 · Documento cloud del checkpoint 01
 
-**Fecha:** 2026-09-28 · **Herramienta:** ChatGPT / Codex
+**Fecha:** 2026-09-28 · **Responsable:** no registrado · **Herramienta:** ChatGPT / Codex
 **Estado:** propuesta documentada; revisión humana del equipo pendiente en el PR.
 
 **Problema abordado**
@@ -391,7 +406,9 @@ Verificación hecha durante la sesión, contra Postgres 16 local:
   - Revisar que nombrar el código en inglés (en lugar del español del CLAUDE.md
     original) sea la decisión del equipo.
 
-## AID-023 · Ledger de cobranza: períodos, cargos, pagos y cuenta corriente
+## AID-051 · Ledger de cobranza: períodos, cargos, pagos y cuenta corriente
+
+> Antes `AID-019` y después `AID-023`: los dos números ya tenían dueño. Renumerada el 2026-12-27.
 
 **Fecha:** 2026-10-29 · **Responsable:** Joaquín · **Herramienta:** Claude Opus 5.5 vía Claude Code
 
@@ -735,7 +752,7 @@ DSN desde el entorno. Sin inventar un DSN ni un proyecto.
 
 ---
 
-## AID-019 bis · El access token exige el claim exp
+## AID-019 · El access token exige el claim exp
 
 **Fecha:** 2026-11-26 · **Responsable:** Luca Giordani · **Herramienta:** Cursor Grok 4.7
 
@@ -853,7 +870,7 @@ Pendiente. Las pruebas automatizadas en PostgreSQL 16 cubren la reversión concu
 
 ## AID-024 · Consulta administrativa de cuenta corriente
 
-**Fecha:** 2026-11-27
+**Fecha:** 2026-11-27 · **Responsable:** no registrado
 
 **Problema abordado.** Tesorería necesita ver deuda, vencimientos, crédito y movimientos de una cuenta mientras sigue abierta la relación del padrón con las cuentas (D4).
 
@@ -1314,6 +1331,64 @@ Claude Code (Sonnet), un agente revisor y el agente autor cerrando los puntos.
 - **Aceptado:** pendiente de revisión humana del PR.
 - **Corregido:** los puntos de arriba, con tests.
 - **Descartado:** comparar siempre por día (deja pasar el pago anterior con hora conocida) y comparar siempre por hora (una transferencia del mismo día, imputada al mediodía, figuraba incumplida). Límite aceptado: sin hora, un pago del mismo día cuenta aunque haya sido antes de prometer.
+
+---
+
+## AID-049 · CI, e2e, reconciliación programada y modo demo
+
+**Fecha:** 2026-12-27 · **Responsable:** pendiente de revisión por el equipo
+
+**Problema abordado**
+Los workflows usaban acciones por etiqueta, no había auditoría de dependencias ni e2e en CI, la reconciliación
+tenía un comando manual y la API no tenía forma de arrancar en una nube de demo (producción exige un envío de
+mails que no existe).
+
+**Prompt / Herramienta**
+Claude Code (Sonnet 5.6), un agente en su propio worktree, con una lista de tareas y límites (sin tocar
+frontend, specs de e2e, schema ni el módulo de autenticación).
+
+**Salida de la IA**
+Permisos mínimos y acciones fijadas por SHA; `scripts/audit-prod.mjs` con excepciones por aviso y con
+vencimiento; workflow de Playwright contra el compose; servicio `jobs` (`node dist/scheduler.js`); modo demo
+explícito (`NODE_ENV=staging` + `MAIL_TRANSPORT=outbox` + `PAYMENTS_PROVIDER=fake`).
+
+**Validación y corrección humana**
+- **Aceptado:** pendiente de revisión humana del PR. Verificado por la IA con tests unitarios, el compose local
+  (arranque en demo, negativa en `production`, cierre ordenado de `jobs`) y los e2e.
+- **Corregido (por la propia IA):** el pedido daba por hecho que la reconciliación solo corría a mano; el
+  worker de la API ya la corría una vez por hora. El servicio nuevo sirve para cuando la API no está encendida
+  o se quiere separar. Se evitó que un segundo compose pisara la imagen local (`BACKEND_IMAGE`).
+- **Descartado:** bajar el umbral de `npm audit`; forzar versiones con `overrides` para evitar las excepciones
+  (cambia dependencias y no se probó); permitir `outbox` o cobro simulado con `NODE_ENV=production`.
+
+---
+
+## AID-050 · Documentación a la realidad, guion de la muestra y borradores legales
+
+**Fecha:** 2026-12-27 · **Responsable:** pendiente de revisión por el equipo (las decisiones, del dueño del proyecto)
+
+**Problema abordado**
+Los docs seguían describiendo Vercel, Render y Supabase, el doc 10 no decía qué se cumple, no había guion de
+muestra ni borrador de privacidad y términos, y el dueño tomó decisiones el 27/12 que faltaba registrar.
+
+**Prompt / Herramienta**
+Claude Code (Sonnet 5.6), el mismo agente de AID-049 y un subagente de lectura web para la Ley 25.326.
+
+**Salida de la IA**
+Docs 03, 05, 06, 07, 10, 12, 14, 15, `docs/architecture` y ONE-PAGER actualizados; archivos de ejemplo en
+`docs/demo/`; borradores en `docs/legal/`. **Decisiones del dueño** (27/12), registradas en el doc 06: orden del
+guion; muestra en febrero de 2027 con congelamiento dos semanas antes; Azure con tope de US$ 60, una sola copia
+de la API, dirección gratuita y primera publicación una semana antes; copias (un día en la demo, una hora con
+clubes reales) y alertas a su mail; D2, D4, D5, D8, D9, D11; D7 sigue abierta; mails simulados en la muestra;
+segundo factor opcional.
+
+**Validación y corrección humana**
+- **Aceptado:** las decisiones de producto, tomadas por el dueño. La redacción está pendiente de revisión.
+- **Corregido:** en el doc 10 se marcó solo lo verificable en el repo; quedó escrito que los PR recientes se
+  mergearon sin revisión. El ejemplo del padrón tenía una categoría mal escrita que creaba una categoría de más:
+  se corrigió después de probarlo contra la app.
+- **Descartado:** completar datos de la empresa en los textos legales; citar de memoria la leyenda de la AAIP,
+  que no se pudo verificar.
 
 ---
 
