@@ -321,8 +321,10 @@ export async function issueDisciplineFees(
   expectedTotalCents: bigint | null,
   userId: string,
 ): Promise<DisciplineIssueResult> {
-  // El lock va antes del cálculo: una emisión simultánea ve los cargos de la primera.
-  await tx.$queryRaw`SELECT id FROM billing_periods WHERE id = ${periodId}::uuid AND organization_id = ${organizationId}::uuid FOR UPDATE`;
+  // El lock va antes del cálculo: una emisión simultánea ve los cargos de la primera. NO KEY UPDATE y no UPDATE:
+  // el trabajo de recargos tiene el lock de la cuenta e inserta un cargo del período (FOR KEY SHARE); con FOR UPDATE
+  // los dos se esperaban entre sí.
+  await tx.$queryRaw`SELECT id FROM billing_periods WHERE id = ${periodId}::uuid AND organization_id = ${organizationId}::uuid FOR NO KEY UPDATE`;
   const plan = await planDisciplineFees(tx, organizationId, periodId);
   const period = await tx.billingPeriod.findFirst({ where: { organizationId, id: periodId } });
   if (!period) throw notFound('Período inexistente');

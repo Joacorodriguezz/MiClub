@@ -19,6 +19,7 @@ import {
 import { getCollectionRules, updateCollectionRules } from './collection-rules.service';
 import { billingModeOf, issueDisciplineFees, planDisciplineFees } from './discipline-billing.service';
 import { adjustCharge, createCharge, previewFees } from './fees.service';
+import { listLateFeesToReview } from './late-fee-review';
 import { getAccountStatement } from './ledger.service';
 
 const collectionRules = z.object({
@@ -168,7 +169,7 @@ export function createFinanceRouter(auth?: SessionAuth): Router {
           };
         }
         // El lock va antes del cálculo: una emisión simultánea ve los cargos de la primera.
-        await tx.$queryRaw`SELECT id FROM billing_periods WHERE id = ${periodId}::uuid AND organization_id = ${organizationId}::uuid FOR UPDATE`;
+        await tx.$queryRaw`SELECT id FROM billing_periods WHERE id = ${periodId}::uuid AND organization_id = ${organizationId}::uuid FOR NO KEY UPDATE`;
         const preview = await previewFees(tx, organizationId, periodId);
         if (preview.categoriesWithoutPrice.length > 0) {
           throw conflict(`Falta cargar el precio de: ${preview.categoriesWithoutPrice.join(', ')}`);
@@ -215,6 +216,11 @@ export function createFinanceRouter(auth?: SessionAuth): Router {
       },
       { status: 201 },
     ),
+  );
+
+  router.get(
+    '/late-fees/review',
+    tenantRoute(auth, 'finance.view', ({ organizationId, run }) => run((tx) => listLateFeesToReview(tx, organizationId))),
   );
 
   router.post(

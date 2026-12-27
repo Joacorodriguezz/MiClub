@@ -1418,7 +1418,11 @@ el descuento fijo no se prorratea.
 
 **Validación y corrección humana**
 - **Aceptado:** pendiente de revisión humana del PR.
-- **Corregido:** —
+- **Corregido:** la revisión del PR encontró que un solo atraso generaba recargo todos los meses (el pago siguiente
+  cubría primero el recargo), que el recargo no figuraba en el integrante ni el mes en la libreta, que contaba como
+  «mes que debe» y corría de mes en Inicio, un falso «pagó en término» con cuota bonificada, un deadlock entre emitir
+  las que faltan y el job (`FOR UPDATE` sobre el período) y que un recargo pago no se podía anular. Ahora los pagos
+  cubren primero las cuotas; anular un recargo pago lo desaplica con una fila en negativo y queda a favor.
 - **Descartado:** anular solo el recargo al cargar un pago con fecha anterior (exige un contraasiento sin persona y
   tocar el permiso de ajustes): queda marcado para que alguien decida. Guardar la configuración en `billing_settings`
   (el job necesita una política nueva y no se tocan las de tablas existentes).
