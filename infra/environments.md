@@ -11,7 +11,7 @@ aprovisione Azure se registra acá (servicio, región, URL, responsable, fecha).
 
 | Ambiente | Propósito | Datos | Secretos |
 |---|---|---|---|
-| Local | Desarrollo y tests | PostgreSQL 16 local | `.env` / `.env.local` (gitignored) |
+| Local | Desarrollo y tests | PostgreSQL 16 del compose, datos inventados | `.env` / `.env.local` (gitignored) |
 | Azure (demo) | Demo educativa | _(a provisionar)_ | _(a definir en el ADR)_ |
 
 ## GitHub Actions

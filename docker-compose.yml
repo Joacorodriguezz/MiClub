@@ -15,7 +15,8 @@ x-backend: &backend
   build:
     context: ./backend
     target: tools
-  image: miclub-backend-tools:local
+  # `BACKEND_IMAGE` permite tener dos copias del compose sin que una pise la imagen de la otra.
+  image: ${BACKEND_IMAGE:-miclub-backend-tools:local}
   environment: &backend-env
     NODE_ENV: development
     TZ: UTC
@@ -131,6 +132,20 @@ services:
       interval: 5s
       timeout: 3s
       retries: 20
+
+  # Reconciliación programada: encola una por club conectado (como mucho una por hora), vacía la
+  # cola y espera. Las corridas no se superponen. La API además tiene su propio worker.
+  jobs:
+    <<: *backend
+    depends_on:
+      api: { condition: service_healthy }
+    environment:
+      <<: *backend-env
+      JOBS_INTERVAL_SECONDS: ${JOBS_INTERVAL_SECONDS:-900}
+    command: ["node", "dist/scheduler.js"]
+    restart: unless-stopped
+    # Al bajar, termina el trabajo que está en curso antes de cortar.
+    stop_grace_period: 60s
 
   web:
     build:
