@@ -17,7 +17,14 @@ describe('validateProductionEnv', () => {
     expect(validateProductionEnv()).toMatch(/CORS_ORIGIN/);
   });
 
-  it('no exige CORS_ORIGIN fuera de producción', () => {
+  it('sin NODE_ENV se trata como producción y también exige CORS_ORIGIN', () => {
+    delete process.env.NODE_ENV;
+    delete process.env.CORS_ORIGIN;
+
+    expect(validateProductionEnv()).toMatch(/CORS_ORIGIN/);
+  });
+
+  it('no exige CORS_ORIGIN en development', () => {
     process.env.NODE_ENV = 'development';
     delete process.env.CORS_ORIGIN;
 

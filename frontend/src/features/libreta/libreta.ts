@@ -11,8 +11,14 @@ export interface LibretaLine {
   disciplineId: string | null; name: string; months: LibretaCell[];
   totals: { paidCents: number; debtCents: number; overdueCents: number };
 }
-export interface PersonLibreta { personId: string; name: string; status: 'ACTIVE' | 'SUSPENDED' | 'INACTIVE'; lines: LibretaLine[]; tira: string }
-export interface Libreta { year: number; today: string; people: PersonLibreta[]; accountLine: LibretaLine | null }
+export interface Owed { debtCents: number; overdueCents: number }
+export interface PersonLibreta { personId: string; name: string; status: 'ACTIVE' | 'SUSPENDED' | 'INACTIVE'; lines: LibretaLine[]; totals: Owed }
+export interface Libreta {
+  year: number; today: string; people: PersonLibreta[];
+  /** «De la cuenta»: lo del año que no es cuota de un integrante. */
+  accountLine: LibretaLine | null;
+  otherYears: Owed; totals: Owed;
+}
 
 /** ¿Hubo algo para cobrar en el año? Las filas sin ningún cargo no se dibujan. */
 export const hasCharges = (line: LibretaLine) => line.months.some((c) => c.state !== 'NO_CHARGE' && c.state !== 'NOT_ISSUED');
@@ -48,17 +54,6 @@ export function paidKeys(libreta: Libreta): Set<string> {
   return keys;
 }
 export const cellKey = (owner: string, line: LibretaLine, month: number) => `${owner}.${line.disciplineId ?? ''}.${month}`;
-
-/** Lo que debe cada integrante. La deuda sin socio (cuota de la cuenta, matrícula) queda en `account`. */
-export function debtByPerson(statement: Pick<Statement, 'charges'>): { people: Map<string, number>; account: number } {
-  const people = new Map<string, number>();
-  let account = 0;
-  for (const c of statement.charges) {
-    if (c.personId) people.set(c.personId, (people.get(c.personId) ?? 0) + c.outstandingCents);
-    else account += c.outstandingCents;
-  }
-  return { people, account };
-}
 
 export interface Movement {
   key: string; date: string; text: string;

@@ -1,0 +1,3 @@
+# Los scripts de shell corren en contenedores Linux: siempre con fin de línea LF (un CR rompe `sh`).
+*.envsh text eol=lf
+*.sh text eol=lf

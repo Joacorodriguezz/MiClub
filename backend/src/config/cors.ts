@@ -1,15 +1,13 @@
 import type { CorsOptions } from 'cors';
-
-/** La identidad entrega el token de sesión en esta cabecera: el navegador solo la lee si se expone. */
-const EXPOSED_HEADERS = ['set-auth-token'];
+import { isProductionLike } from './environment';
 
 /**
  * En producción, CORS_ORIGIN debe estar definido en la configuración del ambiente.
  * Sin esto, la API no debe arrancar sirviendo solo a localhost.
  */
 export function validateProductionEnv(): string | null {
-  if (process.env.NODE_ENV === 'production' && !process.env.CORS_ORIGIN?.trim()) {
-    return 'CORS_ORIGIN es obligatorio cuando NODE_ENV=production.';
+  if (isProductionLike() && !process.env.CORS_ORIGIN?.trim()) {
+    return 'CORS_ORIGIN es obligatorio fuera de development y test (y sin NODE_ENV).';
   }
   return null;
 }
@@ -42,18 +40,17 @@ export function buildCorsOptions(): CorsOptions {
   const raw = process.env.CORS_ORIGIN?.trim();
 
   if (!raw) {
-    return { origin: 'http://localhost:5173', exposedHeaders: EXPOSED_HEADERS };
+    return { origin: 'http://localhost:5173' };
   }
 
   const allowed = parseAllowedOrigins(raw);
   const pattern = parseOriginPattern();
 
   if (!pattern) {
-    return { origin: allowed.length === 1 ? allowed[0] : allowed, exposedHeaders: EXPOSED_HEADERS };
+    return { origin: allowed.length === 1 ? allowed[0] : allowed };
   }
 
   return {
-    exposedHeaders: EXPOSED_HEADERS,
     origin(origin, callback) {
       if (!origin) {
         callback(null, false);

@@ -5,7 +5,7 @@ import { AdjustForm, ChargeForm, ContactForm, PaymentForm, PromiseForm, Reversal
 import { useList } from '../features/accounts/ListContext';
 import { People } from '../features/accounts/People';
 import { NoticeFlow } from '../features/debtors/NoticeFlow';
-import { hasCharges, debtByPerson, movements, type Libreta } from '../features/libreta/libreta';
+import { hasCharges, movements, type Libreta } from '../features/libreta/libreta';
 import { Legend, LibretaRow, linesOf, noFeesText, useFreshCells } from '../features/libreta/LibretaView';
 import { useAccess } from '../features/permissions/AccessContext';
 import { Dialog } from '../shared/components/Dialog';
@@ -27,13 +27,15 @@ export function AccountPage() {
 
 function Record({ id }: { id: string }) {
   const list = useList();
-  const { can } = useAccess();
+  const { can, label } = useAccess();
+  // Sin «Ver deudas y pagos» la plata ni se pide: queda la ficha de los socios.
+  const money = can('finance.view');
   const wide = useWide();
   const account = useClubQuery<Account>(`/accounts/${id}`);
-  const statement = useClubQuery<Statement>(`/accounts/${id}/statement`);
-  const collection = useClubQuery<AccountCollection>(`/accounts/${id}/collection`);
+  const statement = useClubQuery<Statement>(money ? `/accounts/${id}/statement` : null);
+  const collection = useClubQuery<AccountCollection>(money ? `/accounts/${id}/collection` : null);
   const [year, setYear] = useState(() => Number(today().slice(0, 4)));
-  const libreta = useClubQuery<Libreta>(`/accounts/${id}/libreta?year=${year}`);
+  const libreta = useClubQuery<Libreta>(money ? `/accounts/${id}/libreta?year=${year}` : null);
   const [panel, setPanel] = useState<Panel>(null);
   const [done, setDone] = useState<ReactNode>(null);
   useTitle(account.data?.name ?? 'Ficha');
@@ -65,7 +67,14 @@ function Record({ id }: { id: string }) {
       <Loaded query={account}>
         {(a) => (
           <>
-            <Loaded query={statement}>
+            {!money && (
+              <>
+                <p className="section">Para ver las deudas y los pagos te falta el permiso «{label('finance.view')}».</p>
+                {can('members.edit') && <div className="more-actions"><button type="button" className="link" onClick={open('edit')}>Editar contacto</button></div>}
+                <Done>{done}</Done>
+              </>
+            )}
+            {money && <Loaded query={statement}>
               {(s) => (
                 <>
                   <Balance statement={s} collection={collection.data} />
@@ -79,13 +88,13 @@ function Record({ id }: { id: string }) {
                     {can('members.edit') && <button type="button" className="link" onClick={open('edit')}>Editar contacto</button>}
                   </div>
                   <Done>{done}</Done>
-                  <Loaded query={libreta}>{(l) => <LibretaView accountId={id} account={a} libreta={l} statement={s} onYear={setYear} />}</Loaded>
+                  <Loaded query={libreta}>{(l) => <LibretaView accountId={id} account={a} libreta={l} onYear={setYear} />}</Loaded>
                   {libreta.loading && <Loading label="Cargando la libreta…" />}
                   <Movements accountId={id} statement={s} saved={saved} />
                 </>
               )}
-            </Loaded>
-            {can('debtors.notify') && collection.data && <History collection={collection.data} />}
+            </Loaded>}
+            {collection.data && <History collection={collection.data} />}
             <People account={a} saved={saved} />
             {panel === 'pay' && statement.data && <Dialog title="Registrar pago" onClose={close}><PaymentForm account={a} statement={statement.data} saved={saved} /></Dialog>}
             {panel === 'charge' && <Dialog title="Agregar cargo" onClose={close}><ChargeForm accountId={id} saved={saved} /></Dialog>}
@@ -116,15 +125,14 @@ function Balance({ statement: s, collection }: { statement: Statement; collectio
   );
 }
 
-function LibretaView({ accountId, account, libreta: l, statement, onYear }: { accountId: string; account: Account; libreta: Libreta; statement: Statement; onYear: (year: number) => void }) {
+function LibretaView({ accountId, account, libreta: l, onYear }: { accountId: string; account: Account; libreta: Libreta; onYear: (year: number) => void }) {
   const [params, setParams] = useSearchParams();
   const fresh = useFreshCells(`${accountId}.${l.year}`, l);
-  const debts = debtByPerson(statement);
   const accountLine = l.accountLine && hasCharges(l.accountLine) ? l.accountLine : null;
   const people = l.people.filter((p) => p.status !== 'INACTIVE' || p.lines.some(hasCharges));
   // Clubes que cobran una sola cuota por familia: no hay nada propio de cada integrante.
   const own = people.some((p) => p.lines.some(hasCharges));
-  const person = own ? people.find((p) => p.personId === params.get('socio')) ?? people.find((p) => debts.people.get(p.personId)) ?? people[0] : undefined;
+  const person = own ? people.find((p) => p.personId === params.get('socio')) ?? people.find((p) => p.totals.debtCents > 0) ?? people[0] : undefined;
   const enrollments = useClubQuery<{ enrollments: { disciplineId: string; endedOn: string | null; category: { name: string } | null }[] }>(person ? `/people/${person.personId}/enrollments` : null);
   const lines = person ? linesOf(l, person.personId) : [];
   const shown = accountLine ? [...lines, accountLine] : lines;
@@ -136,7 +144,7 @@ function LibretaView({ accountId, account, libreta: l, statement, onYear }: { ac
       {own && people.length > 1 && (
         <div className="family section" role="group" aria-label="Integrantes">
           {people.map((p) => {
-            const cents = debts.people.get(p.personId) ?? 0;
+            const cents = p.totals.debtCents;
             return <button key={p.personId} type="button" aria-current={p === person ? 'true' : undefined} onClick={() => choose(p.personId)}><b>{firstName(p.name)}</b><span className="num">{cents > 0 ? pesos(cents) : 'al día'}</span></button>;
           })}
         </div>
@@ -146,8 +154,9 @@ function LibretaView({ accountId, account, libreta: l, statement, onYear }: { ac
         <LibretaRow key={line.disciplineId ?? ''} line={line} owner={person!.personId} fresh={fresh}
           detail={enrollments.data?.enrollments.find((e) => e.disciplineId === line.disciplineId && !e.endedOn)?.category?.name} />
       ))}
-      {accountLine && <LibretaRow line={accountLine} owner="" fresh={fresh} title={own ? 'De toda la familia' : 'Cuota social'} />}
+      {accountLine && <LibretaRow line={accountLine} owner="" fresh={fresh} title={own ? accountLine.name : 'Cuota'} />}
       {shown.length === 0 ? <p>{noFeesText(l.year)}</p> : <Legend lines={shown} />}
+      {l.otherYears.debtCents > 0 && <p>Además debe {pesos(l.otherYears.debtCents)} de otros años.</p>}
       <div className="more-actions">
         {l.year > first && <button type="button" className="link" onClick={() => onYear(l.year - 1)}>Ver {l.year - 1}</button>}
         {l.year < thisYear && <button type="button" className="link" onClick={() => onYear(l.year + 1)}>Ver {l.year + 1}</button>}

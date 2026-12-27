@@ -111,7 +111,7 @@ export async function planDisciplineFees(
     tx.person.findMany({
       where: { organizationId, status: 'ACTIVE', joinedOn: { lte: lastDate }, account: { deletedAt: null } },
       select: {
-        id: true, accountId: true, firstName: true, lastName: true, categoryId: true,
+        id: true, accountId: true, firstName: true, lastName: true, categoryId: true, birthDate: true,
         account: { select: { name: true } }, category: { select: { name: true } },
       },
     }),
@@ -150,6 +150,8 @@ export async function planDisciplineFees(
     prices.map((p) => [`${p.discipline_id ?? ''}|${p.category_id}`, { cents: p.amount_cents, months: p.billing_months }]),
   );
   const personById = new Map(people.map((p) => [p.id, p]));
+  const startOf = new Map(enrollments.map((e) => [e.id, formatDateOnly(e.startedOn)]));
+  const birthOf = (personId: string) => { const b = personById.get(personId)?.birthDate; return b ? formatDateOnly(b) : null; };
 
   // Lo que ya está emitido cuenta para decidir quién es "segunda disciplina" o "hermano", con su monto real.
   const issuedKeys = new Set<string>();
@@ -162,7 +164,7 @@ export async function planDisciplineFees(
     if (c.adjustments.length > 0) continue;
     lines.push({
       key, accountId: c.accountId, personId: c.personId!, disciplineId: c.disciplineId, enrollmentId: c.enrollmentId,
-      baseCents: c.amountCents,
+      baseCents: c.amountCents, birthDate: birthOf(c.personId!), startedOn: c.enrollmentId ? (startOf.get(c.enrollmentId) ?? null) : null,
     });
   }
 
@@ -222,7 +224,8 @@ export async function planDisciplineFees(
   for (const item of fresh) {
     lines.push({
       key: item.key, accountId: item.accountId, personId: item.personId, disciplineId: item.disciplineId,
-      enrollmentId: item.enrollmentId, baseCents: item.amountCents,
+      enrollmentId: item.enrollmentId, baseCents: item.amountCents, birthDate: birthOf(item.personId),
+      startedOn: item.enrollmentId ? (startOf.get(item.enrollmentId) ?? null) : null,
     });
   }
 

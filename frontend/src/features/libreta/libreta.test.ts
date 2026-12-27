@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Statement } from '../../shared/types/api';
-import { cellVoice, debtByPerson, type LibretaCell, type LibretaLine, monthlyPrice, movements, stripPaths, tenths } from './libreta.ts';
+import { cellVoice, type LibretaCell, type LibretaLine, monthlyPrice, movements, stripPaths, tenths } from './libreta.ts';
 
 const cell = (month: number, state: LibretaCell['state'], extra: Partial<LibretaCell> = {}): LibretaCell => ({
   month, state, dueDate: '2026-05-10', amountCents: 0, adjustedCents: 0, netCents: 0, paidCents: 0, remainingCents: 0, paidOn: null, overdue: false, ...extra,
@@ -39,12 +39,6 @@ test('los movimientos cierran con lo que debe la familia', () => {
 test('un pago cerca de la medianoche cuenta en el día de Argentina', () => {
   const [row] = movements({ charges: [], payments: [{ id: 'p', amountCents: 1, appliedCents: 0, method: 'CASH', paidAt: '2026-05-01T01:00:00Z', externalReference: null, reversal: null }] });
   assert.equal(row!.date, '2026-04-30');
-});
-
-test('la deuda se reparte por integrante y lo que no tiene socio queda aparte', () => {
-  const { people, account } = debtByPerson({ charges: [charge('a', 4, 100, { personId: 'x' }), charge('b', 5, 50, { personId: 'x' }), charge('c', 5, 30)] });
-  assert.equal(people.get('x'), 150);
-  assert.equal(account, 30);
 });
 
 test('el precio sale del último mes cobrado', () => {

@@ -52,7 +52,10 @@ afterAll(async () => {
 
 describe('seed de demostración', () => {
   it('se niega a correr en producción', () => {
-    expect(() => assertNotProduction({ NODE_ENV: 'production' })).toThrow(/NODE_ENV=production/);
+    expect(() => assertNotProduction({ NODE_ENV: 'production' })).toThrow(/NODE_ENV=development/);
+    // Sin NODE_ENV (o mal escrito) cuenta como producción: la demo tiene cuentas con contraseña conocida.
+    expect(() => assertNotProduction({})).toThrow(/NODE_ENV=development/);
+    expect(() => assertNotProduction({ NODE_ENV: 'staging' })).toThrow();
     expect(() => assertNotProduction({ NODE_ENV: 'development' })).not.toThrow();
   });
 
@@ -89,6 +92,24 @@ describe('seed de demostración', () => {
     expect(family.charges.filter((c) => c.status === 'PENDING' && c.overdue).length).toBeGreaterThanOrEqual(1);
     expect(statuses.size).toBeGreaterThanOrEqual(2);
     expect(partial.found).toBe(true);
+  }, 120_000);
+
+  it('el tesorero y el cobrador de la demo tienen permisos distintos, y el seed no pisa los que el dueño cambió', async () => {
+    const permissionsOf = async (email: string) => (await db.membershipPermission.findMany({
+      where: { revokedAt: null, membership: { user: { email } } }, select: { permission: true },
+    })).map((p) => p.permission).sort();
+    const treasurer = await permissionsOf(DEMO_USERS.adminAlerces.email);
+    const collector = await permissionsOf(DEMO_USERS.collectorAlerces.email);
+    expect(treasurer).toEqual(expect.arrayContaining(['payments.void', 'billing.issue', 'transfers.reconcile']));
+    expect(collector).toEqual(['debtors.notify', 'finance.view', 'members.view', 'payments.record']);
+    expect(treasurer).not.toEqual(collector);
+    const log = await db.auditLog.count({ where: { entity: 'membership_permissions', action: 'update', organization: { slug: { endsWith: '-demo' } } } });
+    expect(log).toBe(2);
+    // Un dueño le saca uno; volver a correr el seed no lo devuelve.
+    const membership = await db.organizationMembership.findFirstOrThrow({ where: { user: { email: DEMO_USERS.collectorAlerces.email } } });
+    await db.membershipPermission.updateMany({ where: { membershipId: membership.id, permission: 'debtors.notify' }, data: { revokedAt: new Date() } });
+    await seedDemo({ runtime, identity, password: PASSWORD, encryptionKey: Buffer.alloc(32, 7).toString('base64') });
+    expect(await permissionsOf(DEMO_USERS.collectorAlerces.email)).toEqual(['finance.view', 'members.view', 'payments.record']);
   }, 120_000);
 
   it('las credenciales de demo ingresan', async () => {

@@ -418,3 +418,8 @@ dl.data { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--
   .app { display: block; }
   .receipt { max-width: none; }
 }
+
+/* Permisos: una casilla por fila, con su explicación debajo. */
+.permissions .segments { margin-bottom: var(--e3); }
+.checks-list label { display: flex; gap: var(--e3); align-items: flex-start; min-height: 44px; padding: var(--e2) 0; cursor: pointer; }
+.checks-list small { display: block; }

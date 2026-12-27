@@ -145,5 +145,5 @@ export interface MemberCard {
   /** Aleatorio: no dice nada por sí mismo. Es lo único que lleva el QR. */
   code: string;
 }
-export interface Invitation { id: string; email: string; expiresAt: string; role?: Role; relation?: string }
+export interface Invitation { id: string; email: string; expiresAt: string; role?: Role; relation?: string; permissions?: string[] }
 export interface InvitationCreated { id: string; email: string; expiresAt: string; link: string | null }

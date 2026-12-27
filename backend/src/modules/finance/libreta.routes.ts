@@ -40,43 +40,45 @@ const promise = z.object({
 });
 
 /**
- * Libreta anual, deudores por familia, avisos y promesas, e inicio del club. Cada ruta declara su permiso en
- * `tenantRoute` (hoy, los roles de cobranza); el teléfono de la cuenta solo viaja con ese permiso.
+ * Libreta anual, deudores por familia, avisos y promesas, e inicio del club. Ver es «Ver deudas y pagos»;
+ * registrar avisos y promesas, «Avisar deudores». El teléfono de la cuenta solo viaja a quien tiene «Avisar
+ * deudores» o «Ver padrón».
  */
 export function createLibretaRouter(auth?: SessionAuth): Router {
   const router = Router();
 
-  router.get('/home', tenantRoute(auth, ({ organizationId, run }) => run((tx) => getClubHome(tx, organizationId))));
+  router.get('/home', tenantRoute(auth, 'finance.view', ({ organizationId, run }) => run((tx) => getClubHome(tx, organizationId))));
 
-  router.get('/people/:personId/libreta', tenantRoute(auth, ({ req, organizationId, run }) => {
+  router.get('/people/:personId/libreta', tenantRoute(auth, 'finance.view', ({ req, organizationId, run }) => {
     const personId = parseUuid(req.params.personId, 'personId');
     const { year } = parseWith(yearQuery, req.query);
     return run((tx) => getPersonLibreta(tx, organizationId, personId, { year }));
   }));
 
-  router.get('/accounts/:accountId/libreta', tenantRoute(auth, ({ req, organizationId, run }) => {
+  router.get('/accounts/:accountId/libreta', tenantRoute(auth, 'finance.view', ({ req, organizationId, run }) => {
     const accountId = parseUuid(req.params.accountId, 'accountId');
     const { year } = parseWith(yearQuery, req.query);
     return run((tx) => getAccountLibreta(tx, organizationId, accountId, { year }));
   }));
 
-  router.get('/debtors/families', tenantRoute(auth, ({ req, organizationId, run }) => {
+  router.get('/debtors/families', tenantRoute(auth, 'finance.view', async ({ req, organizationId, run, can }) => {
     const filter = parseWith(families, req.query);
-    return run((tx) => listDebtorFamilies(tx, organizationId, filter, { includePhone: true }));
+    const includePhone = (await can('debtors.notify')) || (await can('members.view'));
+    return run((tx) => listDebtorFamilies(tx, organizationId, filter, { includePhone }));
   }));
 
-  router.get('/accounts/:accountId/collection', tenantRoute(auth, ({ req, organizationId, run }) => {
+  router.get('/accounts/:accountId/collection', tenantRoute(auth, 'finance.view', ({ req, organizationId, run }) => {
     const accountId = parseUuid(req.params.accountId, 'accountId');
     return run((tx) => getAccountCollection(tx, organizationId, accountId));
   }));
 
-  router.post('/accounts/:accountId/notices', tenantRoute(auth, ({ req, organizationId, run, userId }) => {
+  router.post('/accounts/:accountId/notices', tenantRoute(auth, 'debtors.notify', ({ req, organizationId, run, userId }) => {
     const accountId = parseUuid(req.params.accountId, 'accountId');
     const input = parseWith(notice, req.body);
     return run(async (tx) => recordNotice(tx, organizationId, accountId, input, await userId(tx)));
   }, { status: 201 }));
 
-  router.post('/accounts/:accountId/promises', tenantRoute(auth, ({ req, organizationId, run, userId }) => {
+  router.post('/accounts/:accountId/promises', tenantRoute(auth, 'debtors.notify', ({ req, organizationId, run, userId }) => {
     const accountId = parseUuid(req.params.accountId, 'accountId');
     const input = parseWith(promise, req.body);
     return run(async (tx) => recordPromise(tx, organizationId, accountId, input, await userId(tx)));

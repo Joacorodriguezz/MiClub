@@ -21,12 +21,12 @@ export function createTransfersRouter(services: Services | undefined, auth?: Ses
   const router = Router();
   router.get(
     '/transfers',
-    tenantRoute(auth, async ({ organizationId, run }) => ({ transfers: await run((tx) => listTransfers(tx, organizationId)) })),
+    tenantRoute(auth, 'transfers.reconcile', async ({ organizationId, run }) => ({ transfers: await run((tx) => listTransfers(tx, organizationId)) })),
   );
   router.post(
     '/transfers',
     tenantRoute(
-      auth,
+      auth, 'transfers.reconcile',
       async ({ req, organizationId, run }) => {
         const { transfers } = parseWith(newTransfers, req.body);
         const result = await run((tx) => addTransfers(tx, organizationId, transfers));
@@ -38,7 +38,7 @@ export function createTransfersRouter(services: Services | undefined, auth?: Ses
   );
   router.post(
     '/transfers/:id/confirm',
-    tenantRoute(auth, ({ req, organizationId, run, userId }) => {
+    tenantRoute(auth, 'transfers.reconcile', ({ req, organizationId, run, userId }) => {
       const id = parseUuid(req.params.id, 'id');
       const input = parseWith(confirmation, req.body);
       return run(async (tx) => confirmTransfer(tx, organizationId, id, input, await userId(tx)));
@@ -46,11 +46,11 @@ export function createTransfersRouter(services: Services | undefined, auth?: Ses
   );
   router.post(
     '/transfers/:id/discard',
-    tenantRoute(auth, ({ req, organizationId, run, userId }) => {
+    tenantRoute(auth, 'transfers.reconcile', ({ req, organizationId, run, userId }) => {
       const id = parseUuid(req.params.id, 'id');
       return run(async (tx) => discardTransfer(tx, organizationId, id, await userId(tx)));
     }),
   );
-  router.get('/ai/metrics', tenantRoute(auth, ({ organizationId, run }) => run((tx) => aiMetrics(tx, organizationId))));
+  router.get('/ai/metrics', tenantRoute(auth, 'club.settings', ({ organizationId, run }) => run((tx) => aiMetrics(tx, organizationId))));
   return router;
 }

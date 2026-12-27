@@ -60,7 +60,9 @@ ajustes visibles (`discounts.ts`, función pura). Sin disciplinas rige la emisi�
 Todo se deriva del ledger en cada consulta; lo único que se guarda son los avisos y las promesas (append-only: trigger, RLS y auditoría).
 Estados de un casillero: `PAID` (con el día en que terminó de pagarse, hora de Argentina), `DUE`, `PARTIAL`, `VOIDED`, `SCHOLARSHIP`, `NO_CHARGE`, `NOT_ISSUED`.
 Un pago se reparte siempre en el mismo orden: vencimiento, cuota social, disciplinas por nombre, concepto, alta, id (`charge-order.ts`).
-Una familia está *avisada* si su último aviso es posterior al último vencimiento adeudado. Una promesa se cumple con los pagos no revertidos desde el día en que se registró.
+Una familia está *avisada* si su último aviso es posterior al último vencimiento adeudado. Una promesa se cumple con los pagos no revertidos hechos después de registrarla.
+La libreta de la familia suma `accountLine` («De la cuenta»: cuotas por cuenta y cargos sueltos del año) y `otherYears`; `totals` es la deuda de la cuenta corriente.
+Ver pide «Ver deudas y pagos»; registrar avisos y promesas, «Avisar deudores». El teléfono solo viaja con «Avisar deudores» o «Ver padrón».
 
 | Método | Ruta | Qué hace |
 |---|---|---|
@@ -71,4 +73,4 @@ Una familia está *avisada* si su último aviso es posterior al último vencimie
 | GET | `/accounts/:id/collection` | Historial de avisos y promesas de la cuenta |
 | POST | `/accounts/:id/notices` | `{ channel, note?, requestId? }` (idempotente por `requestId`) |
 | POST | `/accounts/:id/promises` | `{ promisedOn, amountCents?, note?, requestId? }` |
-| POST | `/leagues/:id/equivalences/copy-exceptions` | Copia las excepciones manuales a la temporada nueva |
+| POST | `/leagues/:id/equivalences/copy-exceptions` | Copia las excepciones manuales a la temporada nueva sin tocar la anterior |

@@ -61,7 +61,7 @@ function Home({ account, picker, reload }: { account: MemberAccount; picker: Rea
   );
 }
 
-const debtOf = (p: PersonLibreta) => p.lines.reduce((sum, line) => sum + line.totals.debtCents, 0);
+const debtOf = (p: PersonLibreta) => p.totals.debtCents;
 
 function Libretas({ account, libreta: l }: { account: MemberAccount; libreta: Libreta }) {
   const [chosen, choose] = useState<string | null>(null);
@@ -72,7 +72,6 @@ function Libretas({ account, libreta: l }: { account: MemberAccount; libreta: Li
   const accountLine = l.accountLine && hasCharges(l.accountLine) ? l.accountLine : null;
   const lines = person ? linesOf(l, person.personId) : [];
   const shown = accountLine ? [...lines, accountLine] : lines;
-  const inLibreta = people.reduce((sum, p) => sum + debtOf(p), 0) + (accountLine?.totals.debtCents ?? 0);
   const firstName = (p: PersonLibreta) => p.name.split(', ').at(-1)!;
   return (
     <>
@@ -88,11 +87,9 @@ function Libretas({ account, libreta: l }: { account: MemberAccount; libreta: Li
       {!own && people.length > 0 && <p className="section" data-testid="people">{people.map(firstName).join(', ')}</p>}
       <h2 className="sr">Libreta {l.year}</h2>
       {lines.map((line) => <LibretaRow key={line.disciplineId ?? ''} line={line} owner={person!.personId} fresh={fresh} />)}
-      {accountLine && <LibretaRow line={accountLine} owner="" fresh={fresh} title={own ? 'De toda la familia' : `Cuota social ${l.year}`} />}
+      {accountLine && <LibretaRow line={accountLine} owner="" fresh={fresh} title={own ? l.accountLine!.name : `Cuota ${l.year}`} />}
       {shown.length === 0 ? <p className="section">{noFeesText(l.year)}</p> : <Legend lines={shown} />}
-      {account.debtCents > inLibreta && inLibreta >= 0 && (
-        <p>{inLibreta > 0 ? 'Además hay' : 'Hay'} {pesos(account.debtCents - inLibreta)} de otros cargos o de años anteriores. El detalle está en <Link to="/socio/pagar">Pagar</Link>.</p>
-      )}
+      {l.otherYears.debtCents > 0 && <p>Además hay {pesos(l.otherYears.debtCents)} de otros años. El detalle está en <Link to="/socio/pagar">Pagar</Link>.</p>}
     </>
   );
 }

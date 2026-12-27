@@ -1,0 +1,66 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+/**
+ * Encabezados de seguridad del contenedor web (`nginx.conf` es la plantilla que usa la imagen).
+ * Lo que cambie acá hay que repetirlo en el ingress de Azure: ver `infra/README.md`.
+ */
+const conf = readFileSync(new URL('../nginx.conf', import.meta.url), 'utf8');
+const header = (name: string) => new RegExp(`add_header\\s+${name}\\s+"([^"]*)"\\s+always;`).exec(conf)?.[1];
+const directives = (csp: string) => new Map(csp.split(';').map((d) => d.trim()).filter(Boolean).map((d) => {
+  const [name, ...values] = d.split(/\s+/);
+  return [name!, values] as const;
+}));
+
+test('la CSP deja todo en el propio origen y no permite scripts ni estilos en línea', () => {
+  const csp = header('Content-Security-Policy');
+  assert.ok(csp, 'falta Content-Security-Policy');
+  const d = directives(csp);
+  assert.deepEqual(d.get('default-src'), ["'self'"]);
+  assert.deepEqual(d.get('script-src'), ["'self'"]);
+  assert.deepEqual(d.get('frame-ancestors'), ["'none'"]);
+  assert.deepEqual(d.get('base-uri'), ["'none'"]);
+  assert.deepEqual(d.get('object-src'), ["'none'"]);
+  assert.doesNotMatch(csp, /unsafe-inline|unsafe-eval|\*|https?:/);
+});
+
+test('Sentry y los demás destinos entran solo por CSP_CONNECT_EXTRA, que se rellena al arrancar', () => {
+  const connect = directives(header('Content-Security-Policy')!).get('connect-src');
+  assert.deepEqual(connect, ["'self'", '${CSP_CONNECT_EXTRA}']);
+});
+
+test('nosniff, Referrer-Policy y anti-iframe en cualquier respuesta (también errores)', () => {
+  assert.equal(header('X-Content-Type-Options'), 'nosniff');
+  assert.equal(header('Referrer-Policy'), 'no-referrer');
+  assert.equal(header('X-Frame-Options'), 'DENY');
+});
+
+test('ningún location pisa los encabezados del server, salvo /api/ (que deja pasar los de la API)', () => {
+  const plain = conf.replace(/\$\{[A-Z_]+\}/g, 'VAR'); // las llaves de las variables no son bloques
+  const blocks = [...plain.matchAll(/location\s+([^{]+?)\s*\{([^}]*)\}/g)];
+  assert.deepEqual(blocks.map((b) => b[1]), ['/api/', '/']);
+  for (const [, path, body] of blocks) {
+    assert.equal(/add_header/.test(body!), path === '/api/', `add_header en location ${path}`);
+  }
+  assert.match(conf, /proxy_pass \$\{API_UPSTREAM_URL\};/);
+});
+
+function connectFor(dsn: string, extra = ''): string | null {
+  const script = fileURLToPath(new URL('../csp-from-dsn.envsh', import.meta.url));
+  const run = spawnSync('sh', ['-c', `. "$1"; printf %s "$CSP_CONNECT_EXTRA"`, 'sh', script], {
+    env: { ...process.env, SENTRY_DSN: dsn, CSP_CONNECT_EXTRA: extra }, encoding: 'utf8',
+  });
+  return run.error ? null : run.stdout;
+}
+
+test('con un DSN de Sentry, la CSP le abre solo ese host', (t) => {
+  const got = connectFor('https://abc123@o4510.ingest.us.sentry.io/456');
+  if (got === null) return t.skip('no hay sh');
+  assert.equal(got, 'https://o4510.ingest.us.sentry.io');
+  assert.equal(connectFor('', ''), '');
+  assert.equal(connectFor('https://a@evil.com;script-src */1'), '');
+  assert.equal(connectFor('https://abc@o1.ingest.sentry.io/2', 'https://otro.example'), 'https://otro.example');
+});

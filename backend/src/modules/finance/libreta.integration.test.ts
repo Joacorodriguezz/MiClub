@@ -3,10 +3,12 @@ import type { Express } from 'express';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../../app';
 import { withMember } from '../../infrastructure/database/member';
+import { createPrismaClient } from '../../infrastructure/database/prismaClient';
 import { type TenantTransaction, withTenant } from '../../infrastructure/database/tenant';
 import { parseDateOnly } from '../../shared/utils/dates';
 import { adminClient, apiAs, createTokens, createUser, deleteOrganizations, runtimeClient, type TestUser } from '../../testing/helpers';
 import { recordManualPayment, reverseManualPayment } from '../payments/payments.service';
+import type { Permission } from '../memberships/permissions';
 import { createAccount, createCategory } from '../people/people.service';
 import { endEnrollment, enroll } from '../sports/enrollments.service';
 import { addEquivalence, confirmEquivalences, createDiscipline, createLeague, createSeason } from '../sports/sports.service';
@@ -16,6 +18,7 @@ import { issueDisciplineFees } from './discipline-billing.service';
 import { listDebtorFamilies } from './families.service';
 import { adjustCharge } from './fees.service';
 import { getClubHome } from './home.service';
+import { getAccountStatement } from './ledger.service';
 import { getAccountLibreta, getPersonLibreta } from './libreta.service';
 import { grantScholarship, setDisciplinePrice, upsertDiscountRule } from './pricing.service';
 
@@ -140,7 +143,8 @@ describe('libreta: cada estado, pagos que cruzan meses, reversión y día de pag
     });
     const libreta = await c.as((tx) => getAccountLibreta(tx, c.orgId, sola.accountId, { year: 2026, today: TODAY }));
     expect(libreta.accountLine!.months[4]).toMatchObject({ state: 'DUE', remainingCents: 7_000n, overdue: true });
-    expect(libreta.accountLine!.tira[4]).toBe('D');
+    expect(libreta.totals.debtCents).toBe(7_000n);
+    expect(libreta.people[0]!.totals.debtCents).toBe(0n);
     const page = await c.as((tx) => listDebtorFamilies(tx, c.orgId, { search: 'entera' }, { today: TODAY }));
     expect(page).toMatchObject({ total: 1, totalOverdueCents: 7_000n });
     expect(page.families[0]!.accountTira![4]).toBe('D');
@@ -249,6 +253,10 @@ describe('promesas y avisos', () => {
     expect(await status('2026-06-16')).toBe('OVERDUE');
     // Un pago de antes de la promesa no la cumple.
     await pay(c, acct.accountId, 1_000n, '2020-01-01T12:00:00.000Z');
+    expect(await status('2026-06-16')).toBe('OVERDUE');
+    // Tampoco uno hecho el mismo día pero antes de prometer.
+    const [{ created_at: promisedAt }] = await db.$queryRaw<[{ created_at: Date }]>`SELECT created_at FROM payment_promises WHERE id = ${promise.id}::uuid`;
+    await pay(c, acct.accountId, 1_000n, new Date(promisedAt.getTime() - 3_600_000).toISOString());
     expect(await status('2026-06-16')).toBe('OVERDUE');
     // Un pago por lo prometido, desde que se registró la promesa, la cumple (aunque sea tarde).
     const { payment } = await pay(c, acct.accountId, 1_000n, null);
@@ -418,7 +426,8 @@ describe('correcciones de la revisión de disciplinas', () => {
       await upsertDiscountRule(tx, c.orgId, 'SIBLING', { valueType: 'PERCENT', percentBp: 2_000, siblingScope: 'FAMILY' }, c.userId);
     });
     const f = await fam(c, w, 'Anula', [{ first: 'Uno', birth: '2014-06-01' }, { first: 'Dos', birth: '2015-02-01' }]);
-    const [uno, dos] = f.people.map((p) => p.id) as [string, string];
+    // `fam` devuelve los integrantes por nombre: primero "Dos" (nacido en 2015), después "Uno" (2014, el mayor).
+    const [dos, uno] = f.people.map((p) => p.id) as [string, string];
     await enrollIn(c, uno, w.futbol, w.liga, '2026-04-01');
     const apr = await period(c, 4);
     await issue(c, apr);
@@ -431,7 +440,7 @@ describe('correcciones de la revisión de disciplinas', () => {
     const voleyDeUno = plan.items.find((i) => i.personId === uno && i.disciplineId === w.voley)!;
     const voleyDeDos = plan.items.find((i) => i.personId === dos && i.disciplineId === w.voley)!;
     // La de fútbol de Uno está anulada: vóley es la única disciplina que paga Uno, así que no hay descuento
-    // por dos disciplinas, y el hermano que paga más (Uno, 15.000 de vóley) paga completo.
+    // por dos disciplinas, y con la misma cuota paga completo el mayor (Uno).
     expect(voleyDeUno.discounts).toEqual([]);
     expect(voleyDeDos.discounts.map((d) => d.kind)).toEqual(['SIBLING']);
   });
@@ -462,7 +471,7 @@ describe('al cambiar de temporada', () => {
     const c = await club('Temporada');
     const w = await world(c);
     const { seasonChangeWarnings, copyCategoryExceptions } = await import('../sports/season-change.service');
-    const { setCategoryException } = await import('../sports/enrollments.service');
+    const { setCategoryException, listPersonEnrollments, clearCategoryException } = await import('../sports/enrollments.service');
     const f = await fam(c, w, 'Cambio', [{ first: 'Ana', birth: '2014-06-01' }, { first: 'Beto', birth: '2012-06-01' }]);
     const [ana, beto] = f.people.map((p) => p.id) as [string, string];
     await enrollIn(c, ana, w.futbol, w.liga, '2026-03-01');
@@ -482,15 +491,28 @@ describe('al cambiar de temporada', () => {
     expect(warnings.manualExceptions.items).toMatchObject([{ name: 'Cambio, Beto', categoryName: 'Novena', reason: 'Juega con los más chicos', copyable: true }]);
     const copied = await c.as((tx) => copyCategoryExceptions(tx, c.orgId, w.liga, { toSeasonId: s2027 }, c.userId));
     expect(copied).toMatchObject({ copiedCount: 1, skipped: [] });
+    // Copiar no cambia la temporada vieja: en 2026 y en 2027 sigue siendo la excepción.
+    for (const seasonId of [w.season, s2027]) {
+      const own = await c.as((tx) => listPersonEnrollments(tx, c.orgId, beto, seasonId));
+      expect(own.enrollments[0]).toMatchObject({ category: { name: 'Novena', isException: true }, exceptionReason: 'Juega con los más chicos' });
+    }
+    expect(await c.as((tx) => copyCategoryExceptions(tx, c.orgId, w.liga, { toSeasonId: s2027 }, c.userId))).toMatchObject({ copiedCount: 0 });
     const after = await c.as((tx) => seasonChangeWarnings(tx, c.orgId, w.liga, s2027));
     expect(after.withoutCategory.items.map((i) => i.name)).toEqual(['Cambio, Ana']);
     expect(after.manualExceptions.total).toBe(0);
     expect(await db.auditLog.count({ where: { organizationId: c.orgId, entityId: enrBeto.id, action: 'copy-category-exception' } })).toBe(1);
+    // Quitar la excepción de la temporada vigente (2026) y de las siguientes.
+    await c.as((tx) => clearCategoryException(tx, c.orgId, enrBeto.id, c.userId));
+    for (const seasonId of [w.season, s2027]) {
+      const own = await c.as((tx) => listPersonEnrollments(tx, c.orgId, beto, seasonId));
+      expect(own.enrollments[0]!.category?.isException ?? false).toBe(false);
+    }
   });
 });
 
 describe('aislamiento: el socio ve solo su familia y cada club solo lo suyo', () => {
   let app: Express;
+  let tokens: Awaited<ReturnType<typeof createTokens>>;
   let owner: TestUser;
   let a: Club;
   let b: Club;
@@ -500,7 +522,7 @@ describe('aislamiento: el socio ve solo su familia y cada club solo lo suyo', ()
   let socio: TestUser;
   let socioUserId: string;
   beforeAll(async () => {
-    const tokens = await createTokens();
+    tokens = await createTokens();
     app = createApp({ auth: { runtimeClient: runtime, keys: tokens.keys } });
     a = await club('Aisla A');
     b = await club('Aisla B');
@@ -557,6 +579,15 @@ describe('aislamiento: el socio ve solo su familia y cada club solo lo suyo', ()
       await expect(asMember((tx) => tx.$queryRawUnsafe(`SELECT 1 FROM ${table} WHERE ${column} IS NOT NULL`)), `WHERE ${column}`).rejects.toThrow(/permission denied/);
       await expect(asMember((tx) => tx.$queryRawUnsafe(`SELECT * FROM ${table}`)), `* ${table}`).rejects.toThrow(/permission denied/);
     }
+    for (const [table, column] of [
+      ['enrollments', 'exception_reason'], ['enrollments', 'created_by_user_id'], ['enrollments', 'ended_by_user_id'],
+      ['category_equivalences', 'confirmed_by_user_id'],
+    ] as const) {
+      await expect(asMember((tx) => tx.$queryRawUnsafe(`SELECT ${column} FROM ${table}`)), `${table}.${column}`).rejects.toThrow(/permission denied/);
+      await expect(asMember((tx) => tx.$queryRawUnsafe(`SELECT * FROM ${table}`)), `* ${table}`).rejects.toThrow(/permission denied/);
+    }
+    await expect(asMember((tx) => tx.$queryRaw`SELECT * FROM enrollment_season_exceptions`)).rejects.toThrow(/permission denied/);
+    expect(await asMember((tx) => tx.enrollment.findMany({ select: { id: true, disciplineId: true } }))).toHaveLength(1);
     await expect(asMember((tx) => tx.$queryRaw`SELECT * FROM collection_notices`)).rejects.toThrow(/permission denied/);
     await expect(asMember((tx) => tx.$queryRaw`SELECT * FROM payment_promises`)).rejects.toThrow(/permission denied/);
     await expect(asMember((tx) => tx.$executeRaw`INSERT INTO collection_notices (organization_id, account_id, channel, created_by_user_id) VALUES (${a.orgId}::uuid, ${propia.accountId}::uuid, 'OTHER', ${socioUserId}::uuid)`))
@@ -569,6 +600,63 @@ describe('aislamiento: el socio ve solo su familia y cada club solo lo suyo', ()
     const statement = await apiAs(app, socio, a.orgId).get(`/me/accounts/${propia.accountId}/statement`);
     expect(statement.status, JSON.stringify(statement.body)).toBe(200);
     expect(JSON.stringify(statement.body)).not.toContain(a.userId);
+  });
+
+  it('el teléfono de la familia solo viaja a quien tiene «Avisar deudores» o «Ver padrón»', T, async () => {
+    const staff = await createUser(tokens, 'cobrador-telefono');
+    authUsers.push(staff.authUserId);
+    const user = await db.user.create({ data: { authUserId: staff.authUserId, email: staff.email } });
+    const membership = await db.organizationMembership.create({ data: { organizationId: a.orgId, userId: user.id, role: 'ADMIN' } });
+    const phonesWith = async (permissions: Permission[]) => {
+      await db.membershipPermission.deleteMany({ where: { membershipId: membership.id } });
+      await db.membershipPermission.createMany({
+        data: permissions.map((permission) => ({ organizationId: a.orgId, membershipId: membership.id, permission })),
+      });
+      const res = await apiAs(app, staff, a.orgId).get('/debtors/families');
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+      expect(res.body.families.length).toBeGreaterThan(0);
+      expect(res.body.families.every((f: { hasPhone: boolean }) => f.hasPhone)).toBe(true);
+      return res.body.families.map((f: { phone: string | null }) => f.phone);
+    };
+    expect((await phonesWith(['finance.view'])).every((p: string | null) => p === null)).toBe(true);
+    expect((await phonesWith(['finance.view', 'members.view'])).every((p: string | null) => p === '221 555-0001')).toBe(true);
+    expect((await phonesWith(['finance.view', 'debtors.notify'])).every((p: string | null) => p === '221 555-0001')).toBe(true);
+  });
+
+  it('la libreta de la familia suma lo mismo que la cuenta corriente: cuota por cuenta, cargo suelto y otros años', T, async () => {
+    const f = await fam(a, wA, 'Suelta', [{ first: 'Sol', birth: '2014-06-01' }]);
+    const sep = await period(a, 9);
+    const base = { organizationId: a.orgId, accountId: f.accountId, createdByUserId: a.userId };
+    await db.charge.create({ data: { ...base, billingPeriodId: sep, type: 'FEE', concept: 'Cuota por cuenta', amountCents: 7_000n, dueDate: date('2026-09-10') } });
+    await db.charge.create({ data: { ...base, type: 'REGISTRATION', concept: 'Matrícula', amountCents: 3_000n, dueDate: date('2026-03-05') } });
+    await db.charge.create({ data: { ...base, type: 'EXTRAORDINARY', concept: 'Viaje 2025', amountCents: 500n, dueDate: date('2025-11-05') } });
+    await pay(a, f.accountId, 1_000n, '2026-03-02T15:00:00.000Z');
+    const [libreta, statement] = await a.as(async (tx) => [
+      await getAccountLibreta(tx, a.orgId, f.accountId, { year: 2026, today: TODAY }),
+      await getAccountStatement(tx, a.orgId, f.accountId, TODAY),
+    ] as const);
+    expect(libreta.accountLine!.name).toBe('De la cuenta');
+    expect(libreta.accountLine!.months[2]).toMatchObject({ netCents: 3_000n });
+    expect(libreta.accountLine!.months[8]).toMatchObject({ state: 'DUE', remainingCents: 7_000n });
+    expect(libreta.otherYears.debtCents).toBe(0n); // el pago canceló primero lo más viejo (2025) y parte de la matrícula
+    expect(libreta.totals).toEqual({ debtCents: statement.totals.debtCents, overdueCents: statement.totals.overdueCents });
+    expect(libreta.totals.debtCents).toBe(9_500n);
+    const next = await a.as((tx) => getAccountLibreta(tx, a.orgId, f.accountId, { year: 2025, today: TODAY }));
+    expect(next.otherYears.debtCents).toBe(9_500n);
+    expect(next.totals).toEqual(libreta.totals);
+  });
+
+  it('las consultas sin loops anidados no dejan la conexión del pool cambiada', T, async () => {
+    const single = createPrismaClient(process.env.RUNTIME_DATABASE_URL, { maxConnections: 1 });
+    try {
+      const settings = () => single.$queryRaw<{ jit: string; nestloop: string; pid: number }[]>`
+        SELECT current_setting('jit') AS jit, current_setting('enable_nestloop') AS nestloop, pg_backend_pid() AS pid`;
+      const before = await settings();
+      await withTenant(a.orgId, (tx) => getAccountLibreta(tx, a.orgId, propia.accountId, { year: 2026 }), single);
+      expect(await settings()).toEqual(before);
+    } finally {
+      await single.$disconnect();
+    }
   });
 
   it('un club no ve ni toca la libreta, los avisos ni los deudores de otro', T, async () => {

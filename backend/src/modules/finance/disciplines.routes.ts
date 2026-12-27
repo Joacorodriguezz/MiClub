@@ -47,13 +47,13 @@ const debtors = z.object({
 export function createDisciplineBillingRouter(auth?: SessionAuth): Router {
   const router = Router();
 
-  router.get('/disciplines/:id/prices', tenantRoute(auth, async ({ req, organizationId, run }) => {
+  router.get('/disciplines/:id/prices', tenantRoute(auth, ['finance.view', 'pricing.manage'], async ({ req, organizationId, run }) => {
     const id = parseUuid(req.params.id, 'id');
     return { categories: await run((tx) => listDisciplinePrices(tx, organizationId, id)) };
   }));
 
   // Un cambio de precio es una fila nueva con su vigencia y sus meses de cobro.
-  router.post('/disciplines/:id/prices', tenantRoute(auth, ({ req, organizationId, run, userId }) => {
+  router.post('/disciplines/:id/prices', tenantRoute(auth, 'pricing.manage', ({ req, organizationId, run, userId }) => {
     const disciplineId = parseUuid(req.params.id, 'id');
     const input = parseWith(disciplinePrice, req.body);
     return run(async (tx) => {
@@ -62,9 +62,9 @@ export function createDisciplineBillingRouter(auth?: SessionAuth): Router {
     });
   }, { status: 201 }));
 
-  router.get('/discounts', tenantRoute(auth, ({ organizationId, run }) => run((tx) => getDiscountConfig(tx, organizationId))));
+  router.get('/discounts', tenantRoute(auth, ['finance.view', 'pricing.manage'], ({ organizationId, run }) => run((tx) => getDiscountConfig(tx, organizationId))));
 
-  router.put('/discounts/rules/:kind', tenantRoute(auth, ({ req, organizationId, run, userId }) => {
+  router.put('/discounts/rules/:kind', tenantRoute(auth, 'pricing.manage', ({ req, organizationId, run, userId }) => {
     const { kind } = parseWith(
       z.object({ kind: z.enum(['MULTI_DISCIPLINE', 'SIBLING'], 'tiene que ser multi-discipline o sibling') }),
       { kind: req.params.kind?.toUpperCase().replace(/-/g, '_') },
@@ -73,28 +73,28 @@ export function createDisciplineBillingRouter(auth?: SessionAuth): Router {
     return run(async (tx) => upsertDiscountRule(tx, organizationId, kind, input, await userId(tx)));
   }));
 
-  router.put('/discounts/settings', tenantRoute(auth, ({ req, organizationId, run, userId }) => {
+  router.put('/discounts/settings', tenantRoute(auth, 'pricing.manage', ({ req, organizationId, run, userId }) => {
     const { stackDiscounts } = parseWith(z.object({ stackDiscounts: z.boolean() }), req.body);
     return run(async (tx) => setStackDiscounts(tx, organizationId, stackDiscounts, await userId(tx)));
   }));
 
-  router.post('/people/:id/scholarships', tenantRoute(auth, ({ req, organizationId, run, userId }) => {
+  router.post('/people/:id/scholarships', tenantRoute(auth, 'discounts.manage', ({ req, organizationId, run, userId }) => {
     const id = parseUuid(req.params.id, 'id');
     const input = parseWith(scholarship, req.body);
     return run(async (tx) => grantScholarship(tx, organizationId, id, input, await userId(tx)));
   }, { status: 201 }));
 
-  router.post('/scholarships/:id/revoke', tenantRoute(auth, ({ req, organizationId, run, userId }) => {
+  router.post('/scholarships/:id/revoke', tenantRoute(auth, 'discounts.manage', ({ req, organizationId, run, userId }) => {
     const id = parseUuid(req.params.id, 'id');
     return run(async (tx) => revokeScholarship(tx, organizationId, id, await userId(tx)));
   }));
 
-  router.get('/debtors', tenantRoute(auth, ({ req, organizationId, run }) => {
+  router.get('/debtors', tenantRoute(auth, 'finance.view', ({ req, organizationId, run }) => {
     const filter = parseWith(debtors, req.query);
     return run((tx) => listDebtors(tx, organizationId, filter));
   }));
 
-  router.get('/disciplines-summary', tenantRoute(auth, ({ req, organizationId, run }) => {
+  router.get('/disciplines-summary', tenantRoute(auth, 'finance.view', ({ req, organizationId, run }) => {
     const { seasonId } = parseWith(z.object({ seasonId: uuid.optional() }), req.query);
     return run((tx) => disciplineSummary(tx, organizationId, { seasonId }));
   }));

@@ -4,7 +4,7 @@ import { todayInArgentina } from '../../shared/utils/dates';
 import { currentSeason } from '../sports/sports.service';
 import { decodeCursor, derivedCategory, encodeCursor } from './debtors.service';
 import { arDate, chargeLedger, lastNotices, latestPromises, likeOf, plain, withHashJoins } from './ledger-sql';
-import { buildAccountLines, buildLibretas } from './libreta.service';
+import { accountTiras, buildLibretas } from './libreta.service';
 
 /**
  * Deudores por familia: una fila por cuenta con lo que debe en total, sus integrantes y la miniatura de meses de
@@ -77,7 +77,7 @@ export interface FamilyRow {
   noticed: boolean;
   lastNotice: { at: Date; channel: string; userId: string } | null;
   promise: { id: string; promisedOn: string; amountCents: bigint; status: string } | null;
-  /** Miniatura de las cuotas emitidas a la cuenta entera, sin socio. Null si no hubo. */
+  /** Miniatura del renglón «De la cuenta» (lo que no es cuota de un integrante). Null si no hubo. */
   accountTira: string | null;
   members: FamilyMember[];
 }
@@ -134,7 +134,10 @@ async function familiesPage(
         WHERE ${Prisma.join(enrWhere, ' AND ')}),`
     : Prisma.empty;
 
-  const where: Prisma.Sql[] = [Prisma.sql`b.m_months >= ${filter.minMonthsOwed ?? 1}`];
+  // Entra toda familia con algo vencido dentro del alcance. Un cargo suelto (matrícula, extraordinario) no tiene mes:
+  // contar meses con un mínimo de 1 por defecto dejaba afuera a la familia que solo debe eso.
+  const where: Prisma.Sql[] = [Prisma.sql`b.m_overdue > 0`];
+  if (filter.minMonthsOwed) where.push(Prisma.sql`b.m_months >= ${filter.minMonthsOwed}`);
   if (filter.maxMonthsOwed !== undefined) where.push(Prisma.sql`b.m_months <= ${filter.maxMonthsOwed}`);
   switch (filter.notice) {
     case 'noticed': where.push(Prisma.sql`b.noticed`); break;
@@ -209,7 +212,7 @@ async function familiesPage(
     select: { id: true, accountId: true, firstName: true, lastName: true, status: true, birthDate: true },
   });
   const personIds = members.map((m) => m.id);
-  const [enrollments, perPerson, libretas, accountLines] = accountIds.length === 0 ? [[], [], [], new Map<string, { tira: string }>()] : await Promise.all([
+  const [enrollments, perPerson, libretas, tiras] = accountIds.length === 0 ? [[], [], [], new Map<string, string>()] : await Promise.all([
     tx.$queryRaw<{ person_id: string; id: string; discipline_name: string; league_name: string; category: string | null; active: boolean }[]>`
       SELECT e.person_id, e.id, d.name AS discipline_name, l.name AS league_name, ${derivedCategory(seasonId)} AS category,
              (e.ended_on IS NULL OR e.ended_on >= ${today}::date) AS active
@@ -226,7 +229,7 @@ async function familiesPage(
              (COUNT(DISTINCT billing_period_id) FILTER (WHERE outstanding > 0 AND due_date < ${today}::date))::int AS months
       FROM l GROUP BY person_id`,
     buildLibretas(tx, organizationId, members.map((m) => ({ id: m.id, firstName: m.firstName, lastName: m.lastName, status: m.status })), year, today),
-    buildAccountLines(tx, organizationId, accountIds, year, today),
+    accountTiras(tx, organizationId, accountIds, year, today),
   ]);
   const debtOf = new Map(perPerson.map((p) => [p.person_id, p]));
   const tiraOf = new Map(libretas.map((l) => [l.personId, l.tira]));
@@ -268,7 +271,7 @@ async function familiesPage(
         ? { at: r.notice_at, channel: r.notice_channel, userId: r.notice_user } : null,
       promise: r.promise_id && r.promised_on && r.promise_amount !== null && r.promise_status
         ? { id: r.promise_id, promisedOn: r.promised_on, amountCents: r.promise_amount, status: r.promise_status } : null,
-      accountTira: accountLines.get(r.account_id)?.tira ?? null,
+      accountTira: tiras.get(r.account_id) ?? null,
       members: membersOf.get(r.account_id) ?? [],
     })),
     nextCursor: more && last ? encodeCursor({ v: last.sort_key, id: last.account_id }) : null,

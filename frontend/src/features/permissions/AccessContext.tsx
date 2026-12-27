@@ -1,32 +1,46 @@
-import { createContext, useContext, useMemo, type ReactNode } from 'react';
-import { useClub } from '../auth/AuthContext';
+import { createContext, useContext, useEffect, useMemo, type ReactNode } from 'react';
+import { useLocation } from 'react-router-dom';
+import { useClubQuery } from '../auth/AuthContext';
 import { Empty } from '../../shared/components/layout';
-import type { Role } from '../../shared/types/api';
+import { Loading, Notice } from '../../shared/components/ui';
+import { canDo, type Access } from './permissions';
 
 interface AccessValue {
-  role: Role;
+  role: Access['role'];
   permissions: string[];
   /** ¿Puede hacer esto? Acepta un permiso o una lista de alternativas. */
   can: (needed: string | readonly string[]) => boolean;
+  /** Nombre del permiso para decirlo en una frase. */
   label: (permission: string) => string;
 }
+
 const AccessContext = createContext<AccessValue | null>(null);
 
-const EVERYONE = [
-  'finance.view', 'payments.record', 'payments.void', 'billing.issue', 'discounts.manage', 'debtors.notify', 'members.view', 'members.edit',
-  'people.invite', 'transfers.reconcile', 'pricing.manage',
-];
-
 /**
- * Lo que la persona puede hacer en el club actual. Misma forma que la de los permisos por persona (#38), que la
- * reemplaza al integrarse: hoy la API solo distingue al dueño, y quien administra puede todo lo demás.
+ * Lo que la persona puede hacer en el club actual. Se vuelve a pedir en cada pantalla: si el dueño le
+ * saca un permiso, lo deja de ver al cambiar de pantalla (y la API lo corta en el momento).
  */
 export function AccessProvider({ children }: { children: ReactNode }) {
-  const { role } = useClub().club;
-  const value = useMemo<AccessValue>(() => {
-    const permissions = role === 'OWNER' ? [...EVERYONE, 'club.settings'] : EVERYONE;
-    return { role, permissions, can: (needed) => [needed].flat().some((p) => permissions.includes(p)), label: (permission) => permission };
-  }, [role]);
+  const { pathname } = useLocation();
+  const query = useClubQuery<Access>('/access');
+  const { reload } = query;
+  useEffect(() => { reload(); }, [pathname, reload]);
+  const data = query.data;
+  const value = useMemo<AccessValue | null>(() => {
+    if (!data) return null;
+    const permissions = data.permissions;
+    return {
+      role: data.role,
+      permissions,
+      can: (needed) => canDo(permissions, needed),
+      label: (permission) => data.labels[permission] ?? permission,
+    };
+  }, [data]);
+  if (!value) {
+    return query.error
+      ? <main className="narrow"><Notice>{query.error}</Notice><button type="button" onClick={reload}>Reintentar</button></main>
+      : <main className="narrow"><Loading label="Cargando tus permisos…" /></main>;
+  }
   return <AccessContext.Provider value={value}>{children}</AccessContext.Provider>;
 }
 
@@ -36,10 +50,15 @@ export function useAccess(): AccessValue {
   return value;
 }
 
-/** Pantalla que pide un permiso. Sin él, dice a quién pedirlo en vez de mostrar una pantalla rota. */
+/** Pantalla que pide un permiso. Sin él, explica cuál falta y a quién pedirlo, en vez de una pantalla rota. */
 export function Needs({ permission, children, fallback }: { permission: string | readonly string[]; children: ReactNode; fallback?: ReactNode }) {
-  const { can } = useAccess();
+  const { can, label } = useAccess();
   if (can(permission)) return <>{children}</>;
   if (fallback) return <>{fallback}</>;
-  return <Empty title="No tenés acceso a esta pantalla">Pedíselo al dueño del club.</Empty>;
+  const names = (typeof permission === 'string' ? [permission] : permission).map((p) => `«${label(p)}»`).join(' o ');
+  return (
+    <Empty title="No tenés acceso a esta pantalla">
+      Te falta el permiso {names}. Pedíselo al dueño del club.
+    </Empty>
+  );
 }

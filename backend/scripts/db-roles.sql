@@ -23,4 +23,6 @@ GRANT USAGE ON SCHEMA auth TO miclub_auth;
 GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA auth TO miclub_auth;
 GRANT DELETE ON auth.session, auth.verification, auth."rateLimit", auth.attempt_counter TO miclub_auth;
 GRANT EXECUTE ON FUNCTION auth.hit_attempt(text, integer, integer) TO miclub_auth;
+GRANT DELETE ON auth.trusted_login, auth.account_turn TO miclub_auth;
+GRANT EXECUTE ON FUNCTION auth.take_turn(text, integer, integer) TO miclub_auth;
 ALTER ROLE miclub_auth SET search_path = auth;

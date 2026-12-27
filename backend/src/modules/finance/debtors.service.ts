@@ -76,6 +76,10 @@ export const derivedCategory = (seasonId: string | null) =>
     : Prisma.sql`COALESCE(
         (SELECT x.name FROM category_equivalences x WHERE x.organization_id = e.organization_id
            AND x.id = e.exception_equivalence_id AND x.season_id = ${seasonId}::uuid AND x.status = 'CONFIRMED'),
+        (SELECT x.name FROM enrollment_season_exceptions se
+           JOIN category_equivalences x ON x.organization_id = se.organization_id AND x.id = se.equivalence_id
+           WHERE se.organization_id = e.organization_id AND se.enrollment_id = e.id AND se.season_id = ${seasonId}::uuid
+             AND se.revoked_at IS NULL AND x.status = 'CONFIRMED'),
         (SELECT x.name FROM category_equivalences x WHERE x.organization_id = e.organization_id
            AND x.league_id = e.league_id AND x.season_id = ${seasonId}::uuid AND x.status = 'CONFIRMED'
            AND EXTRACT(YEAR FROM p.birth_date)::int BETWEEN x.birth_year_from AND x.birth_year_to LIMIT 1))`;

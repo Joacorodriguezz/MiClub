@@ -26,6 +26,8 @@ export function AccountsPage() {
 function Accounts() {
   const { club, api, raw } = useClub();
   const { can } = useAccess();
+  // «Ver padrón» no trae la plata: sin «Ver deudas y pagos» no hay importes, estado ni planilla.
+  const money = can('finance.view');
   const { params, set, search, setSearch } = useFilters();
   const wide = useWide();
   const navigate = useNavigate();
@@ -38,7 +40,7 @@ function Accounts() {
   useListKeys(wide);
 
   const filters = new URLSearchParams();
-  const status = STATUSES.find(([value]) => value === params.get('estado'))?.[0];
+  const status = money && STATUSES.find(([value]) => value === params.get('estado'))?.[0];
   const text = params.get('buscar')?.trim();
   if (text) filters.set('search', text);
   if (status) filters.set('status', status);
@@ -65,11 +67,11 @@ function Accounts() {
           <option value="">Todos</option>{categories.data?.categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
         </select>
       </Field>
-      <Field label="Estado">
-        <select value={status ?? ''} onChange={(e) => set({ estado: e.target.value })}>
+      {money && <Field label="Estado">
+        <select value={status || ''} onChange={(e) => set({ estado: e.target.value })}>
           <option value="">Todos</option>{STATUSES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </select>
-      </Field>
+      </Field>}
     </>
   );
   const pane = (
@@ -87,7 +89,7 @@ function Accounts() {
         <h1>Socios</h1>
         {page && page.total > 0 && <p role="status"><b className="num">{plural(page.total, 'familia', 'familias')}</b></p>}
         {can('members.edit') && <button type="button" className="link" onClick={() => setAdding(true)}>Agregar</button>}
-        {page && page.total > 0 && <button type="button" className="link" disabled={exporting.busy} onClick={() => void exporting.run(async () =>
+        {money && page && page.total > 0 && <button type="button" className="link" disabled={exporting.busy} onClick={() => void exporting.run(async () =>
           saveFile(await (await raw(`/accounts/export.csv?${query}`)).blob(), 'socios.csv'))}>Bajar a Excel</button>}
         <Notice>{exporting.error}</Notice>
         {list.error && <Notice>{list.error} <button type="button" className="link" onClick={list.reload}>Reintentar</button></Notice>}
@@ -97,7 +99,7 @@ function Accounts() {
             Probá con otra parte del nombre o con el DNI sin puntos.
           </Empty>
         ) : (
-          <Empty title="Todavía no hay socios" actions={can('members.edit') && <Link className="button" to="/importar">Importar planilla</Link>}>Si ya tienen un Excel, subilo como está.</Empty>
+          <Empty title="Todavía no hay socios" actions={can('members.edit') && <Link className="button" to="/importar">Importar planilla</Link>}>{can('members.edit') ? 'Si ya tienen un Excel, subilo como está.' : 'Los carga quien tiene permiso para editar el padrón.'}</Empty>
         ))}
       </div>
       <ol className={stale ? 'stale' : undefined} aria-busy={stale}>
@@ -105,9 +107,9 @@ function Accounts() {
           <li key={a.id} className="entry">
             <Link className="person" to={{ pathname: `/cuentas/${a.id}`, search: kept.toString() }} data-id={a.id} aria-current={a.id === openId ? 'true' : undefined}>
               <span>{a.name}</span>
-              {a.debtCents > 0 ? <Money cents={a.debtCents} /> : <span className="money">Al día</span>}
+              {!money ? <span /> : a.debtCents > 0 ? <Money cents={a.debtCents} /> : <span className="money">Al día</span>}
               <span>{a.peopleNames || 'Sin socios activos'}</span>
-              <span>{a.debtCents > 0 ? a.overdueCents > 0 ? 'vencido' : 'por vencer' : a.creditCents > 0 ? 'con saldo a favor' : ''}</span>
+              <span>{!money ? '' : a.debtCents > 0 ? a.overdueCents > 0 ? 'vencido' : 'por vencer' : a.creditCents > 0 ? 'con saldo a favor' : ''}</span>
             </Link>
           </li>
         ))}

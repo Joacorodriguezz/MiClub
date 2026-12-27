@@ -13,7 +13,9 @@ import { capital, monthName, periodName, plural } from '../shared/utils/format';
 const longDate = (iso: string) => capital(new Intl.DateTimeFormat('es-AR', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' }).format(new Date(iso)));
 
 export function HomePage() {
-  return <Needs permission="finance.view" fallback={<Navigate to="/cuentas" replace />}><Home /></Needs>;
+  const { can } = useAccess();
+  // Sin permiso para ver la plata, cada persona arranca en lo que sí puede usar.
+  return <Needs permission="finance.view" fallback={<Navigate to={can('members.view') ? '/cuentas' : '/club'} replace />}><Home /></Needs>;
 }
 
 function Home() {
@@ -45,7 +47,7 @@ function useSetupData() {
 interface Task { to: string; mark: ReactNode; title: string; detail: string }
 
 function useTasks({ tasks: t, month }: ClubHome): Task[] {
-  const { can } = useAccess();
+  const { can, role } = useAccess();
   const { categories, periods, mercadoPago } = useSetupData();
   const unpriced = categories?.filter((c) => c.peopleCount > 0 && c.currentPriceCents === null) ?? [];
   const list: (Task | false | undefined)[] = [
@@ -58,7 +60,7 @@ function useTasks({ tasks: t, month }: ClubHome): Task[] {
     can('debtors.notify') && t.unnoticedFamilies > 0
       && { to: '/deudores?aviso=sin', mark: t.unnoticedFamilies, title: t.unnoticedFamilies === 1 ? 'familia debe y nadie le avisó' : 'familias deben y nadie les avisó', detail: 'Se les puede escribir ahora' },
     t.noPhoneFamilies > 0 && { to: '/deudores?aviso=sintel', mark: t.noPhoneFamilies, title: t.noPhoneFamilies === 1 ? 'familia debe y no tiene teléfono' : 'familias deben y no tienen teléfono', detail: 'Pedilo cuando pasen por el club' },
-    can('club.settings') && mercadoPago?.available && mercadoPago.status !== 'CONNECTED'
+    role === 'OWNER' && mercadoPago?.available && mercadoPago.status !== 'CONNECTED'
       && { to: '/club/configuracion', mark: <AlertIcon size={34} />, title: 'Conectar Mercado Pago', detail: 'Hasta entonces los socios no pueden pagar desde el celular' },
   ];
   return list.filter((x): x is Task => Boolean(x));
@@ -164,14 +166,14 @@ function Disciplines({ home: h }: { home: ClubHome }) {
 /** Club recién creado: qué hacer primero. Marca lo hecho y destaca solo el paso que sigue. */
 function Setup({ hasAccounts }: { hasAccounts: boolean }) {
   const { club } = useClub();
-  const { can } = useAccess();
+  const { can, role } = useAccess();
   const { categories, periods, mercadoPago } = useSetupData();
   if (!categories || !periods) return <Loading />;
   const priced = categories.length > 0 && categories.every((c) => c.currentPriceCents !== null);
   const steps = [
     can('members.edit') && { title: 'Cargá el padrón', detail: 'Subí la planilla que ya usan, sin acomodarla.', to: '/importar', action: 'Importar planilla', done: hasAccounts },
     can('pricing.manage') && { title: 'Poné los precios', detail: 'Cuánto paga por mes cada categoría de socio.', to: '/categorias', action: 'Cargar precios', done: priced },
-    can('club.settings') && mercadoPago?.available && { title: 'Conectá Mercado Pago', detail: 'Para cobrar desde el celular. La plata va directo a la cuenta del club.', to: '/club/configuracion', action: 'Ir a conectar', done: mercadoPago.status === 'CONNECTED' },
+    role === 'OWNER' && mercadoPago?.available && { title: 'Conectá Mercado Pago', detail: 'Para cobrar desde el celular. La plata va directo a la cuenta del club.', to: '/club/configuracion', action: 'Ir a conectar', done: mercadoPago.status === 'CONNECTED' },
     can('billing.issue') && { title: 'Emití la primera cuota', detail: 'Vas a ver a quiénes y por cuánto antes de confirmar.', to: '/cuotas', action: 'Emitir cuota', done: false },
   ].filter((s) => s !== false && s !== undefined);
   const next = steps.findIndex((s) => !s.done);
