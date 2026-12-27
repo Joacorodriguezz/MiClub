@@ -14,7 +14,11 @@ import { recordManualPayment, reverseManualPayment } from '../payments/payments.
 import { createAccount, createCategory, setPrice, updatePerson } from '../people/people.service';
 import { type AdvanceSlot, listAdvances } from './advances';
 import { advanceOptions, listPaymentReviews, releaseAdvance } from './advances.service';
+import { enroll } from '../sports/enrollments.service';
+import { addEquivalence, confirmEquivalences, createDiscipline, createLeague, createSeason } from '../sports/sports.service';
 import { createBillingPeriod, issueBillingPeriod } from './billing-periods.service';
+import { issueDisciplineFees } from './discipline-billing.service';
+import { grantScholarship, setDisciplinePrice } from './pricing.service';
 import { createCharge, previewFees } from './fees.service';
 import { getAccountStatement } from './ledger.service';
 
@@ -242,6 +246,40 @@ describe('adelanto de cuotas cargado por el club', () => {
     const results = await Promise.allSettled([pay(c, accountId, PRICE, [slot(currentMonth)]), pay(c, accountId, PRICE, [slot(currentMonth)])]);
     expect(results.map((r) => r.status).sort()).toEqual(['fulfilled', 'rejected']);
     expect(await db.paymentAdvance.count({ where: { accountId } })).toBe(1);
+  });
+});
+
+describe('adelanto con disciplinas', () => {
+  it('cotiza como la emisión (con beca), y cada cuota adelantada va a la suya', T, async () => {
+    const c = await club();
+    const { accountId, personId } = await member(c);
+    const futbol = await c.as(async (tx) => {
+      await tx.person.update({ where: { id: personId, organizationId: c.orgId }, data: { birthDate: date(`${year - 12}-05-05`) } });
+      const discipline = (await createDiscipline(tx, c.orgId, 'Fútbol', c.userId)).id;
+      const league = (await createLeague(tx, c.orgId, discipline, 'Liga', c.userId)).id;
+      const season = (await createSeason(tx, c.orgId, { year }, c.userId)).id;
+      await addEquivalence(tx, c.orgId, league, season, { name: 'Sub', birthYearFrom: year - 12, birthYearTo: year - 12 }, c.userId);
+      await confirmEquivalences(tx, c.orgId, league, season, c.userId);
+      await setDisciplinePrice(tx, c.orgId, { categoryId: c.category, disciplineId: discipline, amountCents: 6_000n, validFrom: date('2000-01-01') }, c.userId);
+      await enroll(tx, c.orgId, personId, { disciplineId: discipline, leagueId: league, startedOn: date(`${year}-01-01`) }, c.userId);
+      await grantScholarship(tx, c.orgId, personId, {
+        disciplineId: discipline, valueType: 'PERCENT', percentBp: 5000, validFrom: date(`${year}-01-01`), reason: 'Media beca',
+      }, c.userId);
+      return discipline;
+    });
+    const { options } = await c.as((tx) => advanceOptions(tx, c.orgId, accountId));
+    const now = options.filter((o) => o.month === currentMonth);
+    expect(now.map((o) => [o.disciplineId, o.amountCents]).sort()).toEqual([[futbol, 3_000n], [null, PRICE]].sort());
+
+    // Solo la de fútbol: la social queda como deuda y el adelanto no se le aplica.
+    await pay(c, accountId, 3_000n, [{ year, month: currentMonth, personId, disciplineId: futbol }]);
+    await c.as(async (tx) => {
+      const period = await createBillingPeriod(tx, c.orgId, { year, month: currentMonth, dueDate: date(`${year}-${String(currentMonth).padStart(2, '0')}-10`) });
+      await issueDisciplineFees(tx, c.orgId, period.id, null, c.userId);
+    });
+    const s = await statement(c, accountId);
+    expect(s.advances).toMatchObject([{ disciplineName: 'Fútbol', status: 'APPLIED', appliedCents: 3_000n }]);
+    expect(s.totals).toMatchObject({ debtCents: PRICE, creditCents: 0n });
   });
 });
 
