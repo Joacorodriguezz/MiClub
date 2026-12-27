@@ -22,16 +22,28 @@ Mercado Pago, pero el dominio NO se acopla al SDK: la integración vive en
 
 Un reintento de reversión devuelve el asiento original. La cuenta corriente conserva el pago y su motivo de reversión, descuenta el importe de los totales y vuelve a aplicar cualquier otro crédito disponible por orden FIFO.
 
-## Cobro online (`online.service.ts`)
+## Cobro online (`online.service.ts`, ADR 0003)
 
-- El club conecta su cuenta por OAuth; los tokens se guardan cifrados.
+- Cada club conecta su cuenta en un proveedor; uno solo está activo para los cobros nuevos. Los
+  tokens se guardan cifrados. Los adaptadores están en `infrastructure/payments/`.
 - El link `/pagar/:token` es público, va firmado y no lleva datos personales.
-- La vuelta de Mercado Pago trae el id del pago (`?volver=`). `GET /public/pay/:token?pago=<id>`
-  informa si se acreditó, aunque queden otras cuotas. Solo responde por pagos de esa cuenta.
-- El webhook valida la firma, guarda el aviso y encola. El pago se lee de la API de MP: el
-  contenido del aviso no se usa. Repetirlo no duplica.
-- La reconciliación compara los últimos tres días, registra lo que falte e informa diferencias.
+- La vuelta del proveedor trae `?volver=<intención>`. `GET /public/pay/:token?pago=<id>` informa
+  si se acreditó. Solo responde por pagos de esa cuenta.
+- El webhook (`/webhooks/:slug`) valida, guarda el aviso y encola. El pago se lee de la API del
+  proveedor: el contenido del aviso no se usa. Repetirlo no duplica.
+- La reconciliación compara los últimos tres días de cada proveedor conectado.
 - Una devolución o contracargo revierte el pago y reabre la deuda.
+
+| Método y ruta (`/api/v1`) | Permiso | Qué hace |
+|---|---|---|
+| `GET /payment-methods` | `finance.view` | Medios disponibles: estado, activo, listo, última reconciliación |
+| `GET /payment-methods/active` | equipo | `{ paymentMethod: {id, name, ready} \| null }` |
+| `POST /payment-methods/:provider/connect` | dueño | `{ url }` de autorización |
+| `POST /payment-methods/callback` | dueño | `{ code, state }` |
+| `PUT /payment-methods/active` | dueño | `{ provider }`: volver a uno ya conectado |
+| `DELETE /payment-methods/:provider` | dueño | Desconecta |
+| `POST /payment-methods/reconcile` | `transfers.reconcile` | Encola la reconciliación |
+| `GET`/`POST /public/simulated-checkouts/:clave` | clave firmada | Solo con el proveedor simulado |
 
 ## Transferencias (`transfers.service.ts`, IA-2)
 

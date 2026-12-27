@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { createMercadoPago, mapPayment, verifySignature } from './mercadopago';
 import { ProviderAuthError, ProviderError } from './provider';
 
+const ctx = { organizationId: 'o', accountId: '1' };
 const env = { MP_CLIENT_ID: '1', MP_CLIENT_SECRET: 's', MP_WEBHOOK_SECRET: 'w', PUBLIC_API_URL: 'https://api.test' };
 const reply = (status: number, body: unknown) => vi.fn(async () => new Response(JSON.stringify(body), { status }));
 
@@ -25,15 +26,15 @@ describe('Mercado Pago', () => {
   });
   it('distingue acceso revocado, pago inexistente y falla del proveedor', async () => {
     const mp = (status: number) => createMercadoPago(env, 'https://f.test', reply(status, {}))!;
-    await expect(mp(401).getPayment('t', '1')).rejects.toBeInstanceOf(ProviderAuthError);
-    await expect(mp(404).getPayment('t', '1')).resolves.toBeNull();
-    await expect(mp(500).getPayment('t', '1')).rejects.toBeInstanceOf(ProviderError);
+    await expect(mp(401).getPayment('t', '1', ctx)).rejects.toBeInstanceOf(ProviderAuthError);
+    await expect(mp(404).getPayment('t', '1', ctx)).resolves.toBeNull();
+    await expect(mp(500).getPayment('t', '1', ctx)).rejects.toBeInstanceOf(ProviderError);
   });
   it('crea la preferencia con la referencia del intento y sin comisión', async () => {
     const fetcher = reply(201, { id: 'pref', init_point: 'https://mp.test/x' });
     const checkout = await createMercadoPago(env, 'https://f.test', fetcher)!.createCheckout('tok', {
       intentId: 'abc', title: 'Cuota', amountCents: 1500050n, returnUrl: 'https://f.test/pagar/x', expiresAt: new Date(),
-    });
+    }, { organizationId: 'o', accountId: '1' });
     expect(checkout).toEqual({ id: 'pref', url: 'https://mp.test/x' });
     const [, init] = fetcher.mock.calls[0] as unknown as [string, { body: string }];
     const body = JSON.parse(init.body);

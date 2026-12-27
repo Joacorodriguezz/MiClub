@@ -10,7 +10,7 @@ import { parseWith, uuid } from '../../shared/validation/body';
 import { parseUuid } from '../../shared/validation/ids';
 import { getAccountStatement } from '../finance/ledger.service';
 import { getAccountLibreta, getPersonLibreta, yearQuery } from '../finance/libreta.service';
-import { startAccountCheckout } from '../payments/online.service';
+import { activePaymentMethod, startAccountCheckout } from '../payments/online.service';
 import { authenticate } from '../auth/authenticate';
 import { getMember, requireMember } from '../auth/requireMember';
 import { sendAuthError } from '../auth/requireTenant';
@@ -87,7 +87,9 @@ export function createMemberRouter(services: Services | undefined, auth?: Sessio
         }
         return { club, accounts: withDebt };
       });
-      res.json(serialize(result));
+      // El socio no lee la tabla de conexiones: del medio de cobro solo sale el nombre y si está listo.
+      const paymentMethod = services ? await activePaymentMethod(services, member.organizationId) : null;
+      res.json(serialize({ ...result, paymentMethod }));
     }),
   );
 
@@ -199,5 +201,6 @@ export const publicCharge = (c: Statement['charges'][number]) => ({
 
 const publicPayment = (p: Statement['payments'][number]) => ({
   id: p.id, amountCents: p.amountCents, appliedCents: p.appliedCents, method: p.method, paidAt: p.paidAt,
+  provider: p.provider, providerName: p.providerName,
   externalReference: p.externalReference, reversal: p.reversal ? { reason: p.reversal.reason } : null,
 });

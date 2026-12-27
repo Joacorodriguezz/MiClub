@@ -104,7 +104,7 @@ clubes
        └─ pagos                (monto, medio, fecha, referencia_externa, estado)
             └─ aplicaciones_pago (pago_id, cargo_id, monto)
   └─ periodos                  (anio, mes, estado, emitido_por, emitido_at)
-  └─ integraciones_pago        (credenciales del club, cifradas)
+  └─ integraciones_pago        (credenciales cifradas; una por club y proveedor, una activa)
   └─ eventos_webhook           (idempotencia + auditoría de notificaciones)
   └─ auditoria                 (quién, qué, cuándo, antes/después)
 ```

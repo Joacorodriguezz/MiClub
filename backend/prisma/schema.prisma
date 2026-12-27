@@ -47,7 +47,8 @@ model Organization {
   categories            Category[]
   accounts              Account[]
   auditLogs             AuditLog[]
-  paymentIntegration    PaymentIntegration?
+  paymentIntegrations   PaymentIntegration[]
+  simulatedPayments     SimulatedPayment[]
   webhookEvents         WebhookEvent[]
   jobs                  Job[]
   reconciliationRuns    ReconciliationRun[]
@@ -185,6 +186,8 @@ enum PaymentMethod {
   CASH
   TRANSFER
   MERCADO_PAGO
+  /// Desde la app con un proveedor que no es Mercado Pago; cuál es va en `provider`.
+  ONLINE
   OTHER
 
   @@map("payment_method")
@@ -264,6 +267,9 @@ model Payment {
   amountCents       BigInt        @map("amount_cents")
   currency          String        @default("ARS") @db.Char(3)
   method            PaymentMethod
+  /// Proveedor del cobro por la app. Null en efectivo y transferencia (y en los de
+  /// Mercado Pago anteriores a ADR 0003, que se leen como 'mercado_pago').
+  provider          String?
   paidAt            DateTime      @map("paid_at") @db.Timestamptz(6)
   /// Referencia del medio de pago (id de Mercado Pago, n° de transferencia).
   /// Única por club: registrar dos veces el mismo pago falla.
@@ -509,9 +515,13 @@ enum IntegrationStatus {
   @@map("integration_status")
 }
 
-/// Cuenta de Mercado Pago del club. Los tokens van cifrados (AES-256-GCM).
+/// Cuenta del club en un proveedor de cobro. Los tokens van cifrados (AES-256-GCM).
+/// Un índice único parcial deja una sola activa por club.
 model PaymentIntegration {
-  organizationId    String            @id @map("organization_id") @db.Uuid
+  organizationId    String            @map("organization_id") @db.Uuid
+  provider          String            @default("mercado_pago")
+  /// La que se usa para los cobros nuevos. Las otras siguen atendiendo sus avisos.
+  isActive          Boolean           @default(true) @map("is_active")
   providerUserId    String            @map("provider_user_id")
   accessTokenEnc    String            @map("access_token_enc")
   refreshTokenEnc   String?           @map("refresh_token_enc")
@@ -523,7 +533,25 @@ model PaymentIntegration {
 
   organization Organization @relation(fields: [organizationId], references: [id])
 
+  @@id([organizationId, provider])
   @@map("payment_integrations")
+}
+
+/// Lo que "sabe" el proveedor simulado (demo y desarrollo) de cada intento de pago. No es el ledger.
+model SimulatedPayment {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  intentId       String   @map("intent_id") @db.Uuid
+  /// PENDING, APPROVED o REJECTED.
+  status         String
+  amountCents    BigInt   @map("amount_cents")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id])
+
+  @@index([organizationId, intentId])
+  @@map("simulated_payments")
 }
 
 /// Link público de pago de una cuenta. El token es el id firmado con HMAC: no se guarda.
@@ -556,6 +584,8 @@ model PaymentIntent {
   chargeIds      String[]            @map("charge_ids") @db.Uuid
   /// Congelado al crearse.
   amountCents    BigInt              @map("amount_cents")
+  provider       String              @default("mercado_pago")
+  /// Identificador del checkout en el proveedor.
   preferenceId   String?             @map("preference_id")
   checkoutUrl    String?             @map("checkout_url")
   status         PaymentIntentStatus @default(CREATED)
@@ -573,6 +603,7 @@ model PaymentIntent {
 model WebhookEvent {
   id             String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   organizationId String    @map("organization_id") @db.Uuid
+  provider       String    @default("mercado_pago")
   eventKey       String    @map("event_key")
   topic          String
   resourceId     String    @map("resource_id")
@@ -582,7 +613,7 @@ model WebhookEvent {
 
   organization Organization @relation(fields: [organizationId], references: [id])
 
-  @@unique([organizationId, eventKey])
+  @@unique([organizationId, provider, eventKey])
   @@index([organizationId, receivedAt])
   @@map("webhook_events")
 }
@@ -619,10 +650,11 @@ model Job {
   @@map("jobs")
 }
 
-/// Resultado de comparar los pagos de Mercado Pago con el ledger.
+/// Resultado de comparar los pagos de un proveedor con el ledger.
 model ReconciliationRun {
   id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   organizationId String   @map("organization_id") @db.Uuid
+  provider       String   @default("mercado_pago")
   checkedCount   Int      @map("checked_count")
   createdCount   Int      @map("created_count")
   /// Diferencias para revisión humana. Nunca se corrigen solas.

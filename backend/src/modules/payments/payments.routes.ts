@@ -8,6 +8,7 @@ import { requireAccess } from '../memberships/access';
 import { currentUserId, getTenant } from '../../shared/http/tenant-context';
 import { centsToNumber, parseAmountCents } from '../../shared/utils/money';
 import { parseUuid } from '../../shared/validation/ids';
+import { providerOf } from './entry';
 import { type NewManualPayment, recordManualPayment, reverseManualPayment } from './payments.service';
 
 const MANUAL_METHODS = ['CASH', 'TRANSFER', 'OTHER'] as const;
@@ -134,7 +135,7 @@ export function createPaymentsRouter(auth?: SessionAuth): Router {
         if (!payment) throw notFound('Pago inexistente');
         return {
           id, organizationName: payment.organization.name, accountId: payment.accountId, accountName: payment.account.name,
-          amountCents: payment.amountCents, method: payment.method, paidAt: payment.paidAt,
+          amountCents: payment.amountCents, method: payment.method, ...providerOf(payment), paidAt: payment.paidAt,
           externalReference: payment.externalReference, reversal: payment.reversal,
           applied: payment.allocations.map((a) => ({ concept: a.charge.concept, amountCents: a.amountCents })),
         };
