@@ -241,7 +241,7 @@ describe('importación, padrón y emisión', () => {
 
   it('busca sin acentos por socio, filtra morosos y exporta', async () => {
     const found = await ok(club.get('/accounts?search=gomez%20tomas'));
-    expect(found).toMatchObject({ total: 1, accounts: [{ name: 'Familia Pérez', debtCents: 1_600_000, peopleCount: 2 }] });
+    expect(found).toMatchObject({ total: 1, accounts: [{ name: 'Familia Pérez', debtCents: 1_600_000, peopleCount: 2, peopleNames: expect.stringMatching(/, /) }] });
     expect((await ok(club.get('/accounts?status=IN_ARREARS&limit=5'))).total).toBe(502);
     const csv = await club.get('/accounts/export.csv?search=perez%20marta');
     expect(csv.text).toContain('Familia Pérez;221 555-1234;;2;16000,00');

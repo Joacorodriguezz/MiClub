@@ -14,7 +14,7 @@ export function CategoriesPage() {
   const add = () => { setDone(''); setAdding(true); };
   return (
     <>
-      <PageHeader title="Categorías y precios" actions={<button type="button" onClick={add}>Agregar categoría</button>}>
+      <PageHeader title="Categorías y precios" back={{ to: '/club', label: 'El club' }} actions={<button type="button" onClick={add}>Agregar categoría</button>}>
         <p>Cada cuota usa el precio vigente el día que vence. Un aumento no cambia las que ya emitiste.</p>
       </PageHeader>
       <Done>{done}</Done>
@@ -30,7 +30,7 @@ export function CategoriesPage() {
         )}
       </Loaded>
       {adding && (
-        <Dialog small title="Categoría nueva" onClose={() => setAdding(false)}>
+        <Dialog title="Categoría nueva" onClose={() => setAdding(false)}>
           <PriceForm path="/categories" label="Crear categoría" named saved={() => { setAdding(false); setDone('Categoría creada.'); query.reload(); }} />
         </Dialog>
       )}
@@ -59,7 +59,7 @@ function CategoryItem({ category: c, saved }: { category: Category; saved: (text
       </div>
       <Notice>{error}</Notice>
       {open && (
-        <Dialog small title={`Precio de ${c.name}`} onClose={() => setOpen(false)}>
+        <Dialog title={`Precio de ${c.name}`} onClose={() => setOpen(false)}>
           <PriceForm path={`/categories/${c.id}/prices`} label="Guardar precio" saved={() => { setOpen(false); saved(`Precio de ${c.name} guardado.`); }} />
           {c.prices.length > 0 && (
             <>

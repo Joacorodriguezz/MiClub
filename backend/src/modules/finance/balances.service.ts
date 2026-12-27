@@ -12,6 +12,8 @@ export interface AccountBalance {
   creditCents: bigint;
   oldestDueDate: string | null;
   peopleCount: number;
+  /** Nombres de pila, para distinguir a dos familias con el mismo apellido. */
+  peopleNames: string;
 }
 
 /**
@@ -83,7 +85,7 @@ export async function listBalances(
   const rows = await tx.$queryRaw<
     {
       id: string; name: string; phone: string | null; email: string | null; debt: bigint; overdue: bigint;
-      credit: bigint; oldest: string | null; people: number; total: number;
+      credit: bigint; oldest: string | null; people: number; people_names: string | null; total: number;
     }[]
   >`
     WITH oc AS (${outstandingCharges(organizationId)}), ep AS (${effectivePayments(organizationId)})
@@ -92,6 +94,8 @@ export async function listBalances(
            COALESCE(pay.credit, 0)::bigint AS credit, to_char(ch.oldest, 'YYYY-MM-DD') AS oldest,
            (SELECT count(*) FROM people p WHERE p.organization_id = acc.organization_id
               AND p.account_id = acc.id AND p.status <> 'INACTIVE')::int AS people,
+           (SELECT string_agg(p.first_name, ', ' ORDER BY p.birth_date NULLS LAST, p.first_name) FROM people p
+            WHERE p.organization_id = acc.organization_id AND p.account_id = acc.id AND p.status <> 'INACTIVE') AS people_names,
            (count(*) OVER ())::int AS total
     FROM accounts acc
     LEFT JOIN (SELECT account_id, SUM(outstanding_cents) AS debt,
@@ -115,6 +119,7 @@ export async function listBalances(
       creditCents: r.credit,
       oldestDueDate: r.oldest,
       peopleCount: r.people,
+      peopleNames: r.people_names ?? '',
     })),
   };
 }

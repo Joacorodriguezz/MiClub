@@ -100,7 +100,7 @@ function Review({ id }: { id: string }) {
 
 function Findings({ preview }: { preview: NonNullable<ImportBatch['preview']> }) {
   return (
-    <dl className="figures sheet" style={{ marginBlock: 'var(--e4)' }}>
+    <dl className="sum">
       <div><dt>Socios encontrados</dt><dd>{preview.people.length}</dd></div>
       <div><dt>Con avisos para mirar</dt><dd>{preview.people.filter((p) => p.warnings.length > 0).length}</dd></div>
       <div><dt>Filas que quedan afuera</dt><dd>{preview.discarded.length}</dd></div>

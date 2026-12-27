@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useClub, useClubQuery } from '../features/auth/AuthContext';
 import { InviteLink } from '../features/invitations/InviteLink';
 import { LinkOf } from '../features/invitations/PersonAccess';
-import { ColorField } from '../features/organizations/ColorField';
+import { ColorField, type ClubColors } from '../features/organizations/ColorField';
 import { NewClub } from '../layouts/OrganizationLayout/OrganizationLayout';
 import { roleLabel } from '../features/organizations/roles';
 import { Confirm, Dialog } from '../shared/components/Dialog';
@@ -19,7 +19,7 @@ export function SettingsPage() {
   const owner = club.role === 'OWNER';
   return (
     <>
-      <PageHeader title="Configuración del club" />
+      <PageHeader title="Configuración" back={{ to: '/club', label: 'El club' }} />
       {!owner && <Notice kind="info">Solo el dueño del club puede cambiar esta configuración.</Notice>}
       <MercadoPagoSection owner={owner} />
       <General owner={owner} />
@@ -33,7 +33,7 @@ export function SettingsPage() {
           <button type="button" className="secondary" onClick={() => setAdding(true)}>Crear otro club</button>
         </div>
       </Section>
-      {adding && <Dialog small title="Club nuevo" onClose={() => setAdding(false)}><NewClub created={(id) => { setAdding(false); selectClub(id); reloadClubs(); }} /></Dialog>}
+      {adding && <Dialog title="Club nuevo" onClose={() => setAdding(false)}><NewClub created={(id) => { setAdding(false); selectClub(id); reloadClubs(); }} /></Dialog>}
     </>
   );
 }
@@ -123,23 +123,24 @@ function General({ owner }: { owner: boolean }) {
 
 function ClubColor({ owner }: { owner: boolean }) {
   const { club, api, reloadClubs } = useClub();
-  const [color, setColor] = useState(club.color);
+  const [colors, setColors] = useState<ClubColors>({ color: club.color, secondaryColor: club.secondaryColor });
+  const changed = colors.color !== club.color || colors.secondaryColor !== club.secondaryColor;
   const { run, busy, error } = useAction();
   const [saved, setSaved] = useState(false);
   return (
-    <Section title="Identidad">
+    <Section title="Colores">
       <form className="sheet form" onSubmit={(event) => {
         event.preventDefault();
         void run(async () => {
-          await api('/organization', { method: 'PATCH', body: { color } });
+          await api('/organization', { method: 'PATCH', body: colors });
           setSaved(true);
           reloadClubs();
         });
       }}>
-        <ColorField name={club.name} value={color} disabled={!owner || busy} onChange={(next) => { setColor(next); setSaved(false); }} />
-        {owner && <button className="secondary" disabled={busy || !color || color === club.color}>Guardar color</button>}
+        <ColorField name={club.name} value={colors} disabled={!owner || busy} onChange={(next) => { setColors(next); setSaved(false); }} />
+        {owner && <button className="secondary" disabled={busy || !colors.color || !changed}>Guardar colores</button>}
         <Notice>{error}</Notice>
-        {saved && <Notice kind="ok">Color guardado.</Notice>}
+        {saved && <Notice kind="ok">Colores guardados.</Notice>}
       </form>
     </Section>
   );

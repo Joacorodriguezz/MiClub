@@ -82,7 +82,7 @@ async function ensureAccount(deps: Deps, user: { email: string; name: string }):
   return { authUserId, userId: row!.id };
 }
 
-async function ensureClub(deps: Deps, owner: { authUserId: string; email: string }, club: { name: string; color: string }): Promise<string> {
+async function ensureClub(deps: Deps, owner: { authUserId: string; email: string }, club: { name: string; color: string; secondaryColor?: string }): Promise<string> {
   const mine = await deps.runtime.$queryRaw<{ id: string; name: string }[]>`SELECT id, name FROM app_my_organizations(${owner.authUserId}::uuid)`;
   const existing = mine.find((o) => o.name === club.name);
   if (existing) return existing.id;
@@ -90,7 +90,7 @@ async function ensureClub(deps: Deps, owner: { authUserId: string; email: string
   const [row] = await deps.runtime.$queryRaw<{ id: string }[]>`
     SELECT app_create_organization(${owner.authUserId}::uuid, ${owner.email}, ${club.name}, ${slug}) AS id`;
   const id = row!.id;
-  await withTenant(id, (tx) => tx.organization.update({ where: { id }, data: { color: club.color } }), deps.runtime);
+  await withTenant(id, (tx) => tx.organization.update({ where: { id }, data: { color: club.color, secondaryColor: club.secondaryColor ?? null } }), deps.runtime);
   return id;
 }
 
@@ -285,7 +285,7 @@ export async function seedDemo(deps: Deps): Promise<void> {
 export async function seedLargeDemo(deps: Deps): Promise<void> {
   assertNotProduction();
   const owner = await ensureAccount(deps, { email: mail('dueno.gransur'), name: 'Silvia Arrieta' });
-  const id = await ensureClub(deps, { ...owner, email: mail('dueno.gransur') }, { name: 'Club Deportivo Gran Sur', color: '#7a2e1d' });
+  const id = await ensureClub(deps, { ...owner, email: mail('dueno.gransur') }, { name: 'Club Deportivo Gran Sur', color: '#1638a8', secondaryColor: '#d81f2a' });
   const result = await seedLargeClub(deps.runtime, id, owner.userId, { months: 10 });
   await connectFakePayments(deps, id, owner.userId);
 

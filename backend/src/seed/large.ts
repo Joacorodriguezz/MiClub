@@ -271,7 +271,7 @@ export async function seedLargeClub(
       JOIN enrollments e ON e.person_id = p.id JOIN disciplines d ON d.id = e.discipline_id
       WHERE p.organization_id = ${organizationId}::uuid AND d.name = 'Fútbol' AND EXTRACT(YEAR FROM p.birth_date) = 2013`).map((r) => r.account_id));
     const payments = [...byAccount].flatMap(([accountId, amounts]) => {
-      const roll = behind.has(accountId) ? 0.6 + rng.next() * 0.4 : rng.next();
+      const roll = behind.has(accountId) ? 0.78 + rng.next() * 0.22 : rng.next();
       const unpaid = roll < 0.70 ? 0 : Math.min(roll < 0.80 ? 1 : rng.int(1, 4), periods.length);
       if (unpaid > 0 && amounts.slice(-unpaid).some((v) => v > 0n)) debtors.push(accountId);
       return amounts.flatMap((total, i) => {

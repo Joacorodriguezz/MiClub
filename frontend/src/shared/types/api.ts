@@ -1,10 +1,10 @@
 /** Formas que devuelve la API. Los montos son enteros de centavos. */
 export type Role = 'OWNER' | 'ADMIN';
-export interface Club { id: string; name: string; role: Role; color: string | null }
+export interface Club { id: string; name: string; role: Role; color: string | null; secondaryColor: string | null }
 
 export interface AccountRow {
   id: string; name: string; phone: string | null; debtCents: number; overdueCents: number; creditCents: number;
-  oldestDueDate: string | null; peopleCount: number;
+  oldestDueDate: string | null; peopleCount: number; peopleNames: string;
 }
 export interface Person {
   id: string; firstName: string; lastName: string; dni: string | null; status: 'ACTIVE' | 'SUSPENDED' | 'INACTIVE';
@@ -24,19 +24,57 @@ export interface Statement {
   status: 'UP_TO_DATE' | 'IN_ARREARS';
   totals: { debtCents: number; creditCents: number; overdueCents: number };
   charges: {
+    period: { year: number; month: number } | null; personId: string | null; disciplineId: string | null;
     id: string; concept: string; dueDate: string; amountCents: number; adjustedCents: number; paidCents: number;
     outstandingCents: number; overdue: boolean; status: 'PENDING' | 'PARTIAL' | 'PAID' | 'VOIDED' | 'WAIVED';
-    adjustments: { type: 'VOID' | 'DISCOUNT'; amountCents: number; reason: string }[];
+    /** `kind` null: lo hizo una persona. Con valor, es un descuento automático o una beca. */
+    adjustments: { type: 'VOID' | 'DISCOUNT'; kind: string | null; amountCents: number; reason: string; createdAt: string }[];
   }[];
   payments: {
     id: string; amountCents: number; appliedCents: number; method: 'CASH' | 'TRANSFER' | 'MERCADO_PAGO' | 'OTHER';
-    paidAt: string; externalReference: string | null; reversal: { reason: string } | null;
+    paidAt: string; externalReference: string | null; reversal: { reason: string; createdAt: string } | null;
   }[];
 }
 export interface Dashboard {
   period: { year: number; month: number; billedCents: number; collectedCents: number } | null;
   receivedThisMonthCents: number; debtCents: number; overdueCents: number; accountsInArrears: number;
   accountsCount: number; activePeople: number;
+}
+/** Inicio del club: `/home`. Los porcentajes son enteros; `Bp` son puntos básicos (1 % = 100). */
+export interface ClubHome {
+  today: string;
+  month: { year: number; month: number };
+  tasks: {
+    unidentifiedTransfers: { count: number; totalCents: number };
+    overduePromises: number; unnoticedFamilies: number; noPhoneFamilies: number; debtorFamilies: number;
+  };
+  progress: { percent: number | null; previousPercent: number | null; chargedCents: number; previousChargedCents: number };
+  collection: { collectedCents: number; missingThisMonthCents: number; missingPreviousMonthsCents: number; receivedThisMonthCents: number };
+  disciplines: { disciplineId: string; name: string; enrolled: number; debtorPeople: number; overdueCents: number; monthPercent: number | null }[];
+  outliers: { disciplineId: string; disciplineName: string; leagueId: string; category: string; enrolled: number; overdueCents: number; overdueRatioBp: number; clubRatioBp: number }[];
+}
+export interface DisciplinesSummary {
+  disciplines: { disciplineId: string; disciplineName: string; enrolled: number }[];
+  categories: { disciplineId: string; leagueId: string; leagueName: string; category: string | null; enrolled: number; debtors: number; overdueCents: number }[];
+}
+export interface FamilyMember {
+  personId: string; name: string; status: Person['status']; birthYear: number | null; overdueCents: number; monthsOwed: number; tira: string;
+  enrollments: { id: string; disciplineName: string; leagueName: string; category: string | null; active: boolean }[];
+}
+export interface DebtorFamily {
+  accountId: string; name: string; hasPhone: boolean; debtCents: number; overdueCents: number; monthsOwed: number;
+  noticed: boolean; lastNotice: { at: string; channel: string } | null;
+  promise: { promisedOn: string; amountCents: number; status: PromiseStatus } | null;
+  /** Cuotas emitidas a la cuenta entera, sin socio. */
+  accountTira: string | null;
+  members: FamilyMember[];
+}
+export interface DebtorPage { total: number; totalOverdueCents: number; families: DebtorFamily[]; nextCursor: string | null }
+export type PromiseStatus = 'PENDING' | 'FULFILLED' | 'OVERDUE' | 'SUPERSEDED';
+export type NoticeChannel = 'WHATSAPP' | 'PHONE' | 'EMAIL' | 'IN_PERSON' | 'OTHER';
+export interface AccountCollection {
+  notices: { id: string; channel: NoticeChannel; note: string | null; at: string; byEmail: string }[];
+  promises: { id: string; promisedOn: string; amountCents: number; note: string | null; at: string; status: PromiseStatus; byEmail: string }[];
 }
 export interface CollectionMessage {
   accountId: string; accountName: string; debtCents: number; overdueCents: number; link: string | null;
@@ -75,7 +113,7 @@ export interface MercadoPago {
   } | null;
 }
 export interface PublicStatement {
-  organizationName: string; organizationColor: string | null; accountName: string; canPayOnline: boolean; debtCents: number;
+  organizationName: string; organizationColor: string | null; organizationSecondaryColor: string | null; accountName: string; canPayOnline: boolean; debtCents: number;
   /** Estado del pago con el que se vuelve de Mercado Pago. Null si no se preguntó por uno. */
   paymentStatus: 'PAID' | 'PENDING' | null;
   charges: { id: string; concept: string; dueDate: string; overdue: boolean; outstandingCents: number }[];
@@ -87,7 +125,7 @@ export interface Receipt {
 }
 
 /** Cuenta del socio (`/me/...`): solo lo suyo. */
-export interface MemberClub { id: string; name: string; color: string | null }
+export interface MemberClub { id: string; name: string; color: string | null; secondaryColor: string | null }
 export interface MemberAccount {
   id: string; name: string; status: 'UP_TO_DATE' | 'IN_ARREARS'; debtCents: number; overdueCents: number; creditCents: number;
   people: { id: string; firstName: string; lastName: string; status: 'ACTIVE' | 'SUSPENDED' | 'INACTIVE' }[];
@@ -99,6 +137,13 @@ export interface MemberCharge {
 export interface MemberPayment {
   id: string; amountCents: number; appliedCents: number; method: 'CASH' | 'TRANSFER' | 'MERCADO_PAGO' | 'OTHER';
   paidAt: string; externalReference: string | null; reversal: { reason: string } | null;
+  applied: { concept: string; amountCents: number }[];
+}
+export interface MemberCard {
+  personId: string; accountId: string; firstName: string; lastName: string; status: Person['status']; categoryName: string;
+  disciplines: string[];
+  /** Aleatorio: no dice nada por sí mismo. Es lo único que lleva el QR. */
+  code: string;
 }
 export interface Invitation { id: string; email: string; expiresAt: string; role?: Role; relation?: string }
 export interface InvitationCreated { id: string; email: string; expiresAt: string; link: string | null }

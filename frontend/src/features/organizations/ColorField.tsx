@@ -1,5 +1,6 @@
 import type { CSSProperties } from 'react';
-import { Crest, Money } from '../../shared/components/ui';
+import { ClubLine } from '../../shared/components/ui';
+import { shortMonth } from '../../shared/utils/format';
 import { clubTheme } from '../../shared/utils/theme';
 
 const COLORS = [
@@ -7,19 +8,46 @@ const COLORS = [
   ['Celeste', '#75b2dd'], ['Azul', '#123f8c'], ['Violeta', '#4f2a7f'], ['Negro', '#1c1d1f'], ['Blanco', '#ffffff'],
 ] as const;
 
-/** Elegir el color del club, con una muestra de cómo queda antes de guardarlo. */
-export function ColorField({ name, value, onChange, disabled }: {
-  name: string; value: string | null; onChange: (color: string) => void; disabled?: boolean;
+export interface ClubColors { color: string | null; secondaryColor: string | null }
+
+/** Los colores del club, con una muestra de cómo quedan antes de guardarlos. El segundo es opcional. */
+export function ColorField({ name, value, onChange, disabled }: { name: string; value: ClubColors; onChange: (colors: ClubColors) => void; disabled?: boolean }) {
+  const { color, secondaryColor } = value;
+  return (
+    <>
+      <Swatches group="club-color" legend="Color principal" required value={color} disabled={disabled} onChange={(next) => onChange({ ...value, color: next })} />
+      <Swatches group="club-color-2" legend="Segundo color" hint="Si no elegís uno, usamos un tono más oscuro del principal." value={secondaryColor} disabled={disabled}
+        onChange={(next) => onChange({ ...value, secondaryColor: next })} />
+      {color && (
+        <div className="color-preview" style={clubTheme(color, secondaryColor) as CSSProperties} aria-hidden="true">
+          <div className="band"><ClubLine name={name || 'Tu club'} /></div>
+          <ol className="year">
+            {[7, 8, 9, 10, 11, 12].map((month) => (
+              <li key={month} className={month > 10 ? 'c-DUE' : 'c-PAID'}>
+                <span className="month">{shortMonth(month)}</span><span className="inside">{month > 10 ? <b className="num">15.000</b> : <i className="stamp">{month - 3}</i>}</span>
+              </li>
+            ))}
+          </ol>
+          <span className="button">Pagar</span>
+        </div>
+      )}
+    </>
+  );
+}
+
+function Swatches({ group, legend, hint, required, value, onChange, disabled }: {
+  group: string; legend: string; hint?: string; required?: boolean; value: string | null; onChange: (color: string | null) => void; disabled?: boolean;
 }) {
   const custom = value !== null && !COLORS.some(([, color]) => color === value);
   return (
-    <fieldset className="colors" disabled={disabled}>
-      <legend>Color del club</legend>
-      <small>Tiñe el panel y la página donde pagan los socios.</small>
+    <fieldset disabled={disabled}>
+      <legend>{legend}</legend>
+      {hint && <small>{hint}</small>}
       <div className="swatches">
+        {!required && <label><input type="radio" name={group} checked={value === null} onChange={() => onChange(null)} /><i className="none" />Ninguno</label>}
         {COLORS.map(([label, color]) => (
           <label key={color}>
-            <input type="radio" name="club-color" required={value === null} checked={value === color} onChange={() => onChange(color)} />
+            <input type="radio" name={group} required={required && value === null} checked={value === color} onChange={() => onChange(color)} />
             <i style={{ background: color }} />{label}
           </label>
         ))}
@@ -28,12 +56,6 @@ export function ColorField({ name, value, onChange, disabled }: {
           <i style={custom ? { background: value } : undefined} className={custom ? undefined : 'any'} />Otro
         </label>
       </div>
-      {value && (
-        <div className="color-preview" style={clubTheme(value) as CSSProperties} aria-hidden="true">
-          <div className="pay-club"><Crest name={name || 'Mi Club'} size={36} /><p>{name || 'Tu club'}</p></div>
-          <div><Money cents={1_500_000} strong /><span className="button">Pagar</span></div>
-        </div>
-      )}
     </fieldset>
   );
 }

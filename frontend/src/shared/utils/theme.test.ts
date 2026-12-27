@@ -2,24 +2,42 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { clubTheme, contrast } from './theme.ts';
 
-test('cualquier color de club deja textos, botones y links legibles', () => {
-  const steps = [0, 32, 64, 96, 128, 160, 192, 224, 255].map((v) => v.toString(16).padStart(2, '0'));
-  for (const r of steps) for (const g of steps) for (const b of steps) {
-    const color = `#${r}${g}${b}`;
-    const t = clubTheme(color)!;
-    const pairs = [
-      ['--sobre', '--cancha'], ['--sobre', '--boton-oscuro'], ['--accion', '--cal'], ['--gris', '--cal'], ['--tinta', '--tinte'],
-    ] as const;
-    for (const [text, background] of pairs) {
-      const ratio = contrast(t[text]!, t[background]!);
-      assert.ok(ratio >= 4.5, `${color}: ${text} sobre ${background} da ${ratio.toFixed(2)}`);
-    }
+const hex = (v: number) => v.toString(16).padStart(2, '0');
+const grid = (steps: number[]) => steps.flatMap((r) => steps.flatMap((g) => steps.map((b) => `#${hex(r)}${hex(g)}${hex(b)}`)));
+
+function assertReadable(color: string, secondary: string | null) {
+  const t = clubTheme(color, secondary)!;
+  const pairs = [
+    [t['--sobre-club']!, t['--club']!], ['#ffffff', t['--accion']!], ['#ffffff', t['--tinta']!],
+    ...['--tinta', '--gris', '--fuerte'].flatMap((name) => [[t[name]!, '#ffffff'], [t[name]!, t['--suelo']!]]),
+  ] as [string, string][];
+  for (const [text, background] of pairs) {
+    const ratio = contrast(text, background);
+    assert.ok(ratio >= 4.5, `${color} con ${secondary}: ${text} sobre ${background} da ${ratio.toFixed(2)}`);
   }
+}
+
+test('cualquier color de club deja textos, botones y links legibles', () => {
+  for (const color of grid([0, 32, 64, 96, 128, 160, 192, 224, 255])) assertReadable(color, null);
 });
 
-test('respeta el color elegido y no lo inventa si falta o es inválido', () => {
-  assert.equal(clubTheme('#ffd200')!['--cancha'], '#ffd200');
-  assert.equal(clubTheme('#123f8c')!['--cancha'], '#123f8c');
+test('cualquier par de colores también', () => {
+  const colors = grid([0, 90, 170, 255]);
+  for (const color of colors) for (const secondary of colors) assertReadable(color, secondary);
+});
+
+test('respeta los colores elegidos y deriva el segundo si falta', () => {
+  assert.equal(clubTheme('#ffd200')!['--club'], '#ffd200');
+  assert.equal(clubTheme('#1638a8', '#d81f2a')!['--segundo'], '#d81f2a');
+  assert.equal(clubTheme('#1638a8', '#d81f2a')!['--accion'], '#d81f2a');
+  // Un segundo color que no se lee como botón adorna, pero no acciona.
+  assert.equal(clubTheme('#1638a8', '#ffd200')!['--segundo'], '#ffd200');
+  assert.notEqual(clubTheme('#1638a8', '#ffd200')!['--accion'], '#ffd200');
+  assert.notEqual(clubTheme('#1638a8')!['--segundo'], '#1638a8');
+});
+
+test('no inventa nada si el color falta o es inválido', () => {
   assert.equal(clubTheme(null), null);
   assert.equal(clubTheme('red; background: url(x)'), null);
+  assert.equal(clubTheme('#1638a8', 'url(x)')!['--segundo'], clubTheme('#1638a8')!['--segundo']);
 });

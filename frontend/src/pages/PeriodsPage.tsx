@@ -3,10 +3,10 @@ import { Link } from 'react-router-dom';
 import { useClub, useClubQuery } from '../features/auth/AuthContext';
 import { Dialog } from '../shared/components/Dialog';
 import { Empty, PageHeader } from '../shared/components/layout';
-import { Field, Loaded, Money, Notice, Section, Stub, Table } from '../shared/components/ui';
+import { Field, Loaded, Money, Notice, Section, Table } from '../shared/components/ui';
 import { useAction } from '../shared/hooks/useQuery';
 import type { FeePreview, Period } from '../shared/types/api';
-import { day, periodName, pesos, today } from '../shared/utils/format';
+import { capital, day, periodName, pesos, today } from '../shared/utils/format';
 
 const STATUS = { OPEN: 'Sin emitir', ISSUED: 'Emitida', CLOSED: 'Cerrada' };
 
@@ -23,26 +23,23 @@ export function PeriodsPage() {
   ) : <Notice>{settings.error}</Notice>;
   return (
     <>
-      <PageHeader title="Cuotas">
+      <PageHeader title="Cuotas del mes" back={{ to: '/club', label: 'El club' }}>
         <p>Una vez por mes: abrís el mes, revisás a quiénes se les cobra y emitís.</p>
       </PageHeader>
-      <Notice kind="ok">{done && <>{done} <Link to="/cobranza">Ir a cobranza</Link></>}</Notice>
+      <Notice kind="ok">{done && <>{done} <Link to="/deudores">Ver deudores</Link></>}</Notice>
       {!prepared && newPeriod}
       <Section title="Meses">
         <Loaded query={query}>
           {({ billingPeriods }) => billingPeriods.length === 0 ? <Empty title="Todavía no hay cuotas">Empezá por el mes que querés cobrar. Abrirlo no le cobra a nadie.</Empty> : (
-            <ul className="tickets">
+            <ul className="rows">
               {billingPeriods.map((p) => (
-                <li key={p.id} className={p.status === 'OPEN' ? 'ticket period todo' : 'ticket period'}>
-                  <Stub year={p.year} month={p.month} tone={p.status === 'OPEN' ? 'wait' : p.status === 'ISSUED' ? 'ok' : 'plain'} />
-                  <div className="ticket-body">
-                    <div><strong>Cuota de {periodName(p)}</strong> <span className={`tag ${p.status === 'ISSUED' ? 'ok' : p.status === 'OPEN' ? 'wait' : ''}`}>{STATUS[p.status]}</span><small>Vence el {day(p.dueDate)}</small></div>
-                    {p.status !== 'CLOSED' && (
-                      <button type="button" className={p.status === 'OPEN' ? undefined : 'link'} onClick={() => review(p)}>
-                        {p.status === 'OPEN' ? 'Revisar y emitir' : 'Emitir cuentas que faltan'}
-                      </button>
-                    )}
-                  </div>
+                <li key={p.id} className="line">
+                  <div><b>{capital(periodName(p))}</b>{p.status !== 'ISSUED' && <> <span className="tag">{STATUS[p.status]}</span></>}<small>{p.dueDate < today() ? 'Venció' : 'Vence'} el {day(p.dueDate)}</small></div>
+                  {p.status !== 'CLOSED' && (
+                    <button type="button" className={p.status === 'OPEN' ? undefined : 'link'} onClick={() => review(p)}>
+                      {p.status === 'OPEN' ? 'Revisar y emitir' : 'Emitir las que faltan'}
+                    </button>
+                  )}
                 </li>
               ))}
             </ul>

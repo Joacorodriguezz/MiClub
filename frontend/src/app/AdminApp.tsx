@@ -1,19 +1,23 @@
-import { Link, Route, Routes } from 'react-router-dom';
+import { Link, Navigate, Route, Routes } from 'react-router-dom';
 import { AuthProvider } from '../features/auth/AuthContext';
+import { Needs } from '../features/permissions/AccessContext';
 import { MemberLayout } from '../layouts/MemberLayout/MemberLayout';
-import { OrganizationLayout } from '../layouts/OrganizationLayout/OrganizationLayout';
+import { OrganizationLayout, Page } from '../layouts/OrganizationLayout/OrganizationLayout';
 import { AccountPage } from '../pages/AccountPage';
 import { AccountsPage } from '../pages/AccountsPage';
 import { CategoriesPage } from '../pages/CategoriesPage';
-import { CollectionPage } from '../pages/CollectionPage';
+import { ClubPage } from '../pages/ClubPage';
 import { ConnectPage } from '../pages/ConnectPage';
-import { DashboardPage } from '../pages/DashboardPage';
+import { DebtorsPage } from '../pages/DebtorsPage';
+import { HomePage } from '../pages/HomePage';
 import { EnterPage } from '../pages/EnterPage';
 import { ImportPage } from '../pages/ImportPage';
 import { InvitationPage } from '../pages/InvitationPage';
 import { LoginPage } from '../pages/LoginPage';
 import { MemberHomePage } from '../pages/MemberHomePage';
-import { MemberPaymentsPage } from '../pages/MemberPaymentsPage';
+import { MemberCardPage } from '../pages/MemberCardPage';
+import { MemberPayPage } from '../pages/MemberPayPage';
+import { MemberReceiptPage, MemberReceiptsPage } from '../pages/MemberReceiptsPage';
 import { PeriodsPage } from '../pages/PeriodsPage';
 import { ReceiptPage } from '../pages/ReceiptPage';
 import { ResetPage } from '../pages/ResetPage';
@@ -33,20 +37,26 @@ export default function AdminApp() {
         <Route path="estado" element={<StatusPage />} />
         <Route path="socio" element={<MemberLayout />}>
           <Route index element={<MemberHomePage />} />
-          <Route path="pagos" element={<MemberPaymentsPage />} />
+          <Route path="pagar" element={<MemberPayPage />} />
+          <Route path="recibos" element={<MemberReceiptsPage />} />
+          <Route path="recibos/:id" element={<MemberReceiptPage />} />
+          <Route path="carnet" element={<MemberCardPage />} />
         </Route>
         <Route element={<OrganizationLayout />}>
-          <Route index element={<DashboardPage />} />
-          <Route path="cuentas" element={<AccountsPage />} />
-          <Route path="cuentas/:id" element={<AccountPage />} />
-          <Route path="importar/:id?" element={<ImportPage />} />
-          <Route path="cuotas" element={<PeriodsPage />} />
-          <Route path="cobranza" element={<CollectionPage />} />
-          <Route path="transferencias" element={<TransfersPage />} />
-          <Route path="categorias" element={<CategoriesPage />} />
-          <Route path="club" element={<SettingsPage />} />
-          <Route path="mercado-pago/conectar" element={<ConnectPage />} />
-          <Route path="pagos/:id/constancia" element={<ReceiptPage />} />
+          <Route index element={<HomePage />} />
+          <Route path="deudores" element={<DebtorsPage />}><Route path=":id" element={<AccountPage />} /></Route>
+          <Route path="cuentas" element={<AccountsPage />}><Route path=":id" element={<AccountPage />} /></Route>
+          <Route path="cobranza" element={<Navigate to="/deudores" replace />} />
+          <Route element={<Page />}>
+            <Route path="club" element={<ClubPage />} />
+            <Route path="club/configuracion" element={<SettingsPage />} />
+            <Route path="importar/:id?" element={<Needs permission="members.edit"><ImportPage /></Needs>} />
+            <Route path="cuotas" element={<Needs permission="billing.issue"><PeriodsPage /></Needs>} />
+            <Route path="transferencias" element={<Needs permission="transfers.reconcile"><TransfersPage /></Needs>} />
+            <Route path="categorias" element={<Needs permission="members.view"><CategoriesPage /></Needs>} />
+            <Route path="mercado-pago/conectar" element={<ConnectPage />} />
+            <Route path="pagos/:id/constancia" element={<Needs permission="finance.view"><ReceiptPage /></Needs>} />
+          </Route>
         </Route>
         <Route path="*" element={
           <main className="narrow">

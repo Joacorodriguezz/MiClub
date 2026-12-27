@@ -3,9 +3,10 @@ import { test } from 'node:test';
 import { afterPayment, day, initials, parsePesos, parseTransfers, pesos, today } from './format.ts';
 
 test('muestra centavos exactos y saldos negativos', () => {
-  assert.equal(pesos(1), '$ 0,01');
-  assert.equal(pesos(-1_500_050), '-$ 15.000,50');
-  assert.equal(pesos(Number.MAX_SAFE_INTEGER), '$ 90.071.992.547.409,91');
+  assert.equal(pesos(1), '$\u00a00,01');
+  assert.equal(pesos(-1_500_050), '-$\u00a015.000,50');
+  assert.equal(pesos(1_500_000), '$\u00a015.000');
+  assert.equal(pesos(Number.MAX_SAFE_INTEGER), '$\u00a090.071.992.547.409,91');
 });
 
 test('lee montos en formato argentino y rechaza los ambiguos', () => {

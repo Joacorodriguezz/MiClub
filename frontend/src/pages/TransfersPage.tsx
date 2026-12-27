@@ -22,7 +22,7 @@ export function TransfersPage() {
   const saved = (text: string) => { setDone(text); reload(); };
   return (
     <>
-      <PageHeader title="Transferencias" actions={<button type="button" onClick={add}>Cargar transferencias</button>}>
+      <PageHeader title="Transferencias" back={{ to: '/club', label: 'El club' }} actions={<button type="button" onClick={add}>Cargar transferencias</button>}>
         <p>Te sugerimos de quién es cada una. No se aplica nada hasta que lo confirmes.</p>
       </PageHeader>
       <Done>{done}</Done>

@@ -1,5 +1,5 @@
 import { useId, type ReactNode } from 'react';
-import { initials, pesos, shortMonth } from '../utils/format';
+import { initials, pesos } from '../utils/format';
 import { AlertIcon, CheckIcon, InfoIcon } from './icons';
 
 const NOTICE_ICONS = { bad: AlertIcon, ok: CheckIcon, info: InfoIcon };
@@ -39,19 +39,17 @@ export function Loaded<T>({ query, children }: {
   );
 }
 
-/** `big` es para el importe principal de una pantalla: los centavos van más chicos. */
+/** `big` es para el importe principal de una pantalla. */
 export function Money({ cents, strong, big }: { cents: number; strong?: boolean; big?: boolean }) {
-  const text = pesos(cents);
-  if (big) return <span className="money big">{text.slice(0, -3)}<span className="cents">{text.slice(-3)}</span></span>;
-  return <span className={strong ? 'money strong' : 'money'}>{text}</span>;
+  return <span className={big ? 'money big' : strong ? 'money strong' : 'money'}>{pesos(cents)}</span>;
 }
 
 type Heading = string | { label: string; money?: boolean; wideOnly?: boolean };
 
 /** Tabla con desplazamiento propio. Las columnas `wideOnly` no se muestran en el celular. */
-export function Table({ caption, head, clickable, children }: { caption: string; head: Heading[]; clickable?: boolean; children: ReactNode }) {
+export function Table({ caption, head, children }: { caption: string; head: Heading[]; children: ReactNode }) {
   return (
-    <div className={clickable ? 'table clickable' : 'table'} tabIndex={0} role="region" aria-label={caption}>
+    <div className="table" tabIndex={0} role="region" aria-label={caption}>
       <table>
         <thead>
           <tr>
@@ -77,20 +75,20 @@ export function Section({ title, actions, children }: { title: string; actions?:
   );
 }
 
-export type Tone = 'ok' | 'bad' | 'wait' | 'solid' | 'plain';
-
-/** Talón de un cupón: el mes y el año a los que corresponde. */
-export function Stub({ year, month, tone = 'plain' }: { year: number; month: number; tone?: Tone }) {
-  return <span className={`stub ${tone}`}><b>{shortMonth(month)}</b><span>{year}</span></span>;
-}
-
 /** Escudo con las iniciales del club. Decorativo: el nombre siempre va al lado. */
-export function Crest({ name, size = 44 }: { name: string; size?: number }) {
+export const Crest = ({ name }: { name: string }) => <i className="crest" aria-hidden="true">{initials(name)}</i>;
+
+/** Club actual. Con más de uno, un selector encima del nombre: así se lee entero aunque sea largo. */
+export function ClubLine({ name, clubs, value, onChange }: { name: string; clubs?: { id: string; name: string }[]; value?: string; onChange?: (id: string) => void }) {
+  const many = clubs !== undefined && clubs.length > 1;
   return (
-    <svg className="crest" width={size} height={(size * 46) / 40} viewBox="0 0 40 46" aria-hidden="true">
-      <path style={{ fill: 'var(--sobre)' }} d="M2 2h36v22c0 11-7.5 17-18 21C9.5 41 2 35 2 24z" />
-      <path style={{ fill: 'var(--banderin)' }} d="M2 2h36v8H2z" />
-      <text x="20" y="28" textAnchor="middle" style={{ fill: 'var(--cancha)' }}>{initials(name)}</text>
-    </svg>
+    <div className={many ? 'club-line switch' : 'club-line'}>
+      <Crest name={name} /><span aria-hidden={many || undefined}>{name}</span>
+      {many && (
+        <select aria-label="Club" value={value} onChange={(e) => onChange?.(e.target.value)}>
+          {clubs.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+        </select>
+      )}
+    </div>
   );
 }

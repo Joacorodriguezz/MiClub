@@ -2,11 +2,12 @@ import { useEffect } from 'react';
 import { Link, NavLink, Navigate, Outlet, useLocation } from 'react-router-dom';
 import { useAuth, useRequest } from '../../features/auth/AuthContext';
 import { MemberProvider, useMember } from '../../features/auth/MemberContext';
-import { Crest, Loading, Notice } from '../../shared/components/ui';
+import { CardIcon, ExitIcon, HomeIcon, ReceiptIcon } from '../../shared/components/icons';
+import { Loading, Notice } from '../../shared/components/ui';
 import { useClubColor } from '../../shared/hooks/useClubColor';
 import { useQuery } from '../../shared/hooks/useQuery';
 
-/** Pantallas del socio: sobrias, de una columna y pensadas para el celular. */
+/** Cuenta del socio: una columna, pensada para el celular. */
 export function MemberLayout() {
   const { session } = useAuth();
   if (session === undefined) return <main className="narrow"><Loading /></main>;
@@ -37,33 +38,33 @@ function MemberEmpty() {
 }
 
 function Shell() {
-  const { club, clubs, selectClub } = useMember();
-  const { signOut } = useAuth();
-  useClubColor(club.color);
+  const { club } = useMember();
+  useClubColor(club.color, club.secondaryColor);
   const { pathname } = useLocation();
   useEffect(() => { window.scrollTo(0, 0); }, [pathname]);
+  return (
+    <div className="app member">
+      <nav className="nav" aria-label="Principal">
+        <NavLink to="/socio" end aria-current={pathname === '/socio/pagar' ? 'page' : undefined}><HomeIcon />Inicio</NavLink>
+        <NavLink to="/socio/recibos"><ReceiptIcon />Recibos</NavLink>
+        <NavLink to="/socio/carnet"><CardIcon />Carnet</NavLink>
+      </nav>
+      {/* Cambiar de club reinicia la pantalla: ningún dato queda del anterior. */}
+      <main id="contenido" tabIndex={-1} key={club.id}><Outlet /></main>
+    </div>
+  );
+}
+
+/** Salir, y volver a la administración para quien además trabaja en un club. */
+export function OwnLinks() {
+  const { signOut } = useAuth();
   const asUser = useRequest(null);
-  // Quien además administra un club ve el atajo para pasar a esa pantalla.
   const staff = useQuery('staff-clubs', async (signal) =>
     ((await (await asUser('/me/organizations', { signal })).json()) as { organizations: unknown[] }).organizations.length);
   return (
-    <div className="pay member">
-      <header className="pay-club">
-        <Crest name={club.name} size={40} />
-        {clubs.length > 1 ? (
-          <select aria-label="Club" value={club.id} onChange={(e) => selectClub(e.target.value)}>
-            {clubs.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-          </select>
-        ) : <p>{club.name}</p>}
-      </header>
-      {/* Cambiar de club reinicia la pantalla: ningún dato queda del anterior. */}
-      <main id="contenido" tabIndex={-1} key={club.id} className="member-page"><Outlet /></main>
-      <nav className="member-nav" aria-label="Principal">
-        <NavLink to="/socio" end>Inicio</NavLink>
-        <NavLink to="/socio/pagos">Mis pagos</NavLink>
-        {(staff.data ?? 0) > 0 && <Link to="/">Administrar</Link>}
-        <button type="button" className="link" onClick={() => void signOut()}>Salir</button>
-      </nav>
+    <div className="own-links no-print">
+      {(staff.data ?? 0) > 0 && <Link to="/">Administrar el club</Link>}
+      <button type="button" className="link" onClick={() => void signOut()}><ExitIcon />Salir</button>
     </div>
   );
 }

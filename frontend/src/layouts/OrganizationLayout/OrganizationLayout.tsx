@@ -1,25 +1,19 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { NavLink, Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { ClubProvider, useAuth, useClub, useRequest } from '../../features/auth/AuthContext';
-import { ColorField } from '../../features/organizations/ColorField';
-import { Dialog } from '../../shared/components/Dialog';
-import {
-  ChatIcon, ClubIcon, ExitIcon, HomeIcon, MoreIcon, PeopleIcon, TagIcon, TicketIcon, TransferIcon,
-} from '../../shared/components/icons';
-import { Crest, Field, Loading, Notice } from '../../shared/components/ui';
+import { ColorField, type ClubColors } from '../../features/organizations/ColorField';
+import { AccessProvider, useAccess } from '../../features/permissions/AccessContext';
+import { ClubIcon, DebtsIcon, ExitIcon, HomeIcon, PeopleIcon } from '../../shared/components/icons';
+import { ClubLine, Field, Loading, Notice } from '../../shared/components/ui';
 import { useClubColor } from '../../shared/hooks/useClubColor';
 import { useAction } from '../../shared/hooks/useQuery';
 
-const DAILY = [
-  { to: '/', label: 'Inicio', Icon: HomeIcon },
-  { to: '/cuentas', label: 'Socios', Icon: PeopleIcon },
-  { to: '/cuotas', label: 'Cuotas', Icon: TicketIcon },
-  { to: '/cobranza', label: 'Cobranza', Icon: ChatIcon },
-];
-const TRANSFERS = { to: '/transferencias', label: 'Transferencias', Icon: TransferIcon };
-const SETUP = [
-  { to: '/categorias', label: 'Categorías y precios', Icon: TagIcon },
-  { to: '/club', label: 'Configuración del club', Icon: ClubIcon },
+const NAV = [
+  { to: '/', label: 'Inicio', Icon: HomeIcon, permission: 'finance.view', also: [] },
+  { to: '/deudores', label: 'Deudores', Icon: DebtsIcon, permission: 'finance.view', also: [] },
+  { to: '/cuentas', label: 'Socios', Icon: PeopleIcon, permission: 'members.view', also: [] },
+  // Todo lo que no es de todos los días se abre desde «El club».
+  { to: '/club', label: 'El club', Icon: ClubIcon, permission: null, also: ['/cuotas', '/transferencias', '/categorias', '/importar', '/mercado-pago'] },
 ];
 
 export function OrganizationLayout() {
@@ -35,104 +29,64 @@ export function OrganizationLayout() {
         </main>
       )}
     >
-      <Shell />
+      <AccessProvider><Shell /></AccessProvider>
     </ClubProvider>
   );
 }
 
 function Shell() {
   const { club } = useClub();
-  useClubColor(club.color);
+  const { can } = useAccess();
+  useClubColor(club.color, club.secondaryColor);
   const { pathname } = useLocation();
-  // Al cambiar de pantalla se arranca desde arriba.
-  useEffect(() => { window.scrollTo(0, 0); }, [pathname]);
+  const screen = pathname.split('/')[1];
+  // Al cambiar de pantalla se arranca desde arriba. Entre la lista y su ficha, la posición la cuida `Split`.
+  useEffect(() => { window.scrollTo(0, 0); }, [screen]);
   return (
-    <div className="shell">
+    <div className="app">
       <a className="skip" href="#contenido">Ir al contenido</a>
-      <div className="side">
+      <nav className="nav" aria-label="Principal">
         <ClubSwitch />
-        <nav aria-label="Principal"><Links items={[...DAILY, TRANSFERS]} /></nav>
-        <nav aria-label="Configuración"><Links items={SETUP} /></nav>
-        <div className="leave"><SignOut /></div>
-      </div>
-      <header className="bar"><ClubSwitch /></header>
+        {NAV.filter((n) => !n.permission || can(n.permission)).map(({ to, label, Icon, also }) => (
+          <NavLink key={to} to={to} end={to === '/'} aria-current={also.some((a) => pathname.startsWith(a)) ? 'page' : undefined}><Icon />{label}</NavLink>
+        ))}
+        <SignOut className="leave" />
+      </nav>
       {/* Cambiar de club reinicia la pantalla: ningún dato queda del anterior. */}
-      <main id="contenido" className="page" tabIndex={-1} key={club.id}><Outlet /></main>
-      <Tabs />
+      <main id="contenido" tabIndex={-1} key={club.id}><Outlet /></main>
     </div>
   );
 }
 
-function Links({ items, onClick }: { items: typeof DAILY; onClick?: () => void }) {
-  return items.map(({ to, label, Icon }) => (
-    <NavLink key={to} to={to} end={to === '/'} onClick={onClick}><Icon />{label}</NavLink>
-  ));
-}
+/** Pantallas de una columna. Inicio, deudores y socios arman su propia estructura. */
+export const Page = () => <div className="page"><Outlet /></div>;
 
-function ClubSwitch() {
+export function ClubSwitch() {
   const { club, clubs, selectClub } = useClub();
   const navigate = useNavigate();
   return (
-    <div className="club">
-      <Crest name={club.name} />
-      {clubs.length > 1 ? (
-        <div className="club-switch">
-          <span className="club-name" aria-hidden="true">{club.name}</span>
-          <span className="club-change" aria-hidden="true">Cambiar de club</span>
-          {/* El selector queda encima del nombre: así se lee entero aunque sea largo. */}
-          <select aria-label="Club" value={club.id} onChange={(e) => {
-            // La dirección puede apuntar a una cuenta o a un filtro del club anterior.
-            navigate('/');
-            selectClub(e.target.value);
-          }}>
-            {clubs.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-          </select>
-        </div>
-      ) : <span className="club-name">{club.name}</span>}
-    </div>
+    <ClubLine name={club.name} clubs={clubs} value={club.id} onChange={(id) => {
+      // La dirección puede apuntar a una cuenta o a un filtro del club anterior.
+      navigate('/');
+      selectClub(id);
+    }} />
   );
 }
 
-function SignOut() {
+export function SignOut({ className = 'link' }: { className?: string }) {
   const { signOut } = useAuth();
-  return <button type="button" className="link" onClick={() => void signOut()}><ExitIcon />Salir</button>;
-}
-
-/** Navegación del celular: lo de todos los días a mano y el resto en «Más». */
-function Tabs() {
-  const { pathname } = useLocation();
-  const [open, setOpen] = useState(false);
-  const more = [TRANSFERS, ...SETUP];
-  const close = () => setOpen(false);
-  return (
-    <>
-      <nav className="tabs" aria-label="Principal">
-        <Links items={DAILY} />
-        <button type="button" className={more.some((l) => pathname.startsWith(l.to)) ? 'active' : undefined} aria-haspopup="dialog" onClick={() => setOpen(true)}>
-          <MoreIcon />Más
-        </button>
-      </nav>
-      {open && (
-        <Dialog small title="Más opciones" onClose={close}>
-          <ul className="plain menu">
-            {more.map((item) => <li key={item.to}><Links items={[item]} onClick={close} /></li>)}
-            <li><SignOut /></li>
-          </ul>
-        </Dialog>
-      )}
-    </>
-  );
+  return <button type="button" className={className} onClick={() => void signOut()}><ExitIcon />Salir</button>;
 }
 
 export function NewClub({ created }: { created: (id: string) => void }) {
   const request = useRequest(null);
   const [name, setName] = useState('');
-  const [color, setColor] = useState<string | null>(null);
+  const [colors, setColors] = useState<ClubColors>({ color: null, secondaryColor: null });
   const { run, busy, error } = useAction();
   function submit(event: FormEvent) {
     event.preventDefault();
     void run(async () => {
-      const response = await request('/organizations', { method: 'POST', body: { name, color: color ?? undefined } });
+      const response = await request('/organizations', { method: 'POST', body: { name, color: colors.color ?? undefined, secondaryColor: colors.secondaryColor ?? undefined } });
       created(((await response.json()) as { id: string }).id);
     });
   }
@@ -144,7 +98,7 @@ export function NewClub({ created }: { created: (id: string) => void }) {
         <Field label="Nombre del club" hint="Es el nombre que van a ver los socios cuando paguen.">
           <input required maxLength={120} value={name} onChange={(e) => setName(e.target.value)} />
         </Field>
-        <ColorField name={name} value={color} onChange={setColor} />
+        <ColorField name={name} value={colors} onChange={setColors} />
         <Notice>{error}</Notice>
         <button disabled={busy}>{busy ? 'Creando…' : 'Crear club'}</button>
       </form>

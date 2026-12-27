@@ -1,157 +1,134 @@
-import { useDeferredValue, useState, type FormEvent } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { Link, useMatch, useNavigate } from 'react-router-dom';
+import { ListContext } from '../features/accounts/ListContext';
+import { NewAccount } from '../features/accounts/NewAccount';
 import { useClub, useClubQuery } from '../features/auth/AuthContext';
-import { PersonFields, readPerson } from '../features/people/PersonFields';
+import { Needs, useAccess } from '../features/permissions/AccessContext';
 import { Dialog } from '../shared/components/Dialog';
-import { Empty, PageHeader } from '../shared/components/layout';
-import { Field, Loaded, Loading, Money, Notice, Table } from '../shared/components/ui';
-import { useAction, useKept } from '../shared/hooks/useQuery';
+import { FilterIcon, SearchIcon } from '../shared/components/icons';
+import { Empty, useTitle } from '../shared/components/layout';
+import { Split } from '../shared/components/Split';
+import { Field, Loading, Money, Notice } from '../shared/components/ui';
+import { useFilters, useListKeys, useNearEnd } from '../shared/hooks/useList';
+import { usePages } from '../shared/hooks/usePages';
+import { useAction } from '../shared/hooks/useQuery';
+import { useWide } from '../shared/hooks/useWide';
 import type { AccountRow, Category } from '../shared/types/api';
 import { saveFile } from '../shared/utils/download';
+import { plural } from '../shared/utils/format';
 
-const PAGE = 50;
-const STATUSES = [['', 'Todos'], ['IN_ARREARS', 'En mora'], ['WITH_DEBT', 'Con deuda'], ['UP_TO_DATE', 'Al día']] as const;
+const STATUSES = [['UP_TO_DATE', 'Al día'], ['WITH_DEBT', 'Con deuda'], ['IN_ARREARS', 'Con cuotas vencidas']] as const;
 
 export function AccountsPage() {
-  const { raw } = useClub();
-  const categories = useClubQuery<{ categories: Category[] }>('/categories');
-  // Los filtros viven en la dirección: al volver de una cuenta, la lista está como la dejaste.
-  const [params, setParams] = useSearchParams();
-  const [search, setSearch] = useState(params.get('buscar') ?? '');
-  const status = params.get('estado') ?? '';
-  const categoryId = params.get('categoria') ?? '';
-  const offset = Math.max(Number(params.get('desde')) || 0, 0);
-  const [adding, setAdding] = useState(false);
-  const { run, busy, error } = useAction();
-  const filters = new URLSearchParams();
-  if (search.trim()) filters.set('search', search.trim());
-  if (status) filters.set('status', status);
-  if (categoryId) filters.set('categoryId', categoryId);
-  const path = useDeferredValue(`/accounts?${filters}&limit=${PAGE}&offset=${offset}`);
-  const query = useKept(useClubQuery<{ total: number; accounts: AccountRow[] }>(path));
-  const set = (name: string, value: string) => setParams((current) => {
-    const next = new URLSearchParams(current);
-    if (value) next.set(name, value); else next.delete(name);
-    if (name !== 'desde') next.delete('desde');
-    return next;
-  }, { replace: true });
-  const filtered = filters.size > 0;
+  return <Needs permission="members.view"><Accounts /></Needs>;
+}
 
-  return (
+function Accounts() {
+  const { club, api, raw } = useClub();
+  const { can } = useAccess();
+  const { params, set, search, setSearch } = useFilters();
+  const wide = useWide();
+  const navigate = useNavigate();
+  const openId = useMatch('/cuentas/:id')?.params.id ?? null;
+  const categories = useClubQuery<{ categories: Category[] }>('/categories');
+  const [adding, setAdding] = useState(false);
+  const [filtering, setFiltering] = useState(false);
+  const exporting = useAction();
+  useTitle('Socios');
+  useListKeys(wide);
+
+  const filters = new URLSearchParams();
+  const status = STATUSES.find(([value]) => value === params.get('estado'))?.[0];
+  const text = params.get('buscar')?.trim();
+  if (text) filters.set('search', text);
+  if (status) filters.set('status', status);
+  if (params.get('categoria')) filters.set('categoryId', params.get('categoria')!);
+  const query = filters.toString();
+  const list = usePages<{ total: number; accounts: AccountRow[] }, AccountRow>({
+    key: `${club.id}:${query}`, load: (paging, signal) => api(`/accounts?${query}${query && '&'}${paging}`, { signal }),
+    items: (p) => p.accounts, next: (p, loaded) => (loaded < p.total ? `offset=${loaded}` : null),
+  });
+  const { page, rows, stale } = list;
+  const first = rows[0]?.id;
+  useEffect(() => {
+    if (wide && !openId && first && !stale) navigate({ pathname: `/cuentas/${first}`, search: params.toString() }, { replace: true });
+  }, [wide, openId, first, stale]); // eslint-disable-line react-hooks/exhaustive-deps -- solo al aparecer la primera fila
+  const end = useNearEnd(list.hasMore, wide, list.more);
+  const kept = new URLSearchParams(params);
+  kept.delete('socio');
+  const active = [status, params.get('categoria')].filter(Boolean).length;
+
+  const fields = (
     <>
-      <PageHeader title="Socios" actions={<>
-        <button type="button" onClick={() => setAdding(true)}>Agregar cuenta</button>
-        <Link className="button secondary" to="/importar">Importar planilla</Link>
-      </>}>
-        <p>Cada cuenta es un socio o un grupo familiar que paga junto.</p>
-      </PageHeader>
-      {adding && (
-        <Dialog title="Cuenta nueva" onClose={() => setAdding(false)}>
-          {categories.data ? <NewAccount categories={categories.data.categories} /> : categories.error ? <Notice>{categories.error}</Notice> : <Loading />}
-        </Dialog>
-      )}
-      {(filtered || query.data?.total !== 0) && <div className="filters">
-        <Field label="Buscar"><input type="search" placeholder="Nombre, apellido o DNI" value={search} onChange={(e) => { setSearch(e.target.value); set('buscar', e.target.value); }} /></Field>
-        <Field label="Categoría">
-          <select value={categoryId} onChange={(e) => set('categoria', e.target.value)}>
-            <option value="">Todas</option>
-            {categories.data?.categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-          </select>
-        </Field>
-        <fieldset>
-          <legend className="sr">Estado</legend>
-          <div className="segments">
-            {STATUSES.map(([value, label]) => (
-              <label key={value}><input type="radio" name="status" checked={status === value} onChange={() => set('estado', value)} />{label}</label>
-            ))}
-          </div>
-        </fieldset>
-      </div>}
-      <Notice>{error}</Notice>
-      <Loaded query={query}>
-        {({ total, accounts }) => total === 0 ? filtered ? (
-          <Empty title="Ninguna cuenta coincide" actions={<button type="button" className="secondary" onClick={() => { setSearch(''); setParams({}, { replace: true }); }}>Quitar filtros</button>}>
+      <Field label="Tipo de socio">
+        <select value={params.get('categoria') ?? ''} onChange={(e) => set({ categoria: e.target.value })}>
+          <option value="">Todos</option>{categories.data?.categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+        </select>
+      </Field>
+      <Field label="Estado">
+        <select value={status ?? ''} onChange={(e) => set({ estado: e.target.value })}>
+          <option value="">Todos</option>{STATUSES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+        </select>
+      </Field>
+    </>
+  );
+  const pane = (
+    <>
+      <header className="band slim">
+        <div className="search-line">
+          <label className="search"><SearchIcon /><span className="sr">Buscar por nombre, familia o DNI</span>
+            <input type="search" placeholder="Nombre o DNI" autoComplete="off" enterKeyHint="search" value={search} onChange={(e) => setSearch(e.target.value)} />
+          </label>
+          <button type="button" className="open-filters" onClick={() => setFiltering(true)}><FilterIcon />Filtros{active > 0 && ` (${active})`}</button>
+        </div>
+      </header>
+      {wide && <div className="filters-inline">{fields}</div>}
+      <div className="list-head">
+        <h1>Socios</h1>
+        {page && page.total > 0 && <p role="status"><b className="num">{plural(page.total, 'familia', 'familias')}</b></p>}
+        {can('members.edit') && <button type="button" className="link" onClick={() => setAdding(true)}>Agregar</button>}
+        {page && page.total > 0 && <button type="button" className="link" disabled={exporting.busy} onClick={() => void exporting.run(async () =>
+          saveFile(await (await raw(`/accounts/export.csv?${query}`)).blob(), 'socios.csv'))}>Bajar a Excel</button>}
+        <Notice>{exporting.error}</Notice>
+        {list.error && <Notice>{list.error} <button type="button" className="link" onClick={list.reload}>Reintentar</button></Notice>}
+        {!page && !list.error && <Loading label="Buscando socios…" />}
+        {page?.total === 0 && (query ? (
+          <Empty title="Nadie coincide con esa búsqueda" actions={<button type="button" className="secondary" onClick={() => { setSearch(''); set({ buscar: '', estado: '', categoria: '' }); }}>Quitar filtros</button>}>
             Probá con otra parte del nombre o con el DNI sin puntos.
           </Empty>
         ) : (
-          <Empty title="Todavía no hay socios" actions={<>
-            <Link className="button" to="/importar">Importar planilla</Link>
-            <button type="button" className="secondary" onClick={() => setAdding(true)}>Agregar uno a mano</button>
-          </>}>Si ya tienen un Excel, subilo como está.</Empty>
-        ) : (
-          <div className={query.stale ? 'stale' : undefined} aria-busy={query.stale}>
-            <div className="toolbar">
-              <p className="muted" role="status">{total} {total === 1 ? 'cuenta' : 'cuentas'}</p>
-              <button type="button" className="link" disabled={busy}
-                onClick={() => void run(async () => saveFile(await (await raw(`/accounts/export.csv?${filters}`)).blob(), 'cuentas.csv'))}>
-                Exportar a Excel (CSV)
-              </button>
-            </div>
-            <Table caption="Cuentas" clickable head={['Cuenta', { label: 'Socios', wideOnly: true }, { label: 'Estado', wideOnly: true }, { label: 'Deuda', money: true }]}>
-              {accounts.map((a) => (
-                <tr key={a.id}>
-                  <th scope="row">
-                    <Link to={`/cuentas/${a.id}`}>{a.name}</Link>
-                    <span className="narrow-only"><AccountStatus account={a} />{a.peopleCount > 1 && <small>{a.peopleCount} socios</small>}</span>
-                  </th>
-                  <td className="wide-only">{a.peopleCount}</td>
-                  <td className="wide-only"><AccountStatus account={a} /></td>
-                  <td className="num">{a.debtCents > 0 ? <Money cents={a.debtCents} strong /> : <span className="muted">Sin deuda</span>}</td>
-                </tr>
-              ))}
-            </Table>
-            {total > PAGE && (
-              <div className="pager">
-                <button type="button" className="secondary" disabled={offset === 0} onClick={() => set('desde', String(Math.max(offset - PAGE, 0) || ''))}>Anteriores</button>
-                <span className="muted">{offset + 1} a {Math.min(offset + PAGE, total)}</span>
-                <button type="button" className="secondary" disabled={offset + PAGE >= total} onClick={() => set('desde', String(offset + PAGE))}>Siguientes</button>
-              </div>
-            )}
-          </div>
-        )}
-      </Loaded>
+          <Empty title="Todavía no hay socios" actions={can('members.edit') && <Link className="button" to="/importar">Importar planilla</Link>}>Si ya tienen un Excel, subilo como está.</Empty>
+        ))}
+      </div>
+      <ol className={stale ? 'stale' : undefined} aria-busy={stale}>
+        {rows.map((a) => (
+          <li key={a.id} className="entry">
+            <Link className="person" to={{ pathname: `/cuentas/${a.id}`, search: kept.toString() }} data-id={a.id} aria-current={a.id === openId ? 'true' : undefined}>
+              <span>{a.name}</span>
+              {a.debtCents > 0 ? <Money cents={a.debtCents} /> : <span className="money">Al día</span>}
+              <span>{a.peopleNames || 'Sin socios activos'}</span>
+              <span>{a.debtCents > 0 ? a.overdueCents > 0 ? 'vencido' : 'por vencer' : a.creditCents > 0 ? 'con saldo a favor' : ''}</span>
+            </Link>
+          </li>
+        ))}
+      </ol>
+      {list.hasMore && <div className="more" ref={end}><button type="button" className="secondary" onClick={list.more}>Mostrar más, quedan {(page!.total - rows.length).toLocaleString('es-AR')}</button></div>}
+      <p className="keys"><kbd>/</kbd> buscar <kbd>↑</kbd><kbd>↓</kbd> recorrer{can('payments.record') && <> <kbd>P</kbd> registrar pago</>}</p>
     </>
   );
-}
-
-function AccountStatus({ account }: { account: AccountRow }) {
-  if (account.overdueCents > 0) return <span className="tag bad">En mora</span>;
-  if (account.creditCents > 0) return <span className="tag ok">Saldo a favor</span>;
-  return <span className="tag ok">Al día</span>;
-}
-
-function NewAccount({ categories }: { categories: Category[] }) {
-  const { api } = useClub();
-  const navigate = useNavigate();
-  const { run, busy, error } = useAction();
-  if (categories.length === 0) {
-    return (
-      <>
-        <p>Cada socio pertenece a una categoría, que define cuánto paga. Primero creá al menos una.</p>
-        <Link className="button" to="/categorias">Crear categoría</Link>
-      </>
-    );
-  }
-  function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const form = new FormData(event.currentTarget);
-    void run(async () => {
-      const { id } = await api<{ id: string }>('/accounts', {
-        method: 'POST', body: { phone: form.get('phone'), email: form.get('email'), people: [readPerson(form)] },
-      });
-      navigate(`/cuentas/${id}`);
-    });
-  }
   return (
-    <form className="form" onSubmit={submit}>
-      <p className="muted">Cargá el titular. Si es un grupo familiar, después sumás al resto en la misma cuenta.</p>
-      <PersonFields categories={categories} />
-      <div className="grid">
-        <Field label="Teléfono" hint="Con código de área, para WhatsApp."><input name="phone" type="tel" maxLength={50} /></Field>
-        <Field label="Email (opcional)"><input name="email" type="email" maxLength={200} /></Field>
-      </div>
-      <Notice>{error}</Notice>
-      <div className="dialog-actions"><button disabled={busy}>{busy ? 'Guardando…' : 'Guardar cuenta'}</button></div>
-    </form>
+    <ListContext.Provider value={{ base: '/cuentas', label: 'Socios', search: kept.toString(), changed: list.reload }}>
+      <Split openId={openId} list={pane} empty="Elegí una familia de la lista para ver su libreta." />
+      {adding && (
+        <Dialog title="Agregar un socio" onClose={() => setAdding(false)}>
+          {categories.data ? <NewAccount categories={categories.data.categories} saved={() => { setAdding(false); list.reload(); }} /> : categories.error ? <Notice>{categories.error}</Notice> : <Loading />}
+        </Dialog>
+      )}
+      {filtering && (
+        <Dialog title="Filtros" onClose={() => setFiltering(false)}>
+          <div className="form">{fields}<button type="button" className="wide" onClick={() => setFiltering(false)}>{stale || !page ? 'Ver resultados' : `Ver ${plural(page.total, 'familia', 'familias')}`}</button></div>
+        </Dialog>
+      )}
+    </ListContext.Provider>
   );
 }

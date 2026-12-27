@@ -28,7 +28,7 @@ export function ConnectPage() {
     <>
       <PageHeader title="Conectar Mercado Pago" />
       {result ? <Notice kind={result.ok ? 'ok' : 'bad'}>{result.text}</Notice> : <><p>Conectando la cuenta…</p><Loading label="Conectando la cuenta…" /></>}
-      {result && <div className="row"><Link className="button" to="/">Ir al inicio</Link><Link className="button secondary" to="/club">Ver la configuración</Link></div>}
+      {result && <div className="row"><Link className="button" to="/">Ir al inicio</Link><Link className="button secondary" to="/club/configuracion">Ver la configuración</Link></div>}
     </>
   );
 }
