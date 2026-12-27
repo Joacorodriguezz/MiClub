@@ -26,7 +26,8 @@ concurrency:
 jobs:
   e2e:
     name: Recorrido en el navegador
-    runs-on: ubuntu-latest
+    # Fijado: `ubuntu-latest` ya es 26.04 y el Playwright del repo (1.59) no lo soporta.
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
       COMPOSE_PROJECT_NAME: miclub
