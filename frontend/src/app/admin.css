@@ -393,7 +393,7 @@ dl.data { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--
   .keys { display: block; position: sticky; bottom: 0; margin: 0; padding: 9px 18px; border-top: 1px solid var(--linea); background: #fff; font-size: 14px; }
   .keys kbd { margin-left: 8px; padding: 0 6px; border: 1.5px solid var(--tinta); border-radius: 4px; font: 700 13px Chivo; }
   .selection { inset: auto auto 0 200px; width: calc((100vw - 200px) * 11 / 23); }
-  .choosing .keys { bottom: 68px; }
+  .choosing .keys { display: none; }
   .record > .band { margin: 0 calc(-1 * var(--lado)); padding-block: 20px 10px; border: 0; background: none; color: var(--tinta); }
   .record > .band h1 { font-size: 2.25rem; }
   .record > .band .back { display: none; }
@@ -410,6 +410,7 @@ dl.data { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--
   .member .nav a { flex: 0 1 180px; justify-content: center; min-height: 0; border-top: 5px solid transparent; }
   .member .nav [aria-current] { border-color: var(--tinta); background: none; color: inherit; }
   .member { --pie: 68px; }
+  .member .page .family { margin: 0 -36px; }
   .member .page > .band { margin: 0 -36px; padding: 18px 36px 22px; border-bottom: 6px solid var(--segundo); background: var(--club); color: var(--sobre-club); }
 }
 
