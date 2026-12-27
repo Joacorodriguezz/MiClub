@@ -31,6 +31,9 @@ export interface BillLine {
   disciplineId: string | null;
   enrollmentId: string | null;
   baseCents: bigint;
+  /** Para desempatar de forma fija (`YYYY-MM-DD`): nacimiento del socio e inicio de esta inscripción. Null si no se sabe. */
+  birthDate?: string | null;
+  startedOn?: string | null;
 }
 
 export type MultiDisciplineRule = DiscountValue & { id: string; kind: 'MULTI_DISCIPLINE' };
@@ -99,8 +102,15 @@ export interface DiscountInput {
   stack: boolean;
 }
 
+/** Fecha ausente al final: quien no tiene dato no gana el desempate. */
+const compareDate = (a: string | null | undefined, b: string | null | undefined) =>
+  a === b ? 0 : !a ? 1 : !b ? -1 : a < b ? -1 : 1;
+
+/** Con la misma cuota paga completa la inscripción más antigua (regla escrita, nunca por id). La clave solo cierra el desempate. */
 const byBaseDesc = (a: BillLine, b: BillLine) =>
-  a.baseCents === b.baseCents ? a.key.localeCompare(b.key) : a.baseCents > b.baseCents ? -1 : 1;
+  a.baseCents === b.baseCents
+    ? compareDate(a.startedOn, b.startedOn) || a.key.localeCompare(b.key)
+    : a.baseCents > b.baseCents ? -1 : 1;
 
 /**
  * Calcula los descuentos de cada cuota. Devuelve solo las cuotas con algún descuento.
@@ -108,7 +118,7 @@ const byBaseDesc = (a: BillLine, b: BillLine) =>
  * - Multidisciplina: un socio con dos o más cuotas de disciplina en el período paga completa
  *   la más cara; las demás reciben el descuento.
  * - Hermano: entre los socios de una cuenta con cuota de disciplina, paga completo el de mayor
- *   cuota; los demás reciben el descuento sobre cada una de sus cuotas de disciplina. Con
+ *   cuota (a igual cuota, el mayor; a igual fecha de nacimiento, el que se inscribió primero); los demás reciben el descuento sobre cada una de sus cuotas de disciplina. Con
  *   alcance `SAME_DISCIPLINE` el grupo es cuenta + disciplina: solo cuentan los hermanos que
  *   practican la misma.
  * - Beca: sobre las cuotas del socio (todas o las de una disciplina).
@@ -155,7 +165,11 @@ export function computeDiscounts(input: DiscountInput): Map<string, AppliedDisco
       const total = (lines: BillLine[]) => lines.reduce((acc, l) => acc + l.baseCents, 0n);
       const ranked = [...perPerson.entries()].sort(([idA, a], [idB, b]) => {
         const diff = total(b) - total(a);
-        return diff === 0n ? idA.localeCompare(idB) : diff > 0n ? 1 : -1;
+        if (diff !== 0n) return diff > 0n ? 1 : -1;
+        // Misma cuota total: paga completo el mayor (nace antes); si nacieron el mismo día, el que se inscribió primero.
+        const born = (ls: BillLine[]) => ls.map((l) => l.birthDate).find((v) => v) ?? null;
+        const first = (ls: BillLine[]) => ls.map((l) => l.startedOn).filter((v): v is string => Boolean(v)).sort()[0] ?? null;
+        return compareDate(born(a), born(b)) || compareDate(first(a), first(b)) || idA.localeCompare(idB);
       });
       for (const [, lines] of ranked.slice(1)) {
         for (const line of lines) {

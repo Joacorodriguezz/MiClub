@@ -400,7 +400,8 @@ describe('correcciones de la revisión de disciplinas', () => {
       await upsertDiscountRule(tx, c.orgId, 'SIBLING', { valueType: 'PERCENT', percentBp: 2_000, siblingScope: 'FAMILY' }, c.userId);
     });
     const f = await fam(c, w, 'Anula', [{ first: 'Uno', birth: '2014-06-01' }, { first: 'Dos', birth: '2015-02-01' }]);
-    const [uno, dos] = f.people.map((p) => p.id) as [string, string];
+    // `fam` devuelve los integrantes por nombre: primero "Dos" (nacido en 2015), después "Uno" (2014, el mayor).
+    const [dos, uno] = f.people.map((p) => p.id) as [string, string];
     await enrollIn(c, uno, w.futbol, w.liga, '2026-04-01');
     const apr = await period(c, 4);
     await issue(c, apr);
@@ -413,7 +414,7 @@ describe('correcciones de la revisión de disciplinas', () => {
     const voleyDeUno = plan.items.find((i) => i.personId === uno && i.disciplineId === w.voley)!;
     const voleyDeDos = plan.items.find((i) => i.personId === dos && i.disciplineId === w.voley)!;
     // La de fútbol de Uno está anulada: vóley es la única disciplina que paga Uno, así que no hay descuento
-    // por dos disciplinas, y el hermano que paga más (Uno, 15.000 de vóley) paga completo.
+    // por dos disciplinas, y con la misma cuota paga completo el mayor (Uno).
     expect(voleyDeUno.discounts).toEqual([]);
     expect(voleyDeDos.discounts.map((d) => d.kind)).toEqual(['SIBLING']);
   });
