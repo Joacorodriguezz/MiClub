@@ -13,6 +13,7 @@ import {
   createBillingPeriod,
   issueBillingPeriod,
   listBillingPeriods,
+  periodTotals,
   PERIOD_YEAR_MAX,
   PERIOD_YEAR_MIN,
 } from './billing-periods.service';
@@ -40,6 +41,9 @@ const adjustment = z.object({
  * tienen timeout propio; el resto usa el valor por defecto.
  */
 export const ISSUE_TRANSACTION_TIMEOUT_MS = 60_000;
+
+/** Meses emitidos, del más nuevo al más viejo, en los que se busca si quedó alguien sin cuota. */
+const INCOMPLETE_LOOKBACK = 12;
 
 function body(req: Request): Record<string, unknown> {
   return typeof req.body === 'object' && req.body !== null ? req.body : {};
@@ -86,9 +90,30 @@ export function createFinanceRouter(auth?: SessionAuth): Router {
 
   router.get(
     '/billing-periods',
-    tenantRoute(auth, 'finance.view', async ({ organizationId, run }) => ({
-      billingPeriods: (await run((tx) => listBillingPeriods(tx, organizationId))).map(serializeBillingPeriod),
+    tenantRoute(auth, 'finance.view', ({ organizationId, run }) => run(async (tx) => {
+      const totals = await periodTotals(tx, organizationId);
+      const none = { feeCount: 0, issuedCents: 0n, collectedCents: 0n, outstandingCents: 0n };
+      return {
+        billingPeriods: (await listBillingPeriods(tx, organizationId)).map((p) => ({ ...serializeBillingPeriod(p), ...(totals.get(p.id) ?? none) })),
+      };
     })),
+  );
+
+  // Meses ya emitidos en los que falta emitir alguna cuota (alguien se sumó después). Va aparte de la lista porque
+  // recalcula cada mes desde el padrón: la lista se ve enseguida y esto llega un momento después.
+  router.get(
+    '/billing-periods/incomplete',
+    tenantRoute(auth, 'billing.issue', ({ organizationId, run }) => run(async (tx) => {
+      const issued = (await listBillingPeriods(tx, organizationId)).filter((p) => p.status === 'ISSUED').slice(0, INCOMPLETE_LOOKBACK);
+      const incomplete: { id: string; missingCount: number }[] = [];
+      for (const { id } of issued) {
+        const plan = (await billingModeOf(tx, organizationId, id)) === 'DISCIPLINES'
+          ? await planDisciplineFees(tx, organizationId, id)
+          : await previewFees(tx, organizationId, id);
+        if (plan.items.length > 0 || plan.categoriesWithoutPrice.length > 0) incomplete.push({ id, missingCount: plan.items.length });
+      }
+      return { incomplete };
+    }, { timeoutMs: ISSUE_TRANSACTION_TIMEOUT_MS })),
   );
 
   router.post(

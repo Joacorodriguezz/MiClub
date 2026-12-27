@@ -293,7 +293,7 @@ test('cada persona del equipo ve solo lo que el dueño le dio, y el cambio rige 
     await login(page, OWNER);
     await expect(page).toHaveURL(/\/$/);
     await page.goto('/club/equipo');
-    const row = page.getByRole('listitem').filter({ hasText: COLLECTOR });
+    const row = page.getByRole('row').filter({ hasText: COLLECTOR });
     await row.getByRole('button', { name: 'Permisos' }).click();
     const dialog = page.getByRole('dialog');
     await expect(dialog.getByRole('checkbox', { name: /Avisar deudores/ })).toBeChecked();
@@ -462,9 +462,9 @@ test('un club nuevo se arma de cero: precios, disciplina, planilla, inscripción
 
   // Quien lo invitó lo saca del equipo: la demo queda como estaba.
   await page.reload();
-  await page.getByRole('listitem').filter({ hasText: invited }).getByRole('button', { name: 'Quitar' }).click();
+  await page.getByRole('row').filter({ hasText: invited }).getByRole('button', { name: 'Quitar' }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Quitar' }).click();
-  await expect(page.getByRole('listitem').filter({ hasText: invited })).toHaveCount(0);
+  await expect(page.getByRole('row').filter({ hasText: invited })).toHaveCount(0);
 });
 
 test('el QR del carnet: sin sesión pide ingresar y vuelve; el equipo ve si está al día y un socio no ve nada', async ({ page, browser }) => {
@@ -604,7 +604,7 @@ test.describe('club grande', () => {
     await expect(page.getByRole('status').filter({ hasText: /deben? \$/ })).toContainText(total!);
 
     await page.goto('/club/actividad');
-    const entries = page.locator('#contenido .rows > li');
+    const entries = page.locator('#contenido tbody tr');
     await expect(entries).toHaveCount(30);
     await page.getByRole('button', { name: 'Ver más' }).click();
     await expect.poll(() => entries.count()).toBeGreaterThan(30);

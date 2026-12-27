@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { currentSeason, discountText, disciplineSummary, missingYears, monthsText, nextYears, parsePercent, percentText, readDiscount, scholarshipText, yearsText } from './sports.ts';
+import { currentSeason, discountText, missingYears, monthsText, nextYears, parsePercent, percentText, readDiscount, scholarshipText, yearsText } from './sports.ts';
 
 test('los meses de cobro se leen de corrido', () => {
   assert.equal(monthsText(null), 'todo el año');
@@ -43,5 +43,4 @@ test('un descuento se dice como lo diría el tesorero', () => {
   assert.equal(scholarshipText({ valueType: 'PERCENT', percentBp: 10000, fixedCents: null, disciplineName: null }), 'no paga nada');
   assert.equal(scholarshipText({ valueType: 'PERCENT', percentBp: 2500, fixedCents: null, disciplineName: 'Fútbol' }), '25 % menos en Fútbol');
   assert.equal(readDiscount('FIXED', '0'), null);
-  assert.equal(disciplineSummary({ id: '1', name: 'Vóley', activeEnrollments: 1, leagues: [] }), '1 inscripto. Falta la liga');
 });

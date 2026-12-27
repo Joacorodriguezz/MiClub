@@ -2,57 +2,70 @@ import { useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { useClub, useClubQuery } from '../features/auth/AuthContext';
 import { Dialog } from '../shared/components/Dialog';
-import { Empty, PageHeader } from '../shared/components/layout';
-import { Field, Loaded, Money, Notice, Section } from '../shared/components/ui';
+import { Empty, MORE, PageHeader } from '../shared/components/layout';
+import { Field, Loaded, Money, Notice, Table } from '../shared/components/ui';
 import { useAction } from '../shared/hooks/useQuery';
-import type { FeePreview, Period } from '../shared/types/api';
+import type { FeePreview, Period, PeriodRow } from '../shared/types/api';
 import { capital, day, periodName, pesos, plural, today } from '../shared/utils/format';
 
-const STATUS = { OPEN: 'Sin emitir', ISSUED: 'Emitida', CLOSED: 'Cerrada' };
-
 export function PeriodsPage() {
-  const query = useClubQuery<{ billingPeriods: Period[] }>('/billing-periods');
+  const query = useClubQuery<{ billingPeriods: PeriodRow[] }>('/billing-periods');
+  // Llega después de la lista: hay que recorrer el padrón mes por mes.
+  const incomplete = useClubQuery<{ incomplete: { id: string; missingCount: number }[] }>('/billing-periods/incomplete');
   const settings = useClubQuery<{ dueDay: number }>('/organization');
   const [selected, setSelected] = useState<Period | null>(null);
   const [done, setDone] = useState('');
+  const [preparing, setPreparing] = useState(false);
   const review = (period: Period) => { setDone(''); setSelected(period); };
-  // Falta el mes en curso: es lo primero. Si ya está, preparar el que viene queda al final.
+  // Falta el mes en curso: es lo primero. Si ya está, preparar otro queda detrás de un botón.
   const prepared = query.data?.billingPeriods.some((p) => `${p.year}-${String(p.month).padStart(2, '0')}` === today().slice(0, 7)) ?? false;
   const newPeriod = settings.data && query.data ? (
-    <NewPeriod key={query.data.billingPeriods.length} dueDay={settings.data.dueDay} periods={query.data.billingPeriods} created={(period) => { query.reload(); review(period); }} />
+    <NewPeriod key={query.data.billingPeriods.length} dueDay={settings.data.dueDay} periods={query.data.billingPeriods} created={(period) => { setPreparing(false); query.reload(); review(period); }} />
   ) : <Notice>{settings.error}</Notice>;
   return (
     <>
-      <PageHeader title="Cuotas del mes" back={{ to: '/club', label: 'El club' }}>
-        <p>Una vez por mes: abrís el mes, revisás a quiénes se les cobra y emitís.</p>
-      </PageHeader>
+      <PageHeader title="Cuotas" back={MORE} actions={prepared && <button type="button" className="secondary" onClick={() => { setDone(''); setPreparing(true); }}>Preparar otro mes</button>} />
       <Notice kind="ok">{done && <>{done} <Link to="/deudores">Ver deudores</Link></>}</Notice>
       {!prepared && newPeriod}
-      <Section title="Meses">
-        <Loaded query={query}>
-          {({ billingPeriods }) => billingPeriods.length === 0 ? <Empty title="Todavía no hay cuotas">Empezá por el mes que querés cobrar. Abrirlo no le cobra a nadie.</Empty> : (
-            <ul className="rows">
-              {billingPeriods.map((p) => (
-                <li key={p.id} className="line">
-                  <div><b>{capital(periodName(p))}</b>{p.status !== 'ISSUED' && <> <span className="tag">{STATUS[p.status]}</span></>}<small>{p.dueDate < today() ? 'Venció' : 'Vence'} el {day(p.dueDate)}</small></div>
-                  {p.status !== 'CLOSED' && (
-                    <button type="button" className={p.status === 'OPEN' ? undefined : 'link'} onClick={() => review(p)}>
-                      {p.status === 'OPEN' ? 'Revisar y emitir' : 'Emitir las que faltan'}
-                    </button>
-                  )}
-                </li>
-              ))}
-            </ul>
-          )}
-        </Loaded>
-      </Section>
-      {prepared && <div className="section">{newPeriod}</div>}
+      <Loaded query={query}>
+        {({ billingPeriods }) => billingPeriods.length === 0 ? <Empty title="Todavía no hay cuotas">Empezá por el mes que querés cobrar. Prepararlo no le cobra a nadie: antes de emitir ves a quiénes y cuánto.</Empty> : (
+          <Table stack caption="Cuotas por mes" head={['Mes', 'Vence', { label: 'Cuotas', money: true }, { label: 'Emitido', money: true }, { label: 'Cobrado', money: true }, { label: 'Falta', money: true }, '']}>
+            {billingPeriods.map((p) => (
+              <Month key={p.id} period={p} missing={incomplete.data?.incomplete.find((i) => i.id === p.id)?.missingCount} review={() => review(p)} />
+            ))}
+          </Table>
+        )}
+      </Loaded>
+      {preparing && newPeriod && <Dialog title="Preparar otro mes" onClose={() => setPreparing(false)}>{newPeriod}</Dialog>}
       {selected && (
         <Dialog title={`Emitir cuota de ${periodName(selected)}`} onClose={() => setSelected(null)}>
-          <Issue period={selected} issued={(text) => { setDone(text); setSelected(null); query.reload(); }} />
+          <Issue period={selected} issued={(text) => { setDone(text); setSelected(null); query.reload(); incomplete.reload(); }} />
         </Dialog>
       )}
     </>
+  );
+}
+
+/** Un mes. `missing`: cuotas que faltan emitir en un mes ya emitido; sin definir, no falta ninguna. */
+function Month({ period: p, missing, review }: { period: PeriodRow; missing?: number; review: () => void }) {
+  const open = p.status === 'OPEN';
+  return (
+    <tr>
+      <th scope="row" className="name">{capital(periodName(p))}{open && <> <span className="tag wait">Sin emitir</span></>}</th>
+      <td className="off-phone">{day(p.dueDate)}</td>
+      {open ? <><td className="num off-phone">–</td><td className="num off-phone">–</td><td className="num off-phone">–</td><td className="num off-phone">–</td></> : (
+        <>
+          <td className="num off-phone">{p.feeCount.toLocaleString('es-AR')}</td>
+          <td className="num off-phone"><Money cents={p.issuedCents} /></td>
+          <td className="num under full"><span className="unit">Cobrado </span><Money cents={p.collectedCents} /><span className="unit"> de {pesos(p.issuedCents)}</span></td>
+          <td className="num main"><span className="unit">Falta </span><Money cents={p.outstandingCents} strong={p.outstandingCents > 0} /></td>
+        </>
+      )}
+      <td className="act">
+        {open && <button type="button" className="link" onClick={review}>Revisar y emitir<span className="sr"> {periodName(p)}</span></button>}
+        {missing !== undefined && <button type="button" className="link" onClick={review}>{missing > 0 ? `Emitir ${missing === 1 ? 'la que falta' : `las ${missing.toLocaleString('es-AR')} que faltan`}` : 'Falta un precio'}<span className="sr"> de {periodName(p)}</span></button>}
+      </td>
+    </tr>
   );
 }
 
@@ -149,14 +162,11 @@ function NewPeriod({ dueDay, periods, created }: { dueDay: number; periods: Peri
     });
   }
   return (
-    <section className="sheet" aria-labelledby="abrir-mes">
-      <h2 id="abrir-mes" style={{ marginBottom: 'var(--e3)' }}>{periods.length === 0 ? 'Preparar el primer mes' : 'Preparar otro mes'}</h2>
-      <form className="inline" onSubmit={submit}>
+      <form className="inline sheet" onSubmit={submit}>
         <Field label="Mes"><input type="month" required pattern="\d{4}-\d{2}" value={month} onChange={(e) => setMonth(e.target.value)} /></Field>
         <Field label="Vence"><input key={dueDate} name="dueDate" type="date" required defaultValue={dueDate} /></Field>
-        <button className={periods.length > 0 ? 'secondary' : undefined} disabled={busy}>{number ? `Preparar ${periodName({ year, month: number })}` : 'Preparar mes'}</button>
+        <button disabled={busy}>{number ? `Preparar ${periodName({ year, month: number })}` : 'Preparar mes'}</button>
         <Notice>{error}</Notice>
       </form>
-    </section>
   );
 }

@@ -6,6 +6,7 @@ import { createBillingPeriod } from '../modules/finance/billing-periods.service'
 import { issueDisciplineFees } from '../modules/finance/discipline-billing.service';
 import { allocateOpenBalances } from '../modules/finance/ledger.service';
 import { setDisciplinePrice, upsertDiscountRule } from '../modules/finance/pricing.service';
+import { addTransfers } from '../modules/payments/transfers.service';
 import { createCategory } from '../modules/people/people.service';
 import { addEquivalence, confirmEquivalences, createDiscipline, createLeague, createSeason } from '../modules/sports/sports.service';
 import { todayInArgentina } from '../shared/utils/dates';
@@ -303,11 +304,10 @@ export async function seedLargeClub(
         promisedOn: day(thisYear, thisMonth, Number(today.slice(8, 10)) + (i % 2 === 0 ? -2 : 4)),
       })),
     });
-    await tx.transfer.createMany({
-      data: [['TRANSF DE GOMEZ LUIS', 1_900_000n], ['TRANSFERENCIA CTA PROPIA 0021', 1_400_000n], ['ACREDITACION R BENITEZ', 2_200_000n]].map(([description, amountCents], i) => ({
-        id: id(), organizationId, externalReference: `gran-sur-${i + 1}`, description: description as string, amountCents: amountCents as bigint, occurredOn: day(thisYear, thisMonth, Math.max(Number(today.slice(8, 10)) - i, 1)),
-      })),
-    });
+    // Igual que al cargarlas en la app: quedan en la cola para sugerir de quién es cada una.
+    await addTransfers(tx, organizationId, [['TRANSF DE GOMEZ LUIS', 1_900_000n], ['TRANSFERENCIA CTA PROPIA 0021', 1_400_000n], ['ACREDITACION R BENITEZ', 2_200_000n]].map(([description, amountCents], i) => ({
+        externalReference: `gran-sur-${i + 1}`, description: description as string, amountCents: amountCents as bigint, occurredOn: day(thisYear, thisMonth, Math.max(Number(today.slice(8, 10)) - i, 1)),
+    })));
   });
 
   // El seed deja las tablas sin estadísticas: sin esto, la primera consulta de deudores de la demo puede tardar minutos.

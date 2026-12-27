@@ -14,4 +14,3 @@ export const InfoIcon = /* @__PURE__ */ icon(<><circle cx="12" cy="12" r="9" /><
 export const CloseIcon = /* @__PURE__ */ icon(<path d="M6 6l12 12M18 6 6 18" />);
 export const ChevronIcon = /* @__PURE__ */ icon(<path d="m9 5 7 7-7 7" />);
 export const BackIcon = /* @__PURE__ */ icon(<path d="m15 5-7 7 7 7" />);
-export const FileIcon = /* @__PURE__ */ icon(<path d="M6 3h8l5 5v13H6zM14 3v5h5M9.5 13h6M9.5 17h6" />);

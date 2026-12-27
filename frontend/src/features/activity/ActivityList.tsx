@@ -1,5 +1,5 @@
 import { useClub } from '../auth/AuthContext';
-import { Loading, Notice } from '../../shared/components/ui';
+import { Loading, Notice, Table } from '../../shared/components/ui';
 import { usePages } from '../../shared/hooks/usePages';
 import { moment } from '../../shared/utils/format';
 import { describe, type AuditEntry } from './activity';
@@ -19,9 +19,15 @@ export function Activity() {
   if (rows.length === 0) return <p>Todavía no hay actividad.</p>;
   return (
     <>
-      <ul className="rows">
-        {rows.map((e) => <li key={e.id}>{describe(e)}<small className="num">{moment(e.at)}{e.by ? `, ${e.by}` : ', automático'}</small></li>)}
-      </ul>
+      <Table stack caption="Actividad" head={['Qué pasó', 'Quién', 'Cuándo']}>
+        {rows.map((e) => (
+          <tr key={e.id}>
+            <td className="name full">{describe(e)}</td>
+            <td className="under">{e.by ?? 'Automático'}</td>
+            <td className="side nowrap">{moment(e.at)}</td>
+          </tr>
+        ))}
+      </Table>
       <Notice>{error}</Notice>
       {hasMore && <p><button type="button" className="secondary" onClick={more}>Ver más</button></p>}
     </>

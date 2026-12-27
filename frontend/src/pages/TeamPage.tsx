@@ -7,8 +7,8 @@ import { useAccess } from '../features/permissions/AccessContext';
 import { CatalogLoaded, PermissionPicker, useCatalog } from '../features/permissions/PermissionPicker';
 import { sameSet } from '../features/permissions/permissions';
 import { Confirm, Dialog } from '../shared/components/Dialog';
-import { PageHeader } from '../shared/components/layout';
-import { Field, Loaded, Notice, Section } from '../shared/components/ui';
+import { PageHeader, SETTINGS } from '../shared/components/layout';
+import { Field, Loaded, Notice, Section, Table } from '../shared/components/ui';
 import { useAction } from '../shared/hooks/useQuery';
 import type { Invitation, InvitationCreated, Role } from '../shared/types/api';
 import { day } from '../shared/utils/format';
@@ -18,7 +18,7 @@ export function TeamPage() {
   const { role, permissions } = useAccess();
   return (
     <>
-      <PageHeader title={role === 'OWNER' ? 'Equipo y permisos' : 'Tus permisos'} back={{ to: '/club', label: 'El club' }} />
+      <PageHeader title={role === 'OWNER' ? 'Equipo y permisos' : 'Tus permisos'} back={SETTINGS} />
       <div className="section">{role === 'OWNER' ? <Members /> : <MyPermissions permissions={permissions} />}</div>
     </>
   );
@@ -55,17 +55,19 @@ function StaffInvitations({ catalog }: { catalog: ReturnType<typeof useCatalog> 
       {created && !created.link && <Notice kind="ok">Invitación enviada a {created.email}.</Notice>}
       <Loaded query={query}>
         {({ invitations }) => invitations.length > 0 ? (
-          <ul className="rows">
+          <Table stack caption="Invitaciones pendientes" head={['Email', { label: 'Permisos', money: true }, 'Vence', '']}>
             {invitations.map((i) => (
-              <li key={i.id} className="line">
-                <span>{i.email} <span className="tag wait">Invitación pendiente</span><small>Vence el {day(i.expiresAt)}. {i.permissions?.length ?? 0} {i.permissions?.length === 1 ? 'permiso' : 'permisos'}.</small></span>
-                <span className="row">
+              <tr key={i.id}>
+                <th scope="row" className="name full">{i.email}</th>
+                <td className="num under full">{i.permissions?.length ?? 0}<span className="unit"> {i.permissions?.length === 1 ? 'permiso' : 'permisos'}</span></td>
+                <td className="under full"><span className="unit">Vence el </span>{day(i.expiresAt)}</td>
+                <td className="act">
                   <button type="button" className="link" onClick={() => setShown(shown === i.id ? null : i.id)}>Ver link</button>
                   <button type="button" className="link" disabled={busy} onClick={() => void run(async () => { await api(`/members/invitations/${i.id}`, { method: 'DELETE' }); query.reload(); })}>Cancelar</button>
-                </span>
-              </li>
+                </td>
+              </tr>
             ))}
-          </ul>
+          </Table>
         ) : <p>No hay invitaciones pendientes.</p>}
       </Loaded>
       {shown && <LinkOf path={`/members/invitations/${shown}/link`} />}
@@ -87,23 +89,22 @@ function Members() {
     <Section title="Quiénes administran">
       <Loaded query={query}>
         {({ members }) => (
-          <ul className="rows">
+          <Table stack caption="Equipo" head={['Email', 'Rol', 'Permisos', '']}>
             {members.map((m) => (
-              <li key={m.id} className="line">
-                <span>
-                  {m.email} <span className="tag">{roleLabel(m.role)}</span>
-                  <small>{m.role === 'OWNER' ? 'Puede hacer todo.' : `${m.permissions.length} de ${catalog.data?.permissions.length ?? '…'} permisos`}</small>
-                </span>
-                {m.role !== 'OWNER' && (
-                  <span className="row">
-                    <button type="button" className="secondary" onClick={() => { setDone(''); setEditing(m); }}>Permisos</button>
+              <tr key={m.id}>
+                <th scope="row" className="name full">{m.email}</th>
+                <td className="under full">{roleLabel(m.role)}</td>
+                <td className="under full">{m.role === 'OWNER' ? 'Todos' : `${m.permissions.length} de ${catalog.data?.permissions.length ?? '…'}`}<span className="unit">{m.role === 'OWNER' ? ' los permisos' : ' permisos'}</span></td>
+                <td className="act">{m.role !== 'OWNER' && (
+                  <>
+                    <button type="button" className="link" onClick={() => { setDone(''); setEditing(m); }}>Permisos</button>
                     <Confirm label="Quitar" title={`Quitar a ${m.email}`} question="Pierde el acceso en el momento. Lo que hizo queda en la actividad." disabled={busy}
                       onConfirm={() => void run(async () => { await api(`/members/${m.id}`, { method: 'DELETE' }); query.reload(); })} />
-                  </span>
-                )}
-              </li>
+                  </>
+                )}</td>
+              </tr>
             ))}
-          </ul>
+          </Table>
         )}
       </Loaded>
       <Notice kind="ok">{done}</Notice>

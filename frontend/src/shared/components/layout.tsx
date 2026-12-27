@@ -13,7 +13,7 @@ export function useTitle(title: string) {
 
 /** Encabezado de pantalla: título, una línea de contexto y las acciones a la derecha. */
 export function PageHeader({ title, back, actions, children }: {
-  title: string; back?: { to: string; label: string }; actions?: ReactNode; children?: ReactNode;
+  title: string; back?: BackTo; actions?: ReactNode; children?: ReactNode;
 }) {
   useTitle(title);
   return (
@@ -24,7 +24,13 @@ export function PageHeader({ title, back, actions, children }: {
   );
 }
 
-export const Back = ({ to, label }: { to: string; label: string }) => <Link className="back" to={to} aria-label={`Volver a ${label}`}><BackIcon size={18} />{label}</Link>;
+interface BackTo { to: string; label: string; phoneOnly?: boolean }
+
+/** Pantallas que en la computadora están en el menú: volver solo hace falta en el celular. */
+export const MORE: BackTo = { to: '/club', label: 'Más', phoneOnly: true };
+export const SETTINGS: BackTo = { to: '/club', label: 'Configuración' };
+
+export const Back = ({ to, label, phoneOnly }: BackTo) => <Link className={phoneOnly ? 'back narrow-only' : 'back'} to={to} aria-label={`Volver a ${label}`}><BackIcon size={18} />{label}</Link>;
 
 /** Pantalla o lista sin datos: dice qué falta y qué hacer. */
 export function Empty({ title, children, actions }: { title: string; children?: ReactNode; actions?: ReactNode }) {

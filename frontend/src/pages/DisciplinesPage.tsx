@@ -3,11 +3,10 @@ import { Link, useNavigate } from 'react-router-dom';
 import { useClub, useClubQuery } from '../features/auth/AuthContext';
 import { useAccess } from '../features/permissions/AccessContext';
 import { SeasonForm } from '../features/sports/forms';
-import { disciplineSummary, type Discipline, type Season } from '../features/sports/sports';
+import { listed, type Discipline, type Season } from '../features/sports/sports';
 import { Dialog } from '../shared/components/Dialog';
-import { ChevronIcon } from '../shared/components/icons';
-import { Done, Empty, PageHeader } from '../shared/components/layout';
-import { Field, Loaded, Notice, Section } from '../shared/components/ui';
+import { Done, Empty, MORE, PageHeader } from '../shared/components/layout';
+import { Field, Loaded, Notice, Section, Table } from '../shared/components/ui';
 import { useAction } from '../shared/hooks/useQuery';
 import { day } from '../shared/utils/format';
 
@@ -21,17 +20,23 @@ export function DisciplinesPage() {
   const [done, setDone] = useState('');
   return (
     <>
-      <PageHeader title="Disciplinas" back={{ to: '/club', label: 'El club' }} actions={manage && <button type="button" onClick={() => { setDone(''); setAdding(true); }}>Agregar disciplina</button>}>
-        <p>Cada disciplina tiene su precio, sus ligas y sus categorías por edad. A cada socio se lo anota desde su ficha.</p>
+      <PageHeader title="Disciplinas" back={MORE} actions={manage && <button type="button" onClick={() => { setDone(''); setAdding(true); }}>Agregar disciplina</button>}>
+        <p>A cada socio se lo anota desde su ficha.</p>
       </PageHeader>
       <Done>{done}</Done>
       <Loaded query={disciplines}>
         {({ disciplines: list }) => list.length === 0 ? (
           <Empty title="Todavía no hay disciplinas">Si el club cobra una sola cuota para todos, no hace falta cargarlas. Si cobra aparte fútbol, vóley o patín, empezá por la que tiene más gente.</Empty>
         ) : (
-          <ul className="places rows">
-            {list.map((d) => <li key={d.id}><Link className="no-icon" to={`/disciplinas/${d.id}`}><span><b>{d.name}</b><small className="num">{disciplineSummary(d)}</small></span><ChevronIcon /></Link></li>)}
-          </ul>
+          <Table stack caption="Disciplinas" head={['Disciplina', 'Ligas', { label: 'Socios', money: true }]}>
+            {list.map((d) => (
+              <tr key={d.id} className="row-link">
+                <th scope="row" className="name"><Link className="open" to={`/disciplinas/${d.id}`}>{d.name}</Link></th>
+                <td className="under">{d.leagues.length === 0 ? <span className="tag wait">Falta la liga</span> : listed(d.leagues.map((l) => l.name))}</td>
+                <td className="num main">{d.activeEnrollments.toLocaleString('es-AR')}<span className="unit"> {d.activeEnrollments === 1 ? 'socio' : 'socios'}</span></td>
+              </tr>
+            ))}
+          </Table>
         )}
       </Loaded>
       {(disciplines.data?.disciplines.length ?? 0) > 0 && (
@@ -39,14 +44,16 @@ export function DisciplinesPage() {
           <p>Las categorías por edad cambian con cada temporada.</p>
           <Loaded query={seasons}>
             {({ seasons: list }) => list.length === 0 ? <p>Todavía no hay ninguna.</p> : (
-              <ul className="rows">
+              <Table stack caption="Temporadas" head={['Temporada', 'Empieza', 'Termina', '']}>
                 {list.map((s) => (
-                  <li key={s.id} className="line">
-                    <div><b className="num">{s.year}</b><small className="num">Del {day(s.startsOn)} al {day(s.endsOn)}</small></div>
-                    {manage && <button type="button" className="link" onClick={() => { setDone(''); setSeason(s); }}>Cambiar fechas</button>}
-                  </li>
+                  <tr key={s.id}>
+                    <th scope="row" className="name">{s.year}</th>
+                    <td className="under"><span className="unit">Del </span>{day(s.startsOn)}<span className="unit"> al {day(s.endsOn)}</span></td>
+                    <td className="off-phone">{day(s.endsOn)}</td>
+                    <td className="act">{manage && <button type="button" className="link" onClick={() => { setDone(''); setSeason(s); }}>Cambiar fechas<span className="sr"> de {s.year}</span></button>}</td>
+                  </tr>
                 ))}
-              </ul>
+              </Table>
             )}
           </Loaded>
         </Section>

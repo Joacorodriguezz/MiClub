@@ -46,11 +46,15 @@ export function Money({ cents, strong, big }: { cents: number; strong?: boolean;
 
 type Heading = string | { label: string; money?: boolean; wideOnly?: boolean };
 
-/** Tabla con encabezado fijo. Las columnas `wideOnly` no se muestran en el celular. */
-export function Table({ caption, head, children }: { caption: string; head: Heading[]; children: ReactNode }) {
+/**
+ * Tabla con encabezado fijo. Las columnas `wideOnly` no se muestran en el celular. Con `stack`, en el celular cada fila
+ * se reacomoda en dos o tres líneas: cada celda dice dónde va con su clase (`name`, `main`, `under`, `side`, `full`, `act`), y con `pick`
+ * empieza con una casilla.
+ */
+export function Table({ caption, head, stack, pick, children }: { caption: string; head: Heading[]; stack?: boolean; pick?: boolean; children: ReactNode }) {
   return (
-    <div className="table" tabIndex={0} role="region" aria-label={caption}>
-      <table>
+    <div className={stack ? 'table fit' : 'table'} {...(stack ? {} : { tabIndex: 0, role: 'region', 'aria-label': caption })}>
+      <table className={stack ? (pick ? 'stack pick' : 'stack') : undefined} aria-label={stack ? caption : undefined}>
         <thead>
           <tr>
             {head.map((h, i) => {

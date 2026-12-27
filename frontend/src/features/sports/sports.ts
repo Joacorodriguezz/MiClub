@@ -1,4 +1,4 @@
-import { monthName, parsePesos, pesos, plural } from '../../shared/utils/format.ts';
+import { monthName, parsePesos, pesos } from '../../shared/utils/format.ts';
 
 /* Formas de la API de disciplinas y textos para quien arma el club. Los importes son centavos. */
 export interface League { id: string; name: string }
@@ -90,10 +90,4 @@ export function readDiscount(type: DiscountValue['valueType'], value: string): D
   }
   const fixedCents = parsePesos(value);
   return fixedCents ? { valueType: type, percentBp: null, fixedCents } : null;
-}
-
-/** «214 inscriptos en 2 ligas» */
-export function disciplineSummary(d: Discipline): string {
-  const people = d.activeEnrollments === 0 ? 'Nadie inscripto' : plural(d.activeEnrollments, 'inscripto', 'inscriptos');
-  return d.leagues.length === 0 ? `${people}. Falta la liga` : `${people}, ${d.leagues.length === 1 ? d.leagues[0]!.name : `${d.leagues.length} ligas`}`;
 }

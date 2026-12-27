@@ -1,29 +1,17 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useClub, useClubQuery } from '../features/auth/AuthContext';
-import { FileIcon } from '../shared/components/icons';
-import { PageHeader } from '../shared/components/layout';
-import { Field, Loaded, Loading, Notice, Section } from '../shared/components/ui';
+import { CheckIcon } from '../shared/components/icons';
+import { PageHeader, SETTINGS } from '../shared/components/layout';
+import { Field, Loaded, Loading, Notice, Section, Table } from '../shared/components/ui';
 import { useAction } from '../shared/hooks/useQuery';
 import type { ImportBatch, ImportPlan } from '../shared/types/api';
-import { day } from '../shared/utils/format';
+import { day, plural } from '../shared/utils/format';
 
 const FIELDS: Record<string, string> = {
   ignore: 'No importar', fullName: 'Apellido y nombre', lastName: 'Apellido', firstName: 'Nombre', dni: 'DNI', category: 'Tipo de socio',
   phone: 'Teléfono', email: 'Email', birthDate: 'Nacimiento', joinedOn: 'Fecha de ingreso', status: 'Estado', familyGroup: 'Grupo familiar',
 };
-
-const STEPS = ['Subir la planilla', 'Revisar', 'Listo'];
-
-function Steps({ current }: { current: number }) {
-  return (
-    <ol className="steps">
-      {STEPS.map((label, i) => (
-        <li key={label} className={i < current ? 'done' : undefined} aria-current={i === current ? 'step' : undefined}><b>{i + 1}</b>{label}</li>
-      ))}
-    </ol>
-  );
-}
 
 export function ImportPage() {
   const { id } = useParams();
@@ -38,10 +26,9 @@ function Upload() {
   const { run, busy, error } = useAction();
   return (
     <>
-      <PageHeader title="Importar el padrón" back={{ to: '/cuentas', label: 'Socios' }}>
+      <PageHeader title="Importar el padrón" back={SETTINGS}>
         <p>Subí la planilla como la tenés, sin acomodarla. Antes de guardar vas a ver qué entendimos y qué quedó afuera.</p>
       </PageHeader>
-      <Steps current={0} />
       <form className="sheet form" onSubmit={(event) => {
         event.preventDefault();
         if (!file) return;
@@ -54,7 +41,6 @@ function Upload() {
       }}>
         {/* El campo ocupa todo el recuadro: soltar un archivo encima funciona sin código extra. */}
         <label className={`drop${file ? ' full' : ''}${over ? ' over' : ''}`} onDragEnter={() => setOver(true)} onDragLeave={() => setOver(false)} onDrop={() => setOver(false)}>
-          <FileIcon size={40} />
           <strong>{file ? file.name : 'Elegí la planilla o arrastrala acá'}</strong>
           <small>{file ? 'Tocá para cambiarla' : 'Excel (.xlsx) o CSV, hasta 2 MB'}</small>
           <input type="file" required accept=".xlsx,.csv,.txt" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
@@ -82,7 +68,6 @@ function Review({ id }: { id: string }) {
       <PageHeader title={confirmed ? 'Padrón importado' : 'Revisar la planilla'} back={{ to: '/importar', label: 'Subir otra planilla' }}>
         {!confirmed && <p>Todavía no se guardó nada. Mirá que esté bien y confirmá al final.</p>}
       </PageHeader>
-      <Steps current={confirmed ? 2 : 1} />
       <Loaded query={query}>
         {(batch) => batch.status === 'CONFIRMED' ? <Report batch={batch} /> : (
           <>
@@ -152,20 +137,21 @@ function PlanEditor({ batch, saved }: { batch: ImportBatch; saved: () => void })
           </Field>
         )}
       </div>
-      <ul className="rows import-columns">
+      <Table stack caption="Columnas de la planilla" head={['Columna de tu planilla', 'Ejemplos', 'Qué es']}>
         {Array.from({ length: width }, (_, i) => {
           const title = (plan.headerRow >= 0 && sheet.head[plan.headerRow]?.[i]?.trim()) || `Columna ${i + 1}`;
           const samples = sheet.head.slice(plan.headerRow + 1).map((row) => row[i]?.trim()).filter(Boolean).slice(0, 3);
           return (
-            <li key={i}>
-              <div><b>{title}</b>{plan.columns.some((c) => c.index === i && c.field !== 'ignore' && c.confidence !== 'high') && <> <span className="tag wait">Revisar</span></>}<small>{samples.length > 0 ? samples.join(', ') : 'Vacía'}</small></div>
-              <select aria-label={`Qué es «${title}»`} value={fieldOf(i)} onChange={(e) => setField(i, e.target.value)}>
+            <tr key={i}>
+              <th scope="row" className="name full">{title}{plan.columns.some((c) => c.index === i && c.field !== 'ignore' && c.confidence !== 'high') && <> <span className="tag wait">Revisar</span></>}</th>
+              <td className="under full">{samples.length > 0 ? samples.join(', ') : 'Vacía'}</td>
+              <td className="pick-field"><select aria-label={`Qué es «${title}»`} value={fieldOf(i)} onChange={(e) => setField(i, e.target.value)}>
                 {Object.entries(FIELDS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-              </select>
-            </li>
+              </select></td>
+            </tr>
           );
         })}
-      </ul>
+      </Table>
       <Notice>{error}</Notice>
       <button type="button" disabled={busy || (!changed && batch.status === 'READY')} onClick={() => void run(async () => {
         await api(`/imports/${batch.id}/plan`, { method: 'PUT', body: plan });
@@ -198,16 +184,16 @@ function Preview({ batch, preview, saved }: { batch: ImportBatch; preview: NonNu
       {families.length > 0 && (
         <Section title="Grupos familiares">
           <p className="muted">Cada grupo comparte una cuenta y recibe una sola cuota. Desmarcá los que no son familia.</p>
-          <ul className="rows">
+          <Table stack pick caption="Grupos familiares" head={['', 'Familia', 'Quiénes', 'Por qué']}>
             {families.map((g) => (
-              <li key={g.index}>
-                <label className="choice">
-                  <input type="checkbox" checked={!split.has(g.index)} onChange={() => setSplit(toggle(split, g.index))} />
-                  <span><strong>{g.name}</strong><small>{g.rows.map((r) => byRow.get(r)?.firstName).join(', ')}{g.reason && `. ${g.reason}`}</small></span>
-                </label>
-              </li>
+              <tr key={g.index} className={split.has(g.index) ? 'left-out' : undefined}>
+                <Pick label={`Juntar a ${g.name}`} checked={!split.has(g.index)} toggle={() => setSplit(toggle(split, g.index))} />
+                <th scope="row" className="name">{g.name}</th>
+                <td className="under">{g.rows.map((r) => byRow.get(r)?.firstName).join(', ')}</td>
+                <td className="under">{g.reason}</td>
+              </tr>
             ))}
-          </ul>
+          </Table>
         </Section>
       )}
       {preview.discarded.length > 0 && (
@@ -218,19 +204,19 @@ function Preview({ batch, preview, saved }: { batch: ImportBatch; preview: NonNu
       <Section title="Socios" actions={warnings > 0 && (
         <label className="choice"><input type="checkbox" checked={onlyWarnings} onChange={(e) => setOnlyWarnings(e.target.checked)} /><span>Solo con avisos</span></label>
       )}>
-        <ul className="rows">
+        <Table stack pick caption="Socios de la planilla" head={['', 'Socio', 'DNI', 'Nacimiento', 'Tipo de socio', 'Para mirar']}>
           {shown.slice(0, visible).map((p) => (
-            <li key={p.row}>
-              <label className="choice">
-                <input type="checkbox" checked={!excluded.has(p.row)} onChange={() => setExcluded(toggle(excluded, p.row))} />
-                <span className={excluded.has(p.row) ? 'left-out' : undefined}><strong>{p.lastName}, {p.firstName}</strong>
-                  <small className="num">{[p.category, p.dni ? `DNI ${p.dni}` : 'sin DNI', p.birthDate && `nació el ${day(p.birthDate)}`].filter(Boolean).join(', ')}</small>
-                  {p.warnings.length > 0 && <small><b>{p.warnings.join('. ')}</b></small>}
-                </span>
-              </label>
-            </li>
+            <tr key={p.row} className={excluded.has(p.row) ? 'left-out' : undefined}>
+              <Pick label={`Importar a ${p.firstName} ${p.lastName}`} checked={!excluded.has(p.row)} toggle={() => setExcluded(toggle(excluded, p.row))} />
+              <th scope="row" className="name">{p.lastName}, {p.firstName}</th>
+              <td className="under">{p.dni ? <><span className="unit">DNI </span>{p.dni}</> : 'Falta el DNI'}</td>
+              <td className="off-phone">{p.birthDate && day(p.birthDate)}</td>
+              <td className="side">{p.category}</td>
+              {/* La falta de DNI ya está en su columna. */}
+              <td className="under"><b>{p.warnings.filter((w) => w !== 'Sin DNI').join('. ')}</b></td>
+            </tr>
           ))}
-        </ul>
+        </Table>
         {shown.length > visible && <p><button type="button" className="secondary" onClick={() => setVisible(visible + 100)}>Ver más</button> Se ven {visible} de {shown.length}. Se importan todos los tildados.</p>}
       </Section>
       <div className="confirm-bar">
@@ -252,12 +238,21 @@ function Preview({ batch, preview, saved }: { batch: ImportBatch; preview: NonNu
   );
 }
 
+/** Casilla de una fila: la acción está escrita para quien no la ve. */
+function Pick({ label, checked, toggle }: { label: string; checked: boolean; toggle: () => void }) {
+  return (
+    <td className="ck"><label className="check">
+      <input type="checkbox" checked={checked} onChange={toggle} /><span className="box"><CheckIcon size={14} /></span><span className="sr">{label}</span>
+    </label></td>
+  );
+}
+
 function Report({ batch }: { batch: ImportBatch }) {
   const r = batch.report;
   if (!r) return null;
   return (
     <>
-      <Notice kind="ok">Se importaron {r.people} socios en {r.accounts} cuentas.</Notice>
+      <Notice kind="ok">Se importaron {plural(r.people, 'socio', 'socios')} en {plural(r.accounts, 'cuenta', 'cuentas')}.</Notice>
       <section className="sheet">
         <h2>Qué sigue</h2>
         {r.newCategories.length > 0 ? (
@@ -285,7 +280,15 @@ function Discarded({ rows }: { rows: { row: number; reason: string; content?: st
   const [visible, setVisible] = useState(20);
   return (
     <>
-      <ul className="rows">{rows.slice(0, visible).map((d) => <li key={d.row}><b className="num">Fila {d.row}</b>: {d.reason}{d.content && <small>{d.content}</small>}</li>)}</ul>
+      <Table stack caption="Filas que quedan afuera" head={['Fila', 'Por qué', 'Qué decía']}>
+        {rows.slice(0, visible).map((d) => (
+          <tr key={d.row}>
+            <th scope="row" className="name nowrap full">Fila {d.row}</th>
+            <td className="under full">{d.reason}</td>
+            <td className="under full">{d.content}</td>
+          </tr>
+        ))}
+      </Table>
       {rows.length > visible && <p><button type="button" className="secondary" onClick={() => setVisible(visible + 100)}>Ver más</button></p>}
     </>
   );

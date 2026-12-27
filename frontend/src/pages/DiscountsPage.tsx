@@ -5,10 +5,10 @@ import { DiscountFields } from '../features/sports/DiscountFields';
 import { EndScholarship } from '../features/sports/EndScholarship';
 import { discountText, readDiscount, scholarshipText, type DiscountRule, type Discounts, type DiscountValue } from '../features/sports/sports';
 import { Dialog } from '../shared/components/Dialog';
-import { Done, PageHeader } from '../shared/components/layout';
-import { Loaded, Notice, Section } from '../shared/components/ui';
+import { Done, PageHeader, SETTINGS } from '../shared/components/layout';
+import { Loaded, Notice, Section, Table } from '../shared/components/ui';
 import { useAction } from '../shared/hooks/useQuery';
-import { day } from '../shared/utils/format';
+import { capital, day } from '../shared/utils/format';
 
 type Kind = DiscountRule['kind'];
 const RULES: { kind: Kind; path: string; title: string; detail: string }[] = [
@@ -27,7 +27,7 @@ export function DiscountsPage() {
   const saved = (text: string) => { setEditing(null); setDone(text); query.reload(); };
   return (
     <>
-      <PageHeader title="Descuentos y becas" back={{ to: '/club', label: 'El club' }}>
+      <PageHeader title="Descuentos y becas" back={SETTINGS}>
         <p>Se aplican solos al emitir la cuota y quedan escritos en la cuenta de cada familia. No cambian lo que ya se emitió. La cuota social solo se descuenta con una beca.</p>
       </PageHeader>
       <Done>{done}</Done>
@@ -36,30 +36,35 @@ export function DiscountsPage() {
           const target = RULES.find((r) => r.kind === editing);
           return (
             <>
-              <ul className="rows section">
+              <Table stack caption="Descuentos automáticos" head={['Descuento', 'Cómo se aplica', { label: 'Cuánto', money: true }, '']}>
                 {RULES.map((r) => {
                   const rule = rules.find((x) => x.kind === r.kind);
                   const on = rule?.active ? rule : null;
                   return (
-                    <li key={r.kind} className="line price-line">
-                      <div><b>{r.title}</b>: {on ? discountText(on) : 'sin descuento'}<small>{on?.siblingScope === 'SAME_DISCIPLINE' ? `${SCOPES.SAME_DISCIPLINE}. ` : ''}{r.detail}</small></div>
-                      {manage && <button type="button" className="secondary" onClick={() => { setDone(''); setEditing(r.kind); }}>{on ? 'Cambiar' : 'Poner descuento'}<span className="sr"> por {r.title.toLowerCase()}</span></button>}
-                    </li>
+                    <tr key={r.kind}>
+                      <th scope="row" className="name">{r.title}</th>
+                      <td className="under">{on?.siblingScope === 'SAME_DISCIPLINE' ? `${SCOPES.SAME_DISCIPLINE}. ` : ''}{r.detail}</td>
+                      <td className="num main">{on ? discountText(on) : 'Sin descuento'}</td>
+                      <td className="act beside">{manage && <button type="button" className="link" onClick={() => { setDone(''); setEditing(r.kind); }}>{on ? 'Cambiar' : 'Poner descuento'}<span className="sr"> por {r.title.toLowerCase()}</span></button>}</td>
+                    </tr>
                   );
                 })}
-              </ul>
+              </Table>
               <Stack value={stackDiscounts} manage={manage} saved={saved} />
               <Section title={scholarships.length > 0 ? `Becas: ${scholarships.length}` : 'Becas'}>
                 <p>Se dan desde la ficha del socio, en «Disciplinas y becas». El motivo lo ve el club, no la familia.</p>
                 {scholarships.length === 0 ? <p>No hay becas vigentes.</p> : (
-                  <ul className="rows">
+                  <Table stack caption="Becas" head={['Socio', 'Beca', 'Motivo', 'Vigencia', '']}>
                     {scholarships.slice(0, shown).map((s) => (
-                      <li key={s.id} className="line price-line">
-                        <div><b>{s.personName}</b>: {scholarshipText(s)}<small>{s.reason}. Desde el {day(s.validFrom)}{s.validTo && ` hasta el ${day(s.validTo)}`}</small></div>
-                        <EndScholarship id={s.id} name={s.personName} saved={saved} />
-                      </li>
+                      <tr key={s.id}>
+                        <th scope="row" className="name full">{s.personName}</th>
+                        <td className="under full">{capital(scholarshipText(s))}</td>
+                        <td className="under full">{s.reason}</td>
+                        <td className="under full">Desde el {day(s.validFrom)}{s.validTo && ` hasta el ${day(s.validTo)}`}</td>
+                        <td className="act"><EndScholarship id={s.id} name={s.personName} saved={saved} /></td>
+                      </tr>
                     ))}
-                  </ul>
+                  </Table>
                 )}
                 {scholarships.length > shown && <p><button type="button" className="secondary" onClick={() => setShown(shown + 50)}>Ver más becas</button></p>}
               </Section>

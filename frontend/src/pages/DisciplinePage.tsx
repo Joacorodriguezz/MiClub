@@ -3,10 +3,10 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useClub, useClubQuery } from '../features/auth/AuthContext';
 import { useAccess } from '../features/permissions/AccessContext';
 import { AgeCategoryForm, DisciplinePriceForm, NameForm, SeasonForm } from '../features/sports/forms';
-import { currentSeason, listed, missingYears, monthsText, yearsText, type AgeCategory, type AgeTable, type Discipline, type DisciplinePrice, type League, type Season, type SeasonWarnings } from '../features/sports/sports';
+import { currentSeason, listed, missingYears, monthsText, type AgeCategory, type AgeTable, type Discipline, type DisciplinePrice, type League, type Season, type SeasonWarnings } from '../features/sports/sports';
 import { Confirm, Dialog } from '../shared/components/Dialog';
 import { Done, PageHeader } from '../shared/components/layout';
-import { Field, Loaded, Money, Notice, Section } from '../shared/components/ui';
+import { Field, Loaded, Money, Notice, Section, Table } from '../shared/components/ui';
 import { useAction } from '../shared/hooks/useQuery';
 import { capital, day, plural, today } from '../shared/utils/format';
 
@@ -34,7 +34,7 @@ function Detail({ discipline: d, changed }: { discipline: Discipline; changed: (
   const { run, busy, error } = useAction();
   return (
     <>
-      <p className="num">{d.activeEnrollments === 0 ? 'Todavía no hay nadie anotado.' : `${plural(d.activeEnrollments, 'socio anotado', 'socios anotados')}.`} Para anotar a alguien, abrí su ficha en «Socios».</p>
+      <p>{d.activeEnrollments === 0 ? 'Todavía no hay nadie anotado.' : `${plural(d.activeEnrollments, 'socio anotado', 'socios anotados')}.`} Para anotar a alguien, abrí su ficha en «Socios».</p>
       <Done>{done}</Done>
       {can(['finance.view', 'pricing.manage']) && <Prices disciplineId={d.id} manage={manage} />}
       <Categories discipline={d} manage={manage} changed={changed} />
@@ -69,15 +69,16 @@ function Prices({ disciplineId, manage }: { disciplineId: string; manage: boolea
           <p>El precio va por tipo de socio y todavía no hay ninguno. <Link to="/categorias">Crear los tipos de socio</Link></p>
         ) : (
           <>
-            <ul className="rows">
+            <Table stack caption="Precio por mes" head={['Tipo de socio', 'Se cobra', { label: 'Precio por mes', money: true }, '']}>
               {categories.map((c) => (
-                <li key={c.categoryId} className="line price-line">
-                  <div><b>{c.categoryName}</b>{c.currentPriceCents !== null && c.currentPriceCents > 0 && <small>{capital(monthsText(c.currentMonths))}</small>}</div>
-                  <div>{c.currentPriceCents === null ? <span className="tag wait">Falta el precio</span> : c.currentPriceCents === 0 ? 'No paga' : <Money cents={c.currentPriceCents} strong />}</div>
-                  <button type="button" className="link" onClick={start(c)}>{!manage ? 'Ver historial' : c.currentPriceCents === null ? 'Poner precio' : 'Cambiar'}<span className="sr"> de {c.categoryName}</span></button>
-                </li>
+                <tr key={c.categoryId}>
+                  <th scope="row" className="name">{c.categoryName}</th>
+                  <td className="under">{(c.currentPriceCents ?? 0) > 0 && capital(monthsText(c.currentMonths))}</td>
+                  <td className="num main">{c.currentPriceCents === null ? <span className="tag wait">Falta el precio</span> : c.currentPriceCents === 0 ? 'No paga' : <Money cents={c.currentPriceCents} strong />}</td>
+                  <td className="act beside"><button type="button" className="link" onClick={start(c)}>{!manage ? 'Ver historial' : c.currentPriceCents === null ? 'Poner precio' : 'Cambiar'}<span className="sr"> de {c.categoryName}</span></button></td>
+                </tr>
               ))}
-            </ul>
+            </Table>
             {open && (
               <Dialog title={only ? `Precio para ${only.categoryName}` : 'Precio de la disciplina'} onClose={() => setOpen(null)}>
                 {manage && <DisciplinePriceForm disciplineId={disciplineId} prices={categories} only={only} saved={(text) => { setOpen(null); setDone(text); query.reload(); }} />}
@@ -134,7 +135,7 @@ function Categories({ discipline: d, manage, changed }: { discipline: Discipline
                   <select value={season.id} onChange={(e) => setSeasonId(e.target.value)}>{list.map((s) => <option key={s.id} value={s.id}>{s.year}</option>)}</select>
                 </Field>
               </div>
-              <Table key={`${league.id}${season.id}`} league={league} season={season} seasons={list} manage={manage} />
+              <AgeCategories key={`${league.id}${season.id}`} league={league} season={season} seasons={list} manage={manage} />
               {manage && (
                 <div className="more-actions">
                   <button type="button" className="link" onClick={() => setDialog('rename')}>Cambiar el nombre de la liga</button>
@@ -154,7 +155,7 @@ function Categories({ discipline: d, manage, changed }: { discipline: Discipline
   );
 }
 
-function Table({ league, season, seasons, manage }: { league: League; season: Season; seasons: Season[]; manage: boolean }) {
+function AgeCategories({ league, season, seasons, manage }: { league: League; season: Season; seasons: Season[]; manage: boolean }) {
   const { api } = useClub();
   const query = useClubQuery<AgeTable>(`/leagues/${league.id}/equivalences?seasonId=${season.id}`);
   // La temporada anterior, para copiarla cuando esta todavía está vacía.
@@ -187,19 +188,20 @@ function Table({ league, season, seasons, manage }: { league: League; season: Se
             )}
             {status === 'DRAFT' && <Notice kind="info">Es un borrador: hasta que se confirme, los socios de esta liga figuran sin categoría.</Notice>}
             {categories.length > 0 && (
-              <ul className="rows">
+              <Table stack caption={`Categorías ${season.year} de ${league.name}`} head={['Categoría', 'Año de nacimiento', '']}>
                 {categories.map((c) => (
-                  <li key={c.id} className="line">
-                    <div><b>{c.name}</b><small className="num">{yearsText(c)}</small></div>
-                    {draft && (
-                      <div className="row">
+                  <tr key={c.id}>
+                    <th scope="row" className="name">{c.name}</th>
+                    <td className="main">{c.birthYearFrom === c.birthYearTo ? c.birthYearFrom : `${c.birthYearFrom} a ${c.birthYearTo}`}</td>
+                    <td className="act">{draft && (
+                      <>
                         <button type="button" className="link" onClick={() => { setDone(''); setEditing(c); }}>Cambiar<span className="sr"> {c.name}</span></button>
                         <button type="button" className="link" disabled={busy} onClick={() => void run(async () => { await api(`/equivalences/${c.id}`, { method: 'DELETE' }); setDone(''); query.reload(); })}>Quitar<span className="sr"> {c.name}</span></button>
-                      </div>
-                    )}
-                  </li>
+                      </>
+                    )}</td>
+                  </tr>
                 ))}
-              </ul>
+              </Table>
             )}
             {status === 'DRAFT' && gaps.length > 0 && <Notice kind="info">Quedan sin categoría los nacidos en {listed(gaps.map(String))}.</Notice>}
             <Notice>{error}</Notice>
