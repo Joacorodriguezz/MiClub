@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { useClub, useClubQuery } from '../features/auth/AuthContext';
+import { useAccess } from '../features/permissions/AccessContext';
 import { Confirm, Dialog } from '../shared/components/Dialog';
 import { Done, Empty, PageHeader } from '../shared/components/layout';
 import { Field, Loaded, Money, Notice } from '../shared/components/ui';
@@ -9,23 +10,25 @@ import { day, parsePesos, today } from '../shared/utils/format';
 
 export function CategoriesPage() {
   const query = useClubQuery<{ categories: Category[] }>('/categories');
+  const { can } = useAccess();
+  const manage = can('pricing.manage');
   const [adding, setAdding] = useState(false);
   const [done, setDone] = useState('');
   const add = () => { setDone(''); setAdding(true); };
   return (
     <>
-      <PageHeader title="Categorías y precios" actions={<button type="button" onClick={add}>Agregar categoría</button>}>
+      <PageHeader title="Categorías y precios" actions={manage ? <button type="button" onClick={add}>Agregar categoría</button> : undefined}>
         <p>Cada cuota usa el precio vigente el día que vence. Un aumento no cambia las que ya emitiste.</p>
       </PageHeader>
       <Done>{done}</Done>
       <Loaded query={query}>
         {({ categories }) => categories.length === 0 ? (
-          <Empty title="Todavía no hay categorías" actions={<button type="button" className="secondary" onClick={add}>Agregar la primera</button>}>
+          <Empty title="Todavía no hay categorías" actions={manage ? <button type="button" className="secondary" onClick={add}>Agregar la primera</button> : undefined}>
             Por ejemplo: Activo, Cadete, Vitalicio. Si importás la planilla, se crean solas y después les ponés precio.
           </Empty>
         ) : (
           <ul className="rows">
-            {categories.map((c) => <CategoryItem key={c.id} category={c} saved={(text) => { setDone(text); query.reload(); }} />)}
+            {categories.map((c) => <CategoryItem key={c.id} category={c} manage={manage} saved={(text) => { setDone(text); query.reload(); }} />)}
           </ul>
         )}
       </Loaded>
@@ -38,7 +41,7 @@ export function CategoriesPage() {
   );
 }
 
-function CategoryItem({ category: c, saved }: { category: Category; saved: (text: string) => void }) {
+function CategoryItem({ category: c, manage, saved }: { category: Category; manage: boolean; saved: (text: string) => void }) {
   const { api } = useClub();
   const [open, setOpen] = useState(false);
   const { run, busy, error } = useAction();
@@ -52,15 +55,16 @@ function CategoryItem({ category: c, saved }: { category: Category; saved: (text
             : <><Money cents={c.currentPriceCents!} strong /> <span className="muted">por mes</span></>}
         </div>
         <div className="row">
-          {c.peopleCount === 0 && <Confirm label="Dar de baja" title={`Dar de baja «${c.name}»`} question="Deja de ofrecerse para socios nuevos." disabled={busy}
+          {manage && c.peopleCount === 0 && <Confirm label="Dar de baja" title={`Dar de baja «${c.name}»`} question="Deja de ofrecerse para socios nuevos." disabled={busy}
             onConfirm={() => void run(async () => { await api(`/categories/${c.id}`, { method: 'DELETE' }); saved(`Se dio de baja la categoría ${c.name}.`); })} />}
-          <button type="button" className={missing ? undefined : 'secondary'} onClick={() => setOpen(true)}>{missing ? 'Poner precio' : 'Cambiar precio'}</button>
+          {manage ? <button type="button" className={missing ? undefined : 'secondary'} onClick={() => setOpen(true)}>{missing ? 'Poner precio' : 'Cambiar precio'}</button>
+            : <button type="button" className="secondary" onClick={() => setOpen(true)}>Ver historial</button>}
         </div>
       </div>
       <Notice>{error}</Notice>
       {open && (
         <Dialog small title={`Precio de ${c.name}`} onClose={() => setOpen(false)}>
-          <PriceForm path={`/categories/${c.id}/prices`} label="Guardar precio" saved={() => { setOpen(false); saved(`Precio de ${c.name} guardado.`); }} />
+          {manage && <PriceForm path={`/categories/${c.id}/prices`} label="Guardar precio" saved={() => { setOpen(false); saved(`Precio de ${c.name} guardado.`); }} />}
           {c.prices.length > 0 && (
             <>
               <h3 style={{ marginTop: 'var(--e5)' }}>Historial</h3>

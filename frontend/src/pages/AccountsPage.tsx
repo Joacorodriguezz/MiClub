@@ -1,6 +1,7 @@
 import { useDeferredValue, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useClub, useClubQuery } from '../features/auth/AuthContext';
+import { useAccess } from '../features/permissions/AccessContext';
 import { PersonFields, readPerson } from '../features/people/PersonFields';
 import { Dialog } from '../shared/components/Dialog';
 import { Empty, PageHeader } from '../shared/components/layout';
@@ -14,6 +15,10 @@ const STATUSES = [['', 'Todos'], ['IN_ARREARS', 'En mora'], ['WITH_DEBT', 'Con d
 
 export function AccountsPage() {
   const { raw } = useClub();
+  const { can } = useAccess();
+  // «Ver padrón» no trae la plata: sin «Ver deudas y pagos» no hay columna de deuda, filtro por estado ni exportación.
+  const money = can('finance.view');
+  const edit = can('members.edit');
   const categories = useClubQuery<{ categories: Category[] }>('/categories');
   // Los filtros viven en la dirección: al volver de una cuenta, la lista está como la dejaste.
   const [params, setParams] = useSearchParams();
@@ -39,10 +44,10 @@ export function AccountsPage() {
 
   return (
     <>
-      <PageHeader title="Socios" actions={<>
+      <PageHeader title="Socios" actions={edit ? <>
         <button type="button" onClick={() => setAdding(true)}>Agregar cuenta</button>
         <Link className="button secondary" to="/importar">Importar planilla</Link>
-      </>}>
+      </> : undefined}>
         <p>Cada cuenta es un socio o un grupo familiar que paga junto.</p>
       </PageHeader>
       {adding && (
@@ -58,14 +63,14 @@ export function AccountsPage() {
             {categories.data?.categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
           </select>
         </Field>
-        <fieldset>
+        {money && <fieldset>
           <legend className="sr">Estado</legend>
           <div className="segments">
             {STATUSES.map(([value, label]) => (
               <label key={value}><input type="radio" name="status" checked={status === value} onChange={() => set('estado', value)} />{label}</label>
             ))}
           </div>
-        </fieldset>
+        </fieldset>}
       </div>}
       <Notice>{error}</Notice>
       <Loaded query={query}>
@@ -75,28 +80,28 @@ export function AccountsPage() {
           </Empty>
         ) : (
           <Empty title="Todavía no hay socios" actions={<>
-            <Link className="button" to="/importar">Importar planilla</Link>
-            <button type="button" className="secondary" onClick={() => setAdding(true)}>Agregar uno a mano</button>
-          </>}>Si ya tienen un Excel, subilo como está.</Empty>
+            {edit && <><Link className="button" to="/importar">Importar planilla</Link>
+            <button type="button" className="secondary" onClick={() => setAdding(true)}>Agregar uno a mano</button></>}
+          </>}>{edit ? 'Si ya tienen un Excel, subilo como está.' : 'Quien tiene permiso para editar el padrón puede cargarlos.'}</Empty>
         ) : (
           <div className={query.stale ? 'stale' : undefined} aria-busy={query.stale}>
             <div className="toolbar">
               <p className="muted" role="status">{total} {total === 1 ? 'cuenta' : 'cuentas'}</p>
-              <button type="button" className="link" disabled={busy}
+              {money && <button type="button" className="link" disabled={busy}
                 onClick={() => void run(async () => saveFile(await (await raw(`/accounts/export.csv?${filters}`)).blob(), 'cuentas.csv'))}>
                 Exportar a Excel (CSV)
-              </button>
+              </button>}
             </div>
-            <Table caption="Cuentas" clickable head={['Cuenta', { label: 'Socios', wideOnly: true }, { label: 'Estado', wideOnly: true }, { label: 'Deuda', money: true }]}>
+            <Table caption="Cuentas" clickable head={money ? ['Cuenta', { label: 'Socios', wideOnly: true }, { label: 'Estado', wideOnly: true }, { label: 'Deuda', money: true }] : ['Cuenta', 'Socios']}>
               {accounts.map((a) => (
                 <tr key={a.id}>
                   <th scope="row">
                     <Link to={`/cuentas/${a.id}`}>{a.name}</Link>
-                    <span className="narrow-only"><AccountStatus account={a} />{a.peopleCount > 1 && <small>{a.peopleCount} socios</small>}</span>
+                    {money && <span className="narrow-only"><AccountStatus account={a} />{a.peopleCount > 1 && <small>{a.peopleCount} socios</small>}</span>}
                   </th>
-                  <td className="wide-only">{a.peopleCount}</td>
-                  <td className="wide-only"><AccountStatus account={a} /></td>
-                  <td className="num">{a.debtCents > 0 ? <Money cents={a.debtCents} strong /> : <span className="muted">Sin deuda</span>}</td>
+                  <td className={money ? 'wide-only' : undefined}>{a.peopleCount}</td>
+                  {money && <td className="wide-only"><AccountStatus account={a} /></td>}
+                  {money && <td className="num">{a.debtCents > 0 ? <Money cents={a.debtCents} strong /> : <span className="muted">Sin deuda</span>}</td>}
                 </tr>
               ))}
             </Table>

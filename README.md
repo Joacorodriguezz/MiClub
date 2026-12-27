@@ -90,7 +90,8 @@ Para empezar de cero: `docker compose down -v`.
 | Usuario | Qué es |
 |---|---|
 | `dueno.alerces@demo.miclub.test` | Dueña del Club Atlético Los Alerces (~40 socios) |
-| `tesoreria.alerces@demo.miclub.test` | Administrativo de Los Alerces, y además socio del mismo club |
+| `tesoreria.alerces@demo.miclub.test` | Tesorero de Los Alerces (permisos de la plantilla «Tesorero»), y además socio del mismo club |
+| `cobrador.alerces@demo.miclub.test` | Cobrador de Los Alerces: ve el padrón y las deudas, carga pagos y avisa a deudores; no emite cuotas ni concilia |
 | `dueno.lagoazul@demo.miclub.test` | Dueño del Club Náutico Lago Azul |
 | `familia.ibarra@demo.miclub.test` | Socia titular de la familia Ibarra (ella y dos hijos): debe cuotas, con una pagada, una en parte y una vencida |
 | `socio.doble@demo.miclub.test` | Socio de **los dos clubes** (con deuda en Los Alerces, al día en Lago Azul) |

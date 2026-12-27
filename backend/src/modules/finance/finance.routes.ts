@@ -81,12 +81,12 @@ export function createFinanceRouter(auth?: SessionAuth): Router {
 
   router.get(
     '/dashboard',
-    tenantRoute(auth, ({ organizationId, run }) => run((tx) => getDashboard(tx, organizationId))),
+    tenantRoute(auth, 'finance.view', ({ organizationId, run }) => run((tx) => getDashboard(tx, organizationId))),
   );
 
   router.get(
     '/billing-periods',
-    tenantRoute(auth, async ({ organizationId, run }) => ({
+    tenantRoute(auth, 'finance.view', async ({ organizationId, run }) => ({
       billingPeriods: (await run((tx) => listBillingPeriods(tx, organizationId))).map(serializeBillingPeriod),
     })),
   );
@@ -94,7 +94,7 @@ export function createFinanceRouter(auth?: SessionAuth): Router {
   router.post(
     '/billing-periods',
     tenantRoute(
-      auth,
+      auth, 'billing.issue',
       ({ req, organizationId, run, userId }) => {
         const input = parsePeriodInput(body(req));
         return run(async (tx) => {
@@ -112,7 +112,7 @@ export function createFinanceRouter(auth?: SessionAuth): Router {
   // Resumen de impacto antes de emitir.
   router.get(
     '/billing-periods/:periodId/preview',
-    tenantRoute(auth, ({ req, organizationId, run }) => {
+    tenantRoute(auth, 'billing.issue', ({ req, organizationId, run }) => {
       const periodId = parseUuid(req.params.periodId, 'periodId');
       // Con disciplinas, la cuota sale de la cuota social y de cada inscripción, con sus descuentos.
       return run(async (tx) =>
@@ -126,7 +126,7 @@ export function createFinanceRouter(auth?: SessionAuth): Router {
   // vio quien confirma: si el padrón o los precios cambiaron en el medio, no se emite.
   router.post(
     '/billing-periods/:periodId/issue',
-    tenantRoute(auth, ({ req, organizationId, run, userId }) => {
+    tenantRoute(auth, 'billing.issue', ({ req, organizationId, run, userId }) => {
       const periodId = parseUuid(req.params.periodId, 'periodId');
       const { expectedTotalCents } = parseWith(issueInput, req.body);
       return run(async (tx) => {
@@ -175,7 +175,7 @@ export function createFinanceRouter(auth?: SessionAuth): Router {
 
   router.get(
     '/accounts/:accountId/statement',
-    tenantRoute(auth, ({ req, organizationId, run }) => {
+    tenantRoute(auth, 'finance.view', ({ req, organizationId, run }) => {
       const accountId = parseUuid(req.params.accountId, 'accountId');
       return run((tx) => getAccountStatement(tx, organizationId, accountId));
     }),
@@ -184,7 +184,7 @@ export function createFinanceRouter(auth?: SessionAuth): Router {
   router.post(
     '/accounts/:accountId/charges',
     tenantRoute(
-      auth,
+      auth, 'billing.issue',
       ({ req, organizationId, run, userId }) => {
         const accountId = parseUuid(req.params.accountId, 'accountId');
         const input = parseWith(newCharge, req.body);
@@ -197,10 +197,12 @@ export function createFinanceRouter(auth?: SessionAuth): Router {
   router.post(
     '/charges/:chargeId/adjustments',
     tenantRoute(
-      auth,
-      ({ req, organizationId, run, userId }) => {
+      auth, ['payments.void', 'discounts.manage'],
+      async ({ req, organizationId, run, userId, need }) => {
         const chargeId = parseUuid(req.params.chargeId, 'chargeId');
         const input = parseWith(adjustment, req.body);
+        // La ruta deja pasar con cualquiera de los dos; cada tipo exige el suyo (la base también lo controla).
+        await need(input.type === 'VOID' ? 'payments.void' : 'discounts.manage');
         return run(async (tx) => adjustCharge(tx, organizationId, chargeId, input, await userId(tx)));
       },
       { status: 201 },

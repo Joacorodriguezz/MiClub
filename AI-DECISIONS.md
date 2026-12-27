@@ -1161,7 +1161,7 @@ Claude Code (agente implementador, modelo Sonnet 5.5), con el encargo del coordi
   Las sesiones abiertas se cierran al rotar el secreto. El socio sigue leyendo otras columnas de `payment_reversals` (p. ej. el autor de una reversa): queda fuera de este PR.
 
 
-## AID-040 · Revisión de seguridad independiente del PR #37
+## AID-042 · Revisión de seguridad independiente del PR #37
 
 **Fecha:** 2026-12-26 · **Responsable:** Joaquín (revisión hecha por un asistente de IA distinto del que escribió el PR)
 
@@ -1254,6 +1254,26 @@ Claude Code como revisor, sin haber escrito el código. Casos adversariales en `
 - **Aceptado:** pendiente de revisión humana del PR.
 - **Corregido:** los tres puntos de arriba, cada uno con un test que falla sin el arreglo.
 - **Descartado:** subconsultas correlacionadas por cargo (robustas pero 10 veces más lentas con estadísticas al día: 670 ms con 5.000 socios) y un `ANALYZE` directo con el rol de runtime (no es dueño de las tablas).
+
+---
+
+## AID-040 · Permisos por persona asignados por el dueño del club
+
+**Fecha:** 2026-12-26 · **Responsable:** implementación asistida por IA, a revisar por una persona del equipo
+
+**Problema abordado**
+Hasta ahora había dos roles (`OWNER`, `ADMIN`) y todo administrativo podía cobrar, anular, emitir y tocar precios. El dueño decidió: cada persona entra con su cuenta, el dueño le asigna permisos, quien carga un pago puede anularlo si tiene el permiso, becas y descuentos los aplica un administrativo con permiso sin segunda aprobación, todo cambio de permisos queda auditado y no hay alcance por disciplina en esta fase.
+
+**Prompt / Herramienta**
+Claude Code (Sonnet 5.5) como implementador, con el pedido del dueño en el prompt: catálogo corto, tabla con RLS y auditoría, asignación solo por función de la base, plantillas editables, ruta sin permiso declarado = falla al arrancar, cambio inmediato, 403 que dice qué permiso falta, pantalla del dueño, seed con tesorero y cobrador, y tests de matriz, escalada y aislamiento.
+
+**Salida de la IA**
+Catálogo de 12 permisos en código y en la base; tabla `membership_permissions` (baja lógica, índice único parcial, RLS forzada, el rol de runtime solo lee); función `app_set_member_permissions` (SECURITY DEFINER; rechaza auto-asignación, tocar al dueño y permisos desconocidos; audita antes y después); lectura de permisos en cada pedido (`app_member_permissions`); cada ruta declara su acceso y `createApp` falla si falta alguna; invitaciones con permisos; triggers de dinero; pantalla del dueño y pantallas que ocultan o explican; migración aditiva con backfill (todo administrativo existente conserva lo que hacía, salvo configuración del club).
+
+**Validación y corrección humana**
+- **Aceptado:** el modelo «el dueño tiene todo sin filas, el administrativo solo lo asignado» y la lectura en cada pedido (más simple y más seguro que meter permisos en el token).
+- **Corregido:** un administrativo nuevo arranca con cero permisos (los tests existentes que daban por hecho lo contrario se corrigieron para que el dueño los asigne) y un test recorre la matriz completa ruta por permiso. Dos tests propios fallaban por el orden de los triggers existentes y por un literal bytea; se arreglaron en el test, no en el código.
+- **Descartado:** (1) permisos dentro del token (el cambio no sería inmediato); (2) fusionar los 13 permisos pedidos tal cual: «importar padrón» se unió con «editar padrón», porque nadie importa sin poder editar; (3) vender los triggers de dinero como defensa fuerte: el rol de runtime puede falsear el usuario, así que solo atajan errores de la API y está dicho en la migración y en el doc 02.
 
 ---
 

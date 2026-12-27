@@ -11,6 +11,10 @@ import { parseUuid } from '../../shared/validation/ids';
 import { audit } from '../audit/audit.service';
 import { getUser, requireUser } from '../auth/requireUser';
 import type { SessionAuth } from '../../shared/types/session-auth';
+import { PERMISSION_KEYS } from '../memberships/permissions';
+
+/** Registros del equipo y de la configuración: solo los ve quien tiene «Configuración del club». */
+const STAFF_AUDIT_ENTITIES = ['membership', 'membership_permissions', 'membership_invitation', 'organization', 'payment_integration'] as const;
 
 const color = z.string().trim().toLowerCase().regex(/^#[0-9a-f]{6}$/, 'El color no es válido');
 const newOrganization = z.object({ name: text(120), color: color.optional() });
@@ -54,7 +58,7 @@ export function createOrganizationsRouter(auth?: SessionAuth): Router {
 
   router.get(
     '/organization',
-    tenantRoute(auth, ({ organizationId, run }) =>
+    tenantRoute(auth, 'staff', ({ organizationId, run }) =>
       run((tx) =>
         tx.organization.findFirstOrThrow({
           where: { id: organizationId },
@@ -67,7 +71,7 @@ export function createOrganizationsRouter(auth?: SessionAuth): Router {
   router.patch(
     '/organization',
     tenantRoute(
-      auth,
+      auth, 'club.settings',
       ({ req, organizationId, run, userId }) => {
         const data = parseWith(settings, req.body);
         return run(async (tx) => {
@@ -80,20 +84,26 @@ export function createOrganizationsRouter(auth?: SessionAuth): Router {
           return after;
         });
       },
-      { owner: true },
     ),
   );
 
   router.get(
     '/members',
-    tenantRoute(auth, async ({ organizationId, run }) => ({
+    tenantRoute(auth, 'owner', async ({ organizationId, authUserId, run }) => ({
       members: await run(async (tx) => {
         const rows = await tx.organizationMembership.findMany({
           where: { organizationId, deletedAt: null },
           orderBy: { createdAt: 'asc' },
-          select: { id: true, role: true, user: { select: { email: true } } },
+          select: {
+            id: true, role: true, user: { select: { email: true, authUserId: true } },
+            permissions: { where: { revokedAt: null }, select: { permission: true } },
+          },
         });
-        return rows.map((m) => ({ id: m.id, role: m.role, email: m.user.email }));
+        // El dueño tiene todo siempre: no se lista por casillas.
+        return rows.map((m) => ({
+          id: m.id, role: m.role, email: m.user.email, self: m.user.authUserId === authUserId,
+          permissions: m.role === 'OWNER' ? [...PERMISSION_KEYS] : m.permissions.map((p) => p.permission).sort(),
+        }));
       }),
     })),
   );
@@ -101,7 +111,7 @@ export function createOrganizationsRouter(auth?: SessionAuth): Router {
   router.post(
     '/members',
     tenantRoute(
-      auth,
+      auth, 'owner',
       async ({ req, organizationId, authUserId, run, userId }) => {
         const { email, role } = parseWith(newMember, req.body);
         await run(async (tx) => {
@@ -118,14 +128,14 @@ export function createOrganizationsRouter(auth?: SessionAuth): Router {
           });
         });
       },
-      { owner: true, status: 201 },
+      { status: 201 },
     ),
   );
 
   router.delete(
     '/members/:id',
     tenantRoute(
-      auth,
+      auth, 'owner',
       ({ req, organizationId, authUserId, run, userId }) => {
         const id = parseUuid(req.params.id, 'id');
         return run(async (tx) => {
@@ -138,26 +148,30 @@ export function createOrganizationsRouter(auth?: SessionAuth): Router {
           await audit(tx, organizationId, { userId: await userId(tx), entity: 'membership', entityId: id, action: 'remove' });
         });
       },
-      { owner: true },
     ),
   );
 
   router.get(
     '/audit-logs',
-    tenantRoute(auth, async ({ organizationId, run }) => ({
+    tenantRoute(auth, ['club.settings', 'finance.view'], async ({ organizationId, run, can }) => {
+      // «Ver deudas y pagos» alcanza para la actividad, no para el detalle del equipo ni de los permisos:
+      // sin «Configuración del club» no se listan esos registros ni los datos de antes y después.
+      const full = await can('club.settings');
+      return {
       entries: await run(async (tx) => {
         const rows = await tx.auditLog.findMany({
-          where: { organizationId },
+          where: { organizationId, ...(full ? {} : { entity: { notIn: [...STAFF_AUDIT_ENTITIES] } }) },
           orderBy: { createdAt: 'desc' },
           take: 100,
           include: { user: { select: { email: true } } },
         });
         return rows.map((r) => ({
           id: r.id, at: r.createdAt, by: r.user?.email ?? null, entity: r.entity, entityId: r.entityId,
-          action: r.action, before: r.before, after: r.after,
+          action: r.action, ...(full ? { before: r.before, after: r.after } : {}),
         }));
       }),
-    })),
+      };
+    }),
   );
 
   return router;

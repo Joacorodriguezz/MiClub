@@ -28,7 +28,7 @@ que no está acá, o la usa con otro sentido, el código está mal.
 | **Mora** | Estado de una cuenta con cargos vencidos e impagos. | El **recargo** por mora es un cargo aparte, no una modificación del cargo original. |
 | **Ajuste** | Reducción autorizada de lo que se debe de un cargo: descuento por dos disciplinas, precio hermano, beca (total o parcial) o bonificación. Se registra como asiento aparte, visible en el ledger, con motivo y autor. | No se edita el cargo ni el precio base. |
 | **Baja** | Fin del vínculo asociativo. Deja de generar cargos. | No borra al socio ni su historia. La baja de **una disciplina** cierra solo esa inscripción: el socio sigue. |
-| **Permiso** | Capacidad puntual que el owner del club le asigna a una persona (emitir, cargar pagos, anular, descuentos y becas, configuración). | No es un rol fijo: cada persona entra con su cuenta y el owner decide qué puede hacer. |
+| **Permiso** | Capacidad puntual que el owner del club le asigna a una persona (ver padrón, cargar pagos, anular, emitir, descuentos y becas, configuración y otras; son 12). | No es un rol fijo: cada persona entra con su cuenta y el owner decide qué puede hacer. |
 
 ## Las cuatro sutilezas que definen el modelo
 
@@ -237,8 +237,24 @@ empezar la temporada. Los cambios de fechas quedan auditados y no tocan cargos y
 ### Cuentas y permisos
 
 - Cada persona entra con **su propia cuenta** (mail y contraseña). No se comparte usuario.
-- El **owner** le asigna permisos, por ejemplo: emitir, cargar pagos, anular, descuentos y
-  becas, configuración. No hay un rol fijo "tesorero": los permisos se combinan.
+- El **owner** le asigna permisos, casilla por casilla. No hay un rol fijo "tesorero": los permisos se combinan.
+  El owner tiene todos, siempre, y no se le pueden sacar.
+- **Catálogo (12)**, definido en `backend/src/modules/memberships/permissions.ts` y repetido en la base
+  (`app_permission_catalog()`; un test comprueba que coincidan): *Ver padrón*, *Editar padrón* (incluye importar),
+  *Ver deudas y pagos*, *Cargar pagos*, *Anular pagos y cargos*, *Emitir cuotas*, *Descuentos y becas*,
+  *Avisar deudores*, *Conciliar transferencias*, *Precios y disciplinas*, *Configuración del club* y *Invitar a socios*.
+  Algunos necesitan a otros para servir (cargar pagos necesita ver deudas): al tildar uno se tilda lo que necesita.
+- Conectar Mercado Pago, invitar al equipo, sumar o quitar personas y asignar permisos son **solo del owner**:
+  no son permisos asignables.
+- **Plantillas** (Tesorero, Cobrador, Secretaría): solo precargan casillas al invitar o editar. No se guardan ni
+  quedan vinculadas a la persona.
+- Asigna solo el owner, por una función de la base (`app_set_member_permissions`): nadie se los da a sí mismo, ningún
+  administrativo toca al owner, y no se puede invitar con más permisos que los propios porque invitar es del owner.
+- Los permisos se leen de la base **en cada pedido**: si el owner saca uno, rige al instante, sin esperar a que
+  venza la sesión. Una ruta nueva sin permiso declarado impide que el servidor arranque.
+- Las acciones de dinero (cargar y anular pagos, anular y descontar cargos, emitir cargos) se controlan también
+  con triggers de la base. Es una segunda red contra errores de la API: el rol de runtime podría falsear el
+  usuario que declara, así que no es una defensa contra quien ya tiene ese rol.
 - Quien carga un pago puede anularlo si tiene el permiso de anular. Siempre por
   **contraasiento con motivo**, nunca borrando.
 - Los cambios de permisos quedan auditados (quién, cuándo, qué).
@@ -259,7 +275,7 @@ Implementado en `feat/disciplinas` (backend). El código nombra en inglés; el d
 | `cargos` | `Charge` con `personId`, `disciplineId`, `enrollmentId` | Hecho |
 | `disciplinas`, `ligas`, `temporadas`, `equivalencias_categoria`, `inscripciones` | `Discipline`, `League`, `Season`, `CategoryEquivalence`, `Enrollment` | Hecho |
 | reglas de descuento, becas, configuración | `DiscountRule`, `Scholarship`, `BillingSettings` | Hecho |
-| `usuarios_club` | `OrganizationMembership` con `MembershipRole` (`OWNER`, `ADMIN`) | Falta el modelo de permisos asignables: las rutas nuevas usan los mismos roles que el resto de la cobranza |
+| `usuarios_club`, `permisos_usuario` | `OrganizationMembership` (`OWNER`, `ADMIN`) y `MembershipPermission` (baja lógica con `revokedAt`) | Hecho. El `OWNER` tiene todo sin filas; el `ADMIN` solo lo asignado. Cada cambio queda en `audit_logs` con el antes y el después |
 
 ### Decisiones de implementación que el doc no definía
 

@@ -3,8 +3,8 @@ import { badRequest, notFound } from '../../shared/errors/http-error';
 import { asyncHandler } from '../../shared/http/async-handler';
 import { tenantRoute } from '../../shared/http/routes';
 import type { SessionAuth } from '../../shared/types/session-auth';
-import { requireRole } from '../auth/requireRole';
 import { tenantGuard } from '../auth/tenant-guard';
+import { requireAccess } from '../memberships/access';
 import { currentUserId, getTenant } from '../../shared/http/tenant-context';
 import { centsToNumber, parseAmountCents } from '../../shared/utils/money';
 import { parseUuid } from '../../shared/validation/ids';
@@ -53,14 +53,11 @@ function parseManualPayment(accountId: string, raw: Record<string, unknown>): Ne
 export function createPaymentsRouter(auth?: SessionAuth): Router {
   const router = Router();
   const requireTenant = tenantGuard(auth);
-  // Punto de extensión: hoy OWNER y ADMIN pasan. OWNER asigna permisos a roles
-  // administrativos (tesorero, cobrador); el modelo granular va en un PR aparte.
-  const requireCobranza = requireRole('OWNER', 'ADMIN');
 
   router.post(
     '/accounts/:accountId/payments',
     requireTenant,
-    requireCobranza,
+    requireAccess('payments.record'),
     asyncHandler(async (req: Request, res: Response) => {
       const { organizationId, authUserId, run } = getTenant(req);
       const accountId = parseUuid(req.params.accountId, 'accountId');
@@ -98,7 +95,7 @@ export function createPaymentsRouter(auth?: SessionAuth): Router {
   router.post(
     '/accounts/:accountId/payments/:paymentId/reversal',
     requireTenant,
-    requireCobranza,
+    requireAccess('payments.void'),
     asyncHandler(async (req: Request, res: Response) => {
       const { organizationId, authUserId, run } = getTenant(req);
       const accountId = parseUuid(req.params.accountId, 'accountId');
@@ -122,7 +119,7 @@ export function createPaymentsRouter(auth?: SessionAuth): Router {
   // Constancia de pago. Es un recibo interno del club, no una factura.
   router.get(
     '/payments/:id/receipt',
-    tenantRoute(auth, ({ req, organizationId, run }) => {
+    tenantRoute(auth, 'finance.view', ({ req, organizationId, run }) => {
       const id = parseUuid(req.params.id, 'id');
       return run(async (tx) => {
         const payment = await tx.payment.findFirst({
