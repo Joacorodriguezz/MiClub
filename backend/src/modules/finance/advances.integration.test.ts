@@ -20,7 +20,9 @@ import { addEquivalence, confirmEquivalences, createDiscipline, createLeague, cr
 import { createBillingPeriod, issueBillingPeriod } from './billing-periods.service';
 import { issueDisciplineFees } from './discipline-billing.service';
 import { grantScholarship, setDisciplinePrice } from './pricing.service';
-import { createCharge, previewFees } from './fees.service';
+import { updateCollectionRules } from './collection-rules.service';
+import { adjustCharge, createCharge, previewFees } from './fees.service';
+import { applyLateFees } from './late-fees.service';
 import { getAccountStatement } from './ledger.service';
 
 /**
@@ -104,9 +106,9 @@ const statement = (c: Club, accountId: string) => c.as((tx) => getAccountStateme
 const newPrice = (c: Club, amountCents: bigint) =>
   c.as((tx) => setPrice(tx, c.orgId, c.category, amountCents, date(`${year}-01-01`), c.userId));
 
-const online = (c: Club, intentId: string, amountCents: bigint, id = randomUUID()) => {
+const online = (c: Club, intentId: string, amountCents: bigint, id = randomUUID(), status: ProviderPayment['status'] = 'APPROVED') => {
   const payment: ProviderPayment = {
-    id, status: 'APPROVED', amountCents, refundedCents: 0n, currency: 'ARS', paidAt: new Date(), externalReference: intentId,
+    id, status, amountCents, refundedCents: 0n, currency: 'ARS', paidAt: new Date(), externalReference: intentId,
   };
   return c.as((tx) => applyProviderPayment(tx, c.orgId, payments, payment));
 };
@@ -356,5 +358,72 @@ describe('adelanto pagando desde la app', () => {
     expect(await b.as((tx) => tx.paymentAdvance.count())).toBe(0);
     await b.api.get(`/accounts/${accountId}/advance-options`).expect(404);
     expect((await b.as((tx) => listPaymentReviews(tx, b.orgId)))).toEqual({ excess: [], advances: [] });
+  });
+});
+
+describe('adelantos con recargos y devoluciones', () => {
+  const withLateFee = (c: Club) =>
+    c.as((tx) => updateCollectionRules(tx, c.orgId, {
+      lateFee: { enabled: true, type: 'PERCENT', percentBp: 1000, daysAfterDue: 5 },
+    }, c.userId, `${year - 1}-01-01`));
+  const runLateFees = (c: Club) => c.as((tx) => applyLateFees(tx, c.orgId, `${year + 1}-02-01`));
+
+  it('una cuota adelantada no genera recargo', T, async () => {
+    const c = await club();
+    await withLateFee(c);
+    const ahead = await member(c);
+    const late = await member(c);
+    await pay(c, ahead.accountId, PRICE, [slot(currentMonth)]);
+    await issue(c, currentMonth);
+    expect((await runLateFees(c)).createdCount).toBe(1);
+    expect((await db.charge.findFirstOrThrow({ where: { organizationId: c.orgId, type: 'LATE_FEE' } })).accountId).toBe(late.accountId);
+  });
+
+  it('anular un recargo pagado deja su plata a favor y no toca lo adelantado', T, async () => {
+    const c = await club();
+    await withLateFee(c);
+    const { accountId } = await member(c);
+    await c.as(async (tx) => {
+      const period = await createBillingPeriod(tx, c.orgId, { year: year - 1, month: 6, dueDate: date(`${year - 1}-06-10`) });
+      const { items } = await previewFees(tx, c.orgId, period.id);
+      await issueBillingPeriod(tx, c.orgId, period.id, items, c.userId);
+    });
+    await runLateFees(c);
+    await pay(c, accountId, PRICE + 1_000n + PRICE, [slot(currentMonth)]);
+    const lateFee = await db.charge.findFirstOrThrow({ where: { accountId, type: 'LATE_FEE' } });
+    const voided = await c.as((tx) => adjustCharge(tx, c.orgId, lateFee.id, { type: 'VOID', reason: 'Condonado' }, c.userId));
+    expect(voided.releasedCents).toBe(1_000n);
+    expect((await statement(c, accountId)).advances).toMatchObject([{ status: 'PENDING', heldCents: PRICE }]);
+    await issue(c, currentMonth);
+    const after = await statement(c, accountId);
+    expect(after.advances).toMatchObject([{ status: 'APPLIED', heldCents: 0n }]);
+    expect(after.totals).toMatchObject({ debtCents: 0n, creditCents: 1_000n });
+  });
+
+  it('devolución de un pago en línea antes de emitir: el adelanto se cae y el mes se puede volver a pagar', T, async () => {
+    const c = await club();
+    const { accountId } = await member(c);
+    const intent = await checkout(c, accountId, [slot(currentMonth)]);
+    const id = randomUUID();
+    await online(c, intent.id, PRICE, id);
+    expect(await online(c, intent.id, PRICE, id, 'REVERSED')).toBe('reversed');
+    expect((await statement(c, accountId)).advances).toEqual([]);
+    expect((await c.as((tx) => advanceOptions(tx, c.orgId, accountId))).options[0]).toMatchObject({ status: 'AVAILABLE' });
+    await issue(c, currentMonth);
+    expect((await statement(c, accountId)).totals).toMatchObject({ debtCents: PRICE, creditCents: 0n });
+  });
+
+  it('devolución después de emitir: la cuota vuelve a deberse y puede generar recargo', T, async () => {
+    const c = await club();
+    await withLateFee(c);
+    const { accountId } = await member(c);
+    const intent = await checkout(c, accountId, [slot(currentMonth)]);
+    const id = randomUUID();
+    await online(c, intent.id, PRICE, id);
+    await issue(c, currentMonth);
+    expect((await runLateFees(c)).createdCount).toBe(0);
+    expect(await online(c, intent.id, PRICE, id, 'REVERSED')).toBe('reversed');
+    expect((await statement(c, accountId)).totals).toMatchObject({ debtCents: PRICE, creditCents: 0n });
+    expect((await runLateFees(c)).createdCount).toBe(1);
   });
 });

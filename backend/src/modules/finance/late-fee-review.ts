@@ -11,17 +11,27 @@ import { arDate, withHashJoins } from './ledger-sql';
  * La cuota está paga en término si tiene algún pago aplicado y, de cada pago con fecha anterior al recargo, alcanza
  * sumando: lo aplicado a esa cuota o a ese recargo, lo que quedó sin aplicar, y lo que fue a otros cargos solo hasta
  * el importe que la cuota **ya tenía cubierto cuando ese pago se cargó** (se fue a otro lado por el orden de carga, no
- * porque la familia lo haya elegido).
+ * porque la familia lo haya elegido). La plata que ya justifica un recargo de la cuenta no cuenta para otro.
  *
- * La corre el Inicio: es una sola consulta por conjuntos, sin subconsultas por fila, y con su propio `withHashJoins`
+ * La corre el Inicio: la base hace una sola consulta por conjuntos (el reparto de la plata se hace acá), sin subconsultas por fila, y con su propio `withHashJoins`
  * (sin estadísticas al día, por ejemplo después de una carga masiva, el planificador elige loops anidados y tarda
  * segundos en vez de décimas).
  */
 
+/** Una fila por recargo y pago anterior a su fecha (`payment_id` nulo si no hay ninguno). */
 interface Row {
   id: string;
   source_charge_id: string;
-  paid_in_time: boolean;
+  open: boolean;
+  fee_date: string;
+  source_net: bigint;
+  has_payment: boolean;
+  payment_id: string | null;
+  amount_cents: bigint;
+  /** Lo que ese pago aplicó a la cuota o a su recargo. */
+  direct: bigint;
+  /** Lo demás de ese pago que todavía podría contar: sin aplicar, o ido a otro lado por el orden de carga. */
+  extra: bigint;
 }
 
 const lateFeeRows = (tx: TenantTransaction, organizationId: string, scope: Prisma.Sql) => withHashJoins(tx, async () => tx.$queryRaw<Row[]>`
@@ -31,6 +41,7 @@ const lateFeeRows = (tx: TenantTransaction, organizationId: string, scope: Prism
     WHERE organization_id = ${organizationId}::uuid GROUP BY charge_id),
   fees AS MATERIALIZED (
     SELECT f.id, f.account_id, f.source_charge_id, f.due_date AS fee_date,
+           f.amount_cents > COALESCE(fa.total, 0) AS open,
            s.amount_cents - COALESCE(sa.total, 0) AS source_net, bp.year * 12 + bp.month AS source_month
     FROM charges f
     JOIN charges s ON s.organization_id = f.organization_id AND s.id = f.source_charge_id
@@ -83,31 +94,87 @@ const lateFeeRows = (tx: TenantTransaction, organizationId: string, scope: Prism
            COALESCE(SUM(covers) OVER (PARTITION BY fee_id ORDER BY created_at
              GROUPS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING), 0) AS before
     FROM events),
-  counted AS (
-    SELECT i.fee_id,
-           SUM(i.to_source + i.to_fee
-             + GREATEST(i.unapplied + LEAST(i.applied - i.to_source - i.to_fee, c.before) - i.advanced, 0)) AS total
-    FROM intime i JOIN covered c ON c.fee_id = i.fee_id AND c.payment_id = i.payment_id
-    GROUP BY i.fee_id),
-  has_payment AS (SELECT fee_id, SUM(total) AS total FROM source GROUP BY fee_id)
-  SELECT fees.id, fees.source_charge_id,
-         (fees.source_net > 0 AND COALESCE(has_payment.total, 0) > 0
-           AND COALESCE(counted.total, 0) >= fees.source_net) AS paid_in_time
+  has_payment AS (SELECT fee_id FROM source GROUP BY fee_id HAVING SUM(total) > 0)
+  SELECT fees.id, fees.source_charge_id, fees.open, fees.fee_date::text AS fee_date, fees.source_net::bigint AS source_net,
+         has_payment.fee_id IS NOT NULL AS has_payment, i.payment_id,
+         COALESCE(i.unapplied + i.applied, 0)::bigint AS amount_cents,
+         COALESCE(i.to_source + i.to_fee, 0)::bigint AS direct,
+         COALESCE(GREATEST(i.unapplied + LEAST(i.applied - i.to_source - i.to_fee, c.before) - i.advanced, 0), 0)::bigint AS extra
   FROM fees
-  LEFT JOIN counted ON counted.fee_id = fees.id
-  LEFT JOIN has_payment ON has_payment.fee_id = fees.id`);
+  LEFT JOIN has_payment ON has_payment.fee_id = fees.id
+  LEFT JOIN intime i ON i.fee_id = fees.id
+  LEFT JOIN covered c ON c.fee_id = i.fee_id AND c.payment_id = i.payment_id
+  ORDER BY fees.id, i.created_at, i.payment_id`);
+
+interface Fee {
+  id: string;
+  sourceChargeId: string;
+  open: boolean;
+  date: string;
+  netCents: bigint;
+  hasPayment: boolean;
+  payments: Row[];
+}
+
+const least = (...values: bigint[]) => values.reduce((min, v) => (v < min ? v : min));
+
+/**
+ * Reparte la plata en término entre los recargos: cada peso de un pago justifica uno solo. Primero los que se cubren
+ * con lo aplicado a su propia cuota; el resto, por lo que más tiene aplicado y después el más viejo.
+ */
+function judge(rows: Row[]) {
+  const fees = new Map<string, Fee>();
+  for (const r of rows) {
+    let fee = fees.get(r.id);
+    if (!fee) {
+      fee = {
+        id: r.id, sourceChargeId: r.source_charge_id, open: r.open, date: r.fee_date, netCents: r.source_net,
+        hasPayment: r.has_payment, payments: [],
+      };
+      fees.set(r.id, fee);
+    }
+    if (r.payment_id) fee.payments.push(r);
+  }
+  const used = new Map<string, bigint>();
+  const inTime = new Set<string>();
+  const direct = (f: Fee) => f.payments.reduce((acc, p) => acc + p.direct, 0n);
+  const justify = (f: Fee, available: (p: Row) => bigint) => {
+    if (inTime.has(f.id) || !f.hasPayment || f.netCents <= 0n) return;
+    let missing = f.netCents;
+    const draws: [string, bigint][] = [];
+    for (const p of f.payments) {
+      const taken = least(missing, available(p), p.amount_cents - (used.get(p.payment_id!) ?? 0n));
+      if (taken <= 0n) continue;
+      draws.push([p.payment_id!, taken]);
+      missing -= taken;
+    }
+    if (missing > 0n) return;
+    for (const [paymentId, taken] of draws) used.set(paymentId, (used.get(paymentId) ?? 0n) + taken);
+    inTime.add(f.id);
+  };
+  const ordered = [...fees.values()]
+    .map((f) => ({ fee: f, direct: direct(f) }))
+    .sort((a, b) => Number(b.direct - a.direct) || a.fee.date.localeCompare(b.fee.date) || a.fee.id.localeCompare(b.fee.id));
+  for (const { fee } of ordered) justify(fee, (p) => p.direct);
+  for (const { fee } of ordered) justify(fee, (p) => p.direct + p.extra);
+  return [...fees.values()].map((f) => ({ ...f, paidInTime: inTime.has(f.id) }));
+}
 
 /** Recargos de una cuenta, por id del cargo de recargo. */
 export async function accountLateFees(tx: TenantTransaction, organizationId: string, accountId: string) {
   const rows = await lateFeeRows(tx, organizationId, Prisma.sql`AND f.account_id = ${accountId}::uuid`);
-  return new Map(rows.map((r) => [r.id, { sourceChargeId: r.source_charge_id, sourcePaidInTime: r.paid_in_time }] as const));
+  return new Map(judge(rows).map((f) => [f.id, { sourceChargeId: f.sourceChargeId, sourcePaidInTime: f.paidInTime }] as const));
 }
 
 /** Ids de los recargos a revisar de todo el club: pagados en término y todavía sin anular. */
 export async function lateFeeIdsToReview(tx: TenantTransaction, organizationId: string): Promise<string[]> {
+  // Se traen también los anulados de esas cuentas: la plata que justificó uno no justifica otro.
   const rows = await lateFeeRows(tx, organizationId, Prisma.sql`
-    AND f.amount_cents > COALESCE(fa.total, 0)`);
-  return rows.filter((r) => r.paid_in_time).map((r) => r.id);
+    AND f.account_id IN (
+      SELECT o.account_id FROM charges o LEFT JOIN adj oa ON oa.charge_id = o.id
+      WHERE o.organization_id = ${organizationId}::uuid AND o.source_charge_id IS NOT NULL
+        AND o.amount_cents > COALESCE(oa.total, 0))`);
+  return judge(rows).filter((f) => f.open && f.paidInTime).map((f) => f.id);
 }
 
 /** Cuántos se devuelven con detalle: `count` es el total. Se resuelven de a uno, del más viejo al más nuevo. */

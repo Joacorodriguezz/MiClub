@@ -374,6 +374,32 @@ describe('recargos: orden de pago, libreta, deudores, inicio y revisión', () =>
     expect((await review()).items.filter((i) => i.accountId === accountId)).toEqual([]);
   });
 
+  it('la plata que ya justifica un recargo no cuenta para otro de la misma cuenta', T, async () => {
+    const own = await club('Recargo de hermanos');
+    await rules(own, percent(1000));
+    const { accountId } = await member(own, 'Hermana');
+    // Dos cuotas con el mismo vencimiento (una cuenta lleva una por período).
+    for (const month of [5, 6]) {
+      await own.as(async (tx) => {
+        const period = await createBillingPeriod(tx, own.orgId, { year: 2099, month, dueDate: date('2099-06-10') });
+        await issueBillingPeriod(tx, own.orgId, period.id, [{ accountId, amountCents: 10_000n, concept: `Cuota ${month}` }], own.userId);
+      });
+    }
+    await run(own, '2099-06-15');
+    await pay(own, accountId, 10_000n, '2099-06-16T12:00:00Z'); // tarde: cubre la cuota A
+    await pay(own, accountId, 10_000n, '2099-06-05T12:00:00Z'); // en término, identificada después: va a la B
+    const lateCuota = await db.paymentAllocation.findFirstOrThrow({
+      where: { charge: { accountId }, payment: { paidAt: new Date('2099-06-05T12:00:00Z') } },
+    });
+    const first = await review(own);
+    expect(first.items.map((i) => i.sourceChargeId)).toEqual([lateCuota.chargeId]);
+    const flags = (await statement(own, accountId, '2099-06-20')).charges.filter((x) => x.lateFee);
+    expect(flags.filter((x) => x.lateFee!.sourcePaidInTime)).toHaveLength(1);
+    // Anular ese recargo no pasa la marca al de la otra cuota.
+    await own.as((tx) => adjustCharge(tx, own.orgId, first.items[0]!.chargeId, { type: 'VOID', reason: 'Pagó en término' }, own.userId));
+    expect((await review(own)).count).toBe(0);
+  });
+
   it('lo pagado a otro cargo elegido no cuenta para la cuota que se pagó tarde', T, async () => {
     const own = await club('Recargo con elegido');
     await rules(own, percent(1000));

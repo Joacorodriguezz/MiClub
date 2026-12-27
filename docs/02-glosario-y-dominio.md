@@ -340,7 +340,8 @@ del vencimiento. Lo aplica el job `finance.late-fees` (`npm run jobs` o el worke
   atraso dejaría corta la cuota siguiente y habría recargo todos los meses.
 - **Pagada en término según la fecha del pago** (transferencia identificada tarde, pago corregido): el recargo no se
   borra solo. «En término» cuenta, de los pagos con fecha anterior al recargo, lo que fue a esa cuota o quedó sin
-  aplicar; lo que la familia eligió pagar de otro cargo no cuenta. Queda en **recargos a revisar** (`GET /late-fees/review`, y su cantidad en «Pendientes» de Inicio) y
+  aplicar; lo que la familia eligió pagar de otro cargo no cuenta. La plata que ya justifica un recargo de la cuenta no
+  cuenta para otro, y lo adelantado para meses posteriores tampoco. Queda en **recargos a revisar** (`GET /late-fees/review`, y su cantidad en «Pendientes» de Inicio) y
   lo anula quien tiene «Anular pagos y cargos».
 - **Pago revertido:** la cuota vuelve a deber; si no tenía recargo, la próxima corrida lo aplica sobre lo que falte.
   Un recargo ya aplicado no se recalcula.
@@ -392,7 +393,10 @@ cargados por el club, son el segundo camino. La regla es una sola para los dos.
 - El adelanto queda atado a mes y concepto y **no se consume en otra deuda**. Se aplica al emitirse esa cuota. Si
   costó más, queda la diferencia a pagar; si costó menos, o no se emitió (baja), el dinero queda a la vista para que
   alguien decida: liberarlo (vuelve a ser saldo a favor) o revertir el pago.
-- **Revertir el pago** deshace el adelanto y lo aplicado.
+- **Revertir el pago** (o la devolución informada por el medio de cobro) deshace el adelanto y lo aplicado: lo que
+  vuelve a deberse puede generar recargo.
+- Una cuota cubierta por un adelanto no genera recargo. Anular un recargo pago deja esa plata a favor y no toca lo
+  adelantado.
 - **Excedente técnico** (pago online duplicado, deuda que cambió antes de acreditarse, transferencia confirmada por más
   de lo debido): no se rechaza porque la plata ya entró; queda como saldo a favor y marcado para revisar.
 - Los saldos a favor anteriores no se tocan: se siguen aplicando a los cargos que se emitan, del más viejo al más nuevo.
