@@ -16,9 +16,10 @@ const SETTINGS: Place[] = [
   { to: '/categorias', title: 'Tipos de socio', detail: 'Cuánto paga cada uno de cuota social', permission: 'members.view' },
   { to: '/descuentos', title: 'Descuentos y becas', detail: 'Hermanos, dos disciplinas y becados', permission: ['finance.view', 'pricing.manage'] },
   { to: '/importar', title: 'Importar', detail: 'Socios, desde la planilla que ya usan', permission: 'members.edit' },
+  { to: '/club/cobro', title: 'Medio de cobro', detail: 'Con qué pagan los socios y a dónde transfieren' },
   { to: '/club/equipo', title: 'Equipo y permisos', detail: 'Quiénes administran y qué puede hacer cada uno' },
   { to: '/club/actividad', title: 'Actividad', detail: 'Quién hizo qué y cuándo', permission: ['club.settings', 'finance.view'] },
-  { to: '/club/configuracion', title: 'Datos del club', detail: 'Nombre, colores, cómo se cobra y carnet' },
+  { to: '/club/configuracion', title: 'Datos del club', detail: 'Nombre, vencimiento, colores y carnet' },
 ];
 
 function Places({ places }: { places: Place[] }) {

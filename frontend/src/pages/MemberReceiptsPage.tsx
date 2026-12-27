@@ -5,7 +5,7 @@ import { ReceiptView } from '../features/payments/ReceiptView';
 import { Empty, PageHeader } from '../shared/components/layout';
 import { Loaded, Notice } from '../shared/components/ui';
 import type { MemberAccount, MemberPayment } from '../shared/types/api';
-import { day, METHODS, pesos, shortDay, today } from '../shared/utils/format';
+import { day, paidThrough, pesos, shortDay, today } from '../shared/utils/format';
 
 const usePayments = (account: MemberAccount) => useMemberQuery<{ payments: MemberPayment[] }>(`/me/accounts/${account.id}/payments`);
 /** Día del pago en Argentina. */
@@ -36,7 +36,7 @@ function List({ account }: { account: MemberAccount }) {
                     <Link className="open" to={`/socio/recibos/${p.id}`} aria-label={`Ver el recibo del ${day(paidOn(p))}`}>{shortDay(paidOn(p))}</Link>
                     <small>{p.reversal ? 'Se devolvió' : p.applied.length > 2 ? `${p.applied.length} cuotas` : p.applied.map((a) => a.concept).join(', ') || 'Por adelantado'}</small>
                   </th>
-                  <td className="under">{METHODS[p.method]}</td>
+                  <td className="under">{paidThrough(p)}</td>
                   <td className={p.reversal ? 'num main off' : 'num main'}>{pesos(p.amountCents)}</td>
                 </tr>
               ))}

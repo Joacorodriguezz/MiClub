@@ -22,8 +22,8 @@ test('los movimientos cierran con lo que debe la familia', () => {
       charge('c', 6, 20_000, { adjustments: [{ type: 'DISCOUNT', kind: 'SCHOLARSHIP', amountCents: 20_000, reason: 'Beca', createdAt: '2026-06-01T12:00:00Z' }] }),
     ],
     payments: [
-      { id: 'p', amountCents: 18_000, appliedCents: 18_000, method: 'CASH', paidAt: '2026-04-05T15:00:00Z', externalReference: null, reversal: null },
-      { id: 'q', amountCents: 5_000, appliedCents: 0, method: 'CASH', paidAt: '2026-05-05T15:00:00Z', externalReference: null, reversal: { reason: 'Era de otro', createdAt: '2026-05-06T15:00:00Z' } },
+      { id: 'p', amountCents: 18_000, appliedCents: 18_000, method: 'CASH', provider: null, providerName: null, paidAt: '2026-04-05T15:00:00Z', externalReference: null, reversal: null },
+      { id: 'q', amountCents: 5_000, appliedCents: 0, method: 'CASH', provider: null, providerName: null, paidAt: '2026-05-05T15:00:00Z', externalReference: null, reversal: { reason: 'Era de otro', createdAt: '2026-05-06T15:00:00Z' } },
     ],
   });
   assert.deepEqual(rows.map((r) => [r.date, r.text, r.amountCents, r.balanceCents]).reverse(), [
@@ -37,7 +37,7 @@ test('los movimientos cierran con lo que debe la familia', () => {
 });
 
 test('un pago cerca de la medianoche cuenta en el día de Argentina', () => {
-  const [row] = movements({ charges: [], payments: [{ id: 'p', amountCents: 1, appliedCents: 0, method: 'CASH', paidAt: '2026-05-01T01:00:00Z', externalReference: null, reversal: null }] });
+  const [row] = movements({ charges: [], payments: [{ id: 'p', amountCents: 1, appliedCents: 0, method: 'CASH', provider: null, providerName: null, paidAt: '2026-05-01T01:00:00Z', externalReference: null, reversal: null }] });
   assert.equal(row!.date, '2026-04-30');
 });
 

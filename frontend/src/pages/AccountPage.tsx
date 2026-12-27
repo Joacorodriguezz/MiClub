@@ -14,7 +14,7 @@ import { Menu } from '../shared/components/Menu';
 import { Loaded, Money, Notice, Section } from '../shared/components/ui';
 import { useWide } from '../shared/hooks/useWide';
 import type { Account, AccountCollection, Statement } from '../shared/types/api';
-import { day, METHODS, moment, pesos, plural, shortDay, today } from '../shared/utils/format';
+import { day, paidThrough, moment, pesos, plural, shortDay, today } from '../shared/utils/format';
 
 type Panel = 'pay' | 'charge' | 'edit' | 'promise' | 'notice' | null;
 type Saved = (message?: ReactNode) => void;
@@ -168,7 +168,7 @@ function Payments({ accountId, statement: s, saved }: { accountId: string; state
             {payments.map((p) => (
               <tr key={p.id} className="row-link">
                 <th scope="row"><button type="button" className="link open" aria-label={`${p.reversal ? 'Pago revertido' : 'Pago'} del ${shortDay(p.paidAt)}`} onClick={() => setDetail({ paymentId: p.id })}>{shortDay(p.paidAt)}</button></th>
-                <td>{p.method === 'MERCADO_PAGO' ? `App, con ${METHODS[p.method]}` : METHODS[p.method]}{p.reversal && ', revertido'}</td>
+                <td>{paidThrough(p)}{p.reversal && ', revertido'}</td>
                 <td className={p.reversal ? 'num off' : 'num'}>{pesos(p.amountCents)}</td>
               </tr>
             ))}
@@ -226,11 +226,11 @@ function PaymentDetail({ accountId, payment: p, saved }: { accountId: string; pa
   return (
     <>
       <p><Money cents={p.amountCents} big /></p>
-      <p>{METHODS[p.method]}, {moment(p.paidAt)}.{p.externalReference && ` Comprobante ${p.externalReference}.`}{!p.reversal && left > 0 && ` ${pesos(left)} quedaron para las próximas cuotas.`}</p>
+      <p>{paidThrough(p)}, {moment(p.paidAt)}.{p.externalReference && ` Comprobante ${p.externalReference}.`}{!p.reversal && left > 0 && ` ${pesos(left)} quedaron para las próximas cuotas.`}</p>
       {p.reversal && <Notice kind="info">Se revirtió: {p.reversal.reason}</Notice>}
       {reversing ? <ReversalForm accountId={accountId} payment={p} saved={saved} /> : (
         <div className="dialog-actions">
-          {!p.reversal && p.method !== 'MERCADO_PAGO' && can('payments.void') && <button type="button" className="secondary" onClick={() => setReversing(true)}>Revertir</button>}
+          {!p.reversal && p.provider === null && can('payments.void') && <button type="button" className="secondary" onClick={() => setReversing(true)}>Revertir</button>}
           <Link className="button" to={`/pagos/${p.id}/constancia`}>Ver recibo</Link>
         </div>
       )}

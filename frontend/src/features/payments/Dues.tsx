@@ -4,7 +4,6 @@ import { Money, Notice } from '../../shared/components/ui';
 import { useAction } from '../../shared/hooks/useQuery';
 import type { Payable, PaymentOptions } from '../../shared/types/api';
 import { shortDay } from '../../shared/utils/format';
-import { PROVIDER } from '../../shared/utils/provider';
 import { byPerson, payableLabel } from './checkout';
 import { OfflineWays } from './OfflineWays';
 
@@ -16,8 +15,8 @@ export function Dues({ dues, options, start }: { dues: Payable[]; options: Payme
   // Se guarda lo que se saca: así una cuota que aparece después también queda elegida.
   const [skipped, setSkipped] = useState<ReadonlySet<string>>(new Set());
   const { run, busy, error } = useAction();
-  const online = options.canPayOnline;
-  const chosen = online ? dues.filter((c) => !skipped.has(c.id)) : dues;
+  const online = options.paymentMethod?.ready ? options.paymentMethod.name : null;
+  const chosen = online !== null ? dues.filter((c) => !skipped.has(c.id)) : dues;
   const groups = byPerson(dues);
   const row = (c: Payable): ReactNode => (
     <>
@@ -34,7 +33,7 @@ export function Dues({ dues, options, start }: { dues: Payable[]; options: Payme
           <ul>
             {g.dues.map((c) => (
               <li key={c.id}>
-                {online ? (
+                {online !== null ? (
                   <label className="due check">
                     <input type="checkbox" checked={!skipped.has(c.id)} disabled={busy} onChange={() => {
                       const next = new Set(skipped);
@@ -49,7 +48,7 @@ export function Dues({ dues, options, start }: { dues: Payable[]; options: Payme
           </ul>
         </section>
       ))}
-      {online ? (
+      {online !== null ? (
         <>
           <details className="other-ways"><summary>Pagar de otra forma</summary><OfflineWays transfer={options.transfer} /></details>
           <div className="pay-foot">
@@ -57,7 +56,7 @@ export function Dues({ dues, options, start }: { dues: Payable[]; options: Payme
             <Notice>{error}</Notice>
             <button type="button" className="wide" disabled={busy || chosen.length === 0} onClick={() => void run(async () => {
               window.location.assign((await start(chosen.map((c) => c.id))).url);
-            })}>{busy ? `Abriendo ${PROVIDER}…` : chosen.length === 0 ? 'Elegí al menos una cuota' : `Pagar con ${PROVIDER}`}</button>
+            })}>{busy ? `Abriendo ${online}…` : chosen.length === 0 ? 'Elegí al menos una cuota' : `Pagar con ${online}`}</button>
           </div>
         </>
       ) : <><div className="pay-total">{total}</div><h2>Cómo pagar</h2><OfflineWays transfer={options.transfer} /></>}

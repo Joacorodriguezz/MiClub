@@ -5,8 +5,7 @@ import { Needs, useAccess } from '../features/permissions/AccessContext';
 import { ChevronIcon } from '../shared/components/icons';
 import { useTitle } from '../shared/components/layout';
 import { Loaded, Loading, Money, Section } from '../shared/components/ui';
-import type { Category, ClubHome, Dashboard, DisciplinesSummary, MercadoPago, Period } from '../shared/types/api';
-import { PROVIDER } from '../shared/utils/provider';
+import type { Category, ClubHome, Dashboard, DisciplinesSummary, CollectionMethod, Period } from '../shared/types/api';
 import { capital, monthName, periodName, pesos, plural, shortMonth } from '../shared/utils/format';
 
 const longDate = (iso: string) => capital(new Intl.DateTimeFormat('es-AR', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' }).format(new Date(iso)));
@@ -36,18 +35,21 @@ function Home() {
 }
 
 function useSetupData() {
+  const { role } = useAccess();
+  const methods = useClubQuery<{ methods: CollectionMethod[] }>(role === 'OWNER' ? '/payment-methods' : null).data?.methods;
   return {
     categories: useClubQuery<{ categories: Category[] }>('/categories').data?.categories,
     periods: useClubQuery<{ billingPeriods: Period[] }>('/billing-periods').data?.billingPeriods,
-    mercadoPago: useClubQuery<MercadoPago>('/mercado-pago').data,
+    /** Solo para el dueño, que es quien conecta. Null: este ambiente no ofrece ninguno. */
+    online: methods?.length ? methods.some((m) => m.ready) : null,
   };
 }
 
 interface Task { to: string; count: number; text: string; cents?: number }
 
 function useTasks({ tasks: t, month }: ClubHome): Task[] {
-  const { can, role } = useAccess();
-  const { categories, periods, mercadoPago } = useSetupData();
+  const { can } = useAccess();
+  const { categories, periods, online } = useSetupData();
   const unpriced = categories?.filter((c) => c.peopleCount > 0 && c.currentPriceCents === null).length ?? 0;
   const one = (n: number, single: string, many: string) => ({ count: n, text: n === 1 ? single : many });
   const list: (Task | false | undefined)[] = [
@@ -59,7 +61,7 @@ function useTasks({ tasks: t, month }: ClubHome): Task[] {
     t.overduePromises > 0 && { to: '/deudores?aviso=promesa', ...one(t.overduePromises, 'promesa de pago vencida', 'promesas de pago vencidas') },
     can('debtors.notify') && t.unnoticedFamilies > 0 && { to: '/deudores?aviso=sin', ...one(t.unnoticedFamilies, 'familia debe y no fue avisada', 'familias que deben y no fueron avisadas') },
     t.noPhoneFamilies > 0 && { to: '/deudores?aviso=sintel', ...one(t.noPhoneFamilies, 'familia debe y no tiene teléfono', 'familias que deben y no tienen teléfono') },
-    role === 'OWNER' && mercadoPago?.available && mercadoPago.status !== 'CONNECTED' && { to: '/club/configuracion', count: 1, text: 'medio de cobro sin conectar: los socios no pueden pagar desde la app' },
+    online === false && { to: '/club/cobro', count: 1, text: 'medio de cobro sin conectar: los socios no pueden pagar desde la app' },
   ];
   return list.filter((x): x is Task => Boolean(x));
 }
@@ -145,14 +147,14 @@ function Disciplines({ home: h }: { home: ClubHome }) {
 /** Club recién creado: qué hacer primero. Marca lo hecho y destaca solo el paso que sigue. */
 function Setup({ hasAccounts }: { hasAccounts: boolean }) {
   const { club } = useClub();
-  const { can, role } = useAccess();
-  const { categories, periods, mercadoPago } = useSetupData();
+  const { can } = useAccess();
+  const { categories, periods, online } = useSetupData();
   if (!categories || !periods) return <Loading />;
   const priced = categories.length > 0 && categories.every((c) => c.currentPriceCents !== null);
   const steps = [
     can('members.edit') && { title: 'Cargá el padrón', detail: 'Subí la planilla que ya usan, sin acomodarla.', to: '/importar', action: 'Importar planilla', done: hasAccounts },
     can('pricing.manage') && { title: 'Poné los precios', detail: 'Cuánto paga por mes cada tipo de socio.', to: '/categorias', action: 'Cargar precios', done: priced },
-    role === 'OWNER' && mercadoPago?.available && { title: `Conectá ${PROVIDER}`, detail: 'Para cobrar desde el celular. La plata va directo a la cuenta del club.', to: '/club/configuracion', action: 'Ir a conectar', done: mercadoPago.status === 'CONNECTED' },
+    online !== null && { title: 'Conectá un medio de cobro', detail: 'Para cobrar desde el celular. La plata va directo a la cuenta del club.', to: '/club/cobro', action: 'Ir a conectar', done: online },
     can('billing.issue') && { title: 'Emití la primera cuota', detail: 'Vas a ver a quiénes y por cuánto antes de confirmar.', to: '/cuotas', action: 'Emitir cuota', done: false },
   ].filter((s) => s !== false && s !== undefined);
   const next = steps.findIndex((s) => !s.done);

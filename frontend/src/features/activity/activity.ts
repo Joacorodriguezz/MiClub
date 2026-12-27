@@ -1,5 +1,4 @@
 import { periodName } from '../../shared/utils/format.ts';
-import { PROVIDER } from '../../shared/utils/provider.ts';
 
 /** Un registro de la auditoría. `before` y `after` solo llegan con el permiso «Configuración del club». */
 export interface AuditEntry { id: string; at: string; by: string | null; entity: string; action: string; before?: unknown; after?: unknown }
@@ -29,9 +28,10 @@ const PHRASES: Record<string, string> = {
   'membership_invitation.revoke': 'Canceló una invitación al equipo', 'membership_permissions.backfill': 'Quedaron asignados los permisos iniciales de alguien del equipo',
   'membership_permissions.update': 'Cambió los permisos de alguien del equipo',
   'organization.update': 'Cambió los datos del club',
-  'payment.provider-payment': `Entró un pago por ${PROVIDER}`, 'payment.provider-reversal': `${PROVIDER} devolvió un pago`,
-  'payment_integration.connect': `Conectó ${PROVIDER}`, 'payment_integration.disconnect': `Desconectó ${PROVIDER}`,
-  'payment_integration.revoked': `Se cortó la conexión con ${PROVIDER}`,
+  'payment.provider-payment': 'Entró un pago por la app', 'payment.provider-reversal': 'Se devolvió un pago hecho por la app',
+  'payment_integration.connect': 'Conectó un medio de cobro', 'payment_integration.disconnect': 'Desconectó un medio de cobro',
+  'payment_integration.activate': 'Cambió el medio de cobro en uso',
+  'payment_integration.revoked': 'Se cortó la conexión con un medio de cobro',
   'payment_promise.create': 'Anotó una promesa de pago',
   'person.create': 'Agregó un socio', 'person.update': 'Cambió los datos de un socio',
   'person_invitation.create': 'Invitó a un socio a ver sus cuotas', 'person_invitation.revoke': 'Canceló la invitación de un socio',

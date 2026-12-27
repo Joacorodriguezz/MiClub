@@ -235,6 +235,8 @@ dialog::backdrop { background: rgb(12 14 18 / 0.5); }
 .table-actions { margin-top: var(--e4); }
 .more-actions { display: flex; flex-wrap: wrap; gap: 0 18px; margin-top: 6px; }
 .actions { display: flex; flex-wrap: wrap; gap: var(--e2); }
+.methods > li { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: var(--e2) var(--e4); }
+.methods small { display: block; }
 .places.rows > li { padding: 0; }
 .places a { display: flex; justify-content: space-between; align-items: center; gap: var(--e4); min-height: 52px; padding: 6px 0; color: inherit; text-decoration: none; }
 .places a b { font-weight: 600; }

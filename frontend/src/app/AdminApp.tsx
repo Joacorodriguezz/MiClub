@@ -9,6 +9,7 @@ import { ActivityPage } from '../pages/ActivityPage';
 import { CardCheckPage } from '../pages/CardCheckPage';
 import { CategoriesPage } from '../pages/CategoriesPage';
 import { ClubPage } from '../pages/ClubPage';
+import { CollectionPage } from '../pages/CollectionPage';
 import { ConnectPage } from '../pages/ConnectPage';
 import { DebtorsPage } from '../pages/DebtorsPage';
 import { DisciplinePage } from '../pages/DisciplinePage';
@@ -57,6 +58,7 @@ export default function AdminApp() {
           <Route element={<Page />}>
             <Route path="club" element={<ClubPage />} />
             <Route path="club/configuracion" element={<SettingsPage />} />
+            <Route path="club/cobro" element={<CollectionPage />} />
             <Route path="club/equipo" element={<TeamPage />} />
             <Route path="club/actividad" element={<Needs permission={['club.settings', 'finance.view']}><ActivityPage /></Needs>} />
             <Route path="disciplinas" element={<Needs permission="members.view"><DisciplinesPage /></Needs>} />

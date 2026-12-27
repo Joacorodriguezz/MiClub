@@ -37,7 +37,7 @@ export interface Statement {
     adjustments: { type: 'VOID' | 'DISCOUNT'; kind: string | null; amountCents: number; reason: string; createdAt: string }[];
   }[];
   payments: {
-    id: string; amountCents: number; appliedCents: number; method: 'CASH' | 'TRANSFER' | 'MERCADO_PAGO' | 'OTHER';
+    id: string; amountCents: number; appliedCents: number; method: PaymentMethod; provider: string | null; providerName: string | null;
     paidAt: string; externalReference: string | null; reversal: { reason: string; createdAt: string } | null;
   }[];
 }
@@ -121,15 +121,21 @@ export interface ImportBatch {
     categories: { name: string; count: number }[];
   } | null;
 }
-export interface MercadoPago {
-  available: boolean; status: 'NOT_CONNECTED' | 'CONNECTED' | 'REVOKED'; providerUserId: string | null;
+/** Por dónde entró: cargado por el club, o desde la app (`MERCADO_PAGO` y `ONLINE`; cuál, en `providerName`). */
+export type PaymentMethod = 'CASH' | 'TRANSFER' | 'OTHER' | 'MERCADO_PAGO' | 'ONLINE';
+/** El medio de cobro que el club usa. Null si no conectó ninguno; sin `ready` no puede cobrar. */
+export type ActiveMethod = { id: string; name: string; ready: boolean } | null;
+/** Medio de cobro que el club puede conectar. */
+export interface CollectionMethod {
+  id: string; name: string; status: 'NOT_CONNECTED' | 'CONNECTED' | 'REVOKED'; active: boolean; ready: boolean; connectedAt: string | null;
+  capabilities: { notifications: boolean; reconciliation: boolean };
   lastReconciliation: {
     at: string; checkedCount: number; createdCount: number;
     discrepancies: { reference: string; amountCents: number; detail: string }[];
   } | null;
 }
 export interface PublicStatement {
-  organizationName: string; organizationColor: string | null; organizationSecondaryColor: string | null; accountName: string; canPayOnline: boolean; debtCents: number;
+  organizationName: string; organizationColor: string | null; organizationSecondaryColor: string | null; accountName: string; paymentMethod: ActiveMethod; debtCents: number;
   transfer: TransferDetails | null;
   /** Estado del pago con el que se vuelve del medio online, y su recibo si se acreditó. Null si no se preguntó por uno. */
   paymentStatus: 'PAID' | 'PENDING' | null;
@@ -139,7 +145,7 @@ export interface PublicStatement {
 /** A dónde transferir por fuera de la app. */
 export interface TransferDetails { alias: string | null; cbu: string | null; holder: string; notes: string | null }
 /** Cómo se le puede pagar al club. */
-export interface PaymentOptions { canPayOnline: boolean; transfer: TransferDetails | null }
+export interface PaymentOptions { paymentMethod: ActiveMethod; transfer: TransferDetails | null }
 /** Una cuota para elegir y pagar. */
 export interface Payable {
   id: string; person: { id: string; name: string } | null; concept: string; dueDate: string; overdue: boolean; outstandingCents: number; status?: string;
@@ -148,7 +154,7 @@ export interface Payable {
 export interface PaymentResult { status: 'PAID' | 'PENDING'; receipt: Omit<Receipt, 'organizationName' | 'accountId' | 'accountName'> | null }
 export interface Receipt {
   id: string; organizationName: string; accountId: string; accountName: string; amountCents: number;
-  method: Statement['payments'][number]['method']; paidAt: string; externalReference: string | null;
+  method: PaymentMethod; provider: string | null; providerName: string | null; paidAt: string; externalReference: string | null;
   reversal: { reason: string } | null; applied: { concept: string; amountCents: number }[];
 }
 
@@ -163,7 +169,7 @@ export interface MemberCharge {
   outstandingCents: number; overdue: boolean; status: 'PENDING' | 'PARTIAL' | 'PAID' | 'VOIDED' | 'WAIVED';
 }
 export interface MemberPayment {
-  id: string; amountCents: number; appliedCents: number; method: 'CASH' | 'TRANSFER' | 'MERCADO_PAGO' | 'OTHER';
+  id: string; amountCents: number; appliedCents: number; method: PaymentMethod; provider: string | null; providerName: string | null;
   paidAt: string; externalReference: string | null; reversal: { reason: string } | null;
   applied: { concept: string; amountCents: number }[];
 }

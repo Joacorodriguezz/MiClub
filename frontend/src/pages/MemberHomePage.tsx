@@ -56,7 +56,7 @@ function Dues({ account, picker }: { account: MemberAccount; picker: ReactNode }
       <div className="owes" role="group" aria-label="Deuda">
         <p><Money cents={debtCents} big /></p>
         <p>{debtCents === 0 ? 'Al día' : overdueCents === 0 ? 'Todavía no venció' : overdueCents < debtCents ? `${pesos(overdueCents)} ya venció` : 'Vencido'}{creditCents > 0 && `. Pagaste ${pesos(creditCents)} por adelantado: se descuentan de la próxima cuota`}</p>
-        {debtCents > 0 && <Link className="button wide" to="/socio/pagar">{options.data?.canPayOnline === false ? 'Cómo pagar' : 'Pagar'}</Link>}
+        {debtCents > 0 && <Link className="button wide" to="/socio/pagar">{options.data && !options.data.paymentMethod?.ready ? 'Cómo pagar' : 'Pagar'}</Link>}
       </div>
       <Loaded query={query}>{(l) => (
         <>

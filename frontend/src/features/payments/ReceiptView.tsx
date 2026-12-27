@@ -1,6 +1,6 @@
 import { Money, Notice } from '../../shared/components/ui';
 import type { Receipt } from '../../shared/types/api';
-import { METHODS, moment } from '../../shared/utils/format';
+import { moment, paidThrough } from '../../shared/utils/format';
 
 /** Recibo de pago: la misma hoja para el club y para el socio, lista para imprimir o guardar en PDF. */
 export function ReceiptView({ receipt: r, nested }: { receipt: Omit<Receipt, 'accountId'>; /** Debajo del título de otra pantalla. */ nested?: boolean }) {
@@ -14,7 +14,7 @@ export function ReceiptView({ receipt: r, nested }: { receipt: Omit<Receipt, 'ac
         <dl>
           <div><dt>Cuenta</dt><dd>{r.accountName}</dd></div>
           <div><dt>Fecha</dt><dd>{moment(r.paidAt)}</dd></div>
-          <div><dt>Medio</dt><dd>{METHODS[r.method]}</dd></div>
+          <div><dt>Medio</dt><dd>{paidThrough(r)}</dd></div>
           {r.externalReference && <div><dt>Comprobante</dt><dd>{r.externalReference}</dd></div>}
         </dl>
         {r.applied.length > 0 && !r.reversal && (

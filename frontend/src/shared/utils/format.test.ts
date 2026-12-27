@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { afterPayment, day, parsePesos, parseTransfers, pesos, today } from './format.ts';
+import { afterPayment, day, parsePesos, parseTransfers, pesos, today, paidThrough } from './format.ts';
 
 test('muestra centavos exactos y saldos negativos', () => {
   assert.equal(pesos(1), '$\u00a00,01');
@@ -35,4 +35,12 @@ test('la vista previa de un pago separa lo que falta de lo que sobra', () => {
   assert.deepEqual(afterPayment(4_500_000, 0, 1_500_000), { debtCents: 3_000_000, creditCents: 0 });
   assert.deepEqual(afterPayment(1_500_000, 0, 1_500_000), { debtCents: 0, creditCents: 0 });
   assert.deepEqual(afterPayment(1_000_000, 50_000, 1_500_000), { debtCents: 0, creditCents: 550_000 });
+});
+
+test('dice por dónde entró un pago con el nombre del medio que manda la API', () => {
+  assert.equal(paidThrough({ method: 'CASH', providerName: null }), 'Efectivo');
+  assert.equal(paidThrough({ method: 'TRANSFER', providerName: null }), 'Transferencia');
+  assert.equal(paidThrough({ method: 'MERCADO_PAGO', providerName: 'Mercado Pago' }), 'App, con Mercado Pago');
+  assert.equal(paidThrough({ method: 'ONLINE', providerName: 'Otra billetera' }), 'App, con Otra billetera');
+  assert.equal(paidThrough({ method: 'ONLINE', providerName: null }), 'App');
 });

@@ -1,5 +1,4 @@
-import { PROVIDER } from './provider.ts';
-
+import type { PaymentMethod } from '../types/api';
 /** Montos: la API los manda como enteros de centavos. Los centavos se escriben solo si hay. */
 export function pesos(cents: number): string {
   const value = BigInt(Math.abs(cents));
@@ -55,7 +54,10 @@ export function afterPayment(debtCents: number, creditCents: number, amountCents
   };
 }
 
-export const METHODS = { CASH: 'Efectivo', TRANSFER: 'Transferencia', MERCADO_PAGO: PROVIDER, OTHER: 'Otro' } as const;
+const METHODS = { CASH: 'Efectivo', TRANSFER: 'Transferencia', OTHER: 'Otro' } as const;
+/** Por dónde entró un pago. El nombre del medio de cobro de la app lo dice la API. */
+export const paidThrough = (p: { method: PaymentMethod; providerName: string | null }): string =>
+  p.method === 'MERCADO_PAGO' || p.method === 'ONLINE' ? (p.providerName ? `App, con ${p.providerName}` : 'App') : METHODS[p.method];
 
 export interface PastedTransfer {
   occurredOn: string;
