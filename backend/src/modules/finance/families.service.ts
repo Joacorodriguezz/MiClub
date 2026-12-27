@@ -82,6 +82,15 @@ export interface FamilyRow {
   members: FamilyMember[];
 }
 
+/** Familias y lo vencido de un grupo. */
+export interface FamilyTotals { families: number; overdueCents: bigint }
+
+/**
+ * Totales por meses que debe, para las pestañas de la lista. Respetan todos los filtros menos el de meses. `months` 4
+ * es «4 o más»; 0, quien solo debe cargos sin mes (una matrícula). La suma de los grupos es `all`.
+ */
+export interface FamilyTabs { all: FamilyTotals; byMonths: ({ months: number } & FamilyTotals)[] }
+
 const MAX_LIMIT = 200;
 
 export const listDebtorFamilies = (
@@ -137,8 +146,6 @@ async function familiesPage(
   // Entra toda familia con algo vencido dentro del alcance. Un cargo suelto (matrícula, extraordinario) no tiene mes:
   // contar meses con un mínimo de 1 por defecto dejaba afuera a la familia que solo debe eso.
   const where: Prisma.Sql[] = [Prisma.sql`b.m_overdue > 0`];
-  if (filter.minMonthsOwed) where.push(Prisma.sql`b.m_months >= ${filter.minMonthsOwed}`);
-  if (filter.maxMonthsOwed !== undefined) where.push(Prisma.sql`b.m_months <= ${filter.maxMonthsOwed}`);
   switch (filter.notice) {
     case 'noticed': where.push(Prisma.sql`b.noticed`); break;
     case 'unnoticed': where.push(Prisma.sql`b.has_phone AND NOT b.noticed`); break;
@@ -153,6 +160,10 @@ async function familiesPage(
         AND (${plain(Prisma.sql`p.first_name || ' ' || p.last_name`, like)} OR p.dni LIKE ${like})))`);
   }
 
+  const monthsWhere = [...where];
+  if (filter.minMonthsOwed) monthsWhere.push(Prisma.sql`b.m_months >= ${filter.minMonthsOwed}`);
+  if (filter.maxMonthsOwed !== undefined) monthsWhere.push(Prisma.sql`b.m_months <= ${filter.maxMonthsOwed}`);
+
   // Cada orden usa una sola dirección en todas sus columnas para que el cursor sea una comparación de filas.
   const order = {
     debt: { key: Prisma.sql`b.overdue`, cast: 'bigint', dir: 'DESC' },
@@ -166,8 +177,7 @@ async function familiesPage(
         (${cursor.v}::${Prisma.raw(order.cast)}, ${cursor.id}::uuid)`
     : Prisma.empty;
 
-  const rows = await tx.$queryRaw<PageRow[]>`
-    WITH ${enrCte}
+  const base = Prisma.sql`${enrCte}
     oc AS MATERIALIZED (${chargeLedger(organizationId)}),
     agg AS MATERIALIZED (
       SELECT oc.account_id,
@@ -189,17 +199,30 @@ async function familiesPage(
       FROM agg
       JOIN accounts a ON a.organization_id = ${org} AND a.id = agg.account_id AND a.deleted_at IS NULL
       LEFT JOIN (${lastNotices(organizationId)}) ln ON ln.account_id = a.id
-      LEFT JOIN (${latestPromises(organizationId, today)}) lp ON lp.account_id = a.id),
+      LEFT JOIN (${latestPromises(organizationId, today)}) lp ON lp.account_id = a.id)`;
+
+  const rows = await tx.$queryRaw<PageRow[]>`
+    WITH ${base},
     r AS (
       SELECT b.*, to_char(b.oldest, 'YYYY-MM-DD') AS oldest_text, (${order.key})::text AS sort_key, (count(*) OVER ())::int AS total,
              (SUM(b.overdue) OVER ())::bigint AS total_overdue
-      FROM b WHERE ${Prisma.join(where, ' AND ')})
+      FROM b WHERE ${Prisma.join(monthsWhere, ' AND ')})
     SELECT r.account_id, r.name, r.phone, r.has_phone, r.debt, r.overdue, r.m_overdue, r.months, r.oldest_text AS oldest,
            r.noticed, r.notice_at, r.notice_channel, r.notice_user, r.promise_id, r.promised_on, r.promise_amount,
            r.promise_status, r.sort_key, r.total, r.total_overdue
     FROM r ${cursorWhere}
     ORDER BY r.sort_key::${Prisma.raw(order.cast)} ${Prisma.raw(order.dir)}, r.account_id ${Prisma.raw(order.dir)}
     LIMIT ${limit + 1}`;
+
+  // Los totales no cambian de una página a la otra: van solo con la primera.
+  const groups = cursor ? null : await tx.$queryRaw<{ months: number; families: number; overdue: bigint }[]>`
+    WITH ${base}
+    SELECT LEAST(b.m_months, 4)::int AS months, count(*)::int AS families, SUM(b.overdue)::bigint AS overdue
+    FROM b WHERE ${Prisma.join(where, ' AND ')} GROUP BY 1 ORDER BY 1`;
+  const tabs: FamilyTabs | null = groups && {
+    all: { families: groups.reduce((n, g) => n + g.families, 0), overdueCents: groups.reduce((n, g) => n + g.overdue, 0n) },
+    byMonths: groups.map((g) => ({ months: g.months, families: g.families, overdueCents: g.overdue })),
+  };
 
   const page = rows.slice(0, limit);
   const more = rows.length > limit;
@@ -261,6 +284,8 @@ async function familiesPage(
     total: rows[0]?.total ?? 0,
     /** Lo vencido de TODAS las familias que coinciden, no solo de esta página. */
     totalOverdueCents: rows[0]?.total_overdue ?? 0n,
+    /** Null en las páginas siguientes. */
+    tabs,
     seasonId,
     year,
     families: page.map((r): FamilyRow => ({

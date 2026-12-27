@@ -182,7 +182,8 @@ describe('quitar un permiso con la sesión abierta', () => {
     expect(denied.body).toMatchObject({ permission: 'payments.record', error: expect.stringContaining('Cargar pagos') });
     // Lo demás sigue.
     expect((await as(app, 'admin').get('/accounts')).status).toBe(200);
-    expect((await as(app, 'admin').get('/access')).body).toMatchObject({ role: 'ADMIN', permissions: ['finance.view', 'members.view'] });
+    expect((await as(app, 'admin').get('/access')).body).toMatchObject({ role: 'ADMIN', permissions: ['finance.view', 'members.view'], pendingTransfers: null });
+    expect((await as(app, 'ownerA').get('/access')).body.pendingTransfers).toBe(0);
   });
 
   it('quien carga un pago lo anula si tiene el permiso de anular; sin él, no', async () => {

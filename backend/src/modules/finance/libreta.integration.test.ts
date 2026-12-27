@@ -379,10 +379,33 @@ describe('deudores por familia', () => {
     expect(later.families[0]!.promise).toMatchObject({ status: 'OVERDUE', amountCents: 5_000n });
   });
 
+  it('los totales por meses respetan los filtros, salen enteros aunque la página sea chica y suman el total', T, async () => {
+    const page = (filter: Parameters<typeof listDebtorFamilies>[2], today = TODAY) =>
+      c.as((tx) => listDebtorFamilies(tx, c.orgId, filter, { today }));
+    const all = await page({ limit: 2 });
+    expect(all.tabs!.byMonths).toEqual([{ months: 3, families: 8, overdueCents: all.totalOverdueCents }]);
+    expect(all.tabs!.all).toEqual({ families: 8, overdueCents: all.totalOverdueCents });
+    // Elegir una pestaña cambia la lista, no los totales de las otras.
+    const empty = await page({ minMonthsOwed: 1, maxMonthsOwed: 1 });
+    expect(empty.total).toBe(0);
+    expect(empty.tabs).toEqual(all.tabs);
+    // Los otros filtros sí los cambian.
+    expect((await page({ search: 'mayor' })).tabs!.all).toEqual({ families: 1, overdueCents: 126_000n });
+    // Quien solo debe un cargo suelto no debe ningún mes: tiene su grupo, para que la suma cierre.
+    const loose = await fam(c, w, 'Suelta', [{ first: 'Solo', birth: '2014-06-01' }]);
+    await db.charge.create({ data: { organizationId: c.orgId, accountId: loose.accountId, type: 'REGISTRATION', concept: 'Matrícula', amountCents: 700n, dueDate: date('2026-05-02') } });
+    const withLoose = await page({});
+    expect(withLoose.tabs!.byMonths[0]).toEqual({ months: 0, families: 1, overdueCents: 700n });
+    expect(withLoose.tabs!.all.families).toBe(9);
+    expect((await page({ maxMonthsOwed: 0 })).families.map((f) => f.name)).toEqual(['Familia Suelta']);
+    // Con cursor no se recalculan.
+    expect((await page({ limit: 2, cursor: all.nextCursor! })).tabs).toBeNull();
+  });
+
   it('el teléfono solo viaja si quien consulta puede verlo', T, async () => {
     const hidden = await c.as((tx) => listDebtorFamilies(tx, c.orgId, {}, { today: TODAY, includePhone: false }));
     expect(hidden.families.every((f) => f.phone === null)).toBe(true);
-    expect(hidden.families.filter((f) => f.hasPhone)).toHaveLength(7);
+    expect(hidden.families.filter((f) => f.hasPhone)).toHaveLength(8);
   });
 });
 
