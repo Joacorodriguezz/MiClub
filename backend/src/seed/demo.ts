@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import type { PrismaClient } from '@prisma/client';
 import { readAuthEnv } from '../config/auth';
+import { isDemoMode } from '../config/demoMode';
 import { isProductionLike } from '../config/environment';
 import { createCrypto } from '../infrastructure/crypto/crypto';
 import { createRuntimeClient } from '../infrastructure/database/runtimeClient';
@@ -23,7 +24,7 @@ import { seedLargeClub } from './large';
  *
  * - Es idempotente: correrlo dos veces no duplica nada (cuentas, clubes, vínculos).
  * - Usa los mismos servicios y funciones que la API (no escribe tablas por fuera de RLS).
- * - Se NIEGA a correr con `NODE_ENV=production`, y la contraseña de las cuentas sale de `DEMO_PASSWORD`.
+ * - Se NIEGA a correr con `NODE_ENV=production` (en la nube solo en modo demo), y la contraseña de las cuentas sale de `DEMO_PASSWORD`.
  */
 
 /**
@@ -62,8 +63,8 @@ const FAMILY_PATTERN = 200;
 const day = (year: number, month: number, date: number) => new Date(Date.UTC(year, month - 1, date));
 
 export function assertNotProduction(env: NodeJS.ProcessEnv = process.env): void {
-  if (isProductionLike(env)) {
-    throw new Error('El seed de demostración solo corre con NODE_ENV=development o test: la demo no se carga en producción (ni sin NODE_ENV).');
+  if (isProductionLike(env) && !isDemoMode(env)) {
+    throw new Error('El seed de demostración solo corre con NODE_ENV=development o test, o en modo demo (config/demoMode.ts): nunca en producción (ni sin NODE_ENV).');
   }
 }
 

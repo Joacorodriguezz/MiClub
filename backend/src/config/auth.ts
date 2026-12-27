@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { readMailTransport, type MailTransportName } from '../infrastructure/email/mailer';
+import { isDemoMode } from './demoMode';
 import { isProductionLike } from './environment';
 
 /**
@@ -97,6 +98,8 @@ export function validateAuthProductionEnv(env: NodeJS.ProcessEnv = process.env):
       return (error as Error).message;
     }
   }
+  // Muestra con datos inventados (`config/demoMode.ts`): los secretos ya se exigieron arriba.
+  if (isDemoMode(env)) return null;
   if (env.PAYMENTS_PROVIDER?.trim().toLowerCase() === 'fake') {
     return 'PAYMENTS_PROVIDER=fake no puede usarse en producción.';
   }

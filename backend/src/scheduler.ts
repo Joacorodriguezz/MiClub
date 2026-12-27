@@ -1,3 +1,4 @@
+import { assertPaymentsAllowed } from './config/demoMode';
 import { createServices } from './config/services';
 import { createRuntimeClient } from './infrastructure/database/runtimeClient';
 import { assertDatabaseUtc } from './infrastructure/database/timezone';
@@ -70,6 +71,7 @@ async function main(): Promise<void> {
   initSentry();
   const url = process.env.RUNTIME_DATABASE_URL?.trim();
   if (!url) throw new Error('Falta RUNTIME_DATABASE_URL');
+  assertPaymentsAllowed();
   const intervalSeconds = readIntervalSeconds();
   const controller = new AbortController();
   const stop = () => {

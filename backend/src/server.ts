@@ -9,6 +9,7 @@ import { assertDatabaseUtc } from './infrastructure/database/timezone';
 import { log } from './infrastructure/logging/logger';
 import { initSentry } from './infrastructure/observability/sentry';
 import { readAuthEnv, validateAuthProductionEnv } from './config/auth';
+import { isDemoMode } from './config/demoMode';
 import { isProductionLike } from './config/environment';
 import { createIdentity, readLimitOverrides, type Identity } from './modules/auth/identity';
 import type { SessionAuth } from './shared/types/session-auth';
@@ -31,6 +32,10 @@ const authEnvError = validateAuthProductionEnv();
 if (authEnvError) {
   log({ level: 'error', msg: authEnvError });
   process.exit(1);
+}
+
+if (isDemoMode()) {
+  log({ level: 'warn', msg: 'MODO DEMO: datos inventados, cobro simulado y mails sin enviar. No cargar datos reales.' });
 }
 
 try {

@@ -1,3 +1,4 @@
+import { assertPaymentsAllowed } from './config/demoMode';
 import type { Services } from './config/services';
 import { createServices } from './config/services';
 import { createRuntimeClient } from './infrastructure/database/runtimeClient';
@@ -33,6 +34,7 @@ async function main(): Promise<void> {
   initSentry();
   const url = process.env.RUNTIME_DATABASE_URL?.trim();
   if (!url) throw new Error('Falta RUNTIME_DATABASE_URL');
+  assertPaymentsAllowed();
   const client = createRuntimeClient(url);
   try {
     // Nuestro mensaje (sin DSN ni datos): se muestra completo.
