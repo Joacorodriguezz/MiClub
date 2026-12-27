@@ -298,6 +298,68 @@ describe('devolución que el proveedor no puede informar', () => {
   });
 });
 
+describe('cuenta cerrada: no más avisos de ventas ajenas', () => {
+  const body = (account: string, stopNotices: boolean) =>
+    ({ provider: 'test_wallet', providerAccountId: account, reason: 'Ya no la usamos', stopNotices });
+
+  /** Un club que cobró con `account`, la desconectó y cerró sus avisos. */
+  async function closed() {
+    const account = unique('c');
+    const c = await club(account);
+    const paid = unique('cobrado');
+    const intent = await c.checkout();
+    pay(account, paid, intent);
+    await notify(account, paid);
+    await c.disconnect();
+    await notify(account, unique('venta'));
+    await ok(c.api.post('/payment-methods/notices/dismiss', body(account, true)));
+    return { c, account, paid };
+  }
+
+  it('un aviso sin coincidencia se registra como ignorado y no suma pendientes', async () => {
+    const { c, account } = await closed();
+    const other = unique('venta');
+    await notify(account, other);
+    expect((await c.method()).pendingNotices).toBe(0);
+    expect(await db.webhookEvent.findFirstOrThrow({ where: { organizationId: c.id, resourceId: other } }))
+      .toMatchObject({ outcome: 'ignored', processedAt: expect.any(Date) });
+    const log = await db.auditLog.findFirstOrThrow({ where: { organizationId: c.id, action: 'dismiss' } });
+    expect(log.after).toMatchObject({ stopNotices: true });
+  });
+
+  it('uno que coincide con un pago asentado sigue apareciendo', async () => {
+    const { c, account, paid } = await closed();
+    await notify(account, paid, 'REFUNDED');
+    expect((await c.notices())[0]).toMatchObject({ providerAccountId: account, notices: [{ resourceId: paid }] });
+  });
+
+  it('uno que coincide por la referencia de un cobro sigue apareciendo', async () => {
+    const account = unique('c');
+    const c = await club(account);
+    const intent = await c.checkout();
+    await c.disconnect();
+    await notify(account, unique('venta'));
+    await ok(c.api.post('/payment-methods/notices/dismiss', body(account, true)));
+    const second = await club(account);
+    const id = unique('tarde');
+    pay(account, id, intent);
+    await notify(account, id);
+    expect((await c.notices())[0]).toMatchObject({ notices: [{ resourceId: id, match: { family: { id: c.accountId } } }] });
+    expect(await second.notices()).toEqual([]);
+  });
+
+  it('reconectar la cuenta la reabre; sin `stopNotices` los avisos siguen llegando', async () => {
+    const { c, account } = await closed();
+    await c.connect(account);
+    await c.disconnect();
+    await notify(account, unique('venta'));
+    expect((await c.method()).pendingNotices).toBe(1);
+    await ok(c.api.post('/payment-methods/notices/dismiss', { ...body(account, false), stopNotices: undefined }));
+    await notify(account, unique('venta'));
+    expect((await c.method()).pendingNotices).toBe(1);
+  });
+});
+
 describe('cerrar avisos de una cuenta que no vuelve', () => {
   it('solo el dueño, con motivo, confirmando si coinciden con un cobro, y sin borrar nada', async () => {
     const a = unique('a');

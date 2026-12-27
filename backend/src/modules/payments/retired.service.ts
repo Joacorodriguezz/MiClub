@@ -46,6 +46,7 @@ export async function retireAccount(
     tokenExpiresAt: keep ? row.tokenExpiresAt : null,
     keepUntil: latest ? new Date(latest.getTime() + GRACE_MS) : new Date(),
     retiredAt: new Date(),
+    closedAt: null,
   };
   await tx.paymentRetiredAccount.upsert({
     where: { organizationId_provider_providerUserId: { organizationId, provider, providerUserId } },
@@ -59,7 +60,7 @@ const NO_CREDENTIALS = { accessTokenEnc: null, refreshTokenEnc: null, tokenExpir
 /** La cuenta volvió a conectarse: la copia retenida sobra. */
 export const reinstateAccount = (tx: TenantTransaction, organizationId: string, provider: string, providerUserId: string) =>
   tx.paymentRetiredAccount.updateMany({
-    where: { organizationId, provider, providerUserId }, data: { ...NO_CREDENTIALS },
+    where: { organizationId, provider, providerUserId }, data: { ...NO_CREDENTIALS, closedAt: null },
   });
 
 /** Borra las credenciales retenidas que ya no tienen cobros abiertos. */
@@ -73,6 +74,42 @@ export async function purgeRetiredAccounts(tx: TenantTransaction, organizationId
       where: { organizationId_provider_providerUserId: { organizationId, provider, providerUserId } }, data: NO_CREDENTIALS,
     });
   }
+}
+
+/** Deja de recibir los avisos de esa cuenta que no coincidan con un cobro de MiClub. */
+export const closeAccount = (tx: TenantTransaction, organizationId: string, provider: string, providerUserId: string) =>
+  tx.paymentRetiredAccount.upsert({
+    where: { organizationId_provider_providerUserId: { organizationId, provider, providerUserId } },
+    create: { organizationId, provider, providerUserId, keepUntil: new Date(), closedAt: new Date() },
+    update: { closedAt: new Date() },
+  });
+
+/**
+ * ¿Es un aviso que el dueño pidió no recibir? Solo si cerró la cuenta, no hay un pago asentado con
+ * ese id y tampoco queda un cobro sin acreditar de ella: mientras quede, podría ser ese.
+ */
+export async function isClosedNotice(
+  tx: TenantTransaction, organizationId: string, provider: PaymentProvider, providerUserId: string, resourceId: string,
+): Promise<boolean> {
+  const closed = await tx.paymentRetiredAccount.count({
+    where: { organizationId, provider: provider.id, providerUserId, closedAt: { not: null }, accessTokenEnc: null },
+  });
+  if (closed === 0) return false;
+  const current = await tx.paymentIntegration.count({
+    where: { organizationId, provider: provider.id, providerUserId, status: 'CONNECTED' },
+  });
+  if (current > 0) return false;
+  const recorded = await tx.payment.count({
+    where: { organizationId, externalReference: `${provider.referencePrefix}:${resourceId}` },
+  });
+  if (recorded > 0) return false;
+  const uncredited = await tx.paymentIntent.count({
+    where: {
+      organizationId, provider: provider.id, providerUserId, status: 'CREATED', checkoutUrl: { not: null },
+      expiresAt: { gt: new Date(Date.now() - GRACE_MS) },
+    },
+  });
+  return uncredited === 0;
 }
 
 /**

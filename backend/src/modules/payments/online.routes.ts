@@ -26,7 +26,9 @@ const simulated = z.object({ result: z.enum(['approve', 'pending', 'reject']) })
 const provider = z.object({ provider: text(32) });
 const collection = z.object({ accountIds: z.array(uuid).min(1).max(500).optional() });
 
-const dismissal = z.object({ provider: text(32), providerAccountId: text(200).nullable(), reason: text(500) });
+const dismissal = z.object({
+  provider: text(32), providerAccountId: text(200).nullable(), reason: text(500), stopNotices: z.boolean().default(false),
+});
 const refund = z.object({ reason: text(1000) });
 
 /** Desconectar o reconectar con cobros abiertos pide `?confirm=true`. */

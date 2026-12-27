@@ -75,6 +75,10 @@ Reglas:
   marcado `is_refund`, auditado, sin efecto si después la informa el proveedor) o **cerrar los avisos**
   de una cuenta que no vuelve (`outcome='dismissed'`, con motivo, auditado, sin borrar; pide
   confirmación si coinciden con un cobro).
+- Con `stopNotices` la cuenta queda **cerrada**: sus avisos sin coincidencia se registran como
+  ignorados. Uno que coincide con un cobro de MiClub (pago asentado, o referencia reconocida a través
+  de otro club) sigue apareciendo, y mientras quede un cobro sin acreditar de ella no se ignora nada.
+  Reconectarla la reabre.
 - **Límite:** sin credenciales no se sabe si un aviso es una devolución o un pago: lo decide el dueño
   mirando su cuenta en el proveedor.
 - Un checkout solo se reutiliza si es de la misma cuenta del club.

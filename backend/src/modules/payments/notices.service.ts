@@ -5,6 +5,7 @@ import { providerName } from '../../infrastructure/payments/info';
 import type { PaymentProvider, ProviderPayment } from '../../infrastructure/payments/provider';
 import { HttpError, notFound } from '../../shared/errors/http-error';
 import { audit } from '../audit/audit.service';
+import { closeAccount } from './retired.service';
 
 /**
  * Avisos guardados que hoy no se pueden consultar (ADR 0003): son de una cuenta sin credenciales
@@ -83,7 +84,7 @@ export async function dismissNotices(
   tx: TenantTransaction,
   organizationId: string,
   providers: readonly PaymentProvider[],
-  input: { provider: string; providerAccountId: string | null; reason: string; confirmed: boolean },
+  input: { provider: string; providerAccountId: string | null; reason: string; stopNotices: boolean; confirmed: boolean },
   userId: string,
 ) {
   const notices = (await stuckNotices(tx, organizationId, input.provider))
@@ -102,9 +103,14 @@ export async function dismissNotices(
   await tx.webhookEvent.updateMany({
     where: { organizationId, id: { in: ids }, processedAt: null }, data: { processedAt: new Date(), outcome: 'dismissed' },
   });
+  // Sin cuenta anotada no hay nada que cerrar.
+  const stopNotices = input.stopNotices && input.providerAccountId !== null;
+  if (stopNotices) await closeAccount(tx, organizationId, input.provider, input.providerAccountId!);
   await audit(tx, organizationId, {
     userId, entity: 'payment_notices', entityId: organizationId, action: 'dismiss',
-    after: { provider: input.provider, providerAccountId: input.providerAccountId, ids, count: ids.length, reason: input.reason },
+    after: {
+      provider: input.provider, providerAccountId: input.providerAccountId, ids, count: ids.length, reason: input.reason, stopNotices,
+    },
   });
   return { dismissed: ids.length };
 }

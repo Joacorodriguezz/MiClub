@@ -14,7 +14,7 @@ import { audit, toJson } from '../audit/audit.service';
 import { getAccountStatement, lockAccount, allocateOpenBalance, allocateToCharges } from '../finance/ledger.service';
 import { appMethodFor, isAppPayment } from './entry';
 import { routeToOwnerClub, stuckNotices } from './notices.service';
-import { purgeRetiredAccounts, reinstateAccount, retireAccount, withRetiredToken } from './retired.service';
+import { isClosedNotice, purgeRetiredAccounts, reinstateAccount, retireAccount, withRetiredToken } from './retired.service';
 
 const LINK_DAYS = 90;
 const LINK_MIN_DAYS_LEFT = 30;
@@ -640,10 +640,16 @@ export async function receiveNotification(services: Services, slug: string, requ
   // Un aviso de una cuenta que no está conectada ni tiene cobros recientes se acepta y se ignora.
   for (const { id: organizationId } of rows) {
     await withTenant(organizationId, async (tx) => {
+      // De una cuenta cerrada y sin coincidencia: queda el registro, pero no suma pendientes.
+      const ignored = await isClosedNotice(tx, organizationId, provider, accountId, resourceId);
       await tx.webhookEvent.createMany({
-        data: [{ organizationId, provider: provider.id, eventKey, topic, resourceId, providerUserId: accountId }],
+        data: [{
+          organizationId, provider: provider.id, eventKey, topic, resourceId, providerUserId: accountId,
+          ...(ignored ? { processedAt: new Date(), outcome: 'ignored' } : {}),
+        }],
         skipDuplicates: true,
       });
+      if (ignored) return;
       await enqueue(tx, organizationId, {
         type: 'payments.sync', payload: { resourceId, provider: provider.id, account: accountId },
         dedupeKey: `payment:${provider.id}:${eventKey}`,

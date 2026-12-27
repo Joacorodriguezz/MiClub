@@ -559,6 +559,8 @@ model PaymentRetiredAccount {
   tokenExpiresAt  DateTime? @map("token_expires_at") @db.Timestamptz(6)
   keepUntil       DateTime  @map("keep_until") @db.Timestamptz(6)
   retiredAt       DateTime  @default(now()) @map("retired_at") @db.Timestamptz(6)
+  /// El dueño no quiere más avisos ajenos a MiClub de esta cuenta. Reconectarla la reabre.
+  closedAt        DateTime? @map("closed_at") @db.Timestamptz(6)
 
   organization Organization @relation(fields: [organizationId], references: [id])
 

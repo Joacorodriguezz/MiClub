@@ -1528,7 +1528,7 @@ el descuento fijo no se prorratea.
 
 ---
 
-## AID-055 · Cambiar de cuenta de cobro sin perder pagos
+## AID-056 · Cambiar de cuenta de cobro sin perder pagos
 
 **Fecha:** 2026-12-27 · **Responsable:** pendiente de revisión humana (dueño del proyecto)
 
@@ -1552,7 +1552,8 @@ rutas con clave.
 - **Tras la segunda revisión:** reconciliación por cuenta aislada; desconectar toma el lock; el club no
   ve pagos ajenos de una cuenta compartida; la cuenta reemplazada se recuerda sin vencimiento; el dueño
   registra devoluciones y cierra avisos. Una prueba existente frenó que el permiso de devolución
-  habilitara la anulación manual de un cobro de la app: se separó con `is_refund`.
+  habilitara la anulación manual de un cobro de la app: se separó con `is_refund`. Al cerrar avisos se
+  puede cerrar la cuenta, para no recibir para siempre los de ventas ajenas a MiClub.
 
 ---
 
