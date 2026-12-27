@@ -375,6 +375,9 @@ describe('cuenta del socio', () => {
       const listed = await as(socio, clubA.id).get(`/me/accounts/${clubA.family.accountId}/payments`);
       expect(listed.status, JSON.stringify(listed.body)).toBe(200);
       expect(listed.body.payments).toHaveLength(1);
+      // Las líneas del recibo y lo que quedó a favor suman el total.
+      const [paid] = listed.body.payments as { amountCents: number; creditCents: number; applied: { amountCents: number }[] }[];
+      expect(paid!.applied.reduce((sum, a) => sum + a.amountCents, paid!.creditCents)).toBe(paid!.amountCents);
       expect(JSON.stringify(listed.body)).not.toContain(secretNote);
       expect(JSON.stringify(listed.body)).not.toContain(treasurer.id);
       const statement = await as(socio, clubA.id).get(`/me/accounts/${clubA.family.accountId}/statement`);

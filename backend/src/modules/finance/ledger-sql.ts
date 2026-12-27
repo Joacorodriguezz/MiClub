@@ -26,6 +26,9 @@ export const chargeLedger = (organizationId: string, extra: Prisma.Sql = Prisma.
   const scopedPa = scopedTo('pa.charge_id');
   return Prisma.sql`
   SELECT c.id, c.account_id, c.person_id, c.enrollment_id, c.discipline_id, c.billing_period_id, c.due_date, c.type,
+         -- Un recargo pertenece al mes de la cuota que lo originó, no al del día en que se aplicó.
+         CASE WHEN c.source_charge_id IS NULL THEN c.due_date ELSE (SELECT s.due_date FROM charges s
+           WHERE s.organization_id = c.organization_id AND s.id = c.source_charge_id) END AS month_date,
          c.amount_cents - COALESCE(d.total, 0) AS net,
          COALESCE(a.total, 0) AS paid,
          c.amount_cents - COALESCE(d.total, 0) - COALESCE(a.total, 0) AS outstanding

@@ -3,6 +3,7 @@ import type { TenantTransaction } from '../../infrastructure/database/tenant';
 import { formatDateOnly, todayInArgentina } from '../../shared/utils/dates';
 import { CURRENCY } from '../../shared/utils/money';
 import { compareCharges } from './charge-order';
+import { accountLateFees } from './late-fee-review';
 import {
   allocateFifo,
   allocateFifoByAccount,
@@ -65,6 +66,7 @@ export async function allocateOpenBalances(
     select: {
       id: true,
       accountId: true,
+      type: true,
       dueDate: true,
       createdAt: true,
       concept: true,
@@ -114,7 +116,7 @@ export async function allocateToCharges(
     tx.charge.findMany({
       where: { organizationId, accountId, id: { in: chargeIds } },
       select: {
-        id: true, dueDate: true, createdAt: true, concept: true, discipline: { select: { name: true } },
+        id: true, type: true, dueDate: true, createdAt: true, concept: true, discipline: { select: { name: true } },
         amountCents: true, allocations: effectiveAllocations, adjustments: { select: { amountCents: true } },
       },
     }),
@@ -165,6 +167,11 @@ export interface StatementCharge {
   /** Socio y disciplina del cargo. Null en los cargos por cuenta y en los sueltos. */
   personId: string | null;
   disciplineId: string | null;
+  /**
+   * Recargo por mora: la cuota que lo originó y si pagos con fecha anterior al recargo (cargados después) ya la
+   * cubrían, para ofrecer anularlo. Solo en la vista del club.
+   */
+  lateFee?: { sourceChargeId: string; sourcePaidInTime: boolean };
   paidCents: bigint;
   outstandingCents: bigint;
   dueDate: string;
@@ -250,6 +257,8 @@ export async function getAccountStatement(
     }),
   ]);
 
+  const lateFees = view === 'club' ? await accountLateFees(tx, organizationId, accountId) : new Map<string, never>();
+
   const statementCharges: StatementCharge[] = charges.map((c) => {
     const paidCents = sum(c.allocations.map((a) => a.amountCents));
     const adjustedCents = sum(c.adjustments.map((a) => a.amountCents));
@@ -266,6 +275,7 @@ export async function getAccountStatement(
       adjustments: c.adjustments,
       personId: c.personId,
       disciplineId: c.disciplineId,
+      ...(lateFees.has(c.id) ? { lateFee: lateFees.get(c.id)! } : {}),
       paidCents,
       outstandingCents,
       dueDate,

@@ -1,5 +1,6 @@
 import type { TenantTransaction } from '../../infrastructure/database/tenant';
 import { appMethodFor, providerOf } from './entry';
+import { receiptCredit, receiptLines } from './receipt';
 
 /**
  * Cómo terminó un pago iniciado online (una intención) y su recibo si ya se acreditó. Lo que diga la dirección de
@@ -24,10 +25,11 @@ export async function getIntentResult(tx: TenantTransaction, organizationId: str
     select: {
       id: true, amountCents: true, method: true, provider: true, paidAt: true, externalReference: true,
       reversal: { select: { reason: true } },
-      allocations: { orderBy: { createdAt: 'asc' }, select: { amountCents: true, charge: { select: { concept: true } } } },
+      allocations: { orderBy: { createdAt: 'asc' }, select: { chargeId: true, amountCents: true, charge: { select: { concept: true } } } },
     },
   });
   if (!payment) return { status: 'PAID' as const, receipt: null };
   const { allocations, ...rest } = payment;
-  return { status: 'PAID' as const, receipt: { ...rest, ...providerOf(payment), applied: allocations.map((a) => ({ concept: a.charge.concept, amountCents: a.amountCents })) } };
+  const applied = receiptLines(allocations);
+  return { status: 'PAID' as const, receipt: { ...rest, ...providerOf(payment), applied, creditCents: receiptCredit(payment, applied) } };
 }

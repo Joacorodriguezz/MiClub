@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import type { Services } from '../../config/services';
+import { receiptCredit, receiptLines } from '../payments/receipt';
 import { type TenantTransaction, withTenant } from '../../infrastructure/database/tenant';
 import { HttpError, notFound } from '../../shared/errors/http-error';
 import { asyncHandler } from '../../shared/http/async-handler';
@@ -142,14 +143,14 @@ export function createMemberRouter(services: Services | undefined, auth?: Sessio
         applied: await tx.paymentAllocation.findMany({
           where: { organizationId: member.organizationId, payment: { accountId } },
           orderBy: { createdAt: 'asc' },
-          select: { paymentId: true, amountCents: true, charge: { select: { concept: true } } },
+          select: { paymentId: true, chargeId: true, amountCents: true, charge: { select: { concept: true } } },
         }),
       }));
       res.json(serialize({
-        payments: payments.map((p) => ({
-          ...publicPayment(p),
-          applied: applied.filter((a) => a.paymentId === p.id).map((a) => ({ concept: a.charge.concept, amountCents: a.amountCents })),
-        })),
+        payments: payments.map((p) => {
+          const lines = receiptLines(applied.filter((a) => a.paymentId === p.id));
+          return { ...publicPayment(p), applied: lines, creditCents: receiptCredit(p, lines) };
+        }),
       }));
     }),
   );

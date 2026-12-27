@@ -29,7 +29,7 @@ export interface DebtorFilter {
   birthYear?: number;
   /** Temporada con la que se deriva la categoría. Por defecto, la vigente. */
   seasonId?: string;
-  /** Meses con deuda vencida como mínimo. Por defecto 1: todo el que debe algo vencido. */
+  /** Meses (cuotas) con deuda vencida como mínimo. Sin mínimo, todo el que debe algo vencido. */
   minMonthsOwed?: number;
   search?: string;
   sort?: DebtorSort;
@@ -47,7 +47,7 @@ export interface DebtorRow {
   birthYear: number | null;
   debtCents: bigint;
   overdueCents: bigint;
-  /** Meses (períodos) con deuda vencida. */
+  /** Meses con cuota vencida impaga. Los recargos no cuentan. */
   monthsOwed: number;
   oldestDueDate: string | null;
   enrollments: { id: string; disciplineName: string; leagueName: string; category: string | null; active: boolean }[];
@@ -58,7 +58,7 @@ export interface DebtorRow {
  * club y se unen por cargo (hash join). Ver `withHashJoins`.
  */
 const outstandingCharges = (organizationId: string, extra: Prisma.Sql) => Prisma.sql`
-  SELECT c.person_id, c.enrollment_id, c.billing_period_id, c.due_date,
+  SELECT c.person_id, c.enrollment_id, c.billing_period_id, c.due_date, c.type,
          c.amount_cents - COALESCE(d.total, 0) - COALESCE(a.total, 0) AS outstanding
   FROM charges c
   LEFT JOIN (SELECT charge_id, SUM(amount_cents) AS total FROM charge_adjustments
@@ -140,7 +140,8 @@ async function debtorsPage(
           ${filter.category ? Prisma.sql`AND lower(${derivedCategory(seasonId)}) = lower(${filter.category})` : Prisma.empty}),`
     : Prisma.empty;
 
-  const where: Prisma.Sql[] = [Prisma.sql`agg.months >= ${filter.minMonthsOwed ?? 1}`];
+  // Sin mínimo pedido entra todo el que debe algo vencido, también quien debe solo recargos (0 meses).
+  const where: Prisma.Sql[] = [filter.minMonthsOwed ? Prisma.sql`agg.months >= ${filter.minMonthsOwed}` : Prisma.sql`TRUE`];
   if (filter.birthYear) where.push(Prisma.sql`EXTRACT(YEAR FROM p.birth_date)::int = ${filter.birthYear}`);
   for (const word of (filter.search ?? '').split(/\s+/).filter(Boolean).slice(0, 5)) {
     const like = `%${word.replace(/[\\%_]/g, '\\$&')}%`;
@@ -171,7 +172,7 @@ async function debtorsPage(
       SELECT person_id,
              (SUM(outstanding) FILTER (WHERE outstanding > 0))::bigint AS debt,
              (SUM(outstanding) FILTER (WHERE outstanding > 0 AND due_date < ${today}::date))::bigint AS overdue,
-             (COUNT(DISTINCT billing_period_id) FILTER (WHERE outstanding > 0 AND due_date < ${today}::date))::int AS months,
+             (COUNT(DISTINCT billing_period_id) FILTER (WHERE outstanding > 0 AND due_date < ${today}::date AND type <> 'LATE_FEE'))::int AS months,
              MIN(due_date) FILTER (WHERE outstanding > 0 AND due_date < ${today}::date) AS oldest
       FROM oc GROUP BY person_id
       HAVING COUNT(*) FILTER (WHERE outstanding > 0 AND due_date < ${today}::date) > 0),

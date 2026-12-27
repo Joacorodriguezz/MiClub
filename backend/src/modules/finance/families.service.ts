@@ -183,10 +183,10 @@ async function familiesPage(
       SELECT oc.account_id,
              (SUM(oc.outstanding) FILTER (WHERE oc.outstanding > 0))::bigint AS debt,
              (SUM(oc.outstanding) FILTER (WHERE ${late}))::bigint AS overdue,
-             (COUNT(DISTINCT oc.billing_period_id) FILTER (WHERE ${late}))::int AS months,
+             (COUNT(DISTINCT oc.billing_period_id) FILTER (WHERE ${late} AND oc.type <> 'LATE_FEE'))::int AS months,
              MIN(oc.due_date) FILTER (WHERE ${late}) AS oldest, MAX(oc.due_date) FILTER (WHERE ${late}) AS latest_due,
              (SUM(oc.outstanding) FILTER (WHERE ${late} AND ${inScope}))::bigint AS m_overdue,
-             (COUNT(DISTINCT oc.billing_period_id) FILTER (WHERE ${late} AND ${inScope}))::int AS m_months
+             (COUNT(DISTINCT oc.billing_period_id) FILTER (WHERE ${late} AND ${inScope} AND oc.type <> 'LATE_FEE'))::int AS m_months
       FROM oc GROUP BY oc.account_id HAVING COUNT(*) FILTER (WHERE ${late}) > 0),
     b AS (
       SELECT a.id AS account_id, a.name, a.phone, agg.debt, agg.overdue, agg.months,
@@ -249,7 +249,7 @@ async function familiesPage(
       WITH l AS (${chargeLedger(organizationId, Prisma.sql`AND c.account_id = ANY(${accountIds}::uuid[])`, accountIds)})
       SELECT person_id, (SUM(outstanding) FILTER (WHERE outstanding > 0))::bigint AS debt,
              COALESCE(SUM(outstanding) FILTER (WHERE outstanding > 0 AND due_date < ${today}::date), 0)::bigint AS overdue,
-             (COUNT(DISTINCT billing_period_id) FILTER (WHERE outstanding > 0 AND due_date < ${today}::date))::int AS months
+             (COUNT(DISTINCT billing_period_id) FILTER (WHERE outstanding > 0 AND due_date < ${today}::date AND type <> 'LATE_FEE'))::int AS months
       FROM l GROUP BY person_id`,
     buildLibretas(tx, organizationId, members.map((m) => ({ id: m.id, firstName: m.firstName, lastName: m.lastName, status: m.status })), year, today),
     accountTiras(tx, organizationId, accountIds, year, today),

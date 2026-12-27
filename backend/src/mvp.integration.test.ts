@@ -559,6 +559,7 @@ describe('aislamiento de todas las tablas', () => {
     });
     await db.billingSettings.create({ data: { organizationId: orgA, stackDiscounts: false, updatedByUserId: owner.id } });
     await db.transferDetails.create({ data: { organizationId: orgA, alias: 'aislamiento.club', holder: 'Club A', updatedByUserId: owner.id } });
+    await db.collectionRules.create({ data: { organizationId: orgA, updatedByUserId: owner.id } });
     // Avisos de cobranza y promesas de pago: un caso por tabla nueva.
     await db.collectionNotice.create({ data: { organizationId: orgA, accountId: person.accountId, channel: 'WHATSAPP', createdByUserId: owner.id } });
     await db.paymentPromise.create({

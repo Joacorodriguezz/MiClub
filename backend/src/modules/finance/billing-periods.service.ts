@@ -111,7 +111,7 @@ export async function issueBillingPeriod(
   items: ChargeToIssue[],
   issuedByUserId: string | null,
 ): Promise<IssueResult> {
-  await tx.$queryRaw`SELECT id FROM billing_periods WHERE id = ${periodId}::uuid AND organization_id = ${organizationId}::uuid FOR UPDATE`;
+  await tx.$queryRaw`SELECT id FROM billing_periods WHERE id = ${periodId}::uuid AND organization_id = ${organizationId}::uuid FOR NO KEY UPDATE`;
   const period = await tx.billingPeriod.findFirst({ where: { id: periodId, organizationId } });
   if (!period) {
     throw notFound('Período inexistente');
