@@ -515,6 +515,7 @@ describe('aislamiento de todas las tablas', () => {
     });
     // Cobro simulado: un caso para la tabla nueva.
     await db.simulatedPayment.create({ data: { organizationId: orgA, intentId: randomUUID(), status: 'PENDING', amountCents: 100n } });
+    await db.paymentRetiredAccount.create({ data: { organizationId: orgA, provider: 'mercado_pago', providerUserId: 'anterior', keepUntil: new Date() } });
     // Disciplinas: un caso por tabla nueva (el socio necesita fecha de nacimiento para inscribirse).
     await db.person.update({ where: { id: person.id }, data: { birthDate: new Date('2012-04-05') } });
     const discipline = await db.discipline.create({ data: { organizationId: orgA, name: 'Aislamiento' } });

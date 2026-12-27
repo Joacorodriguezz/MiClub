@@ -1494,6 +1494,30 @@ ADR 0003; contrato con adaptadores y registro; una conexión por club y proveedo
 
 ---
 
+## AID-054 · Cambiar de cuenta de cobro sin perder pagos
+
+**Fecha:** 2026-12-27 · **Responsable:** pendiente de revisión humana (dueño del proyecto)
+
+**Problema abordado**
+Con un link ya entregado, cambiar la cuenta del club dejaba el pago sin acreditar y sin aviso.
+
+**Prompt / Herramienta**
+Claude Code (Sonnet), a partir de los hallazgos de la revisión del PR #44.
+
+**Salida de la IA**
+Confirmación antes de reconectar con cobros abiertos; credenciales de la cuenta reemplazada retenidas
+cifradas solo mientras haya cobros abiertos; cuenta anotada en cada aviso; `error_log` de nginx sin las
+rutas con clave.
+
+**Validación y corrección humana**
+- **Aceptado:** pendiente de revisión del PR.
+- **Corregido (por la propia IA):** un aviso de la cuenta vieja se habría dado por procesado al conectar
+  otra; la reconciliación habría marcado como faltantes los cobros de la cuenta anterior.
+- **Descartado:** retener credenciales cuando el dueño desconecta (pidió dejar de usar la cuenta: se
+  guardan solo los avisos); responder error al proveedor para que reintente.
+
+---
+
 ## Plantilla para nuevas entradas
 
 ```markdown

@@ -13,6 +13,7 @@ import { CURRENCY } from '../../shared/utils/money';
 import { audit, toJson } from '../audit/audit.service';
 import { getAccountStatement, lockAccount, allocateOpenBalance, allocateToCharges } from '../finance/ledger.service';
 import { appMethodFor, isAppPayment } from './entry';
+import { purgeRetiredAccounts, reinstateAccount, retireAccount, withRetiredToken } from './retired.service';
 
 const LINK_DAYS = 90;
 const LINK_MIN_DAYS_LEFT = 30;
@@ -89,12 +90,15 @@ export async function listPaymentMethods(tx: TenantTransaction, services: Servic
   return methods;
 }
 
-/** Cobros iniciados con esa cuenta que todavía se pueden pagar. */
-const openCheckouts = (tx: TenantTransaction, organizationId: string, provider: string, providerUserId: string) =>
+/** Cobros iniciados con esa cuenta que todavía se pueden pagar (con `since`, los iniciados después). */
+const openCheckouts = (
+  tx: TenantTransaction, organizationId: string, provider: string, providerUserId: string, since?: Date,
+) =>
   tx.paymentIntent.count({
     where: {
       organizationId, provider, status: 'CREATED', checkoutUrl: { not: null }, expiresAt: { gt: new Date() },
       OR: [{ providerUserId }, { providerUserId: null }],
+      ...(since ? { createdAt: { gt: since } } : {}),
     },
   });
 
@@ -108,10 +112,55 @@ export async function connectionAlerts(
     openCheckouts: row && (row.status === 'CONNECTED' || reconnectRequired)
       ? await openCheckouts(tx, organizationId, provider, row.providerUserId) : 0,
     reconnectRequired,
-    /** Avisos guardados que se procesan al reconectar. */
-    pendingNotices: reconnectRequired
-      ? await tx.webhookEvent.count({ where: { organizationId, provider, processedAt: null } }) : 0,
+    pendingNotices: await stuckNotices(tx, organizationId, provider, row),
   };
+}
+
+/**
+ * Avisos guardados que hoy no se pueden consultar: son de una cuenta sin credenciales usables. Se
+ * procesan cuando esa cuenta se vuelve a conectar. Los que están en la cola no cuentan.
+ */
+async function stuckNotices(
+  tx: TenantTransaction, organizationId: string, provider: string,
+  row: { status: string; providerUserId: string } | null | undefined,
+) {
+  const retired = await tx.paymentRetiredAccount.findMany({
+    where: { organizationId, provider, accessTokenEnc: { not: null } }, select: { providerUserId: true },
+  });
+  const current = row?.status === 'CONNECTED' ? row.providerUserId : null;
+  const usable = [...retired.map((r) => r.providerUserId), ...(current ? [current] : [])];
+  const foreign = { providerUserId: { notIn: usable } };
+  return tx.webhookEvent.count({
+    where: {
+      organizationId, provider, processedAt: null,
+      // Sin cuenta anotada (anterior a guardarla): se consulta con la conectada.
+      ...(current ? { AND: [{ providerUserId: { not: null } }, foreign] } : { OR: [{ providerUserId: null }, foreign] }),
+    },
+  });
+}
+
+/**
+ * Si la cuenta conectada tiene cobros abiertos, hace falta que el dueño confirme: antes de mandarlo
+ * al proveedor y, al volver, solo si se abrió alguno desde entonces (`since`). Siempre antes de
+ * canjear el código, que sirve una sola vez; recién al canjearlo se sabe si eligió otra cuenta.
+ */
+export async function requireConfirmationToReconnect(
+  tx: TenantTransaction, organizationId: string, providerId: string, confirmed: boolean, since?: Date,
+) {
+  const row = await tx.paymentIntegration.findFirst({
+    where: { organizationId, provider: providerId, OR: [{ status: 'CONNECTED' }, { authFailedAt: { not: null } }] },
+    select: { providerUserId: true },
+  });
+  if (!row || confirmed) return;
+  if (since && (await openCheckouts(tx, organizationId, providerId, row.providerUserId, since)) === 0) return;
+  const open = await openCheckouts(tx, organizationId, providerId, row.providerUserId);
+  if (open > 0) {
+    throw new HttpError(
+      409,
+      `Hay ${open === 1 ? 'un cobro abierto' : `${open} cobros abiertos`} en la cuenta conectada. Si conectás otra, se siguen controlando hasta que venzan. Confirmá para continuar.`,
+      { openCheckouts: open },
+    );
+  }
 }
 
 export async function lastReconciliation(tx: TenantTransaction, organizationId: string, provider: string) {
@@ -128,8 +177,9 @@ const verifierOf = (crypto: Crypto, state: string) =>
 export function connectUrl(services: Services, organizationId: string, authUserId: string, providerId: string): string {
   const provider = requireProvider(services, providerId);
   const { crypto } = requireOnline(services);
-  const expires = Date.now() + STATE_MINUTES * 60_000;
-  const state = crypto.sign('mp-oauth', `${organizationId}|${authUserId}|${expires}|${provider.id}`);
+  const now = Date.now();
+  // El momento de emisión dice qué cobros ya vio el dueño al confirmar.
+  const state = crypto.sign('mp-oauth', `${organizationId}|${authUserId}|${now + STATE_MINUTES * 60_000}|${provider.id}|${now}`);
   return provider.authorizationUrl(state, verifierOf(crypto, state));
 }
 
@@ -139,23 +189,28 @@ const activeAccount = (tx: TenantTransaction, organizationId: string) =>
     where: { organizationId, isActive: true }, select: { provider: true, providerUserId: true },
   });
 
-/** Avisos que llegaron mientras la conexión no servía: se vuelven a consultar. */
-async function requeuePendingNotices(tx: TenantTransaction, organizationId: string, provider: string) {
+/** Avisos de esa cuenta que llegaron mientras la conexión no servía: se vuelven a consultar. */
+async function requeuePendingNotices(tx: TenantTransaction, organizationId: string, provider: string, account: string) {
   const events = await tx.webhookEvent.findMany({
-    where: { organizationId, provider, processedAt: null }, select: { resourceId: true }, distinct: ['resourceId'],
+    where: { organizationId, provider, processedAt: null, OR: [{ providerUserId: account }, { providerUserId: null }] },
+    select: { resourceId: true }, distinct: ['resourceId'],
   });
   const now = Date.now();
   for (const { resourceId } of events) {
     await enqueue(tx, organizationId, {
-      type: 'payments.sync', payload: { resourceId, provider }, dedupeKey: `payment:${provider}:reconnect:${now}:${resourceId}`,
+      type: 'payments.sync', payload: { resourceId, provider, account },
+      dedupeKey: `payment:${provider}:reconnect:${now}:${resourceId}`,
     });
   }
   return events.length;
 }
 
+const lockPaymentMethod = (tx: TenantTransaction, organizationId: string) =>
+  tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`payment-method:${organizationId}`}, 0))::text`;
+
 /** Una sola conexión activa por club: el resto se conserva para sus avisos y cobros en curso. */
 async function makeActive(tx: TenantTransaction, organizationId: string, providerId: string) {
-  await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`payment-method:${organizationId}`}, 0))::text`;
+  await lockPaymentMethod(tx, organizationId);
   await tx.paymentIntegration.updateMany({
     where: { organizationId, provider: { not: providerId }, isActive: true }, data: { isActive: false },
   });
@@ -172,14 +227,17 @@ export async function connectAccount(
   input: { code: string; state: string },
   run: <T>(fn: (tx: TenantTransaction) => Promise<T>) => Promise<T>,
   userId: (tx: TenantTransaction) => Promise<string>,
+  confirmed = false,
 ): Promise<void> {
   const { crypto } = requireOnline(services);
-  const [org, user, expires, providerId] = (crypto.verify('mp-oauth', input.state) ?? '').split('|');
+  const [org, user, expires, providerId, issuedAt] = (crypto.verify('mp-oauth', input.state) ?? '').split('|');
   if (org !== organizationId || user !== authUserId || !(Number(expires) > Date.now())) {
     throw new HttpError(400, 'La autorización venció o no corresponde a este club. Volvé a conectar');
   }
   const provider = requireProvider(services, providerId ?? legacyProviderId(services));
   let pending = 0;
+  // Después del canje ya no se rechaza: si la cuenta es otra, la anterior se retiene con lo abierto.
+  await run((tx) => requireConfirmationToReconnect(tx, organizationId, provider.id, confirmed, new Date(Number(issuedAt ?? 0))));
   let tokens: ProviderTokens;
   try {
     tokens = await provider.exchangeCode(input.code, verifierOf(crypto, input.state));
@@ -197,8 +255,13 @@ export async function connectAccount(
       const previous = await activeAccount(tx, organizationId);
       await makeActive(tx, organizationId, provider.id);
       const replaced = await tx.paymentIntegration.findFirst({
-        where: { organizationId, provider: provider.id }, select: { providerUserId: true },
+        where: { organizationId, provider: provider.id },
       });
+      // Otra cuenta: la anterior se conserva mientras tenga cobros abiertos.
+      if (replaced && replaced.providerUserId !== tokens.providerUserId && (replaced.status === 'CONNECTED' || replaced.authFailedAt)) {
+        await retireAccount(tx, replaced, replaced.status === 'CONNECTED');
+      }
+      await reinstateAccount(tx, organizationId, provider.id, tokens.providerUserId);
       await tx.paymentIntegration.upsert({
         where: { organizationId_provider: { organizationId, provider: provider.id } },
         create: { organizationId, provider: provider.id, ...data },
@@ -209,7 +272,8 @@ export async function connectAccount(
         before: { active: previous, account: replaced?.providerUserId ?? null },
         after: { active: { provider: provider.id, providerUserId: tokens.providerUserId }, account: tokens.providerUserId },
       });
-      pending = await requeuePendingNotices(tx, organizationId, provider.id);
+      pending = await requeuePendingNotices(tx, organizationId, provider.id, tokens.providerUserId);
+      await purgeRetiredAccounts(tx, organizationId);
     });
   } catch (error) {
     if (isUniqueViolation(error)) throw conflict(`Esa cuenta de ${provider.displayName} ya está conectada a otro club`);
@@ -255,24 +319,26 @@ export async function disconnectAccount(
       organizationId, provider: providerId,
       ...(userId ? { OR: [{ status: 'CONNECTED' }, { authFailedAt: { not: null } }] } : { status: 'CONNECTED' }),
     },
-    select: { provider: true, providerUserId: true, status: true },
   });
   if (!row) return;
   const open = await openCheckouts(tx, organizationId, providerId, row.providerUserId);
   if (userId && open > 0 && !confirmed) {
     throw new HttpError(
       409,
-      `Hay ${open === 1 ? 'un cobro abierto' : `${open} cobros abiertos`}: si desconectás, esos pagos no se van a acreditar solos. Confirmá para desconectar igual.`,
+      `Hay ${open === 1 ? 'un cobro abierto' : `${open} cobros abiertos`}: si desconectás, esos pagos no se van a acreditar solos (vas a ver el aviso). Confirmá para desconectar igual.`,
       { openCheckouts: open },
     );
   }
+  // El dueño pide dejar de usar la cuenta: no se retienen credenciales, solo se guardan sus avisos.
+  if (userId) await retireAccount(tx, row, false);
   await tx.paymentIntegration.update({
     where: { organizationId_provider: { organizationId, provider: providerId } },
     data: { status: 'REVOKED', authFailedAt: userId ? null : new Date() },
   });
+  const before = { provider: row.provider, providerUserId: row.providerUserId, status: row.status };
   await audit(tx, organizationId, {
     userId, entity: 'payment_integration', entityId: organizationId, action: userId ? 'disconnect' : 'revoked',
-    before: row, after: { ...row, status: 'REVOKED', openCheckouts: open },
+    before, after: { ...before, status: 'REVOKED', openCheckouts: open },
   });
 }
 
@@ -437,6 +503,8 @@ export async function startAccountCheckout(
   const { client } = online;
 
   const { intent, provider } = await withTenant(organizationId, async (tx) => {
+    // El mismo lock que cambiar de cuenta: un cobro nuevo no se cruza con el cambio.
+    await lockPaymentMethod(tx, organizationId);
     const { charges } = await getAccountStatement(tx, organizationId, accountId);
     const open = charges.filter((c) => c.outstandingCents > 0n && (!chosen || chosen.includes(c.id)));
     if (open.length === 0) throw conflict('No hay nada pendiente de pago');
@@ -460,7 +528,8 @@ export async function startAccountCheckout(
     if (reusable) return { intent: { ...reusable, title: '' }, provider };
     const created = await tx.paymentIntent.create({
       data: {
-        organizationId, accountId, chargeIds, amountCents, provider: provider.id, expiresAt: new Date(Date.now() + CHECKOUT_HOURS * 3600_000),
+        organizationId, accountId, chargeIds, amountCents, provider: provider.id, providerUserId: account.providerUserId,
+        expiresAt: new Date(Date.now() + CHECKOUT_HOURS * 3600_000),
       },
     });
     const title = open.length === 1 ? open[0]!.concept : `${open.length} cuotas del club`;
@@ -583,45 +652,55 @@ export async function receiveNotification(services: Services, slug: string, requ
   if (notice.kind === 'forged') throw new HttpError(401, 'Firma inválida');
   if (notice.kind === 'ignored') return;
 
-  const [row] = await client.$queryRaw<{ id: string | null }[]>`
-    SELECT app_organization_by_provider_account(${provider.id}, ${notice.accountId}) AS id`;
-  const organizationId = row?.id;
-  // Un aviso de una cuenta que ya no está conectada se acepta y se ignora.
-  if (!organizationId) return;
-  const { eventKey, topic, resourceId } = notice;
-  await withTenant(organizationId, async (tx) => {
-    await tx.webhookEvent.createMany({
-      data: [{ organizationId, provider: provider.id, eventKey, topic, resourceId }], skipDuplicates: true,
-    });
-    await enqueue(tx, organizationId, {
-      type: 'payments.sync', payload: { resourceId, provider: provider.id }, dedupeKey: `payment:${provider.id}:${eventKey}`,
-    });
-  }, client);
-  services.wakeWorker();
+  const { eventKey, topic, resourceId, accountId } = notice;
+  const rows = await client.$queryRaw<{ id: string }[]>`
+    SELECT id FROM app_organizations_by_provider_account(${provider.id}, ${accountId}) AS id`;
+  // Un aviso de una cuenta que no está conectada ni tiene cobros recientes se acepta y se ignora.
+  for (const { id: organizationId } of rows) {
+    await withTenant(organizationId, async (tx) => {
+      await tx.webhookEvent.createMany({
+        data: [{ organizationId, provider: provider.id, eventKey, topic, resourceId, providerUserId: accountId }],
+        skipDuplicates: true,
+      });
+      await enqueue(tx, organizationId, {
+        type: 'payments.sync', payload: { resourceId, provider: provider.id, account: accountId },
+        dedupeKey: `payment:${provider.id}:${eventKey}`,
+      });
+    }, client);
+  }
+  if (rows.length > 0) services.wakeWorker();
 }
 
-/** Trabajo `payments.sync`: el aviso solo dice "mirá este pago"; la verdad la da la API. */
+/**
+ * Trabajo `payments.sync`: el aviso solo dice "mirá este pago"; la verdad la da la API, consultada
+ * con las credenciales de la cuenta del aviso (la conectada o una retenida).
+ */
 export async function syncPayment(
-  services: Services, organizationId: string, resourceId: string, providerId = legacyProviderId(services),
+  services: Services, organizationId: string, resourceId: string, providerId = legacyProviderId(services), account?: string,
 ): Promise<string> {
   const online = requireOnline(services);
   const provider = providerById(services, providerId);
   if (!provider) throw new Error('El proveedor del aviso no está configurado');
-  const found = await withAccessToken(online, organizationId, provider, async (token, context) => ({
-    payment: await provider.getPayment(token, resourceId, context),
-  }));
-  let outcome = 'not-connected';
-  if (found) {
-    const { payment } = found;
-    outcome = payment
-      ? await withTenant(organizationId, (tx) => applyProviderPayment(tx, organizationId, provider, payment), services.client)
-      : 'not-found';
-  }
-  // Sin conexión el aviso queda pendiente: se reprocesa al reconectar.
-  if (!found) return outcome;
+  const current = await withTenant(organizationId, (tx) => tx.paymentIntegration.findFirst({
+    where: { organizationId, provider: provider.id }, select: { providerUserId: true },
+  }), services.client);
+  const get = async (token: string, context: ProviderContext) => ({ payment: await provider.getPayment(token, resourceId, context) });
+  const found = !account || current?.providerUserId === account
+    ? await withAccessToken(online, organizationId, provider, get)
+    : await withRetiredToken(online, organizationId, provider, account, get);
+  // Sin credenciales de esa cuenta el aviso queda pendiente: se reprocesa al reconectarla.
+  if (!found) return 'not-connected';
+  const { payment } = found;
+  const outcome = payment
+    ? await withTenant(organizationId, (tx) => applyProviderPayment(tx, organizationId, provider, payment), services.client)
+    : 'not-found';
   await withTenant(organizationId, (tx) =>
     tx.webhookEvent.updateMany({
-      where: { organizationId, provider: provider.id, resourceId, processedAt: null },
+      where: {
+        organizationId, provider: provider.id, resourceId, processedAt: null,
+        // Los de otra cuenta siguen pendientes. «No existe» no alcanza para cerrar uno sin cuenta anotada.
+        ...(account ? { OR: [{ providerUserId: account }, ...(payment ? [{ providerUserId: null }] : [])] } : {}),
+      },
       data: { processedAt: new Date(), outcome },
     }), services.client);
   return outcome;
@@ -639,28 +718,43 @@ const discrepancyOf = (provider: PaymentProvider, outcome: ApplyOutcome): string
 };
 
 /**
- * Trabajo `payments.reconcile`: compara lo que cambió en cada proveedor conectado (también los
- * que ya no son el activo) en las últimas 72 h con el ledger, aplica lo que falta y deja las
- * diferencias para revisión humana. Si un proveedor falla, los demás igual corren.
+ * Trabajo `payments.reconcile`: compara lo que cambió en cada proveedor (la cuenta conectada, sea
+ * o no la activa, y las retenidas) en las últimas 72 h con el ledger, aplica lo que falta y deja
+ * las diferencias para revisión humana. Si un proveedor falla, los demás igual corren.
  */
 export async function reconcile(services: Services, organizationId: string): Promise<void> {
   const online = requireOnline(services);
-  const rows = await withTenant(organizationId, (tx) =>
-    tx.paymentIntegration.findMany({ where: { organizationId, status: 'CONNECTED' }, select: { provider: true } }),
-  services.client);
+  const rows = await withTenant(organizationId, async (tx) => {
+    await purgeRetiredAccounts(tx, organizationId);
+    return {
+      connected: await tx.paymentIntegration.findMany({ where: { organizationId, status: 'CONNECTED' }, select: { provider: true } }),
+      retired: await tx.paymentRetiredAccount.findMany({
+        where: { organizationId, accessTokenEnc: { not: null } }, select: { provider: true, providerUserId: true },
+      }),
+    };
+  }, services.client);
   const failures: unknown[] = [];
-  for (const row of rows) {
-    const provider = providerById(services, row.provider);
+  for (const id of new Set([...rows.connected, ...rows.retired].map((r) => r.provider))) {
+    const provider = providerById(services, id);
     if (!provider?.capabilities.reconciliation) continue;
-    await reconcileProvider(online, organizationId, provider).catch((error: unknown) => failures.push(error));
+    const retired = rows.retired.filter((r) => r.provider === id).map((r) => r.providerUserId);
+    const connected = rows.connected.some((r) => r.provider === id);
+    await reconcileProvider(online, organizationId, provider, connected, retired)
+      .catch((error: unknown) => failures.push(error));
   }
   if (failures.length > 0) throw failures[0];
 }
 
-async function reconcileProvider(services: OnlineServices, organizationId: string, provider: PaymentProvider) {
+async function reconcileProvider(
+  services: OnlineServices, organizationId: string, provider: PaymentProvider, connected: boolean, retired: string[],
+) {
   const since = new Date(Date.now() - RECONCILE_WINDOW_MS);
-  const payments = await withAccessToken(services, organizationId, provider, (token, context) => provider.listPayments(token, since, context));
-  if (!payments) return;
+  const list = (token: string, context: ProviderContext) => provider.listPayments(token, since, context);
+  const lists: (ProviderPayment[] | null)[] = [];
+  if (connected) lists.push(await withAccessToken(services, organizationId, provider, list));
+  for (const account of retired) lists.push(await withRetiredToken(services, organizationId, provider, account, list));
+  if (lists.every((l) => l === null)) return;
+  const payments = [...new Map(lists.flatMap((l) => l ?? []).map((p) => [p.id, p])).values()];
 
   const discrepancies: { reference: string; amountCents: bigint; detail: string }[] = [];
   let createdCount = 0;
@@ -676,7 +770,11 @@ async function reconcileProvider(services: OnlineServices, organizationId: strin
   await withTenant(organizationId, async (tx) => {
     const seen = new Set(payments.map((p) => providerReference(provider, p.id)));
     const prefix = providerReference(provider, '');
-    const recorded = await tx.payment.findMany({
+    // Si hubo un cambio de cuenta reciente que ya no se puede consultar, "no lo informa" no prueba nada.
+    const unlisted = await tx.paymentRetiredAccount.count({
+      where: { organizationId, provider: provider.id, keepUntil: { gt: since }, accessTokenEnc: null, retiredAt: { gt: since } },
+    });
+    const recorded = unlisted > 0 ? [] : await tx.payment.findMany({
       where: {
         organizationId, method: appMethodFor(provider.id), externalReference: { startsWith: prefix },
         reversal: null, paidAt: { gte: since },

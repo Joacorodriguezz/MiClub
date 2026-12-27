@@ -48,6 +48,7 @@ model Organization {
   accounts              Account[]
   auditLogs             AuditLog[]
   paymentIntegrations   PaymentIntegration[]
+  paymentRetiredAccounts PaymentRetiredAccount[]
   simulatedPayments     SimulatedPayment[]
   webhookEvents         WebhookEvent[]
   jobs                  Job[]
@@ -540,6 +541,25 @@ model PaymentIntegration {
   @@map("payment_integrations")
 }
 
+/// Cuenta de cobro reemplazada o desconectada con cobros abiertos. Las credenciales se borran
+/// cuando ya no quedan.
+model PaymentRetiredAccount {
+  organizationId  String    @map("organization_id") @db.Uuid
+  provider        String
+  providerUserId  String    @map("provider_user_id")
+  accessTokenEnc  String?   @map("access_token_enc")
+  refreshTokenEnc String?   @map("refresh_token_enc")
+  tokenExpiresAt  DateTime? @map("token_expires_at") @db.Timestamptz(6)
+  keepUntil       DateTime  @map("keep_until") @db.Timestamptz(6)
+  retiredAt       DateTime  @default(now()) @map("retired_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id])
+
+  @@id([organizationId, provider, providerUserId])
+  @@index([provider, providerUserId])
+  @@map("payment_retired_accounts")
+}
+
 /// Lo que "sabe" el proveedor simulado (demo y desarrollo) de cada intento de pago. No es el ledger.
 model SimulatedPayment {
   id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
@@ -612,6 +632,8 @@ model WebhookEvent {
   organizationId String    @map("organization_id") @db.Uuid
   provider       String    @default("mercado_pago")
   eventKey       String    @map("event_key")
+  /// Cuenta del club en el proveedor a la que pertenece el aviso.
+  providerUserId String?   @map("provider_user_id")
   topic          String
   resourceId     String    @map("resource_id")
   receivedAt     DateTime  @default(now()) @map("received_at") @db.Timestamptz(6)

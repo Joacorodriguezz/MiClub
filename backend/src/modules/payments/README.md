@@ -42,6 +42,8 @@ Un reintento de reversión devuelve el asiento original. La cuenta corriente con
 | `POST /payment-methods/callback` | dueño | `{ code, state }` |
 | `PUT /payment-methods/active` | dueño | `{ provider }`: volver a uno ya conectado |
 | `DELETE /payment-methods/:provider` | dueño | Desconecta. Con cobros abiertos, 409 `{error, openCheckouts}` hasta `?confirm=true` |
+| `POST /payment-methods/:provider/connect` | dueño | Con cobros abiertos, 409 `{error, openCheckouts}` hasta `?confirm=true`; igual en `/mercado-pago/connect` |
+| `POST /payment-methods/callback` | dueño | 409 solo si se abrió un cobro desde el `connect`; se repite con `?confirm=true` y el mismo `code` y `state` |
 | `POST /payment-methods/reconcile` | `transfers.reconcile` | Encola la reconciliación |
 | `GET`/`POST /public/simulated-checkouts/:clave` | clave firmada | Solo con el proveedor simulado |
 
@@ -53,3 +55,9 @@ se registra recién cuando una persona confirma.
 ## Reintentos
 
 Para reintentar un pago manual sin referencia externa, el cliente genera un UUID por operación y envía el mismo valor en el header `Idempotency-Key`. Un reintento con los mismos datos devuelve el pago ya registrado (200); la misma clave con otros datos responde 409. Dos pagos distintos en efectivo requieren claves distintas. La clave y la referencia son únicas dentro del club.
+
+## Cambiar de cuenta
+
+`retired.service.ts` guarda las credenciales de la cuenta reemplazada mientras tenga cobros abiertos.
+`pendingNotices` son los avisos guardados que hoy no se pueden consultar; se procesan al volver a
+conectar la cuenta a la que pertenecen. Detalle en el ADR 0003.

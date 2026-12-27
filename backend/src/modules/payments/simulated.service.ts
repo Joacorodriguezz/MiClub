@@ -60,14 +60,15 @@ export async function resolveSimulatedCheckout(services: Services, key: string, 
     // Un cobro aprobado no cambia; repetirlo vuelve a avisar, y el aviso se deduplica.
     if (live?.status === 'APPROVED') {
       if (status !== 'APPROVED') throw conflict('Este cobro ya se aprobó');
-      return { payment: live, accountId: integration.providerUserId };
+      return { payment: live, accountId: intent.providerUserId ?? integration.providerUserId };
     }
     if (expired) throw conflict('El link de pago venció. Empezá de nuevo');
     const data = { status, updatedAt: new Date() };
     const saved = live
       ? await tx.simulatedPayment.update({ where: { id: live.id, organizationId }, data })
       : await tx.simulatedPayment.create({ data: { organizationId, intentId, amountCents: intent.amountCents, ...data } });
-    return { payment: saved, accountId: integration.providerUserId };
+    // El aviso sale de la cuenta con la que se creó el checkout, como en un proveedor real.
+    return { payment: saved, accountId: intent.providerUserId ?? integration.providerUserId };
   }, services.client);
 
   // El mismo camino que un aviso real: firma, deduplicación, cola, consulta y ledger.

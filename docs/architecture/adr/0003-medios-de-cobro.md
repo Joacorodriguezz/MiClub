@@ -50,12 +50,25 @@ Reglas:
   conexión anterior: sus avisos tardíos y su reconciliación siguen. Desconectar es explícito y
   corta también eso. Para cambiar de medio **no hay que desconectar primero**.
 - **Desconectar a mano** con cobros abiertos (checkout creado, sin pagar y sin vencer) responde 409
-  con `openCheckouts` y pide `?confirm=true`. Los avisos posteriores se descartan.
+  con `openCheckouts` y pide `?confirm=true`. No se retienen credenciales: los avisos posteriores de
+  esos cobros se **guardan sin procesar** y quedan visibles en `pendingNotices`.
+- **Reconectar** el mismo proveedor con cobros abiertos pide la misma confirmación en
+  `.../connect`, antes de redirigir (recién al volver se sabe si eligió otra cuenta). En el
+  `callback` se vuelve a pedir solo si se abrió un cobro desde entonces, siempre **antes de canjear
+  el código** (sirve una sola vez): la misma llamada con `?confirm=true` funciona. Después del canje
+  ya no se rechaza.
+- **Cuenta reemplazada:** si tiene cobros abiertos, sus credenciales cifradas se guardan en
+  `payment_retired_accounts` para consultar y acreditar lo que se pague con un link ya entregado, y
+  la reconciliación también la recorre. Se borran cuando no quedan cobros abiertos (72 h después de
+  vencer, o una hora después de pagado). La fila queda hasta `keep_until` para reconocer avisos.
 - **Si el proveedor rechaza las credenciales**, la conexión queda `REVOKED` con `auth_failed_at`.
   Los avisos se responden 200, se **guardan sin procesar** y se consultan al reconectar. Se eligió
   guardar y no responder error porque los reintentos del proveedor son pocos (Ualá documenta tres) y
-  la reconciliación solo mira 72 h: el dueño puede tardar más en reconectar. `GET /payment-methods`
-  informa `reconnectRequired` y `pendingNotices`, también en un medio inactivo.
+  la reconciliación solo mira 72 h: el dueño puede tardar más en reconectar.
+- Cada aviso anota **de qué cuenta es**. Solo se consulta con las credenciales de esa cuenta; conectar
+  otra no lo reencola ni lo cierra, y sigue contando en `pendingNotices`.
+- **Límites:** una devolución que llegue cuando las credenciales ya se borraron no se revierte sola:
+  queda como aviso pendiente hasta `keep_until`, y después se ignora.
 - Un checkout solo se reutiliza si es de la misma cuenta del club.
 - Un pago que el proveedor informó devuelto no se acredita aunque después llegue como aprobado.
 - Cada intención, aviso, reconciliación y pago recuerda su proveedor. La referencia del ledger
