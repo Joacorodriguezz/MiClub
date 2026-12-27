@@ -159,7 +159,7 @@ export async function seedLargeClub(
   });
 
   // 2. Padrón: familias de 1 a 4 integrantes hasta llegar a la cantidad pedida.
-  const accounts: { id: string; name: string; phone: string }[] = [];
+  const accounts: { id: string; name: string; phone: string | null }[] = [];
   const people: {
     id: string; accountId: string; categoryId: string; firstName: string; lastName: string; dni: string; birthDate: Date; joinedOn: Date;
   }[] = [];
@@ -168,7 +168,7 @@ export async function seedLargeClub(
     const last = rng.pick(LAST);
     const size = Math.min(members - people.length, [1, 1, 1, 1, 2, 2, 3, 4][rng.int(0, 7)]!);
     const accountId = id();
-    accounts.push({ id: accountId, name: `Familia ${last}`, phone: `221 ${String(4_000_000 + accounts.length)}` });
+    accounts.push({ id: accountId, name: `Familia ${last}`, phone: rng.next() < 0.04 ? null : `221 ${String(4_000_000 + accounts.length)}` });
     for (let k = 0; k < size; k += 1) {
       const adult = k === 0 && (size === 1 ? rng.next() < 0.45 : true);
       const birthYear = adult ? rng.int(1960, 1992) : rng.int(2006, 2019);
@@ -251,23 +251,63 @@ export async function seedLargeClub(
     issueMs.push(Date.now() - started);
   }
 
-  // Pagos: ~70 % de las cuentas pagan todo, ~10 % la mitad y el resto nada (~500 de 1.800 socios quedan en deuda).
+  // Pagos mes a mes, cada uno en un día distinto: ~70 % de las cuentas está al día; ~10 % pagó la mitad del último
+  // mes que paga y el resto dejó de pagar hace uno a cuatro meses (~500 de 1.800 socios quedan en deuda).
+  const debtors: string[] = [];
+  const todayAt = new Date(`${today}T15:00:00.000Z`);
   await run(async (tx) => {
-    const owed = await tx.$queryRaw<{ account_id: string; total: bigint }[]>`
-      SELECT c.account_id, sum(c.amount_cents - COALESCE((SELECT sum(a.amount_cents) FROM charge_adjustments a WHERE a.charge_id = c.id), 0))::bigint AS total
-      FROM charges c WHERE c.organization_id = ${organizationId}::uuid GROUP BY c.account_id`;
-    const payments = owed.flatMap((row) => {
-      const roll = rng.next();
-      const amount = roll < 0.70 ? row.total : roll < 0.80 ? row.total / 2n : 0n;
-      if (amount <= 0n) return [];
-      return [{
-        id: id(), organizationId, accountId: row.account_id, amountCents: amount, method: rng.next() < 0.5 ? ('CASH' as const) : ('TRANSFER' as const),
-        paidAt: day(thisYear, thisMonth, 5), recordedByUserId: actorUserId,
-      }];
+    const owed = await tx.$queryRaw<{ account_id: string; due: Date; total: bigint }[]>`
+      SELECT c.account_id, c.due_date AS due, sum(c.amount_cents - COALESCE((SELECT sum(a.amount_cents) FROM charge_adjustments a WHERE a.charge_id = c.id), 0))::bigint AS total
+      FROM charges c WHERE c.organization_id = ${organizationId}::uuid GROUP BY c.account_id, c.due_date ORDER BY c.account_id, c.due_date`;
+    const byAccount = new Map<string, bigint[]>();
+    for (const row of owed) {
+      const list = byAccount.get(row.account_id) ?? periods.map(() => 0n);
+      list[periods.findIndex((p) => p.month === row.due.getUTCMonth() + 1 && p.year === row.due.getUTCFullYear())] = row.total;
+      byAccount.set(row.account_id, list);
+    }
+    // Una categoría viene bastante peor que el resto, para que el inicio tenga algo que señalar.
+    const behind = new Set((await tx.$queryRaw<{ account_id: string }[]>`
+      SELECT DISTINCT p.account_id FROM people p
+      JOIN enrollments e ON e.person_id = p.id JOIN disciplines d ON d.id = e.discipline_id
+      WHERE p.organization_id = ${organizationId}::uuid AND d.name = 'Fútbol' AND EXTRACT(YEAR FROM p.birth_date) = 2013`).map((r) => r.account_id));
+    const payments = [...byAccount].flatMap(([accountId, amounts]) => {
+      const roll = behind.has(accountId) ? 0.6 + rng.next() * 0.4 : rng.next();
+      const unpaid = roll < 0.70 ? 0 : Math.min(roll < 0.80 ? 1 : rng.int(1, 4), periods.length);
+      if (unpaid > 0 && amounts.slice(-unpaid).some((v) => v > 0n)) debtors.push(accountId);
+      return amounts.flatMap((total, i) => {
+        const left = amounts.length - i;
+        const amount = left > unpaid ? total : left === unpaid && roll >= 0.70 && roll < 0.80 ? total / 2n : 0n;
+        if (amount <= 0n) return [];
+        const when = new Date(day(periods[i]!.year, periods[i]!.month, rng.int(1, 22)).getTime() + rng.int(12, 23) * 3600_000);
+        return [{
+          id: id(), organizationId, accountId, amountCents: amount, method: rng.next() < 0.5 ? ('CASH' as const) : ('TRANSFER' as const),
+          paidAt: when > todayAt ? todayAt : when, recordedByUserId: actorUserId,
+        }];
+      });
     });
     for (let i = 0; i < payments.length; i += 2000) await tx.payment.createMany({ data: payments.slice(i, i + 2000) });
-    const accountIds = payments.map((p) => p.accountId);
+    const accountIds = [...new Set(payments.map((p) => p.accountId))];
     for (let i = 0; i < accountIds.length; i += 500) await allocateOpenBalances(tx, organizationId, accountIds.slice(i, i + 500));
+  });
+
+  // 5. Cobranza en marcha: avisos de los últimos días, promesas (algunas ya vencidas) y transferencias sin identificar.
+  await run(async (tx) => {
+    const ago = (days: number) => new Date(todayAt.getTime() - days * 86_400_000);
+    const noticed = debtors.filter((_, i) => i % 4 === 0);
+    await tx.collectionNotice.createMany({
+      data: noticed.map((accountId) => ({ organizationId, accountId, channel: 'WHATSAPP' as const, createdByUserId: actorUserId, createdAt: ago(rng.int(1, 9)) })),
+    });
+    await tx.paymentPromise.createMany({
+      data: noticed.filter((_, i) => i % 5 === 0).map((accountId, i) => ({
+        organizationId, accountId, amountCents: 1_500_000n, createdByUserId: actorUserId, createdAt: ago(8),
+        promisedOn: day(thisYear, thisMonth, Number(today.slice(8, 10)) + (i % 2 === 0 ? -2 : 4)),
+      })),
+    });
+    await tx.transfer.createMany({
+      data: [['TRANSF DE GOMEZ LUIS', 1_900_000n], ['TRANSFERENCIA CTA PROPIA 0021', 1_400_000n], ['ACREDITACION R BENITEZ', 2_200_000n]].map(([description, amountCents], i) => ({
+        id: id(), organizationId, externalReference: `gran-sur-${i + 1}`, description: description as string, amountCents: amountCents as bigint, occurredOn: day(thisYear, thisMonth, Math.max(Number(today.slice(8, 10)) - i, 1)),
+      })),
+    });
   });
 
   // El seed deja las tablas sin estadísticas: sin esto, la primera consulta de deudores de la demo puede tardar minutos.

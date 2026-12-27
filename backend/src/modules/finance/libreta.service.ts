@@ -35,15 +35,21 @@ export interface PersonLibreta {
   tira: string;
 }
 
+/** Fila de la cuenta entera, con su miniatura de 12 letras. */
+export type AccountLine = LibretaLine & { tira: string };
+
 export interface Libreta {
   year: number;
   today: string;
   accountId: string | null;
   people: PersonLibreta[];
+  /** Cuotas emitidas a la cuenta entera, sin socio (clubes sin disciplinas). Null si no hubo ninguna en el año. */
+  accountLine: AccountLine | null;
 }
 
 interface CellRow {
-  person_id: string;
+  account_id: string;
+  person_id: string | null;
   discipline_id: string | null;
   month: number;
   due_date: Date;
@@ -55,17 +61,16 @@ interface CellRow {
   paid_on: string | null;
 }
 
-/** Cuotas (tipo cuota) de las personas en un año, con ajustes y pagos agregados una sola vez. */
-export async function loadCells(tx: TenantTransaction, organizationId: string, personIds: string[], year: number) {
-  if (personIds.length === 0) return [];
+/** Cuotas (tipo cuota) de un año que cumplen `scope`, con ajustes y pagos agregados una sola vez. */
+async function loadCells(tx: TenantTransaction, organizationId: string, scope: Prisma.Sql, year: number) {
   return tx.$queryRaw<CellRow[]>`
     WITH chs AS MATERIALIZED (
-      SELECT c.id, c.person_id, c.discipline_id, c.due_date, c.amount_cents, bp.month
+      SELECT c.id, c.account_id, c.person_id, c.discipline_id, c.due_date, c.amount_cents, bp.month
       FROM charges c
       JOIN billing_periods bp ON bp.organization_id = c.organization_id AND bp.id = c.billing_period_id
-      WHERE c.organization_id = ${organizationId}::uuid AND c.person_id = ANY(${personIds}::uuid[])
+      WHERE c.organization_id = ${organizationId}::uuid AND ${scope}
         AND c.type = 'FEE' AND bp.year = ${year})
-    SELECT chs.person_id, chs.discipline_id, chs.month, chs.due_date, chs.amount_cents,
+    SELECT chs.account_id, chs.person_id, chs.discipline_id, chs.month, chs.due_date, chs.amount_cents,
            COALESCE(adj.total, 0)::bigint AS adjusted, COALESCE(adj.has_void, false) AS has_void,
            COALESCE(adj.has_scholarship, false) AS has_scholarship,
            COALESCE(al.total, 0)::bigint AS paid, to_char(al.last_paid, 'YYYY-MM-DD') AS paid_on
@@ -97,6 +102,34 @@ const toCharge = (r: CellRow): CellCharge => ({
 
 const sum = (cells: LibretaCell[], pick: (c: LibretaCell) => bigint) => cells.reduce((acc, c) => acc + pick(c), 0n);
 
+const toLine = (disciplineId: string | null, name: string, months: LibretaCell[]): LibretaLine => ({
+  disciplineId, name, months,
+  totals: {
+    paidCents: sum(months, (c) => c.paidCents),
+    debtCents: sum(months, (c) => c.remainingCents),
+    overdueCents: sum(months, (c) => (c.overdue ? c.remainingCents : 0n)),
+  },
+});
+
+/**
+ * Cuotas emitidas a la cuenta entera, sin socio: así cobran los clubes sin disciplinas. Una fila por cuenta, solo
+ * para las que tuvieron alguna en el año. Sin esto esa deuda no aparecería en la libreta de nadie.
+ */
+export async function buildAccountLines(
+  tx: TenantTransaction, organizationId: string, accountIds: string[], year: number, today: string,
+): Promise<Map<string, AccountLine>> {
+  if (accountIds.length === 0) return new Map();
+  const rows = await loadCells(tx, organizationId, Prisma.sql`c.person_id IS NULL AND c.account_id = ANY(${accountIds}::uuid[])`, year);
+  if (rows.length === 0) return new Map();
+  const issued = await issuedMonths(tx, organizationId, year);
+  return new Map([...new Set(rows.map((r) => r.account_id))].map((accountId) => {
+    const mine = rows.filter((r) => r.account_id === accountId);
+    const months = Array.from({ length: 12 }, (_, i) =>
+      resolveCell(i + 1, mine.filter((r) => r.month === i + 1).map(toCharge), issued.has(i + 1), today));
+    return [accountId, { ...toLine(null, 'Cuota', months), tira: worstPerMonth([months]) }] as const;
+  }));
+}
+
 /**
  * Arma la libreta de un conjunto de personas. Una persona tiene una fila de cuota social y una por cada
  * disciplina que tuvo cargos o inscripción vigente algún día del año.
@@ -112,7 +145,7 @@ export async function buildLibretas(
   const first = new Date(`${year}-01-01T00:00:00.000Z`);
   const last = new Date(`${year}-12-31T00:00:00.000Z`);
   const [rows, issued, enrollments] = await Promise.all([
-    loadCells(tx, organizationId, ids, year),
+    ids.length === 0 ? [] : loadCells(tx, organizationId, Prisma.sql`c.person_id = ANY(${ids}::uuid[])`, year),
     issuedMonths(tx, organizationId, year),
     ids.length === 0
       ? []
@@ -145,16 +178,7 @@ export async function buildLibretas(
           const charges = mine.filter((r) => r.discipline_id === disciplineId && r.month === month).map(toCharge);
           return resolveCell(month, charges, issued.has(month), today);
         });
-        return {
-          disciplineId,
-          name: disciplineId === null ? 'Cuota social' : (names.get(disciplineId) ?? 'Disciplina'),
-          months,
-          totals: {
-            paidCents: sum(months, (c) => c.paidCents),
-            debtCents: sum(months, (c) => c.remainingCents),
-            overdueCents: sum(months, (c) => (c.overdue ? c.remainingCents : 0n)),
-          },
-        };
+        return toLine(disciplineId, disciplineId === null ? 'Cuota social' : (names.get(disciplineId) ?? 'Disciplina'), months);
       });
     return {
       personId: person.id,
@@ -183,7 +207,8 @@ async function personLibreta(
   });
   if (!person) throw notFound('No encontrado');
   const people = await buildLibretas(tx, organizationId, [person], year, today);
-  return { year, today, accountId: person.accountId, people };
+  const accountLine = (await buildAccountLines(tx, organizationId, [person.accountId], year, today)).get(person.accountId) ?? null;
+  return { year, today, accountId: person.accountId, people, accountLine };
 }
 
 /** Libreta de toda la familia (la cuenta). */
@@ -201,7 +226,9 @@ async function accountLibreta(
     select: { id: true, firstName: true, lastName: true, status: true },
   });
   if (family.length === 0) throw notFound('No encontrado');
-  return { year, today, accountId, people: await buildLibretas(tx, organizationId, family, year, today) };
+  const people = await buildLibretas(tx, organizationId, family, year, today);
+  const accountLine = (await buildAccountLines(tx, organizationId, [accountId], year, today)).get(accountId) ?? null;
+  return { year, today, accountId, people, accountLine };
 }
 
 type LibretaOptions = { year?: number; today?: string };

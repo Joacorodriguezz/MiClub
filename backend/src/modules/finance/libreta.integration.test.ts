@@ -128,6 +128,24 @@ describe('libreta: cada estado, pagos que cruzan meses, reversión y día de pag
     expect(fut.totals).toMatchObject({ debtCents: 10_500n + 60_000n, paidCents: 49_500n + 0n + 0n });
   });
 
+  it('una cuota de la cuenta entera, sin socio, aparece en su propia fila y en la miniatura', T, async () => {
+    const sola = await fam(c, w, 'Entera', [{ first: 'Ema', birth: '2014-06-01' }]);
+    expect((await c.as((tx) => getAccountLibreta(tx, c.orgId, sola.accountId, { year: 2026, today: TODAY }))).accountLine).toBeNull();
+    const period = await db.billingPeriod.findFirstOrThrow({ where: { organizationId: c.orgId, year: 2026, month: 5 } });
+    await db.charge.create({
+      data: {
+        organizationId: c.orgId, accountId: sola.accountId, billingPeriodId: period.id, type: 'FEE', concept: 'Cuota Mayo',
+        amountCents: 7_000n, dueDate: date('2026-05-10'), createdByUserId: c.userId,
+      },
+    });
+    const libreta = await c.as((tx) => getAccountLibreta(tx, c.orgId, sola.accountId, { year: 2026, today: TODAY }));
+    expect(libreta.accountLine!.months[4]).toMatchObject({ state: 'DUE', remainingCents: 7_000n, overdue: true });
+    expect(libreta.accountLine!.tira[4]).toBe('D');
+    const page = await c.as((tx) => listDebtorFamilies(tx, c.orgId, { search: 'entera' }, { today: TODAY }));
+    expect(page).toMatchObject({ total: 1, totalOverdueCents: 7_000n });
+    expect(page.families[0]!.accountTira![4]).toBe('D');
+  });
+
   it('el reparto de un pago parcial es siempre el mismo: cuota social, después disciplinas por nombre', T, async () => {
     const octava = await c.as(async (tx) => createLeague(tx, c.orgId, w.futbol, `Liga ${randomUUID().slice(0, 4)}`, c.userId));
     expect(octava.id).toBeTruthy();

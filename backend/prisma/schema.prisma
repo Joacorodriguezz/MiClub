@@ -429,6 +429,8 @@ model Person {
   status         PersonStatus @default(ACTIVE)
   joinedOn       DateTime     @map("joined_on") @db.Date
   leftOn         DateTime?    @map("left_on") @db.Date
+  /// Lo único que lleva el QR del carnet. Aleatorio: no dice nada por sí mismo.
+  cardCode       String       @unique @default(dbgenerated("gen_random_uuid()")) @map("card_code") @db.Uuid
   createdAt      DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt      DateTime     @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 

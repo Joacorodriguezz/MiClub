@@ -109,6 +109,8 @@ services:
     environment:
       <<: *backend-env
       # Contraseña de las cuentas de demostración: solo el seed la recibe.
+      # `SEED_LARGE=1` en el `.env` suma el club grande (1.800 socios). Tarda un par de minutos.
+      SEED_LARGE: ${SEED_LARGE:-}
       DEMO_PASSWORD: ${DEMO_PASSWORD:?Falta DEMO_PASSWORD - corré npm run local:init (genera el .env con valores aleatorios)}
     command: ["node", "dist/seed/demo.js"]
     restart: "no"

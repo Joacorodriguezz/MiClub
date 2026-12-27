@@ -4,7 +4,7 @@ import { todayInArgentina } from '../../shared/utils/dates';
 import { currentSeason } from '../sports/sports.service';
 import { decodeCursor, derivedCategory, encodeCursor } from './debtors.service';
 import { arDate, chargeLedger, lastNotices, latestPromises, likeOf, plain, withHashJoins } from './ledger-sql';
-import { buildLibretas } from './libreta.service';
+import { buildAccountLines, buildLibretas } from './libreta.service';
 
 /**
  * Deudores por familia: una fila por cuenta con lo que debe en total, sus integrantes y la miniatura de meses de
@@ -77,6 +77,8 @@ export interface FamilyRow {
   noticed: boolean;
   lastNotice: { at: Date; channel: string; userId: string } | null;
   promise: { id: string; promisedOn: string; amountCents: bigint; status: string } | null;
+  /** Miniatura de las cuotas emitidas a la cuenta entera, sin socio. Null si no hubo. */
+  accountTira: string | null;
   members: FamilyMember[];
 }
 
@@ -93,7 +95,7 @@ interface PageRow {
   account_id: string; name: string; phone: string | null; has_phone: boolean; debt: bigint; overdue: bigint;
   m_overdue: bigint; months: number; oldest: string | null; noticed: boolean; notice_at: Date | null;
   notice_channel: string | null; notice_user: string | null; promise_id: string | null; promised_on: string | null;
-  promise_amount: bigint | null; promise_status: string | null; sort_key: string; total: number;
+  promise_amount: bigint | null; promise_status: string | null; sort_key: string; total: number; total_overdue: bigint;
 }
 
 async function familiesPage(
@@ -186,11 +188,12 @@ async function familiesPage(
       LEFT JOIN (${lastNotices(organizationId)}) ln ON ln.account_id = a.id
       LEFT JOIN (${latestPromises(organizationId, today)}) lp ON lp.account_id = a.id),
     r AS (
-      SELECT b.*, to_char(b.oldest, 'YYYY-MM-DD') AS oldest_text, (${order.key})::text AS sort_key, (count(*) OVER ())::int AS total
+      SELECT b.*, to_char(b.oldest, 'YYYY-MM-DD') AS oldest_text, (${order.key})::text AS sort_key, (count(*) OVER ())::int AS total,
+             (SUM(b.overdue) OVER ())::bigint AS total_overdue
       FROM b WHERE ${Prisma.join(where, ' AND ')})
     SELECT r.account_id, r.name, r.phone, r.has_phone, r.debt, r.overdue, r.m_overdue, r.months, r.oldest_text AS oldest,
            r.noticed, r.notice_at, r.notice_channel, r.notice_user, r.promise_id, r.promised_on, r.promise_amount,
-           r.promise_status, r.sort_key, r.total
+           r.promise_status, r.sort_key, r.total, r.total_overdue
     FROM r ${cursorWhere}
     ORDER BY r.sort_key::${Prisma.raw(order.cast)} ${Prisma.raw(order.dir)}, r.account_id ${Prisma.raw(order.dir)}
     LIMIT ${limit + 1}`;
@@ -206,7 +209,7 @@ async function familiesPage(
     select: { id: true, accountId: true, firstName: true, lastName: true, status: true, birthDate: true },
   });
   const personIds = members.map((m) => m.id);
-  const [enrollments, perPerson, libretas] = accountIds.length === 0 ? [[], [], []] : await Promise.all([
+  const [enrollments, perPerson, libretas, accountLines] = accountIds.length === 0 ? [[], [], [], new Map<string, { tira: string }>()] : await Promise.all([
     tx.$queryRaw<{ person_id: string; id: string; discipline_name: string; league_name: string; category: string | null; active: boolean }[]>`
       SELECT e.person_id, e.id, d.name AS discipline_name, l.name AS league_name, ${derivedCategory(seasonId)} AS category,
              (e.ended_on IS NULL OR e.ended_on >= ${today}::date) AS active
@@ -223,6 +226,7 @@ async function familiesPage(
              (COUNT(DISTINCT billing_period_id) FILTER (WHERE outstanding > 0 AND due_date < ${today}::date))::int AS months
       FROM l GROUP BY person_id`,
     buildLibretas(tx, organizationId, members.map((m) => ({ id: m.id, firstName: m.firstName, lastName: m.lastName, status: m.status })), year, today),
+    buildAccountLines(tx, organizationId, accountIds, year, today),
   ]);
   const debtOf = new Map(perPerson.map((p) => [p.person_id, p]));
   const tiraOf = new Map(libretas.map((l) => [l.personId, l.tira]));
@@ -252,6 +256,8 @@ async function familiesPage(
 
   return {
     total: rows[0]?.total ?? 0,
+    /** Lo vencido de TODAS las familias que coinciden, no solo de esta página. */
+    totalOverdueCents: rows[0]?.total_overdue ?? 0n,
     seasonId,
     year,
     families: page.map((r): FamilyRow => ({
@@ -262,6 +268,7 @@ async function familiesPage(
         ? { at: r.notice_at, channel: r.notice_channel, userId: r.notice_user } : null,
       promise: r.promise_id && r.promised_on && r.promise_amount !== null && r.promise_status
         ? { id: r.promise_id, promisedOn: r.promised_on, amountCents: r.promise_amount, status: r.promise_status } : null,
+      accountTira: accountLines.get(r.account_id)?.tira ?? null,
       members: membersOf.get(r.account_id) ?? [],
     })),
     nextCursor: more && last ? encodeCursor({ v: last.sort_key, id: last.account_id }) : null,

@@ -357,6 +357,17 @@ describe('cuenta del socio', () => {
     expect(await db.payment.count({ where: { accountId: clubA.family.accountId } })).toBe(0);
   });
 
+  it('el carnet lleva un código que no dice nada, y se muestra aunque deba', async () => {
+    const { cards } = (await as(socio, clubA.id).get('/me/cards')).body as { cards: { firstName: string; code: string }[] };
+    expect(cards.map((c) => c.firstName).sort()).toEqual(['Ana', 'Beto']);
+    const saved = await db.person.findMany({ where: { accountId: clubA.family.accountId }, select: { cardCode: true } });
+    expect(cards.map((c) => c.code).sort()).toEqual(saved.map((p) => p.cardCode).sort());
+    expect(new Set(cards.map((c) => c.code)).size).toBe(2);
+    expect(JSON.stringify(cards)).not.toMatch(/dni|birthDate|phone|debt/i);
+    // En otro club, o sin vínculo, no hay carnets.
+    expect((await as(socio, clubB.id).get('/me/cards')).status).toBe(404);
+  });
+
   it('es socio de dos clubes con la misma cuenta, y además puede ser personal administrativo', async () => {
     const invited = await as(ownerB, clubB.id).post(`/people/${clubB.family.titularId}/invitations`, { email: socio.email });
     expect(invited.status).toBe(201);

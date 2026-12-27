@@ -6,6 +6,7 @@ import { HttpError, notFound } from '../../shared/errors/http-error';
 import { asyncHandler } from '../../shared/http/async-handler';
 import { serialize } from '../../shared/http/routes';
 import type { SessionAuth } from '../../shared/types/session-auth';
+import { todayInArgentina } from '../../shared/utils/dates';
 import { parseWith, uuid } from '../../shared/validation/body';
 import { parseUuid } from '../../shared/validation/ids';
 import { getAccountStatement } from '../finance/ledger.service';
@@ -131,8 +132,21 @@ export function createMemberRouter(services: Services | undefined, auth?: Sessio
     asyncHandler(async (req, res) => {
       const member = getMember(req);
       const accountId = parseUuid(req.params.accountId, 'accountId');
-      const s = await member.run((tx) => statementOf(tx, member.organizationId, accountId));
-      res.json(serialize({ payments: s.payments.map(publicPayment) }));
+      const { payments, applied } = await member.run(async (tx) => ({
+        payments: (await statementOf(tx, member.organizationId, accountId)).payments,
+        // A qué cuotas se aplicó cada pago: es lo que hace útil a un recibo.
+        applied: await tx.paymentAllocation.findMany({
+          where: { organizationId: member.organizationId, payment: { accountId } },
+          orderBy: { createdAt: 'asc' },
+          select: { paymentId: true, amountCents: true, charge: { select: { concept: true } } },
+        }),
+      }));
+      res.json(serialize({
+        payments: payments.map((p) => ({
+          ...publicPayment(p),
+          applied: applied.filter((a) => a.paymentId === p.id).map((a) => ({ concept: a.charge.concept, amountCents: a.amountCents })),
+        })),
+      }));
     }),
   );
 
@@ -159,6 +173,39 @@ export function createMemberRouter(services: Services | undefined, auth?: Sessio
       const accountId = parseUuid(req.params.accountId, 'accountId');
       const { year } = parseWith(yearQuery, req.query);
       res.json(serialize(await member.run((tx) => getAccountLibreta(tx, member.organizationId, accountId, { year }))));
+    }),
+  );
+
+  /**
+   * Carnets de la familia. El código es aleatorio y no dice nada por sí mismo; el carnet se muestra aunque haya deuda.
+   * Falta la otra punta (alguien del club escanea y ve algo): no está hecha porque todavía no se definió qué muestra.
+   * Cuando se haga va del lado del club, dentro de `withTenant`, para que un código de otro club no exista.
+   */
+  router.get(
+    '/me/cards',
+    guard,
+    asyncHandler(async (req, res) => {
+      const member = getMember(req);
+      const today = new Date(`${todayInArgentina()}T00:00:00.000Z`);
+      const people = await member.run((tx) =>
+        tx.person.findMany({
+          where: { organizationId: member.organizationId, status: { not: 'INACTIVE' } },
+          orderBy: [{ lastName: 'asc' }, { firstName: 'asc' }, { id: 'asc' }],
+          select: {
+            id: true, firstName: true, lastName: true, status: true, accountId: true, cardCode: true,
+            category: { select: { name: true } },
+            enrollments: {
+              where: { startedOn: { lte: today }, OR: [{ endedOn: null }, { endedOn: { gte: today } }] },
+              select: { discipline: { select: { name: true } } },
+            },
+          },
+        }));
+      res.json({
+        cards: people.map(({ category, enrollments, id, cardCode, ...p }) => ({
+          ...p, personId: id, code: cardCode, categoryName: category.name,
+          disciplines: [...new Set(enrollments.map((e) => e.discipline.name))].sort((a, b) => a.localeCompare(b, 'es')),
+        })),
+      });
     }),
   );
 
