@@ -75,10 +75,11 @@ export const plain = (column: Prisma.Sql, like: string) =>
 /**
  * Última promesa de pago de cada cuenta y su estado, DERIVADO de los pagos (nada se guarda):
  *
- *  - CUMPLIDA (`FULFILLED`): después de registrada la promesa la cuenta recibió pagos no revertidos por al menos
- *    lo prometido. Un pago anterior no cuenta, aunque sea del mismo día: vale la hora de pago posterior a la
- *    promesa, o un pago registrado después de ella y fechado en el momento de registrarlo (así una diferencia de
- *    reloj entre la API y la base no lo deja afuera).
+ *  - CUMPLIDA (`FULFILLED`): desde que se registró la promesa la cuenta recibió pagos no revertidos por al menos
+ *    lo prometido. Si se conoce la hora del pago, tiene que ser posterior a la promesa (o un pago registrado después
+ *    de ella y fechado en el momento de registrarlo, así una diferencia de reloj entre la API y la base no lo deja
+ *    afuera). Si solo se conoce la fecha (una transferencia, o un pago cargado a mano con fecha pasada: llevan las
+ *    12:00 de Argentina justas), alcanza con que sea del mismo día de la promesa o posterior.
  *  - VENCIDA (`OVERDUE`): no se cumplió y la fecha prometida ya pasó (la fecha de hoy todavía es plazo).
  *  - PENDIENTE (`PENDING`): no se cumplió y todavía hay plazo.
  *
@@ -95,7 +96,8 @@ export const latestPromises = (organizationId: string, today: string, accountFil
   LEFT JOIN LATERAL (
     SELECT SUM(p.amount_cents) AS paid FROM payments p
     WHERE p.organization_id = lp.organization_id AND p.account_id = lp.account_id
-      AND (p.paid_at >= lp.created_at OR (p.created_at > lp.created_at AND p.paid_at > p.created_at - interval '1 minute'))
+      AND (p.paid_at >= lp.created_at OR (p.created_at > lp.created_at AND p.paid_at > p.created_at - interval '1 minute')
+           OR ((p.paid_at AT TIME ZONE ${TZ})::time = TIME '12:00' AND ${arDate(Prisma.sql`p.paid_at`)} = ${arDate(Prisma.sql`lp.created_at`)}))
       AND NOT EXISTS (SELECT 1 FROM payment_reversals r WHERE r.payment_id = p.id)) pp ON true`;
 
 /** Último aviso de cada cuenta. */

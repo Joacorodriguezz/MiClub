@@ -1308,12 +1308,12 @@ La revisión y el cierre del PR encontraron: (1) una familia que solo debía un 
 Claude Code (Sonnet), un agente revisor y el agente autor cerrando los puntos.
 
 **Salida de la IA**
-(1) y (2) con test (commits del revisor). (3) Renglón «De la cuenta», saldo de otros años y `totals`. (4) Tabla aditiva `enrollment_season_exceptions` con RLS: copiar agrega, no re-apunta. (5) Cuenta el pago hecho después de la promesa. (6) Ajustes locales a la transacción, que restauran el valor anterior. (7) Permisos por columna en `enrollments` y `category_equivalences`. Además, permisos por ruta (#38) y teléfono solo con «Avisar deudores» o «Ver padrón».
+(1) y (2) con test (commits del revisor). (3) Renglón «De la cuenta», saldo de otros años y `totals`. (4) Tabla aditiva `enrollment_season_exceptions` con RLS: copiar agrega, no re-apunta. (5) Con hora conocida cuenta el pago posterior a la promesa; con solo la fecha (transferencia o carga manual con fecha pasada, a las 12:00 de Argentina), el del mismo día cuenta. Además: quitar una excepción no toca temporadas anteriores, y el teléfono en el historial de avisos sigue el mismo permiso que en deudores. (6) Ajustes locales a la transacción, que restauran el valor anterior. (7) Permisos por columna en `enrollments` y `category_equivalences`. Además, permisos por ruta (#38) y teléfono solo con «Avisar deudores» o «Ver padrón».
 
 **Validación y corrección humana**
 - **Aceptado:** pendiente de revisión humana del PR.
 - **Corregido:** los puntos de arriba, con tests.
-- **Descartado:** comparar el pago y la promesa solo por día (deja pasar el pago anterior). Límite conocido: una transferencia solo tiene fecha y se imputa al mediodía; si la promesa se anotó más tarde ese mismo día, no la cumple.
+- **Descartado:** comparar siempre por día (deja pasar el pago anterior con hora conocida) y comparar siempre por hora (una transferencia del mismo día, imputada al mediodía, figuraba incumplida). Límite aceptado: sin hora, un pago del mismo día cuenta aunque haya sido antes de prometer.
 
 ---
 
