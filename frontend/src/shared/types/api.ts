@@ -57,7 +57,7 @@ export interface ClubHome {
     overduePromises: number; unnoticedFamilies: number; noPhoneFamilies: number; debtorFamilies: number;
   };
   progress: { percent: number | null; previousPercent: number | null; chargedCents: number; previousChargedCents: number };
-  collection: { collectedCents: number; missingThisMonthCents: number; missingPreviousMonthsCents: number; receivedThisMonthCents: number };
+  collection: { collectedCents: number; missingThisMonthCents: number; /** Del mes, sin ser cuotas. */ otherMissingThisMonthCents: number; missingPreviousMonthsCents: number; receivedThisMonthCents: number };
   disciplines: { disciplineId: string; name: string; enrolled: number; debtorPeople: number; overdueCents: number; monthPercent: number | null }[];
   /** Cuota social: lo que se le cobra a cada socio sin disciplina. `debtors` son socios. */
   socialFee: OtherFees;

@@ -25,7 +25,7 @@ export const chargeLedger = (organizationId: string, extra: Prisma.Sql = Prisma.
   const scoped = scopedTo('charge_id');
   const scopedPa = scopedTo('pa.charge_id');
   return Prisma.sql`
-  SELECT c.id, c.account_id, c.person_id, c.enrollment_id, c.discipline_id, c.billing_period_id, c.due_date,
+  SELECT c.id, c.account_id, c.person_id, c.enrollment_id, c.discipline_id, c.billing_period_id, c.due_date, c.type,
          c.amount_cents - COALESCE(d.total, 0) AS net,
          COALESCE(a.total, 0) AS paid,
          c.amount_cents - COALESCE(d.total, 0) - COALESCE(a.total, 0) AS outstanding

@@ -12,11 +12,11 @@ import type { Permission } from '../memberships/permissions';
 import { createAccount, createCategory } from '../people/people.service';
 import { endEnrollment, enroll } from '../sports/enrollments.service';
 import { addEquivalence, confirmEquivalences, createDiscipline, createLeague, createSeason } from '../sports/sports.service';
-import { createBillingPeriod } from './billing-periods.service';
+import { createBillingPeriod, periodTotals } from './billing-periods.service';
 import { getAccountCollection, recordNotice, recordPromise } from './collection.service';
 import { issueDisciplineFees } from './discipline-billing.service';
 import { listDebtorFamilies } from './families.service';
-import { adjustCharge } from './fees.service';
+import { adjustCharge, createCharge } from './fees.service';
 import { getClubHome } from './home.service';
 import { getAccountStatement } from './ledger.service';
 import { getAccountLibreta, getPersonLibreta } from './libreta.service';
@@ -441,6 +441,40 @@ describe('inicio del club', () => {
       collectedCents: 1_000n, missingThisMonthCents: 3_000n, missingPreviousMonthsCents: 2_000n,
     });
     expect(home.disciplines).toEqual([]);
+  });
+
+  it('la cuota del mes da lo mismo en Inicio que en Cuotas: cuenta por período, y los cargos sueltos van aparte', T, async () => {
+    const c = await club('Inicio Cuotas');
+    const w = await world(c);
+    const [a, b, d] = [
+      await fam(c, w, 'Una', [{ first: 'Uno', birth: '2014-06-01' }]), await fam(c, w, 'Dos', [{ first: 'Dos', birth: '2014-06-01' }]),
+      await fam(c, w, 'Tres', [{ first: 'Tres', birth: '2014-06-01' }]),
+    ];
+    // Mayo vence en junio y junio vence en julio: por vencimiento, junio mostraría los números de mayo.
+    const dueIn = (month: number, due: string) => c.as(async (tx) => (await createBillingPeriod(tx, c.orgId, { year: 2026, month, dueDate: date(due) })).id);
+    const may = await dueIn(5, '2026-06-05');
+    const june = await dueIn(6, '2026-07-05');
+    await issue(c, may);
+    await issue(c, june);
+    const loose = (accountId: string, amountCents: bigint, dueDate: string) =>
+      c.as((tx) => createCharge(tx, c.orgId, { accountId, type: 'EXTRAORDINARY', concept: 'Rifa', amountCents, dueDate: date(dueDate) }, c.userId));
+    await loose(b.accountId, 700n, '2026-06-20');
+    await loose(d.accountId, 90n, '2026-05-20');
+    await pay(c, a.accountId, 1_400n, '2026-05-15T15:00:00.000Z'); // mayo entero y 400 de junio, por adelantado
+    const cancelled = await db.charge.findFirstOrThrow({ where: { organizationId: c.orgId, accountId: d.accountId, billingPeriodId: june } });
+    await c.as((tx) => adjustCharge(tx, c.orgId, cancelled.id, { type: 'VOID', reason: 'Baja' }, c.userId));
+
+    const home = await c.as((tx) => getClubHome(tx, c.orgId, { today: TODAY }));
+    const totals = await c.as((tx) => periodTotals(tx, c.orgId));
+    const shown = (id: string) => { const t = totals.get(id)!; return [t.issuedCents, t.collectedCents, t.outstandingCents]; };
+    expect([home.progress.chargedCents, home.collection.collectedCents, home.collection.missingThisMonthCents]).toEqual(shown(june));
+    expect(shown(june)).toEqual([2_000n, 400n, 1_600n]);
+    expect(home.progress.percent).toBe(20);
+    // El mes anterior también va por período.
+    expect([home.progress.previousChargedCents, home.progress.previousCollectedCents]).toEqual(shown(may).slice(0, 2));
+    expect(home.socialFee.monthPercent).toBe(20);
+    // Nada se pierde: la rifa de junio figura aparte, y lo de mayo (dos cuotas y una rifa) es deuda anterior.
+    expect(home.collection).toMatchObject({ otherMissingThisMonthCents: 700n, missingPreviousMonthsCents: 2_090n });
   });
 
   it('la plata que entró en el mes va por fecha de pago en Argentina, de la cuota que sea, y sin lo revertido', T, async () => {

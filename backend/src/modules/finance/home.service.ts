@@ -11,8 +11,9 @@ import { arDate, chargeLedger, lastNotices, latestPromises, withHashJoins } from
  * (regla 1); nada se guarda.
  *
  * Definiciones escritas:
- *  - "El mes" son los cargos cuyo vencimiento cae en el mes de hoy (hora de Argentina). "Meses anteriores" son los
- *    que vencieron antes del día 1.
+ *  - "La cuota del mes" son las cuotas emitidas en el período de hoy (hora de Argentina), venzan cuando venzan: los
+ *    mismos números que da `periodTotals` en la pantalla Cuotas. Los demás cargos van aparte, por su vencimiento.
+ *    "Meses anteriores" es todo lo que falta de períodos ya pasados y los demás cargos que vencieron antes del día 1.
  *  - Avance del mes = cobrado de las cuotas del mes ÷ lo que se cobra (importe − descuentos), en porcentaje entero
  *    (mitades hacia arriba). El del mes anterior se mide "a la misma altura": solo cuentan los pagos hechos hasta el
  *    mismo día del mes anterior (si ese mes no tiene el día, hasta el último).
@@ -162,18 +163,22 @@ async function home(tx: TenantTransaction, organizationId: string, today: string
   // está cada cargo una sola vez: la suma de lo vencido es la deuda vencida del club.
   const ledgerRows = await tx.$queryRaw<{
     kind: 'H' | 'E' | 'A'; enrollment_id: string | null;
-    cur_net: bigint | null; cur_paid: bigint | null; cur_missing: bigint | null; before_missing: bigint | null; prev_net: bigint | null;
+    cur_net: bigint | null; cur_paid: bigint | null; cur_missing: bigint | null; other_missing: bigint | null; before_missing: bigint | null; prev_net: bigint | null;
     debtor_families: number | null; unnoticed: number | null; no_phone: number | null; promise_overdue: number | null;
     billed: bigint | null; overdue: bigint | null; month_net: bigint | null; month_paid: bigint | null;
     debtors: number | null;
   }[]>`
-    WITH led AS MATERIALIZED (${chargeLedger(organizationId)}),
+    WITH led AS MATERIALIZED (
+      SELECT l.*, (l.type = 'FEE' AND bp.id IS NOT NULL) AS is_fee, COALESCE(make_date(bp.year, bp.month, 1), l.due_date) AS month_of
+      FROM (${chargeLedger(organizationId)}) l
+      LEFT JOIN billing_periods bp ON bp.organization_id = ${org} AND bp.id = l.billing_period_id),
     m AS (
-      SELECT COALESCE(SUM(net) FILTER (WHERE due_date BETWEEN ${cur.first}::date AND ${cur.last}::date), 0)::bigint AS cur_net,
-             COALESCE(SUM(paid) FILTER (WHERE due_date BETWEEN ${cur.first}::date AND ${cur.last}::date), 0)::bigint AS cur_paid,
-             COALESCE(SUM(outstanding) FILTER (WHERE outstanding > 0 AND due_date BETWEEN ${cur.first}::date AND ${cur.last}::date), 0)::bigint AS cur_missing,
-             COALESCE(SUM(outstanding) FILTER (WHERE outstanding > 0 AND due_date < ${cur.first}::date), 0)::bigint AS before_missing,
-             COALESCE(SUM(net) FILTER (WHERE due_date BETWEEN ${prev.first}::date AND ${prev.last}::date), 0)::bigint AS prev_net
+      SELECT COALESCE(SUM(net) FILTER (WHERE is_fee AND month_of BETWEEN ${cur.first}::date AND ${cur.last}::date), 0)::bigint AS cur_net,
+             COALESCE(SUM(paid) FILTER (WHERE is_fee AND month_of BETWEEN ${cur.first}::date AND ${cur.last}::date), 0)::bigint AS cur_paid,
+             COALESCE(SUM(outstanding) FILTER (WHERE is_fee AND month_of BETWEEN ${cur.first}::date AND ${cur.last}::date), 0)::bigint AS cur_missing,
+             COALESCE(SUM(outstanding) FILTER (WHERE outstanding > 0 AND NOT is_fee AND month_of BETWEEN ${cur.first}::date AND ${cur.last}::date), 0)::bigint AS other_missing,
+             COALESCE(SUM(outstanding) FILTER (WHERE outstanding > 0 AND month_of < ${cur.first}::date), 0)::bigint AS before_missing,
+             COALESCE(SUM(net) FILTER (WHERE is_fee AND month_of BETWEEN ${prev.first}::date AND ${prev.last}::date), 0)::bigint AS prev_net
       FROM led),
     late AS (
       SELECT account_id, MAX(due_date) AS latest_due FROM led
@@ -186,7 +191,7 @@ async function home(tx: TenantTransaction, organizationId: string, today: string
       JOIN accounts a ON a.organization_id = ${org} AND a.id = late.account_id AND a.deleted_at IS NULL
       LEFT JOIN (${lastNotices(organizationId)}) ln ON ln.account_id = a.id
       LEFT JOIN (${latestPromises(organizationId, today)}) lp ON lp.account_id = a.id)
-    SELECT 'H'::text AS kind, NULL::uuid AS enrollment_id, m.cur_net, m.cur_paid, m.cur_missing, m.before_missing, m.prev_net,
+    SELECT 'H'::text AS kind, NULL::uuid AS enrollment_id, m.cur_net, m.cur_paid, m.cur_missing, m.other_missing, m.before_missing, m.prev_net,
            (SELECT count(*) FROM st)::int AS debtor_families,
            (SELECT count(*) FROM st WHERE has_phone AND NOT noticed)::int AS unnoticed,
            (SELECT count(*) FROM st WHERE NOT has_phone)::int AS no_phone,
@@ -195,11 +200,11 @@ async function home(tx: TenantTransaction, organizationId: string, today: string
            NULL::int AS debtors
     FROM m
     UNION ALL
-    SELECT CASE WHEN enrollment_id IS NULL AND person_id IS NULL THEN 'A' ELSE 'E' END, enrollment_id, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
+    SELECT CASE WHEN enrollment_id IS NULL AND person_id IS NULL THEN 'A' ELSE 'E' END, enrollment_id, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
            COALESCE(SUM(net) FILTER (WHERE net > 0 AND due_date < ${today}::date), 0)::bigint,
            COALESCE(SUM(outstanding) FILTER (WHERE outstanding > 0 AND due_date < ${today}::date), 0)::bigint,
-           COALESCE(SUM(net) FILTER (WHERE due_date BETWEEN ${cur.first}::date AND ${cur.last}::date), 0)::bigint,
-           COALESCE(SUM(paid) FILTER (WHERE due_date BETWEEN ${cur.first}::date AND ${cur.last}::date), 0)::bigint,
+           COALESCE(SUM(net) FILTER (WHERE is_fee AND month_of BETWEEN ${cur.first}::date AND ${cur.last}::date), 0)::bigint,
+           COALESCE(SUM(paid) FILTER (WHERE is_fee AND month_of BETWEEN ${cur.first}::date AND ${cur.last}::date), 0)::bigint,
            (count(DISTINCT COALESCE(person_id, account_id)) FILTER (WHERE outstanding > 0 AND due_date < ${today}::date))::int
     FROM led GROUP BY enrollment_id, (enrollment_id IS NULL AND person_id IS NULL)`;
   const headline = ledgerRows.find((r) => r.kind === 'H')!;
@@ -209,8 +214,9 @@ async function home(tx: TenantTransaction, organizationId: string, today: string
     SELECT COALESCE(SUM(pa.amount_cents), 0)::bigint AS paid
     FROM payment_allocations pa
     JOIN charges c ON c.organization_id = pa.organization_id AND c.id = pa.charge_id
+    JOIN billing_periods bp ON bp.organization_id = c.organization_id AND bp.id = c.billing_period_id
     JOIN payments p ON p.id = pa.payment_id
-    WHERE pa.organization_id = ${org} AND c.due_date BETWEEN ${prev.first}::date AND ${prev.last}::date
+    WHERE pa.organization_id = ${org} AND c.type = 'FEE' AND make_date(bp.year, bp.month, 1) = ${prev.first}::date
       AND ${arDate(Prisma.sql`p.paid_at`)} <= ${prev.cutoff}::date
       AND NOT EXISTS (SELECT 1 FROM payment_reversals r WHERE r.payment_id = pa.payment_id)`;
 
@@ -275,6 +281,8 @@ async function home(tx: TenantTransaction, organizationId: string, today: string
     collection: {
       collectedCents: h.cur_paid,
       missingThisMonthCents: h.cur_missing,
+      /** Lo que falta de los cargos del mes que no son cuotas (rifas, matrículas, recargos). */
+      otherMissingThisMonthCents: h.other_missing,
       missingPreviousMonthsCents: h.before_missing,
       /** Todo lo que entró en el mes por pagos (incluye lo que pagó atrasos). */
       receivedThisMonthCents: received?.received ?? 0n,

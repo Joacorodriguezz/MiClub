@@ -76,7 +76,7 @@ function Overview({ home: h }: { home: ClubHome }) {
   // Dos preguntas distintas: cómo viene la cuota de este mes, y cuánta plata entró en el mes, sea de la cuota que sea.
   const kpis: [string, number, string][] = [
     [`Cuota de ${month} cobrada`, h.collection.collectedCents, percent === null ? 'Todavía no se emitió' : `${percent} % de lo emitido`],
-    [`Falta cobrar de ${month}`, h.collection.missingThisMonthCents, ''],
+    [`Falta cobrar de ${month}`, h.collection.missingThisMonthCents, h.collection.otherMissingThisMonthCents > 0 ? `Aparte, ${pesos(h.collection.otherMissingThisMonthCents)} de otros cargos` : ''],
     ['Deuda anterior', h.collection.missingPreviousMonthsCents, 'De meses ya pasados'],
     [`Plata que entró en ${month}`, h.collection.receivedThisMonthCents, 'De cualquier mes'],
   ];

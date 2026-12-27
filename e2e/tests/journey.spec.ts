@@ -666,6 +666,15 @@ test.describe('club grande', () => {
     await page.goto('/deudores');
     await expect(page.getByRole('status').filter({ hasText: /deben? \$/ })).toContainText(total!);
 
+    // La cuota del mes es el mismo número en Inicio y en Cuotas.
+    await page.goto('/');
+    const kpi = (name: RegExp) => page.locator('.kpi > div').filter({ hasText: name }).locator('.money').first();
+    const [collected, missing] = [await kpi(/^Cuota de \w+ cobrada/).textContent(), await kpi(/^Falta cobrar de/).textContent()];
+    await page.goto('/cuotas');
+    const month = page.getByRole('row').filter({ hasText: new RegExp(new Intl.DateTimeFormat('es-AR', { month: 'long', timeZone: 'America/Argentina/Buenos_Aires' }).format(new Date()), 'i') }).first();
+    await expect(month).toContainText(collected!);
+    await expect(month).toContainText(missing!);
+
     await page.goto('/club/actividad');
     const entries = page.locator('#contenido tbody tr');
     await expect(entries).toHaveCount(30);
