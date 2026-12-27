@@ -72,7 +72,7 @@ export function InvitationPage() {
             ) : session ? (
               <>
                 <Notice kind="info">Ingresaste con otra cuenta ({session.user.email}). Salí e ingresá con {data.email} para aceptar.</Notice>
-                <SignOut className="wide secondary" icon={false} />
+                <SignOut className="wide secondary" />
               </>
             ) : (
               <>

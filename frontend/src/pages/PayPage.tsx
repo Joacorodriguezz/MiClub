@@ -53,7 +53,7 @@ export function PayPage() {
   }
   return (
     <main className="pay-page">
-      {club && <header className="band"><ClubLine name={club} /></header>}
+      {club && <ClubLine name={club} />}
       <Loaded query={query}>{content}</Loaded>
     </main>
   );

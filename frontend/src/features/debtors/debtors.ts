@@ -1,13 +1,14 @@
 import type { DebtorFamily } from '../../shared/types/api';
 import { shortDay } from '../../shared/utils/format.ts';
 
-/** Filtros de deudores. Viven en la dirección: se pueden compartir, y al volver de una ficha siguen puestos. */
+/** Filtros de deudores. `meses` se elige en las pestañas. Viven en la dirección: se pueden compartir, y al volver de una ficha siguen puestos. */
 export const FILTERS = ['disciplina', 'categoria', 'nacio', 'meses', 'aviso'] as const;
 export type FilterName = (typeof FILTERS)[number] | 'orden' | 'buscar';
 
 export const NOTICES = { sin: ['unnoticed', 'Sin avisar'], avisada: ['noticed', 'Ya avisadas'], promesa: ['promise-overdue', 'Promesa vencida'], sintel: ['no-phone', 'Sin teléfono'] } as const;
 export const SORTS = { deuda: ['debt', 'Mayor deuda'], meses: ['months', 'Más meses'], antigua: ['oldest', 'Deuda más vieja'], nombre: ['name', 'Apellido'] } as const;
-export const MONTHS_OWED = { 1: '1 mes', 2: '2 meses', 3: '3 meses', 4: '4 o más' } as const;
+/** 0: solo debe cargos sin mes, como una matrícula. */
+export const MONTHS_OWED = { 1: '1 mes', 2: '2 meses', 3: '3 meses', 4: '4 o más', 0: 'Otros cargos' } as const;
 /** Inscripto en una disciplina pero sin categoría en la temporada. */
 export const UNCATEGORIZED = 'sin';
 
@@ -24,7 +25,8 @@ export function debtorQuery(params: URLSearchParams): URLSearchParams {
     query.set('category', category.slice(37));
   }
   if (/^(19|20)\d\d$/.test(get('nacio'))) query.set('birthYear', get('nacio'));
-  if (/^[1-4]$/.test(get('meses'))) {
+  if (get('meses') === '0') query.set('maxMonthsOwed', '0');
+  else if (/^[1-4]$/.test(get('meses'))) {
     query.set('minMonthsOwed', get('meses'));
     if (get('meses') !== '4') query.set('maxMonthsOwed', get('meses'));
   }
@@ -35,33 +37,16 @@ export function debtorQuery(params: URLSearchParams): URLSearchParams {
   return query;
 }
 
-export interface DebtorRow { personId: string | null; name: string; detail: string; amountCents: number; tira: string; monthsOwed: number }
+/** «Familia Acosta» se lista como «Acosta»: así el apellido queda primero y se puede recorrer la columna. */
+export const shortName = (name: string) => name.replace(/^familia\s+(?=\S)/i, '');
 
-/** Un renglón por integrante que debe, y uno más por lo que se cobra a la familia entera (cuota sin socio, matrícula). */
-export function debtorRows(family: DebtorFamily): DebtorRow[] {
-  const owing = family.members.filter((m) => m.overdueCents > 0);
-  const rest = family.overdueCents - owing.reduce((sum, m) => sum + m.overdueCents, 0);
-  const alone = owing.length + (rest > 0 ? 1 : 0) === 1;
-  const rows: DebtorRow[] = owing.map((m) => ({
-    personId: m.personId,
-    name: alone ? m.name : m.name.split(', ').at(-1)!,
-    detail: m.enrollments.filter((e) => e.active).map((e) => (e.category ? `${e.disciplineName} ${e.category}` : e.disciplineName)).join(', ') || 'Cuota social',
-    amountCents: m.overdueCents, tira: m.tira, monthsOwed: m.monthsOwed,
-  }));
-  if (rest > 0) {
-    rows.push({
-      personId: null, name: alone ? family.name : 'De toda la familia',
-      detail: alone ? family.members.map((m) => m.name.split(', ').at(-1)).join(', ') : 'Cuota o cargo sin socio',
-      amountCents: rest, tira: family.accountTira ?? '', monthsOwed: alone ? family.monthsOwed : 0,
-    });
-  }
-  return rows;
-}
+/** Los nombres de pila de los integrantes. */
+export const firstNames = (members: { name: string }[]) => members.map((m) => m.name.split(', ').at(-1)).join(', ');
 
-/** En qué está la cobranza con esta familia, en una línea. Vacío si nadie le avisó todavía. */
-export function collectionNote(family: Pick<DebtorFamily, 'hasPhone' | 'noticed' | 'lastNotice' | 'promise'>): string {
-  if (family.promise?.status === 'OVERDUE') return `Prometió pagar el ${shortDay(family.promise.promisedOn)} y no pagó`;
+/** En qué está la cobranza con esta familia, en pocas palabras. */
+export function contactState(family: Pick<DebtorFamily, 'hasPhone' | 'noticed' | 'lastNotice' | 'promise'>): string {
+  if (family.promise?.status === 'OVERDUE') return `No cumplió la promesa del ${shortDay(family.promise.promisedOn)}`;
   if (family.promise?.status === 'PENDING') return `Prometió pagar el ${shortDay(family.promise.promisedOn)}`;
-  if (family.noticed && family.lastNotice) return `Avisada el ${shortDay(family.lastNotice.at)}`;
-  return family.hasPhone ? '' : 'Sin teléfono';
+  if (family.noticed && family.lastNotice) return `Avisada ${shortDay(family.lastNotice.at)}`;
+  return family.hasPhone ? 'Sin avisar' : 'Sin teléfono';
 }

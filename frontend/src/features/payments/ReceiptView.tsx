@@ -1,18 +1,15 @@
-import { Crest, Money, Notice } from '../../shared/components/ui';
+import { Money, Notice } from '../../shared/components/ui';
 import type { Receipt } from '../../shared/types/api';
-import { METHODS, moment, today } from '../../shared/utils/format';
+import { METHODS, moment } from '../../shared/utils/format';
 
-/** Constancia de pago: la misma hoja para el club y para el socio, lista para imprimir o guardar en PDF. */
+/** Recibo de pago: la misma hoja para el club y para el socio, lista para imprimir o guardar en PDF. */
 export function ReceiptView({ receipt: r }: { receipt: Omit<Receipt, 'accountId'> }) {
   return (
     <>
       <article className="receipt">
-        <header><Crest name={r.organizationName} /><div><h1>{r.organizationName}</h1><p>Constancia de pago</p></div></header>
+        <header><h1>{r.organizationName}</h1><p>Recibo de pago</p></header>
         {r.reversal && <Notice>Este pago se revirtió: {r.reversal.reason}</Notice>}
-        <div className={r.reversal ? 'paid reverted' : 'paid'}>
-          <Money cents={r.amountCents} big />
-          {!r.reversal && <i className="stamp" aria-hidden="true">{Number(today(new Date(r.paidAt)).slice(8))}</i>}
-        </div>
+        <div className={r.reversal ? 'paid reverted' : 'paid'}><Money cents={r.amountCents} big /></div>
         <dl>
           <div><dt>Cuenta</dt><dd>{r.accountName}</dd></div>
           <div><dt>Fecha</dt><dd>{moment(r.paidAt)}</dd></div>

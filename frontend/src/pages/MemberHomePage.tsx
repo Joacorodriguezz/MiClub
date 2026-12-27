@@ -2,11 +2,11 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { WithAccount } from '../features/auth/MemberAccounts';
 import { useMember, useMemberQuery } from '../features/auth/MemberContext';
-import { hasCharges, type Libreta, type PersonLibreta } from '../features/libreta/libreta';
-import { Legend, LibretaRow, linesOf, noFeesText, useFreshCells } from '../features/libreta/LibretaView';
+import type { Libreta } from '../features/libreta/libreta';
+import { OwedList, YearTable } from '../features/libreta/LibretaView';
 import { OwnLinks } from '../layouts/MemberLayout/MemberLayout';
 import { useTitle } from '../shared/components/layout';
-import { ClubLine, Loaded, Notice } from '../shared/components/ui';
+import { ClubLine, Loaded, Money, Notice, Section } from '../shared/components/ui';
 import type { MemberAccount } from '../shared/types/api';
 import { pesos } from '../shared/utils/format';
 
@@ -39,57 +39,27 @@ function Home({ account, picker, reload }: { account: MemberAccount; picker: Rea
     return () => clearInterval(timer);
   }, [returning, paid, reload, refresh]);
 
-  const amount = pesos(account.debtCents);
-  const family = account.people.length > 1;
+  const { debtCents, overdueCents, creditCents } = account;
   return (
     <div className="page">
-      <header className="band">
-        <ClubLine name={club.name} clubs={clubs} value={club.id} onChange={selectClub} />
-        {account.debtCents > 0
-          ? <h1 className="owed-title"><small>{family ? `${account.name} debe` : 'Debés'}</small><span className={amount.length > 9 ? 'num long' : 'num'}>{amount}</span></h1>
-          : <h1 className="owed-title"><small>{account.name}</small><span>Al día</span></h1>}
-        {account.creditCents > 0 && <p>Tenés {pesos(account.creditCents)} a favor. Se descuenta de la próxima cuota.</p>}
-        {account.debtCents > 0 && <Link className="button wide owed-pay" to="/socio/pagar">Pagar</Link>}
-      </header>
+      <ClubLine name={club.name} clubs={clubs} value={club.id} onChange={selectClub} />
+      <header><h1>{account.name}</h1><p className="muted" data-testid="people">{account.people.filter((p) => p.status !== 'INACTIVE').map((p) => p.firstName).join(', ')}</p></header>
+      {picker}
+      <div className="owes" role="group" aria-label="Deuda">
+        <p><Money cents={debtCents} big /></p>
+        <p>{debtCents === 0 ? 'Al día' : overdueCents === 0 ? 'Todavía no venció' : overdueCents < debtCents ? `${pesos(overdueCents)} ya venció` : 'Vencido'}{creditCents > 0 && `. Pagaste ${pesos(creditCents)} por adelantado: se descuentan de la próxima cuota`}</p>
+        {debtCents > 0 && <Link className="button wide" to="/socio/pagar">Pagar</Link>}
+      </div>
       {returning && (paid
         ? <Notice kind="ok">Recibimos tu pago. El recibo está en <Link to="/socio/recibos">Recibos</Link>.</Notice>
         : <Notice kind="info">Si ya pagaste, va a aparecer acá apenas Mercado Pago lo confirme. <button type="button" className="link" onClick={() => setParams({}, { replace: true })}>No llegué a pagar</button></Notice>)}
-      {picker}
-      <Loaded query={query}>{(l) => <Libretas account={account} libreta={l} />}</Loaded>
+      <Loaded query={query}>{(l) => (
+        <>
+          {debtCents > 0 && <Section title="Qué debés"><OwedList libreta={l} /></Section>}
+          <Section title={`Cuotas ${l.year}`}><details open={debtCents === 0 || undefined}><summary>Mes por mes</summary><YearTable libreta={l} /></details></Section>
+        </>
+      )}</Loaded>
       <OwnLinks />
     </div>
-  );
-}
-
-const debtOf = (p: PersonLibreta) => p.totals.debtCents;
-
-function Libretas({ account, libreta: l }: { account: MemberAccount; libreta: Libreta }) {
-  const [chosen, choose] = useState<string | null>(null);
-  const fresh = useFreshCells(`${account.id}.${l.year}`, l);
-  const people = l.people.filter((p) => p.status !== 'INACTIVE' || p.lines.some(hasCharges));
-  const own = people.some((p) => p.lines.some(hasCharges));
-  const person = own ? people.find((p) => p.personId === chosen) ?? people.find((p) => debtOf(p) > 0) ?? people[0] : undefined;
-  const accountLine = l.accountLine && hasCharges(l.accountLine) ? l.accountLine : null;
-  const lines = person ? linesOf(l, person.personId) : [];
-  const shown = accountLine ? [...lines, accountLine] : lines;
-  const firstName = (p: PersonLibreta) => p.name.split(', ').at(-1)!;
-  return (
-    <>
-      {own && people.length > 1 && (
-        <div className="family" role="group" aria-label="Tu familia" data-testid="people">
-          {people.map((p) => (
-            <button key={p.personId} type="button" aria-current={p === person ? 'true' : undefined} onClick={() => choose(p.personId)}>
-              <b>{firstName(p)}</b><span className="num">{debtOf(p) > 0 ? pesos(debtOf(p)) : 'al día'}</span>
-            </button>
-          ))}
-        </div>
-      )}
-      {!own && people.length > 0 && <p className="section" data-testid="people">{people.map(firstName).join(', ')}</p>}
-      <h2 className="sr">Libreta {l.year}</h2>
-      {lines.map((line) => <LibretaRow key={line.disciplineId ?? ''} line={line} owner={person!.personId} fresh={fresh} />)}
-      {accountLine && <LibretaRow line={accountLine} owner="" fresh={fresh} title={own ? l.accountLine!.name : `Cuota ${l.year}`} />}
-      {shown.length === 0 ? <p className="section">{noFeesText(l.year)}</p> : <Legend lines={shown} />}
-      {l.otherYears.debtCents > 0 && <p>Además hay {pesos(l.otherYears.debtCents)} de otros años. El detalle está en <Link to="/socio/pagar">Pagar</Link>.</p>}
-    </>
   );
 }

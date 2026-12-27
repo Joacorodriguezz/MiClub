@@ -66,11 +66,11 @@ export function LoginPage() {
   );
 }
 
-/** Marco de ingreso e invitaciones. Todavía no se sabe de qué club es la persona: van los colores de MiClub. */
+/** Marco de ingreso e invitaciones. Todavía no se sabe de qué club es la persona. */
 export function Gate({ children }: { children: ReactNode }) {
   return (
     <div className="gate">
-      <header className="band"><ClubLine name="MiClub" /><p className="claim">Las cuotas de tu club, mes por mes.</p></header>
+      <header><ClubLine name="MiClub" /></header>
       <main>{children}</main>
     </div>
   );

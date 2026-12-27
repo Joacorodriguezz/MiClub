@@ -24,7 +24,7 @@ export function EnterPage() {
       <main className="narrow">
         <h1>No pudimos abrir tu cuenta</h1>
         <Notice>{places.error}</Notice>
-        <div className="row"><button type="button" onClick={places.reload}>Reintentar</button><SignOut className="secondary" icon={false} /></div>
+        <div className="row"><button type="button" onClick={places.reload}>Reintentar</button><SignOut className="secondary" /></div>
       </main>
     );
   }

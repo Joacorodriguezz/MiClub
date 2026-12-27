@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Statement } from '../../shared/types/api';
-import { cellVoice, type LibretaCell, type LibretaLine, monthlyPrice, movements, stripPaths, tenths } from './libreta.ts';
+import { activeMonths, cellVoice, groupsOf, type Libreta, type LibretaCell, type LibretaLine, movements, owedMonths } from './libreta.ts';
 
 const cell = (month: number, state: LibretaCell['state'], extra: Partial<LibretaCell> = {}): LibretaCell => ({
   month, state, dueDate: '2026-05-10', amountCents: 0, adjustedCents: 0, netCents: 0, paidCents: 0, remainingCents: 0, paidOn: null, overdue: false, ...extra,
@@ -41,24 +41,33 @@ test('un pago cerca de la medianoche cuenta en el día de Argentina', () => {
   assert.equal(row!.date, '2026-04-30');
 });
 
-test('el precio sale del último mes cobrado', () => {
-  assert.match(monthlyPrice(line([cell(1, 'PAID', { netCents: 1_000_000 }), cell(2, 'DUE', { netCents: 1_900_000, adjustedCents: 100_000 }), cell(3, 'NOT_ISSUED')])), /^\$\s19\.000 por mes, con descuento$/);
-  assert.equal(monthlyPrice(line([cell(1, 'SCHOLARSHIP')])), 'Beca total');
-  assert.equal(monthlyPrice(line([cell(1, 'NOT_ISSUED')])), '');
+test('la tabla del año agrupa por integrante, deja afuera lo que no se cobró y muestra solo los meses con movimiento', () => {
+  const owing = { ...line([cell(3, 'PAID'), cell(4, 'DUE', { remainingCents: 500 }), cell(5, 'NOT_ISSUED')]), totals: { paidCents: 0, debtCents: 500, overdueCents: 500 } };
+  const none = line([cell(1, 'NO_CHARGE'), cell(3, 'NOT_ISSUED')]);
+  const nothing = { debtCents: 0, overdueCents: 0 };
+  const libreta: Libreta = {
+    year: 2026, today: '2026-05-01', otherYears: nothing, totals: nothing,
+    people: [
+      { personId: 'a', name: 'Acosta, Ana', status: 'ACTIVE', lines: [owing, none], totals: nothing },
+      { personId: 'b', name: 'Acosta, Bruno', status: 'ACTIVE', lines: [none], totals: nothing },
+    ],
+    accountLine: { ...line([cell(6, 'VOIDED')]), name: 'De la cuenta' },
+  };
+  const groups = groupsOf(libreta);
+  assert.deepEqual(groups.map((g) => [g.name, g.debtCents, g.lines.length]), [['Ana', 500, 1], ['De la cuenta', 0, 1]]);
+  assert.deepEqual(activeMonths(groups), [3, 4, 6]);
 });
 
-test('cada casillero se dice con palabras', () => {
+test('los meses que debe se dicen corto', () => {
+  const owes = (...months: number[]) => owedMonths(line(months.map((m) => cell(m, 'DUE', { remainingCents: 1 }))));
+  assert.equal(owes(9, 10, 11, 12), 'sep a dic, 4 meses');
+  assert.equal(owes(3, 5, 7), 'mar, may y jul, 3 meses');
+  assert.equal(owes(11, 12), 'nov y dic, 2 meses');
+  assert.equal(owes(3), 'marzo');
+  assert.equal(owes(), '');
+});
+
+test('cada mes se dice con palabras', () => {
   assert.match(cellVoice(cell(5, 'PARTIAL', { remainingCents: 950_000 })), /^mayo: pagó una parte, falta \$\s9\.500$/);
   assert.match(cellVoice(cell(5, 'PAID', { paidOn: '2020-05-03' })), /^mayo: pagó el 3\/5\/2020$/);
-});
-
-test('la escala tiene siempre diez casilleros y se llena por cuartos', () => {
-  assert.deepEqual(tenths(76), [100, 100, 100, 100, 100, 100, 100, 50, 0, 0]);
-  assert.deepEqual(tenths(0), Array(10).fill(0));
-  assert.deepEqual(tenths(100), Array(10).fill(100));
-});
-
-test('la miniatura junta los meses iguales en un trazo y deja en blanco lo no emitido', () => {
-  assert.deepEqual(stripPaths('FFPPDD').map(([s]) => s), ['P', 'D']);
-  assert.deepEqual(stripPaths('FFFF'), []);
 });

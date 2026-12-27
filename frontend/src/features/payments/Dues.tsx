@@ -27,7 +27,7 @@ export function Dues({ dues, start, unavailable }: { dues: Due[]; start: (charge
                   if (!next.delete(c.id)) next.add(c.id);
                   setSkipped(next);
                 }} />
-                <span className="box"><CheckIcon size={18} /></span>{text(c)}<Money cents={c.outstandingCents} />
+                <span className="box"><CheckIcon size={14} /></span>{text(c)}<Money cents={c.outstandingCents} />
               </label>
             )}
           </li>
@@ -51,5 +51,5 @@ export function Dues({ dues, start, unavailable }: { dues: Due[]; start: (charge
 
 /** Sin deuda, o recién pagado. */
 export const Settled = ({ title, children }: { title: string; children?: ReactNode }) => (
-  <div className="settled" role="status"><i className="stamp fresh" aria-hidden="true"><CheckIcon size={34} /></i><h2>{title}</h2>{children && <p>{children}</p>}</div>
+  <div className="settled" role="status"><h2>{title}</h2>{children && <p>{children}</p>}</div>
 );

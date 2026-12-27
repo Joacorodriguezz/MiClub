@@ -1,12 +1,11 @@
-import { Fragment } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { WithAccount } from '../features/auth/MemberAccounts';
 import { useMember, useMemberQuery } from '../features/auth/MemberContext';
 import { ReceiptView } from '../features/payments/ReceiptView';
 import { Empty, PageHeader } from '../shared/components/layout';
-import { Loaded, Money, Notice } from '../shared/components/ui';
+import { Loaded, Notice } from '../shared/components/ui';
 import type { MemberAccount, MemberPayment } from '../shared/types/api';
-import { capital, METHODS, periodName, today } from '../shared/utils/format';
+import { day, METHODS, pesos, shortDay, today } from '../shared/utils/format';
 
 const usePayments = (account: MemberAccount) => useMemberQuery<{ payments: MemberPayment[] }>(`/me/accounts/${account.id}/payments`);
 /** Día del pago en Argentina. */
@@ -26,28 +25,23 @@ function List({ account }: { account: MemberAccount }) {
     <Loaded query={usePayments(account)}>
       {({ payments }) => {
         if (payments.length === 0) return <Empty title="Todavía no hay pagos">Cuando pagues una cuota, el recibo aparece acá.</Empty>;
-        const sorted = [...payments].sort((a, b) => b.paidAt.localeCompare(a.paidAt));
+        const sorted = [...payments].sort((x, y) => y.paidAt.localeCompare(x.paidAt));
         return (
-          <div className="receipts">
-            {[...new Set(sorted.map((p) => paidOn(p).slice(0, 7)))].map((month) => (
-              <Fragment key={month}>
-                <h2>{capital(periodName({ year: Number(month.slice(0, 4)), month: Number(month.slice(5)) }))}</h2>
-                <ul>
-                  {sorted.filter((p) => paidOn(p).startsWith(month)).map((p) => (
-                    <li key={p.id} className={p.reversal ? 'reverted' : undefined}>
-                      <i className={p.reversal ? 'stamp outline' : 'stamp'} aria-hidden="true">{Number(paidOn(p).slice(8))}</i>
-                      <div>
-                        <b><Money cents={p.amountCents} /></b>
-                        <small>{p.reversal ? 'Se devolvió' : p.applied.length > 2 ? `${p.applied.length} cuotas` : p.applied.map((a) => a.concept).join(', ') || 'A favor'}</small>
-                        <small>{METHODS[p.method]}</small>
-                      </div>
-                      <Link to={`/socio/recibos/${p.id}`} aria-label={`Ver el recibo del ${Number(paidOn(p).slice(8))} de ${periodName({ year: Number(month.slice(0, 4)), month: Number(month.slice(5)) })}`}>Ver</Link>
-                    </li>
-                  ))}
-                </ul>
-              </Fragment>
-            ))}
-          </div>
+          <table className="stack">
+            <thead><tr><th scope="col">Pago</th><th scope="col">Medio</th><th scope="col" className="num">Importe</th></tr></thead>
+            <tbody>
+              {sorted.map((p) => (
+                <tr key={p.id} className="row-link">
+                  <th scope="row" className="name">
+                    <Link className="open" to={`/socio/recibos/${p.id}`} aria-label={`Ver el recibo del ${day(paidOn(p))}`}>{shortDay(paidOn(p))}</Link>
+                    <small>{p.reversal ? 'Se devolvió' : p.applied.length > 2 ? `${p.applied.length} cuotas` : p.applied.map((a) => a.concept).join(', ') || 'Por adelantado'}</small>
+                  </th>
+                  <td className="under">{METHODS[p.method]}</td>
+                  <td className={p.reversal ? 'num main off' : 'num main'}>{pesos(p.amountCents)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         );
       }}
     </Loaded>

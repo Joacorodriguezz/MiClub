@@ -1,21 +1,21 @@
-import { useEffect, useState } from 'react';
-import { Link, useMatch, useNavigate } from 'react-router-dom';
+import { useState } from 'react';
+import { Link, useMatch } from 'react-router-dom';
 import { ListContext } from '../features/accounts/ListContext';
 import { NewAccount } from '../features/accounts/NewAccount';
 import { useClub, useClubQuery } from '../features/auth/AuthContext';
+import { shortName } from '../features/debtors/debtors';
 import { Needs, useAccess } from '../features/permissions/AccessContext';
 import { Dialog } from '../shared/components/Dialog';
-import { FilterIcon, SearchIcon } from '../shared/components/icons';
-import { Empty, useTitle } from '../shared/components/layout';
+import { Empty, PageHeader } from '../shared/components/layout';
+import { Chips, SearchBar } from '../shared/components/lists';
 import { Split } from '../shared/components/Split';
 import { Field, Loading, Money, Notice } from '../shared/components/ui';
 import { useFilters, useListKeys, useNearEnd } from '../shared/hooks/useList';
 import { usePages } from '../shared/hooks/usePages';
 import { useAction } from '../shared/hooks/useQuery';
-import { useWide } from '../shared/hooks/useWide';
 import type { AccountRow, Category } from '../shared/types/api';
 import { saveFile } from '../shared/utils/download';
-import { plural } from '../shared/utils/format';
+import { pesos, plural } from '../shared/utils/format';
 
 const STATUSES = [['UP_TO_DATE', 'Al día'], ['WITH_DEBT', 'Con deuda'], ['IN_ARREARS', 'Con cuotas vencidas']] as const;
 
@@ -29,15 +29,12 @@ function Accounts() {
   // «Ver padrón» no trae la plata: sin «Ver deudas y pagos» no hay importes, estado ni planilla.
   const money = can('finance.view');
   const { params, set, search, setSearch } = useFilters();
-  const wide = useWide();
-  const navigate = useNavigate();
   const openId = useMatch('/cuentas/:id')?.params.id ?? null;
   const categories = useClubQuery<{ categories: Category[] }>('/categories');
   const [adding, setAdding] = useState(false);
   const [filtering, setFiltering] = useState(false);
   const exporting = useAction();
-  useTitle('Socios');
-  useListKeys(wide);
+  useListKeys();
 
   const filters = new URLSearchParams();
   const status = money && STATUSES.find(([value]) => value === params.get('estado'))?.[0];
@@ -51,14 +48,13 @@ function Accounts() {
     items: (p) => p.accounts, next: (p, loaded) => (loaded < p.total ? `offset=${loaded}` : null),
   });
   const { page, rows, stale } = list;
-  const first = rows[0]?.id;
-  useEffect(() => {
-    if (wide && !openId && first && !stale) navigate({ pathname: `/cuentas/${first}`, search: params.toString() }, { replace: true });
-  }, [wide, openId, first, stale]); // eslint-disable-line react-hooks/exhaustive-deps -- solo al aparecer la primera fila
-  const end = useNearEnd(list.hasMore, wide, list.more);
-  const kept = new URLSearchParams(params);
-  kept.delete('socio');
-  const active = [status, params.get('categoria')].filter(Boolean).length;
+  const end = useNearEnd(list.hasMore, list.more);
+  const kept = params.toString();
+  const type = categories.data?.categories.find((c) => c.id === params.get('categoria'))?.name;
+  const chips = [
+    ...(type ? [{ text: type, remove: () => set({ categoria: '' }) }] : []),
+    ...(status ? [{ text: STATUSES.find(([value]) => value === status)![1], remove: () => set({ estado: '' }) }] : []),
+  ];
 
   const fields = (
     <>
@@ -74,23 +70,17 @@ function Accounts() {
       </Field>}
     </>
   );
-  const pane = (
-    <>
-      <header className="band slim">
-        <div className="search-line">
-          <label className="search"><SearchIcon /><span className="sr">Buscar por nombre, familia o DNI</span>
-            <input type="search" placeholder="Nombre o DNI" autoComplete="off" enterKeyHint="search" value={search} onChange={(e) => setSearch(e.target.value)} />
-          </label>
-          <button type="button" className="open-filters" onClick={() => setFiltering(true)}><FilterIcon />Filtros{active > 0 && ` (${active})`}</button>
-        </div>
-      </header>
-      {wide && <div className="filters-inline">{fields}</div>}
-      <div className="list-head">
-        <h1>Socios</h1>
-        {page && page.total > 0 && <p role="status"><b className="num">{plural(page.total, 'familia', 'familias')}</b></p>}
-        {can('members.edit') && <button type="button" className="link" onClick={() => setAdding(true)}>Agregar</button>}
-        {money && page && page.total > 0 && <button type="button" className="link" disabled={exporting.busy} onClick={() => void exporting.run(async () =>
-          saveFile(await (await raw(`/accounts/export.csv?${query}`)).blob(), 'socios.csv'))}>Bajar a Excel</button>}
+  return (
+    <ListContext.Provider value={{ base: '/cuentas', label: 'Socios', search: kept, changed: list.reload }}>
+      <Split openId={openId}>
+        <PageHeader title="Socios" actions={<>
+          {can('members.edit') && <button type="button" onClick={() => setAdding(true)}>Agregar socio</button>}
+          {money && page && page.total > 0 && <button type="button" className="secondary" disabled={exporting.busy} onClick={() => void exporting.run(async () =>
+            saveFile(await (await raw(`/accounts/export.csv?${query}`)).blob(), 'socios.csv'))}>Exportar</button>}
+        </>}>
+          {page && page.total > 0 && <p role="status">{plural(page.total, 'familia', 'familias')}</p>}
+        </PageHeader>
+        <SearchBar value={search} onChange={setSearch} onFilters={() => setFiltering(true)}><Chips chips={chips} /></SearchBar>
         <Notice>{exporting.error}</Notice>
         {list.error && <Notice>{list.error} <button type="button" className="link" onClick={list.reload}>Reintentar</button></Notice>}
         {!page && !list.error && <Loading label="Buscando socios…" />}
@@ -99,28 +89,27 @@ function Accounts() {
             Probá con otra parte del nombre o con el DNI sin puntos.
           </Empty>
         ) : (
-          <Empty title="Todavía no hay socios" actions={can('members.edit') && <Link className="button" to="/importar">Importar planilla</Link>}>{can('members.edit') ? 'Si ya tienen un Excel, subilo como está.' : 'Los carga quien tiene permiso para editar el padrón.'}</Empty>
+          <Empty title="Todavía no hay socios" actions={can('members.edit') && <Link className="button secondary" to="/importar">Importar planilla</Link>}>{can('members.edit') ? 'Si ya tienen un Excel, subilo como está.' : 'Los carga quien tiene permiso para editar el padrón.'}</Empty>
         ))}
-      </div>
-      <ol className={stale ? 'stale' : undefined} aria-busy={stale}>
-        {rows.map((a) => (
-          <li key={a.id} className="entry">
-            <Link className="person" to={{ pathname: `/cuentas/${a.id}`, search: kept.toString() }} data-id={a.id} aria-current={a.id === openId ? 'true' : undefined}>
-              <span>{a.name}</span>
-              {!money ? <span /> : a.debtCents > 0 ? <Money cents={a.debtCents} /> : <span className="money">Al día</span>}
-              <span>{a.peopleNames || 'Sin socios activos'}</span>
-              <span>{!money ? '' : a.debtCents > 0 ? a.overdueCents > 0 ? 'vencido' : 'por vencer' : a.creditCents > 0 ? 'con saldo a favor' : ''}</span>
-            </Link>
-          </li>
-        ))}
-      </ol>
-      {list.hasMore && <div className="more" ref={end}><button type="button" className="secondary" onClick={list.more}>Mostrar más, quedan {(page!.total - rows.length).toLocaleString('es-AR')}</button></div>}
-      <p className="keys"><kbd>/</kbd> buscar <kbd>↑</kbd><kbd>↓</kbd> recorrer{can('payments.record') && <> <kbd>P</kbd> registrar pago</>}</p>
-    </>
-  );
-  return (
-    <ListContext.Provider value={{ base: '/cuentas', label: 'Socios', search: kept.toString(), changed: list.reload }}>
-      <Split openId={openId} list={pane} empty="Elegí una familia de la lista para ver su libreta." />
+        {page !== null && page.total > 0 && (
+          <table className={stale ? 'stack stale' : 'stack'} aria-busy={stale}>
+            <thead><tr><th scope="col">Familia</th><th scope="col" className="num">Socios</th>{money && <><th scope="col">Estado</th><th scope="col" className="num">Debe</th></>}</tr></thead>
+            <tbody>
+              {rows.map((a) => (
+                <tr key={a.id} className="row-link entry">
+                  <th scope="row" className="name"><Link className="open" to={{ pathname: `/cuentas/${a.id}`, search: kept }} data-id={a.id}>{shortName(a.name)}</Link><small>{a.people.map((p) => `${p.firstName} ${p.dni ?? '(falta el DNI)'}`).join(', ') || 'Sin socios activos'}</small></th>
+                  <td className="num off-phone">{a.peopleCount}</td>
+                  {money && <>
+                    <td className="under">{a.overdueCents > 0 ? 'Con cuotas vencidas' : a.debtCents > 0 ? 'Todavía no venció' : a.creditCents > 0 ? `Al día, con ${pesos(a.creditCents)} adelantados` : 'Al día'}</td>
+                    <td className="num main">{a.debtCents > 0 && <Money cents={a.debtCents} strong />}</td>
+                  </>}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+        {list.hasMore && <div className="more" ref={end}><button type="button" className="secondary" onClick={list.more}>Mostrar más, quedan {(page!.total - rows.length).toLocaleString('es-AR')}</button></div>}
+      </Split>
       {adding && (
         <Dialog title="Agregar un socio" onClose={() => setAdding(false)}>
           {categories.data ? <NewAccount categories={categories.data.categories} saved={() => { setAdding(false); list.reload(); }} /> : categories.error ? <Notice>{categories.error}</Notice> : <Loading />}

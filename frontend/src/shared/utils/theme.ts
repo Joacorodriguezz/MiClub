@@ -1,7 +1,6 @@
 /**
- * De uno o dos colores del club sale toda la paleta. El club elige cualquiera: el texto que va encima, el de los
- * links y el de los botones se calculan para que siempre se puedan leer (AA). El segundo color es opcional; sin él
- * se deriva del principal.
+ * El club elige cualquier color: el texto que va encima, el de los links y el del botón principal se calculan para que
+ * siempre se puedan leer (AA). El segundo color es opcional y solo se usa en el carnet; sin él se deriva del principal.
  */
 type Rgb = [number, number, number];
 
@@ -39,24 +38,18 @@ export const isColor = (value: unknown): value is string => typeof value === 'st
 /** Variables de `index.css`. Null si el color no es válido: queda la paleta de MiClub. */
 export function clubTheme(color: string | null | undefined, secondary?: string | null): Record<string, string> | null {
   if (!isColor(color)) return null;
-  const second = isColor(secondary) ? secondary : null;
-  // Con un color claro (amarillo, celeste, blanco) los bordes y los links van en tinta: aclarado no se vería.
+  // Con un color claro (amarillo, celeste, blanco) los links y el botón van en tinta: oscurecido ya no sería el del club.
   const light = contrast(color, WHITE) < 3;
   const ink = mix('#101216', color, light ? 0.03 : 0.14);
   const strong = light ? ink : darkenUntil(color, 5.5);
   const on = contrast(color, WHITE) >= READABLE ? WHITE : contrast(color, ink) >= READABLE ? ink : BLACK;
-  // El segundo color llega a los botones solo si el texto blanco se lee encima y se distingue del principal.
-  const action = second && contrast(second, WHITE) >= READABLE && contrast(second, color) >= 1.2 ? second : strong;
   return {
+    // Fondo y texto del carnet, con el segundo color al pie.
     '--club': color,
     '--sobre-club': on,
-    '--segundo': second ?? (light ? ink : mix(color, BLACK, 0.5)),
-    '--tinta': ink,
+    '--segundo': isColor(secondary) ? secondary : light ? ink : mix(color, BLACK, 0.5),
+    // Links, botón principal e ítem activo del menú, con su fondo.
     '--fuerte': strong,
-    '--accion': action,
-    '--borde': light ? ink : color,
-    '--suelo': luminance(color) > 0.9 ? '#eef0f2' : mix(WHITE, color, light ? 0.2 : 0.08),
-    '--linea': mix(WHITE, ink, 0.16),
-    '--gris': mix(ink, WHITE, 0.24),
+    '--tenue': luminance(color) > 0.9 ? '#eeeeef' : mix(WHITE, color, light ? 0.18 : 0.08),
   };
 }

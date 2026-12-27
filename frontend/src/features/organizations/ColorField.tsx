@@ -1,6 +1,4 @@
 import type { CSSProperties } from 'react';
-import { ClubLine } from '../../shared/components/ui';
-import { shortMonth } from '../../shared/utils/format';
 import { clubTheme } from '../../shared/utils/theme';
 
 const COLORS = [
@@ -16,18 +14,12 @@ export function ColorField({ name, value, onChange, disabled }: { name: string; 
   return (
     <>
       <Swatches group="club-color" legend="Color principal" required value={color} disabled={disabled} onChange={(next) => onChange({ ...value, color: next })} />
-      <Swatches group="club-color-2" legend="Segundo color" hint="Si no elegís uno, usamos un tono más oscuro del principal." value={secondaryColor} disabled={disabled}
+      <Swatches group="club-color-2" legend="Segundo color" hint="Va al pie del carnet. Si no elegís uno, usamos un tono más oscuro del principal." value={secondaryColor} disabled={disabled}
         onChange={(next) => onChange({ ...value, secondaryColor: next })} />
       {color && (
         <div className="color-preview" style={clubTheme(color, secondaryColor) as CSSProperties} aria-hidden="true">
-          <div className="band"><ClubLine name={name || 'Tu club'} /></div>
-          <ol className="year">
-            {[7, 8, 9, 10, 11, 12].map((month) => (
-              <li key={month} className={month > 10 ? 'c-DUE' : 'c-PAID'}>
-                <span className="month">{shortMonth(month)}</span><span className="inside">{month > 10 ? <b className="num">15.000</b> : <i className="stamp">{month - 3}</i>}</span>
-              </li>
-            ))}
-          </ol>
+          <span className="card-face">{name || 'Tu club'}</span>
+          <span className="active">Inicio</span>
           <span className="button">Pagar</span>
         </div>
       )}

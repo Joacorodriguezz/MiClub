@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { clubTheme, contrast } from './theme.ts';
 
@@ -8,8 +9,7 @@ const grid = (steps: number[]) => steps.flatMap((r) => steps.flatMap((g) => step
 function assertReadable(color: string, secondary: string | null) {
   const t = clubTheme(color, secondary)!;
   const pairs = [
-    [t['--sobre-club']!, t['--club']!], ['#ffffff', t['--accion']!], ['#ffffff', t['--tinta']!],
-    ...['--tinta', '--gris', '--fuerte'].flatMap((name) => [[t[name]!, '#ffffff'], [t[name]!, t['--suelo']!]]),
+    [t['--sobre-club']!, t['--club']!], ['#ffffff', t['--fuerte']!], [t['--fuerte']!, t['--tenue']!],
   ] as [string, string][];
   for (const [text, background] of pairs) {
     const ratio = contrast(text, background);
@@ -29,10 +29,8 @@ test('cualquier par de colores también', () => {
 test('respeta los colores elegidos y deriva el segundo si falta', () => {
   assert.equal(clubTheme('#ffd200')!['--club'], '#ffd200');
   assert.equal(clubTheme('#1638a8', '#d81f2a')!['--segundo'], '#d81f2a');
-  assert.equal(clubTheme('#1638a8', '#d81f2a')!['--accion'], '#d81f2a');
-  // Un segundo color que no se lee como botón adorna, pero no acciona.
-  assert.equal(clubTheme('#1638a8', '#ffd200')!['--segundo'], '#ffd200');
-  assert.notEqual(clubTheme('#1638a8', '#ffd200')!['--accion'], '#ffd200');
+  // El segundo color no llega ni a los links ni al botón.
+  assert.equal(clubTheme('#1638a8', '#d81f2a')!['--fuerte'], clubTheme('#1638a8')!['--fuerte']);
   assert.notEqual(clubTheme('#1638a8')!['--segundo'], '#1638a8');
 });
 
@@ -40,4 +38,14 @@ test('no inventa nada si el color falta o es inválido', () => {
   assert.equal(clubTheme(null), null);
   assert.equal(clubTheme('red; background: url(x)'), null);
   assert.equal(clubTheme('#1638a8', 'url(x)')!['--segundo'], clubTheme('#1638a8')!['--segundo']);
+});
+
+test('los grises fijos de la base se leen sobre blanco y sobre el fondo suave', () => {
+  const css = readFileSync(new URL('../../app/index.css', import.meta.url), 'utf8');
+  const value = (name: string) => new RegExp(`${name}: (#[0-9a-f]{6});`).exec(css)![1]!;
+  for (const text of ['--tinta', '--gris', '--error']) for (const background of ['#ffffff', value('--suelo')]) {
+    assert.ok(contrast(value(text), background) >= 4.5, `${text} sobre ${background}`);
+  }
+  // El borde de un campo es lo que lo muestra: 3:1.
+  assert.ok(contrast(value('--control'), '#ffffff') >= 3);
 });

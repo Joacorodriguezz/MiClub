@@ -11,26 +11,26 @@ export function useTitle(title: string) {
   }, [title]);
 }
 
-/** Encabezado de pantalla: banda con los colores del club y, abajo, la explicación y las acciones. */
+/** Encabezado de pantalla: título, una línea de contexto y las acciones a la derecha. */
 export function PageHeader({ title, back, actions, children }: {
   title: string; back?: { to: string; label: string }; actions?: ReactNode; children?: ReactNode;
 }) {
   useTitle(title);
   return (
     <>
-      <header className="band slim">{back && <Back {...back} />}<h1>{title}</h1></header>
-      {(children || actions) && <div className="intro">{children}{actions && <div className="row">{actions}</div>}</div>}
+      {back && <Back {...back} />}
+      <header className="top"><div><h1>{title}</h1>{children}</div>{actions && <div className="acts">{actions}</div>}</header>
     </>
   );
 }
 
-export const Back = ({ to, label }: { to: string; label: string }) => <Link className="back" to={to} aria-label={`Volver a ${label}`}><BackIcon size={26} /></Link>;
+export const Back = ({ to, label }: { to: string; label: string }) => <Link className="back" to={to} aria-label={`Volver a ${label}`}><BackIcon size={18} />{label}</Link>;
 
 /** Pantalla o lista sin datos: dice qué falta y qué hacer. */
 export function Empty({ title, children, actions }: { title: string; children?: ReactNode; actions?: ReactNode }) {
   return (
     <div className="empty">
-      <h3>{title}</h3>
+      <h2>{title}</h2>
       {children && <p>{children}</p>}
       {actions && <div className="row">{actions}</div>}
     </div>

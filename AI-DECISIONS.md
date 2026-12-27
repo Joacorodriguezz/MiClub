@@ -1343,6 +1343,32 @@ Base visual nueva con uno o dos colores por club, inicio del club, deudores por 
 
 ---
 
+## AID-046 · La información primero: organización nueva de la interfaz
+
+**Fecha:** 2026-12-27 · **Responsable:** Joaquín Rodríguez
+
+**Problema abordado**
+El dueño vio la libreta funcionando (AID-045) y sintió que los elementos visuales tapaban los datos: casilleros, sellos,
+bloques negros y cabeceras de color ocupaban el lugar de los números.
+
+**Prompt / Herramienta**
+Claude Code. Un agente armó una maqueta de Inicio, Deudores y Ficha centrada en la información; el dueño la aprobó
+(`docs/design/direcciones/informacion/`) y otro agente la llevó a la aplicación.
+
+**Salida de la IA**
+Menú lateral de texto (en el celular Inicio, Deudores, Socios y Más), tablas con el nombre primero y los números a la
+derecha, pestañas por meses que debe con totales que calcula la API, ficha a página completa con una sola tabla de la
+familia y, en el celular, la lista «Qué debe». El color del club queda en el ítem activo, los links y el botón principal.
+
+**Validación y corrección humana**
+- **Aceptado:** la maqueta completa y la regla de mostrar cada dato una sola vez.
+- **Corregido por el dueño:** Inicio lleva dos números con nombres distintos, lo cobrado de la cuota del mes y la plata que entró en el mes; pagar desde la app es la acción principal del socio, y el pago en el club o por transferencia tiene que ser igual de cómodo; el DNI se muestra en Socios.
+- **Corregido sobre la maqueta:** el total de deudores estaba arriba y en la pestaña «Todas», quedó en la pestaña; quien solo debe un cargo sin mes no entraba en ninguna pestaña, y ahora aparece en «Otros cargos» para que la suma cierre.
+- **Descartado:** los diez casilleros de avance, los sellos, la miniatura de meses en la lista y la ficha al lado de la lista.
+- **Falta:** ajustar una por una las pantallas que solo heredaron los estilos nuevos, y las decisiones sobre el carnet.
+
+---
+
 ## Plantilla para nuevas entradas
 
 ```markdown

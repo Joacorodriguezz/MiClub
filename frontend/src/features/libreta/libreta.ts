@@ -1,5 +1,5 @@
 import type { Statement } from '../../shared/types/api';
-import { monthName, pesos, shortDay, today } from '../../shared/utils/format.ts';
+import { monthName, pesos, shortDay, shortMonth, today } from '../../shared/utils/format.ts';
 
 /** Libreta anual como la devuelve la API. El estado de cada mes lo deriva el servidor del ledger: acá solo se dibuja. */
 export type CellState = 'PAID' | 'DUE' | 'PARTIAL' | 'VOIDED' | 'SCHOLARSHIP' | 'NO_CHARGE' | 'NOT_ISSUED';
@@ -23,15 +23,7 @@ export interface Libreta {
 /** ¿Hubo algo para cobrar en el año? Las filas sin ningún cargo no se dibujan. */
 export const hasCharges = (line: LibretaLine) => line.months.some((c) => c.state !== 'NO_CHARGE' && c.state !== 'NOT_ISSUED');
 
-/** Lo que se paga por mes: sale del último mes cobrado, que es el precio que la familia conoce. */
-export function monthlyPrice(line: LibretaLine): string {
-  const last = [...line.months].reverse().find((c) => ['PAID', 'DUE', 'PARTIAL', 'SCHOLARSHIP'].includes(c.state));
-  if (!last) return '';
-  if (last.state === 'SCHOLARSHIP') return 'Beca total';
-  return `${pesos(last.netCents)} por mes${last.adjustedCents > 0 ? ', con descuento' : ''}`;
-}
-
-/** El casillero, dicho para un lector de pantalla. */
+/** Un mes de la tabla, dicho para un lector de pantalla. */
 export function cellVoice(cell: LibretaCell): string {
   const month = monthName(cell.month);
   switch (cell.state) {
@@ -45,15 +37,31 @@ export function cellVoice(cell: LibretaCell): string {
   }
 }
 
-/** Meses pagos, para reconocer los que se acaban de pagar. */
-export function paidKeys(libreta: Libreta): Set<string> {
-  const keys = new Set<string>();
-  const add = (owner: string, line: LibretaLine) => line.months.forEach((c) => { if (c.state === 'PAID') keys.add(cellKey(owner, line, c.month)); });
-  for (const p of libreta.people) p.lines.forEach((line) => add(p.personId, line));
-  if (libreta.accountLine) add('', libreta.accountLine);
-  return keys;
+/** Un integrante, o lo que se cobró a la cuenta entera, con sus cuotas del año. */
+export interface Group { key: string; name: string; debtCents: number; lines: LibretaLine[] }
+
+/** Las filas de la tabla del año, agrupadas por integrante. Lo que no se cobró en el año no aparece. */
+export function groupsOf(l: Libreta): Group[] {
+  const groups = l.people.map((p) => ({ key: p.personId, name: p.name.split(', ').at(-1)!, lines: p.lines.filter(hasCharges) }));
+  if (l.accountLine && hasCharges(l.accountLine)) groups.push({ key: '', name: l.accountLine.name, lines: [l.accountLine] });
+  return groups.filter((g) => g.lines.length > 0).map((g) => ({ ...g, debtCents: g.lines.reduce((sum, line) => sum + line.totals.debtCents, 0) }));
 }
-export const cellKey = (owner: string, line: LibretaLine, month: number) => `${owner}.${line.disciplineId ?? ''}.${month}`;
+
+/** Solo los meses de la temporada con movimiento: los que tienen algo cobrado o anulado en alguna fila. */
+export function activeMonths(groups: Group[]): number[] {
+  const months = groups.flatMap((g) => g.lines.flatMap((line) => line.months.filter((c) => c.state !== 'NO_CHARGE' && c.state !== 'NOT_ISSUED').map((c) => c.month)));
+  return [...new Set(months)].sort((a, b) => a - b);
+}
+
+/** «sep a dic, 4 meses», «may y jul, 2 meses» o «marzo». */
+export function owedMonths(line: LibretaLine): string {
+  const months = line.months.filter((c) => c.remainingCents > 0).map((c) => c.month);
+  if (months.length <= 1) return months.map(monthName).join('');
+  const names = months.map(shortMonth);
+  const together = months.at(-1)! - months[0]! === months.length - 1;
+  const text = together && months.length > 2 ? `${names[0]} a ${names.at(-1)}` : `${names.slice(0, -1).join(', ')} y ${names.at(-1)}`;
+  return `${text}, ${months.length} meses`;
+}
 
 export interface Movement {
   key: string; date: string; text: string;
@@ -96,29 +104,4 @@ export function movements(statement: Pick<Statement, 'charges' | 'payments'>): M
   return rows.map(({ key, date, text, amountCents, chargeId, paymentId }) => (
     { key, date, text, amountCents, chargeId, paymentId, balanceCents: (balanceCents += amountCents) }
   )).reverse();
-}
-
-/** Diez casilleros, cada uno el 10 %: cuánto se llena cada uno, en cuartos (0 a 100). */
-export const tenths = (percent: number) =>
-  Array.from({ length: 10 }, (_, i) => Math.round(Math.max(0, Math.min(1, percent / 10 - i)) * 4) * 25);
-
-const disc = (x: number, r: number) => `M${x + 4 - r} 6a${r} ${r} 0 1 0 ${2 * r} 0a${r} ${r} 0 1 0 ${-2 * r} 0`;
-/** Dibujo de cada letra de la miniatura. Los meses sin emitir (`F`) quedan en blanco. */
-const MARKS: Record<string, (x: number) => string> = {
-  P: (x) => disc(x, 3.3),
-  D: (x) => `M${x} 0h8v12h-8z`,
-  A: (x) => `M${x} 0h8v12h-8zM${x + 1.5} 1.5v4.5h5v-4.5z`,
-  B: (x) => disc(x, 2.7),
-  X: (x) => `M${x + 1.5} 3.5l5 5m0-5l-5 5`,
-  N: (x) => `M${x + 1.5} 6h5`,
-};
-const drawn = new Map<string, [string, string][]>();
-/** Un trazo por estado, no por mes: en una lista de cientos de filas son dos o tres elementos en vez de doce. */
-export function stripPaths(tira: string): [string, string][] {
-  let paths = drawn.get(tira);
-  if (!paths) {
-    paths = [...new Set(tira)].filter((s) => MARKS[s]).map((s) => [s, [...tira].map((c, i) => (c === s ? MARKS[s]!(i * 10) : '')).join('')]);
-    drawn.set(tira, paths);
-  }
-  return paths;
 }

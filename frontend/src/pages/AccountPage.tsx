@@ -1,19 +1,20 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { Link, useParams, useSearchParams } from 'react-router-dom';
+import { Link, useParams } from 'react-router-dom';
 import { useClubQuery } from '../features/auth/AuthContext';
 import { AdjustForm, ChargeForm, ContactForm, PaymentForm, PromiseForm, ReversalForm } from '../features/accounts/forms';
 import { useList } from '../features/accounts/ListContext';
 import { People } from '../features/accounts/People';
 import { NoticeFlow } from '../features/debtors/NoticeFlow';
-import { hasCharges, movements, type Libreta } from '../features/libreta/libreta';
-import { Legend, LibretaRow, linesOf, noFeesText, useFreshCells } from '../features/libreta/LibretaView';
+import { movements, type Libreta } from '../features/libreta/libreta';
+import { OwedList, YearTable } from '../features/libreta/LibretaView';
 import { useAccess } from '../features/permissions/AccessContext';
 import { Dialog } from '../shared/components/Dialog';
 import { Back, Done, useTitle } from '../shared/components/layout';
-import { Loaded, Loading, Money, Notice, Section } from '../shared/components/ui';
+import { Menu } from '../shared/components/Menu';
+import { Loaded, Money, Notice, Section } from '../shared/components/ui';
 import { useWide } from '../shared/hooks/useWide';
 import type { Account, AccountCollection, Statement } from '../shared/types/api';
-import { capital, day, METHODS, moment, pesos, shortDay, today } from '../shared/utils/format';
+import { day, METHODS, moment, pesos, plural, shortDay, today } from '../shared/utils/format';
 
 type Panel = 'pay' | 'charge' | 'edit' | 'promise' | 'notice' | null;
 type Saved = (message?: ReactNode) => void;
@@ -47,7 +48,7 @@ function Record({ id }: { id: string }) {
 
   const payable = can('payments.record') && statement.data !== null;
   useEffect(() => {
-    if (!wide || !payable) return;
+    if (!payable) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key.toLowerCase() !== 'p' || event.ctrlKey || event.metaKey || event.altKey) return;
       if ((event.target as HTMLElement).matches('input:not([type=checkbox]), select, textarea') || document.querySelector('dialog[open]')) return;
@@ -56,41 +57,36 @@ function Record({ id }: { id: string }) {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [wide, payable]);
+  }, [payable]);
 
+  const owes = statement.data !== null && statement.data.totals.debtCents > 0;
+  const more = [
+    can('debtors.notify') && owes && <button key="promise" type="button" onClick={open('promise')}>Anotar promesa</button>,
+    can('billing.issue') && money && <button key="charge" type="button" onClick={open('charge')}>Agregar cargo</button>,
+    can('members.edit') && <button key="edit" type="button" onClick={open('edit')}>Editar contacto</button>,
+  ].filter(Boolean);
   return (
-    <article className="record">
-      <header className="band slim">
-        <Back to={`${list.base}?${list.search}`} label={list.label} />
-        {account.data && <div><h1>{account.data.name}</h1><p className="num">{[account.data.phone, account.data.email].filter(Boolean).join(', ') || 'Sin teléfono ni email'}</p></div>}
-      </header>
+    <article>
+      <Back to={`${list.base}?${list.search}`} label={list.label} />
       <Loaded query={account}>
         {(a) => (
           <>
-            {!money && (
-              <>
-                <p className="section">Para ver las deudas y los pagos te falta el permiso «{label('finance.view')}».</p>
-                {can('members.edit') && <div className="more-actions"><button type="button" className="link" onClick={open('edit')}>Editar contacto</button></div>}
-                <Done>{done}</Done>
-              </>
-            )}
+            <header className="top">
+              <div><h1>{a.name}</h1><p>{[a.phone ?? 'Sin teléfono', a.email, owes && collection.data && contact(collection.data)].filter(Boolean).join(', ')}</p></div>
+              <div className="acts">
+                {payable && <button type="button" aria-keyshortcuts="P" onClick={open('pay')}>Registrar pago</button>}
+                {can('debtors.notify') && owes && <button type="button" className="secondary" onClick={open('notice')}>Avisar</button>}
+                {more.length > 0 && <Menu label="Más">{more}</Menu>}
+              </div>
+            </header>
+            <Done>{done}</Done>
+            {!money && <p className="section">Para ver las deudas y los pagos te falta el permiso «{label('finance.view')}».</p>}
             {money && <Loaded query={statement}>
               {(s) => (
                 <>
-                  <Balance statement={s} collection={collection.data} />
-                  <div className="actions">
-                    {can('payments.record') && <button type="button" onClick={open('pay')}>Registrar pago</button>}
-                    {can('debtors.notify') && s.totals.debtCents > 0 && <button type="button" className="secondary" onClick={open('notice')}>{a.phone ? 'Escribirle' : 'Copiar mensaje'}</button>}
-                  </div>
-                  <div className="more-actions">
-                    {can('debtors.notify') && s.totals.debtCents > 0 && <button type="button" className="link" onClick={open('promise')}>Anotar promesa</button>}
-                    {can('billing.issue') && <button type="button" className="link" onClick={open('charge')}>Agregar cargo</button>}
-                    {can('members.edit') && <button type="button" className="link" onClick={open('edit')}>Editar contacto</button>}
-                  </div>
-                  <Done>{done}</Done>
-                  <Loaded query={libreta}>{(l) => <LibretaView accountId={id} account={a} libreta={l} onYear={setYear} />}</Loaded>
-                  {libreta.loading && <Loading label="Cargando la libreta…" />}
-                  <Movements accountId={id} statement={s} saved={saved} />
+                  <Balance statement={s} />
+                  <Loaded query={libreta}>{(l) => <Fees account={a} libreta={l} wide={wide} onYear={setYear} />}</Loaded>
+                  <Payments accountId={id} statement={s} saved={saved} />
                 </>
               )}
             </Loaded>}
@@ -108,97 +104,98 @@ function Record({ id }: { id: string }) {
   );
 }
 
-function Balance({ statement: s, collection }: { statement: Statement; collection: AccountCollection | null }) {
-  const { debtCents, overdueCents, creditCents } = s.totals;
-  const promise = collection?.promises.find((p) => p.status === 'PENDING' || p.status === 'OVERDUE');
-  const notice = collection?.notices[0];
+/** Lo último que pasó con la cobranza de esta familia, para el encabezado. */
+function contact({ promises, notices }: AccountCollection): string {
+  const promise = promises.find((p) => p.status === 'PENDING' || p.status === 'OVERDUE');
+  if (promise) return promise.status === 'OVERDUE' ? `no cumplió la promesa del ${shortDay(promise.promisedOn)}` : `prometió pagar el ${shortDay(promise.promisedOn)}`;
+  return notices[0] ? `último aviso ${shortDay(notices[0].at)}` : 'sin avisar';
+}
+
+function Balance({ statement: { totals, charges } }: { statement: Statement }) {
+  const { debtCents, overdueCents, creditCents } = totals;
+  const open = charges.filter((c) => c.outstandingCents > 0);
+  const overdue = open.filter((c) => c.overdue);
+  const first = (overdue.length > 0 ? overdue : open).map((c) => c.dueDate).sort()[0];
+  const months = new Set(overdue.flatMap((c) => (c.period ? [`${c.period.year}-${c.period.month}`] : []))).size;
   return (
-    <div className="owes">
-      <p>{debtCents > 0 ? 'Debe en total' : creditCents > 0 ? 'No debe nada. A favor tiene' : 'No debe nada'}
-        {debtCents > 0 || creditCents > 0 ? <Money cents={debtCents > 0 ? debtCents : creditCents} big /> : <span className="money big">Al día</span>}</p>
+    <div className="owes" role="group" aria-label="Deuda">
+      <p><Money cents={debtCents} big /></p>
       <p>
-        {overdueCents > 0 && overdueCents < debtCents && <span className="num">Vencido: {pesos(overdueCents)}<br /></span>}
-        {debtCents > 0 && creditCents > 0 && <span className="num">A favor: {pesos(creditCents)}<br /></span>}
-        {debtCents > 0 && (promise ? `Prometió pagar el ${shortDay(promise.promisedOn)}${promise.status === 'OVERDUE' ? ' y no pagó' : ''}` : notice ? `Último aviso: ${shortDay(notice.at)}` : 'Sin avisar')}
+        {debtCents === 0 ? 'Al día' : overdue.length === 0 ? `Vence el ${shortDay(first!)}`
+          : months > 0 ? `Debe ${plural(months, 'mes', 'meses')}, desde el ${shortDay(first!)}` : `Debe desde el ${shortDay(first!)}`}
+        {overdueCents > 0 && overdueCents < debtCents && `. ${pesos(debtCents - overdueCents)} todavía no venció`}
+        {creditCents > 0 && `. Pagó ${pesos(creditCents)} por adelantado`}
       </p>
     </div>
   );
 }
 
-function LibretaView({ accountId, account, libreta: l, onYear }: { accountId: string; account: Account; libreta: Libreta; onYear: (year: number) => void }) {
-  const [params, setParams] = useSearchParams();
-  const fresh = useFreshCells(`${accountId}.${l.year}`, l);
-  const accountLine = l.accountLine && hasCharges(l.accountLine) ? l.accountLine : null;
-  const people = l.people.filter((p) => p.status !== 'INACTIVE' || p.lines.some(hasCharges));
-  // Clubes que cobran una sola cuota por familia: no hay nada propio de cada integrante.
-  const own = people.some((p) => p.lines.some(hasCharges));
-  const person = own ? people.find((p) => p.personId === params.get('socio')) ?? people.find((p) => p.totals.debtCents > 0) ?? people[0] : undefined;
-  const enrollments = useClubQuery<{ enrollments: { disciplineId: string; endedOn: string | null; category: { name: string } | null }[] }>(person ? `/people/${person.personId}/enrollments` : null);
-  const lines = person ? linesOf(l, person.personId) : [];
-  const shown = accountLine ? [...lines, accountLine] : lines;
+function Fees({ account, libreta: l, wide, onYear }: { account: Account; libreta: Libreta; wide: boolean; onYear: (year: number) => void }) {
   const first = Math.min(...account.people.map((p) => Number(p.joinedOn.slice(0, 4))), l.year);
   const thisYear = Number(l.today.slice(0, 4));
-  const choose = (personId: string) => setParams((current) => { const next = new URLSearchParams(current); next.set('socio', personId); return next; }, { replace: true });
+  const years = (
+    <div className="row">
+      {l.year > first && <button type="button" className="link" onClick={() => onYear(l.year - 1)}>Ver {l.year - 1}</button>}
+      {l.year < thisYear && <button type="button" className="link" onClick={() => onYear(l.year + 1)}>Ver {l.year + 1}</button>}
+    </div>
+  );
+  if (wide) return <Section title={`Cuotas ${l.year}`} actions={years}><YearTable libreta={l} /></Section>;
+  const owes = l.totals.debtCents > 0;
   return (
-    <>
-      {own && people.length > 1 && (
-        <div className="family section" role="group" aria-label="Integrantes">
-          {people.map((p) => {
-            const cents = p.totals.debtCents;
-            return <button key={p.personId} type="button" aria-current={p === person ? 'true' : undefined} onClick={() => choose(p.personId)}><b>{firstName(p.name)}</b><span className="num">{cents > 0 ? pesos(cents) : 'al día'}</span></button>;
-          })}
-        </div>
-      )}
-      <h2>Libreta {l.year}{person && people.length > 1 ? ` de ${firstName(person.name)}` : ''}</h2>
-      {lines.map((line) => (
-        <LibretaRow key={line.disciplineId ?? ''} line={line} owner={person!.personId} fresh={fresh}
-          detail={enrollments.data?.enrollments.find((e) => e.disciplineId === line.disciplineId && !e.endedOn)?.category?.name} />
-      ))}
-      {accountLine && <LibretaRow line={accountLine} owner="" fresh={fresh} title={own ? accountLine.name : 'Cuota'} />}
-      {shown.length === 0 ? <p>{noFeesText(l.year)}</p> : <Legend lines={shown} />}
-      {l.otherYears.debtCents > 0 && <p>Además debe {pesos(l.otherYears.debtCents)} de otros años.</p>}
-      <div className="more-actions">
-        {l.year > first && <button type="button" className="link" onClick={() => onYear(l.year - 1)}>Ver {l.year - 1}</button>}
-        {l.year < thisYear && <button type="button" className="link" onClick={() => onYear(l.year + 1)}>Ver {l.year + 1}</button>}
-      </div>
-    </>
+    <Section title={owes ? 'Qué debe' : `Cuotas ${l.year}`}>
+      {owes && <OwedList libreta={l} />}
+      <details open={!owes || undefined}><summary>{owes ? `Ver todo ${l.year}` : 'Mes por mes'}</summary><YearTable libreta={l} />{years}</details>
+    </Section>
   );
 }
-const firstName = (name: string) => name.split(', ').at(-1)!;
 
-const RECENT = 12;
+const RECENT = 5;
 
-function Movements({ accountId, statement: s, saved }: { accountId: string; statement: Statement; saved: Saved }) {
-  const [all, setAll] = useState(false);
+/** Los pagos, y detrás de un desplegable la cuenta corriente completa. */
+function Payments({ accountId, statement: s, saved }: { accountId: string; statement: Statement; saved: Saved }) {
   const [detail, setDetail] = useState<{ chargeId?: string; paymentId?: string } | null>(null);
-  const rows = movements(s);
   const charge = s.charges.find((c) => c.id === detail?.chargeId);
   const payment = s.payments.find((p) => p.id === detail?.paymentId);
   const finish: Saved = (message) => { setDetail(null); saved(message); };
+  const payments = [...s.payments].sort((a, b) => b.paidAt.localeCompare(a.paidAt)).slice(0, RECENT);
+  const rows = movements(s);
   return (
-    <>
-      <h2>Movimientos</h2>
-      {rows.length === 0 ? <p>Todavía no se le cobró ni pagó nada.</p> : (
-        <>
-          <table className="ledger">
+    <Section title="Pagos recientes">
+      {payments.length === 0 ? <p>Todavía no hay pagos.</p> : (
+        <table>
+          <thead><tr><th scope="col">Fecha</th><th scope="col">Por dónde entró</th><th scope="col" className="num">Importe</th></tr></thead>
+          <tbody>
+            {payments.map((p) => (
+              <tr key={p.id} className="row-link">
+                <th scope="row"><button type="button" className="link open" aria-label={`${p.reversal ? 'Pago revertido' : 'Pago'} del ${shortDay(p.paidAt)}`} onClick={() => setDetail({ paymentId: p.id })}>{shortDay(p.paidAt)}</button></th>
+                <td>{p.method === 'MERCADO_PAGO' ? `App, con ${METHODS[p.method]}` : METHODS[p.method]}{p.reversal && ', revertido'}</td>
+                <td className={p.reversal ? 'num off' : 'num'}>{pesos(p.amountCents)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {rows.length > 0 && (
+        <details>
+          <summary>Todos los movimientos</summary>
+          <table>
             <thead><tr><th scope="col">Fecha</th><th scope="col">Detalle</th><th scope="col" className="num">Importe</th><th scope="col" className="num">Saldo</th></tr></thead>
             <tbody>
-              {(all ? rows : rows.slice(0, RECENT)).map((m) => (
-                <tr key={m.key}>
-                  <td className="num">{shortDay(m.date)}</td>
-                  <td><button type="button" onClick={() => setDetail(m)}>{m.text}</button></td>
+              {rows.map((m) => (
+                <tr key={m.key} className="row-link">
+                  <td>{shortDay(m.date)}</td>
+                  <th scope="row"><button type="button" className="link open" onClick={() => setDetail(m)}>{m.text}</button></th>
                   <td className="num">{pesos(m.amountCents)}</td>
-                  <td className="num"><b>{pesos(m.balanceCents)}</b></td>
+                  <td className="num">{pesos(m.balanceCents)}</td>
                 </tr>
               ))}
             </tbody>
           </table>
-          {!all && rows.length > RECENT && <button type="button" className="link" onClick={() => setAll(true)}>Ver los {rows.length - RECENT} anteriores</button>}
-        </>
+        </details>
       )}
       {charge && <Dialog title={charge.concept} onClose={() => setDetail(null)}><ChargeDetail charge={charge} saved={finish} /></Dialog>}
       {payment && <Dialog title={payment.reversal ? 'Pago revertido' : 'Pago'} onClose={() => setDetail(null)}><PaymentDetail accountId={accountId} payment={payment} saved={finish} /></Dialog>}
-    </>
+    </Section>
   );
 }
 
@@ -229,7 +226,7 @@ function PaymentDetail({ accountId, payment: p, saved }: { accountId: string; pa
   return (
     <>
       <p><Money cents={p.amountCents} big /></p>
-      <p>{METHODS[p.method]}, {moment(p.paidAt)}.{p.externalReference && ` Comprobante ${p.externalReference}.`}{!p.reversal && left > 0 && ` Quedaron ${pesos(left)} a favor.`}</p>
+      <p>{METHODS[p.method]}, {moment(p.paidAt)}.{p.externalReference && ` Comprobante ${p.externalReference}.`}{!p.reversal && left > 0 && ` ${pesos(left)} quedaron para las próximas cuotas.`}</p>
       {p.reversal && <Notice kind="info">Se revirtió: {p.reversal.reason}</Notice>}
       {reversing ? <ReversalForm accountId={accountId} payment={p} saved={saved} /> : (
         <div className="dialog-actions">
@@ -247,14 +244,15 @@ const PROMISES = { PENDING: 'vigente', FULFILLED: 'cumplida', OVERDUE: 'vencida,
 function History({ collection: { notices, promises } }: { collection: AccountCollection }) {
   const rows = [
     ...notices.map((n) => ({ id: n.id, at: n.at, text: `Aviso ${CHANNELS[n.channel]}`, note: n.note, by: n.byEmail })),
-    ...promises.map((p) => ({ id: p.id, at: p.at, text: `Prometió pagar ${pesos(p.amountCents)} el ${shortDay(p.promisedOn)}: ${PROMISES[p.status]}`, note: p.note, by: p.byEmail })),
+    ...promises.map((p) => ({ id: p.id, at: p.at, text: `Promesa de ${pesos(p.amountCents)} para el ${shortDay(p.promisedOn)}, ${PROMISES[p.status]}`, note: p.note, by: p.byEmail })),
   ].sort((a, b) => b.at.localeCompare(a.at));
   if (rows.length === 0) return null;
   return (
     <Section title="Avisos y promesas">
-      <ul className="rows">
-        {rows.slice(0, 10).map((r) => <li key={r.id}>{capital(r.text)}{r.note && `. ${r.note}`}<small>{moment(r.at)}, {r.by}</small></li>)}
-      </ul>
+      <table>
+        <thead><tr><th scope="col">Fecha</th><th scope="col">Qué pasó</th></tr></thead>
+        <tbody>{rows.slice(0, 10).map((r) => <tr key={r.id}><td>{shortDay(r.at)}</td><td>{r.text}{r.note && `. ${r.note}`}<small>{r.by}</small></td></tr>)}</tbody>
+      </table>
     </Section>
   );
 }

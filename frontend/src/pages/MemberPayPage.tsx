@@ -10,7 +10,8 @@ export function MemberPayPage() {
   useTitle('Pagar');
   return (
     <div className="pay-page">
-      <header className="band slim"><Back to="/socio" label="Inicio" /><h1>¿Qué querés pagar?</h1></header>
+      <Back to="/socio" label="Inicio" />
+      <h1>¿Qué querés pagar?</h1>
       <WithAccount>{(account) => <Charges key={account.id} account={account} />}</WithAccount>
     </div>
   );

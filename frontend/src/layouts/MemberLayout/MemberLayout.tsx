@@ -3,7 +3,6 @@ import { Link, NavLink, Navigate, Outlet, useLocation } from 'react-router-dom';
 import { useAuth, useRequest } from '../../features/auth/AuthContext';
 import { SignOut } from '../../features/auth/SignOut';
 import { MemberProvider, useMember } from '../../features/auth/MemberContext';
-import { CardIcon, HomeIcon, ReceiptIcon } from '../../shared/components/icons';
 import { Loading, Notice } from '../../shared/components/ui';
 import { useClubColor } from '../../shared/hooks/useClubColor';
 import { useQuery } from '../../shared/hooks/useQuery';
@@ -32,7 +31,7 @@ function MemberEmpty() {
     <main className="narrow">
       <h1>Todavía no tenés socios vinculados</h1>
       <p>Tu cuenta se vincula con tu club desde un link de invitación. Pedile al club que te mande uno al email con el que ingresaste.</p>
-      <SignOut className="secondary" icon={false} />
+      <SignOut className="secondary" />
     </main>
   );
 }
@@ -45,9 +44,9 @@ function Shell() {
   return (
     <div className="app member">
       <nav className="nav" aria-label="Principal">
-        <NavLink to="/socio" end aria-current={pathname === '/socio/pagar' ? 'page' : undefined}><HomeIcon />Inicio</NavLink>
-        <NavLink to="/socio/recibos"><ReceiptIcon />Recibos</NavLink>
-        <NavLink to="/socio/carnet"><CardIcon />Carnet</NavLink>
+        <NavLink to="/socio" end aria-current={pathname === '/socio/pagar' ? 'page' : undefined}>Inicio</NavLink>
+        <NavLink to="/socio/recibos">Recibos</NavLink>
+        <NavLink to="/socio/carnet">Carnet</NavLink>
       </nav>
       {/* Cambiar de club reinicia la pantalla: ningún dato queda del anterior. */}
       <main id="contenido" tabIndex={-1} key={club.id}><Outlet /></main>

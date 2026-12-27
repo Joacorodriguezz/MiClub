@@ -45,13 +45,6 @@ export const plural = (n: number, one: string, many: string) => `${n.toLocaleStr
 
 export const shortMonth = (month: number) => MONTHS[month - 1]!.slice(0, 3);
 
-/** Iniciales para el escudo: saltea las palabras que comparten casi todos los clubes. */
-export function initials(name: string): string {
-  const words = name.split(/\s+/).filter((w) => /^\p{L}/u.test(w) && !/^(de|del|la|las|el|los|y|e)$/i.test(w));
-  const own = words.filter((w) => !/^(club|social|deportivo|deportiva|atl[eé]tico|atl[eé]tica|cultural|biblioteca|asociaci[oó]n|sociedad|fomento|centro)$/i.test(w));
-  return (own.length > 0 ? own : words).slice(0, 2).map((w) => w[0]!.toUpperCase()).join('') || 'MC';
-}
-
 /** Cómo queda la cuenta después de un pago. Es una vista previa: el saldo real lo devuelve la API. */
 export function afterPayment(debtCents: number, creditCents: number, amountCents: number) {
   return {

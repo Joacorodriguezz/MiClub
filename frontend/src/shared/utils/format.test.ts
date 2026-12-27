@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { afterPayment, day, initials, parsePesos, parseTransfers, pesos, today } from './format.ts';
+import { afterPayment, day, parsePesos, parseTransfers, pesos, today } from './format.ts';
 
 test('muestra centavos exactos y saldos negativos', () => {
   assert.equal(pesos(1), '$\u00a00,01');
@@ -29,13 +29,6 @@ test('lee movimientos pegados e informa las líneas que no entiende', () => {
     ],
     invalidLines: [3],
   });
-});
-
-test('las iniciales del escudo saltean las palabras comunes', () => {
-  assert.equal(initials('Club Social y Deportivo Villa Elvira'), 'VE');
-  assert.equal(initials('Club Atlético Ñandubay'), 'Ñ');
-  assert.equal(initials('Club Social y Deportivo'), 'CS');
-  assert.equal(initials('  '), 'MC');
 });
 
 test('la vista previa de un pago separa lo que falta de lo que sobra', () => {

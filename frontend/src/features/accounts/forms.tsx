@@ -91,7 +91,7 @@ export function PaymentForm({ account, statement: s, saved }: { account: Account
           paidAt: date === today() ? undefined : `${date}T12:00:00-03:00`,
         },
       });
-      saved(<>Se registró el pago de {pesos(amountCents)} de {account.name}. <Link to={`/pagos/${payment.id}/constancia`}>Ver constancia</Link></>);
+      saved(<>Se registró el pago de {pesos(amountCents)} de {account.name}. <Link to={`/pagos/${payment.id}/constancia`}>Ver el recibo</Link></>);
     });
   }
   return (
@@ -129,7 +129,7 @@ export function PaymentForm({ account, statement: s, saved }: { account: Account
           <div><dt>Debe hoy</dt><dd><Money cents={debtCents} /></dd></div>
           <div><dt>Este pago</dt><dd><Money cents={amountCents} /></dd></div>
           <div>
-            <dt>{after.debtCents > 0 ? 'Va a quedar debiendo' : after.creditCents > 0 ? 'Va a quedar a favor' : 'La cuenta queda'}</dt>
+            <dt>{after.debtCents > 0 ? 'Va a quedar debiendo' : after.creditCents > 0 ? 'Queda para las próximas cuotas' : 'La cuenta queda'}</dt>
             <dd>{after.debtCents > 0 ? <Money cents={after.debtCents} /> : after.creditCents > 0 ? <Money cents={after.creditCents} /> : 'sin deuda'}</dd>
           </div>
         </dl>

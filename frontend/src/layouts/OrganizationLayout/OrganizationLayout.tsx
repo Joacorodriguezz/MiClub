@@ -4,18 +4,22 @@ import { ClubProvider, useAuth, useClub, useRequest } from '../../features/auth/
 import { SignOut } from '../../features/auth/SignOut';
 import { ColorField, type ClubColors } from '../../features/organizations/ColorField';
 import { AccessProvider, useAccess } from '../../features/permissions/AccessContext';
-import { ClubIcon, DebtsIcon, HomeIcon, PeopleIcon } from '../../shared/components/icons';
 import { ClubLine, Field, Loading, Notice } from '../../shared/components/ui';
 import { useClubColor } from '../../shared/hooks/useClubColor';
 import { useAction } from '../../shared/hooks/useQuery';
 
-const NAV = [
-  { to: '/', label: 'Inicio', Icon: HomeIcon, permission: 'finance.view', also: [] },
-  { to: '/deudores', label: 'Deudores', Icon: DebtsIcon, permission: 'finance.view', also: [] },
-  { to: '/cuentas', label: 'Socios', Icon: PeopleIcon, permission: 'members.view', also: [] },
-  // Todo lo que no es de todos los días se abre desde «El club».
-  { to: '/club', label: 'El club', Icon: ClubIcon, permission: null, also: ['/cuotas', '/transferencias', '/categorias', '/disciplinas', '/descuentos', '/importar', '/mercado-pago', '/pagos'] },
+interface Item { to: string; label: string; permission: string | null; also?: string[]; phone?: boolean }
+/** Los `phone` van también en la barra del celular; el resto se abre desde «Más». */
+const NAV: Item[] = [
+  { to: '/', label: 'Inicio', permission: 'finance.view', phone: true },
+  { to: '/deudores', label: 'Deudores', permission: 'finance.view', phone: true },
+  { to: '/cuentas', label: 'Socios', permission: 'members.view', phone: true },
+  { to: '/cuotas', label: 'Cuotas', permission: 'billing.issue' },
+  { to: '/transferencias', label: 'Transferencias', permission: 'transfers.reconcile' },
+  { to: '/disciplinas', label: 'Disciplinas', permission: 'members.view' },
+  { to: '/club', label: 'Configuración', permission: null, also: ['/categorias', '/descuentos', '/importar', '/mercado-pago'] },
 ];
+const MORE: Item = { to: '/club', label: 'Más', permission: null, also: ['/cuotas', '/transferencias', '/disciplinas', '/categorias', '/descuentos', '/importar', '/mercado-pago'] };
 
 export function OrganizationLayout() {
   const { session } = useAuth();
@@ -37,20 +41,24 @@ export function OrganizationLayout() {
 
 function Shell() {
   const { club } = useClub();
-  const { can } = useAccess();
+  const { can, pendingTransfers } = useAccess();
   useClubColor(club.color, club.secondaryColor);
   const { pathname } = useLocation();
   const screen = pathname.split('/')[1];
   // Al cambiar de pantalla se arranca desde arriba. Entre la lista y su ficha, la posición la cuida `Split`.
   useEffect(() => { window.scrollTo(0, 0); }, [screen]);
+  const current = ({ to, also = [] }: Item) => ([to, ...also].some((a) => (a === '/' ? pathname === a : pathname.startsWith(a))) ? 'page' as const : undefined);
   return (
     <div className="app">
       <a className="skip" href="#contenido">Ir al contenido</a>
       <nav className="nav" aria-label="Principal">
         <ClubSwitch />
-        {NAV.filter((n) => !n.permission || can(n.permission)).map(({ to, label, Icon, also }) => (
-          <Link key={to} to={to} aria-current={[to, ...also].some((a) => (a === '/' ? pathname === a : pathname.startsWith(a))) ? 'page' : undefined}><Icon />{label}</Link>
+        {NAV.filter((n) => !n.permission || can(n.permission)).map((n) => (
+          <Link key={n.to} to={n.to} className={n.phone ? undefined : 'wide-item'} aria-current={current(n)}>
+            {n.label}{n.to === '/transferencias' && pendingTransfers > 0 && <span className="count"><span aria-hidden="true">{pendingTransfers}</span><span className="sr">, {pendingTransfers} sin identificar</span></span>}
+          </Link>
         ))}
+        <Link to={MORE.to} className="narrow-item" aria-current={current(MORE)}>{MORE.label}</Link>
         <SignOut className="leave" />
       </nav>
       {/* Cambiar de club reinicia la pantalla: ningún dato queda del anterior. */}

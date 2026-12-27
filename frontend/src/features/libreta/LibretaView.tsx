@@ -1,94 +1,75 @@
-import { useRef, type ReactNode } from 'react';
-import { monthName, plural, shortMonth } from '../../shared/utils/format';
-import { type CellState, cellKey, cellVoice, hasCharges, type Libreta, type LibretaCell, type LibretaLine, monthlyPrice, paidKeys, stripPaths, tenths } from './libreta';
+import type { ReactNode } from 'react';
+import { ChevronIcon } from '../../shared/components/icons';
+import { Money } from '../../shared/components/ui';
+import { capital, monthName, pesos, shortMonth } from '../../shared/utils/format';
+import { activeMonths, cellVoice, type Group, groupsOf, type Libreta, type LibretaCell, owedMonths } from './libreta';
 
-const NONE: ReadonlySet<string> = new Set();
-const amount = (cents: number) => Math.ceil(cents / 100).toLocaleString('es-AR');
+/** Importe de una celda: sin el signo, que se repetiría en cada mes. */
+const amount = (cents: number) => pesos(cents).slice(2);
 
-function Inside({ cell, fresh }: { cell: LibretaCell; fresh: boolean }): ReactNode {
-  switch (cell.state) {
-    case 'PAID': return <i className={fresh ? 'stamp fresh' : 'stamp'}>{cell.paidOn ? Number(cell.paidOn.slice(8, 10)) : ''}</i>;
-    case 'DUE': case 'PARTIAL': {
-      const text = amount(cell.remainingCents);
-      return <b className={text.length > 6 ? 'num long' : 'num'}>{text}</b>;
-    }
-    case 'SCHOLARSHIP': return <i className="stamp outline">beca</i>;
-    case 'VOIDED': return <i className="void">anulado</i>;
-    case 'NO_CHARGE': return <i className="dash" />;
-    case 'NOT_ISSUED': return null;
-  }
+function Cell({ cell }: { cell: LibretaCell | undefined }) {
+  if (!cell || cell.state === 'NOT_ISSUED') return <td className="num" />;
+  const shown: Record<Exclude<LibretaCell['state'], 'NOT_ISSUED'>, ReactNode> = {
+    PAID: '✓', NO_CHARGE: '–', SCHOLARSHIP: 'beca', VOIDED: 'anulado',
+    DUE: cell.overdue ? <b>{amount(cell.remainingCents)}</b> : amount(cell.remainingCents),
+    PARTIAL: <><b>{amount(cell.remainingCents)}</b><small>de {amount(cell.netCents)}</small></>,
+  };
+  return <td className="num"><span className="sr">{cellVoice(cell)}</span><span aria-hidden="true">{shown[cell.state]}</span></td>;
 }
 
-/** Una cuota del año: doce casilleros. Lo que se ve y lo que se escucha salen del mismo dato. */
-export function LibretaRow({ line, title, detail, owner, fresh = NONE }: { line: LibretaLine; title?: string; detail?: string; owner: string; fresh?: ReadonlySet<string> }) {
-  const price = monthlyPrice(line);
+/** Las cuotas del año: una fila por cuota, agrupadas por integrante, y solo los meses con movimiento. */
+export function YearTable({ libreta: l }: { libreta: Libreta }) {
+  const groups = groupsOf(l);
+  const months = activeMonths(groups);
+  const other = l.otherYears.debtCents;
+  if (groups.length === 0 && other === 0) return <p>Todavía no hay cuotas en {l.year}. Aparecen acá cuando el club emite un mes.</p>;
+  const states = new Set(groups.flatMap((g) => g.lines.flatMap((line) => line.months.filter((c) => months.includes(c.month)).map((c) => c.state))));
+  const legend = [states.has('PAID') && '✓ pagado', states.has('NO_CHARGE') && '– no se cobra', states.has('PARTIAL') && '«de»: ya pagó una parte'].filter(Boolean).join(', ');
+  const owes = (cents: number) => <td className="num">{cents > 0 ? <b>{amount(cents)}</b> : '0'}</td>;
   return (
-    <section className="libreta">
-      <header><h3>{title ?? line.name}{detail && <span>{detail}</span>}</h3>{price && <p className="num">{price}</p>}</header>
-      <ol className="year">
-        {line.months.map((cell) => (
-          <li key={cell.month} className={`c-${cell.state}`}>
-            <span className="sr">{cellVoice(cell)}</span>
-            <span className="month" aria-hidden="true">{shortMonth(cell.month)}</span>
-            <span className="inside" aria-hidden="true"><Inside cell={cell} fresh={fresh.has(cellKey(owner, line, cell.month))} /></span>
-          </li>
-        ))}
-      </ol>
-    </section>
+    <>
+      <div className="table scroll year-table" tabIndex={0} role="region" aria-label={`Cuotas ${l.year}`}>
+        <table>
+          <thead><tr><th scope="col">Cuota</th>{months.map((m) => <th key={m} scope="col" className="num"><abbr title={capital(monthName(m))}>{shortMonth(m)}</abbr></th>)}<th scope="col" className="num">Debe</th></tr></thead>
+          {groups.map((g) => {
+            // «De la cuenta» es una sola fila: no lleva título propio.
+            const titled = g.key !== '';
+            return (
+              <tbody key={g.key}>
+                {titled && <tr className="group"><th scope="rowgroup" colSpan={g.lines.length > 1 ? months.length + 1 : months.length + 2}>{g.name}</th>{g.lines.length > 1 && owes(g.debtCents)}</tr>}
+                {g.lines.map((line) => (
+                  <tr key={line.disciplineId ?? ''}>
+                    <th scope="row" className={titled ? 'in' : undefined}>{line.name}</th>
+                    {months.map((m) => <Cell key={m} cell={line.months.find((c) => c.month === m)} />)}
+                    {owes(line.totals.debtCents)}
+                  </tr>
+                ))}
+              </tbody>
+            );
+          })}
+          {other > 0 && <tbody><tr><th scope="row" colSpan={months.length + 1}>De otros años</th>{owes(other)}</tr></tbody>}
+        </table>
+      </div>
+      {legend && <small>{legend}</small>}
+    </>
   );
 }
 
-const LEGEND: [CellState, string, string][] = [
-  ['PAID', 'P', 'Pagó, con el día'], ['DUE', 'D', 'Debe'], ['PARTIAL', 'A', 'Pagó una parte, falta el resto'],
-  ['SCHOLARSHIP', 'B', 'Beca'], ['VOIDED', 'X', 'Anulado'], ['NO_CHARGE', 'N', 'No se cobra'],
-];
-const Marks = ({ tira }: { tira: string }) => stripPaths(tira).map(([state, d]) => <path key={state} className={`s-${state}`} d={d} />);
-
-/** Solo explica los estados que están a la vista. */
-export function Legend({ lines }: { lines: LibretaLine[] }) {
-  const present = new Set(lines.flatMap((l) => l.months.map((c) => c.state)));
+/** Lo mismo, solo con lo que falta pagar: para el celular. Un desplegable por integrante. */
+export function OwedList({ libreta: l }: { libreta: Libreta }) {
+  const groups = groupsOf(l).filter((g) => g.debtCents > 0);
+  const owed = (g: Group) => g.lines.filter((line) => line.totals.debtCents > 0);
   return (
-    <ul className="legend">
-      {LEGEND.filter(([state]) => present.has(state)).map(([state, letter, text]) => (
-        <li key={state}><svg width="10" height="12" viewBox="-1 0 10 12" aria-hidden="true"><Marks tira={letter} /></svg>{text}</li>
+    <div className="owed">
+      {groups.map((g, i) => g.key === '' ? (
+        <p key={g.key}><span>{g.name}<small>{owedMonths(g.lines[0]!)}</small></span><Money cents={g.debtCents} strong /></p>
+      ) : (
+        <details key={g.key} open={i === 0}>
+          <summary><span><ChevronIcon size={16} />{g.name}</span><Money cents={g.debtCents} /></summary>
+          {owed(g).map((line) => <p key={line.disciplineId ?? ''}><span>{line.name}<small>{owedMonths(line)}</small></span>{owed(g).length > 1 && <Money cents={line.totals.debtCents} />}</p>)}
+        </details>
       ))}
-    </ul>
+      {l.otherYears.debtCents > 0 && <p><span>De otros años</span><Money cents={l.otherYears.debtCents} strong /></p>}
+    </div>
   );
 }
-
-/** Los doce meses en un renglón de lista. */
-export function Strip({ tira, monthsOwed }: { tira: string; monthsOwed: number }) {
-  return (
-    <span className="strip">
-      {tira && <svg width="118" height="12" viewBox="0 0 118 12" aria-hidden="true"><Marks tira={tira} /></svg>}
-      {monthsOwed > 0 && <span className="sr">Debe {plural(monthsOwed, 'mes', 'meses')}</span>}
-    </span>
-  );
-}
-
-/** Porcentaje sobre diez casilleros. El número va siempre escrito al lado. */
-export function Tenths({ percent, size }: { percent: number; size?: 'big' | 'mini' }) {
-  return (
-    <span className={size ? `tenths ${size}` : 'tenths'} aria-hidden="true">
-      {tenths(percent).map((fill, i) => <i key={i}>{fill > 0 && <b className={`f${fill}`} />}</i>)}
-    </span>
-  );
-}
-
-/**
- * Meses que se pagaron desde que se abrió la pantalla: son los que se sellan con animación.
- * La primera carga de cada cuenta no anima nada.
- */
-export function useFreshCells(key: string, libreta: Libreta | null): ReadonlySet<string> {
-  const base = useRef<{ key: string; paid: Set<string> } | null>(null);
-  if (!libreta) return NONE;
-  const paid = paidKeys(libreta);
-  if (base.current?.key !== key) base.current = { key, paid };
-  const before = base.current.paid;
-  return new Set([...paid].filter((k) => !before.has(k)));
-}
-
-/** Filas de una persona, en el orden de la API, sin las que no cobraron nada en el año. */
-export const linesOf = (libreta: Libreta, personId: string | null) => libreta.people.find((p) => p.personId === personId)?.lines.filter(hasCharges) ?? [];
-
-export const noFeesText = (year: number) => `Todavía no hay cuotas en ${year}. Aparecen acá cuando el club emite un mes, desde ${monthName(1)}.`;

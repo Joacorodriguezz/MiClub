@@ -1,15 +1,12 @@
-import type { ReactNode } from 'react';
+import { Fragment, useState } from 'react';
 import { Link, Navigate } from 'react-router-dom';
 import { useClub, useClubQuery } from '../features/auth/AuthContext';
-import { Tenths } from '../features/libreta/LibretaView';
 import { Needs, useAccess } from '../features/permissions/AccessContext';
-import { SignOut } from '../features/auth/SignOut';
-import { ClubSwitch } from '../layouts/OrganizationLayout/OrganizationLayout';
-import { AlertIcon, CheckIcon, ChevronIcon } from '../shared/components/icons';
+import { ChevronIcon } from '../shared/components/icons';
 import { useTitle } from '../shared/components/layout';
-import { Loaded, Loading, Money } from '../shared/components/ui';
+import { Loaded, Loading, Money, Section } from '../shared/components/ui';
 import type { Category, ClubHome, Dashboard, DisciplinesSummary, MercadoPago, Period } from '../shared/types/api';
-import { capital, monthName, periodName, plural } from '../shared/utils/format';
+import { capital, monthName, periodName, pesos, plural, shortMonth } from '../shared/utils/format';
 
 const longDate = (iso: string) => capital(new Intl.DateTimeFormat('es-AR', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' }).format(new Date(iso)));
 
@@ -27,7 +24,7 @@ function Home() {
   const quiet = home !== null && home.progress.chargedCents === 0 && home.progress.previousChargedCents === 0;
   const dashboard = useClubQuery<Dashboard>(quiet ? '/dashboard' : null);
   return (
-    <div className="home">
+    <div className="page home">
       <Loaded query={query}>
         {(h) => quiet && !dashboard.data ? <Loaded query={dashboard}>{() => null}</Loaded>
           : quiet && !dashboard.data!.period ? <Setup hasAccounts={dashboard.data!.accountsCount > 0} />
@@ -45,79 +42,50 @@ function useSetupData() {
   };
 }
 
-interface Task { to: string; mark: ReactNode; title: string; detail: string }
+interface Task { to: string; count: number; text: string; cents?: number }
 
 function useTasks({ tasks: t, month }: ClubHome): Task[] {
   const { can, role } = useAccess();
   const { categories, periods, mercadoPago } = useSetupData();
-  const unpriced = categories?.filter((c) => c.peopleCount > 0 && c.currentPriceCents === null) ?? [];
+  const unpriced = categories?.filter((c) => c.peopleCount > 0 && c.currentPriceCents === null).length ?? 0;
+  const one = (n: number, single: string, many: string) => ({ count: n, text: n === 1 ? single : many });
   const list: (Task | false | undefined)[] = [
-    can('pricing.manage') && unpriced.length > 0 && { to: '/categorias', mark: <AlertIcon size={34} />, title: `Falta el precio de ${unpriced.map((c) => c.name).join(', ')}`, detail: 'Sin precio no se puede emitir la cuota' },
+    can('pricing.manage') && unpriced > 0 && { to: '/categorias', ...one(unpriced, 'tipo de socio sin precio', 'tipos de socio sin precio') },
     can('billing.issue') && periods && !periods.some((p) => p.year === month.year && p.month === month.month && p.status !== 'OPEN')
-      && { to: '/cuotas', mark: <AlertIcon size={34} />, title: `Emitir la cuota de ${periodName(month)}`, detail: 'Antes de confirmar vas a ver el total' },
+      && { to: '/cuotas', count: 1, text: `mes sin emitir: ${periodName(month)}` },
     can('transfers.reconcile') && t.unidentifiedTransfers.count > 0
-      && { to: '/transferencias', mark: t.unidentifiedTransfers.count, title: t.unidentifiedTransfers.count === 1 ? 'transferencia sin nombre' : 'transferencias sin nombre', detail: 'Falta decir de quién son' },
-    t.overduePromises > 0 && { to: '/deudores?aviso=promesa', mark: t.overduePromises, title: t.overduePromises === 1 ? 'familia prometió y no pagó' : 'familias prometieron y no pagaron', detail: 'La fecha ya pasó' },
-    can('debtors.notify') && t.unnoticedFamilies > 0
-      && { to: '/deudores?aviso=sin', mark: t.unnoticedFamilies, title: t.unnoticedFamilies === 1 ? 'familia debe y nadie le avisó' : 'familias deben y nadie les avisó', detail: 'Se les puede escribir ahora' },
-    t.noPhoneFamilies > 0 && { to: '/deudores?aviso=sintel', mark: t.noPhoneFamilies, title: t.noPhoneFamilies === 1 ? 'familia debe y no tiene teléfono' : 'familias deben y no tienen teléfono', detail: 'Pedilo cuando pasen por el club' },
-    role === 'OWNER' && mercadoPago?.available && mercadoPago.status !== 'CONNECTED'
-      && { to: '/club/configuracion', mark: <AlertIcon size={34} />, title: 'Conectar Mercado Pago', detail: 'Hasta entonces los socios no pueden pagar desde el celular' },
+      && { to: '/transferencias', ...one(t.unidentifiedTransfers.count, 'transferencia sin identificar', 'transferencias sin identificar'), cents: t.unidentifiedTransfers.totalCents },
+    t.overduePromises > 0 && { to: '/deudores?aviso=promesa', ...one(t.overduePromises, 'promesa de pago vencida', 'promesas de pago vencidas') },
+    can('debtors.notify') && t.unnoticedFamilies > 0 && { to: '/deudores?aviso=sin', ...one(t.unnoticedFamilies, 'familia debe y no fue avisada', 'familias que deben y no fueron avisadas') },
+    t.noPhoneFamilies > 0 && { to: '/deudores?aviso=sintel', ...one(t.noPhoneFamilies, 'familia debe y no tiene teléfono', 'familias que deben y no tienen teléfono') },
+    role === 'OWNER' && mercadoPago?.available && mercadoPago.status !== 'CONNECTED' && { to: '/club/configuracion', count: 1, text: 'medio de cobro sin conectar: los socios no pueden pagar desde la app' },
   ];
   return list.filter((x): x is Task => Boolean(x));
 }
 
 function Overview({ home: h }: { home: ClubHome }) {
   const tasks = useTasks(h);
+  const { percent } = h.progress;
   const month = monthName(h.month.month);
-  const { percent, previousPercent } = h.progress;
-  const previous = monthName(h.month.month === 1 ? 12 : h.month.month - 1);
+  // Dos preguntas distintas: cómo viene la cuota de este mes, y cuánta plata entró en el mes, sea de la cuota que sea.
+  const kpis: [string, number, string][] = [
+    [`Cuota de ${month} cobrada`, h.collection.collectedCents, percent === null ? 'Todavía no se emitió' : `${percent} % de lo emitido`],
+    [`Falta cobrar de ${month}`, h.collection.missingThisMonthCents, ''],
+    ['Deuda anterior', h.collection.missingPreviousMonthsCents, 'De meses ya pasados'],
+    [`Plata que entró en ${month}`, h.collection.receivedThisMonthCents, 'De cualquier mes'],
+  ];
   return (
     <>
-      <header className="band">
-        <ClubSwitch />
-        <h1>Para hacer hoy<small>{longDate(h.today)}</small></h1>
-        <ul className="tasks">
-          {tasks.map((t) => (
-            <li key={t.title}><Link to={t.to}><b className="num">{typeof t.mark === 'number' ? t.mark.toLocaleString('es-AR') : t.mark}</b><span>{t.title}<small>{t.detail}</small></span><ChevronIcon /></Link></li>
-          ))}
-          {tasks.length === 0 && <li className="row"><CheckIcon size={34} /><span>No queda nada pendiente.</span></li>}
-        </ul>
-      </header>
-      <div className="home-body">
-        <section aria-labelledby="mes">
-          {percent === null ? <h2 id="mes">Todavía no hay cuotas de {month}</h2> : (
-            <>
-              <h2 id="mes">{capital(month)} va por el {percent} %</h2>
-              <Tenths percent={percent} size="big" />
-              {previousPercent !== null && <p>{percent === previousPercent ? `Igual que ${previous} a esta altura.` : `A esta altura de ${previous} iba por el ${previousPercent} %.`}</p>}
-            </>
-          )}
-          <dl className="totals">
-            <div><dt>Cobrado de {month}</dt><dd><Money cents={h.collection.collectedCents} /></dd></div>
-            <div><dt>Falta de {month}</dt><dd><Money cents={h.collection.missingThisMonthCents} /></dd></div>
-            <div><dt>Falta de meses anteriores</dt><dd><Money cents={h.collection.missingPreviousMonthsCents} /></dd></div>
-          </dl>
-        </section>
-        {h.disciplines.length > 0 && <Disciplines home={h} />}
-        {h.outliers.length > 0 && (
-          <section className="watch" aria-labelledby="mirar">
-            <h2 id="mirar">Categorías para mirar</h2>
-            <p>Deben bastante más que el resto del club.</p>
-            <ul>
-              {h.outliers.slice(0, 3).map((o) => (
-                <li key={`${o.leagueId}${o.category}`}>
-                  <Link to={categoryLink(o.disciplineId, o.leagueId, o.category)}>
-                    <b>{o.disciplineName} {o.category}</b>
-                    <span className="num">Falta cobrar el {Math.round(o.overdueRatioBp / 100)} % de lo vencido. En el club, el {Math.round(o.clubRatioBp / 100)} %</span>
-                    <ChevronIcon />
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          </section>
+      <header><h1>{capital(periodName(h.month))}</h1><p className="muted">{longDate(h.today)}</p></header>
+      <dl className="kpi">{kpis.map(([name, cents, note]) => <div key={name}><dt>{name}</dt><dd><Money cents={cents} />{note && <small>{note}</small>}</dd></div>)}</dl>
+      <Section title="Pendientes">
+        {tasks.length === 0 ? <p>No queda nada pendiente.</p> : (
+          <ul className="pending">
+            {tasks.map((t) => <li key={t.text}><Link to={t.to}><b>{t.count.toLocaleString('es-AR')}</b><span>{t.text}</span>{t.cents !== undefined && <span>{pesos(t.cents)}</span>}</Link></li>)}
+          </ul>
         )}
-      </div>
+      </Section>
+      <Disciplines home={h} />
     </>
   );
 }
@@ -125,62 +93,51 @@ function Overview({ home: h }: { home: ClubHome }) {
 const categoryLink = (disciplineId: string, leagueId: string, category: string | null) =>
   `/deudores?${new URLSearchParams({ disciplina: disciplineId, categoria: category === null ? 'sin' : `${leagueId}|${category}` })}`;
 
-/** Un renglón de «Por disciplina»: cómo viene el mes y cuánto quedó vencido. */
-function FeeRow({ name, percent, month, debtors, overdueCents, unit }: { name: string; percent: number | null; month: string; debtors: number; overdueCents: number; unit: [string, string] }) {
-  // Sin cuota este mes, lo que se debe es de antes: si no se aclara, parece un error.
-  const before = percent === null ? ', de meses anteriores' : '';
-  return (
-    <>
-      <b>{name}</b>
-      <span className="num">{percent !== null && `${percent} %`}</span>
-      {percent === null ? <span>Sin cuota en {month}</span> : <Tenths percent={percent} />}
-      <span className="num">{debtors === 0 ? 'nadie debe' : `${debtors === 1 ? 'debe' : 'deben'} ${plural(debtors, ...unit)}${before}`}</span>
-      <span className="num">{overdueCents > 0 && <Money cents={overdueCents} />}</span>
-    </>
-  );
-}
-
 function Disciplines({ home: h }: { home: ClubHome }) {
+  const [open, setOpen] = useState<string | null>(null);
   const summary = useClubQuery<DisciplinesSummary>('/disciplines-summary');
-  const month = monthName(h.month.month);
-  const list = [...h.disciplines].sort((a, b) => (a.monthPercent ?? 101) - (b.monthPercent ?? 101) || b.overdueCents - a.overdueCents);
-  // Lo que no es de ninguna disciplina va aparte: así la lista suma toda la deuda vencida.
-  const others = [
-    { name: 'Cuota social', fees: h.socialFee, unit: ['socio', 'socios'] as [string, string] },
-    { name: 'Cargos a la familia entera', fees: h.accountCharges, unit: ['familia', 'familias'] as [string, string] },
-  ].filter((o) => o.fees.overdueCents > 0 || o.fees.monthPercent !== null);
-  const total = [...list, ...others.map((o) => o.fees)].reduce((sum, r) => sum + r.overdueCents, 0);
+  // Lo que no es de ninguna disciplina va en la misma tabla: así suma toda la deuda vencida.
+  const rows = [
+    ...h.disciplines.map((d) => ({ id: d.disciplineId, name: d.name, percent: d.monthPercent, debtors: d.debtorPeople.toLocaleString('es-AR'), cents: d.overdueCents })),
+    { id: null, name: 'Cuota social', percent: h.socialFee.monthPercent, debtors: h.socialFee.debtors.toLocaleString('es-AR'), cents: h.socialFee.overdueCents },
+    { id: null, name: 'Cargos a la familia entera', percent: h.accountCharges.monthPercent, debtors: plural(h.accountCharges.debtors, 'familia', 'familias'), cents: h.accountCharges.overdueCents },
+  ].filter((r) => r.id !== null || r.cents > 0 || r.percent !== null).sort((a, b) => b.cents - a.cents);
+  if (rows.length === 0) return null;
+  const outlier = (leagueId: string, category: string | null) => h.outliers.find((o) => o.leagueId === leagueId && o.category === category);
   return (
-    <section className="by-discipline" aria-labelledby="disciplinas">
-      <h2 id="disciplinas">Por disciplina</h2>
-      <p>Cuánto se cobró de {month} y cuánto hay vencido. Tocá una disciplina para ver sus categorías.</p>
-      {list.map((d) => (
-        <details key={d.disciplineId}>
-          <summary className="fee-row">
-            <FeeRow name={d.name} percent={d.monthPercent} month={month} debtors={d.debtorPeople} overdueCents={d.overdueCents} unit={['socio', 'socios']} />
-            <ChevronIcon size={20} />
-          </summary>
-          <Loaded query={summary}>
-            {({ categories }) => (
-              <ul className="categories">
-                {categories.filter((c) => c.disciplineId === d.disciplineId && c.enrolled > 0).sort((a, b) => b.debtors / b.enrolled - a.debtors / a.enrolled).map((c) => (
-                  <li key={`${c.leagueId}${c.category}`}>
-                    <Link to={categoryLink(c.disciplineId, c.leagueId, c.category)}>
-                      <span>{c.category ?? 'Sin categoría'}<small>{c.leagueName}</small></span>
-                      <Tenths percent={100 - (100 * c.debtors) / c.enrolled} size="mini" />
-                      <span className="num">{c.debtors > 0 ? `deben ${c.debtors} de ${c.enrolled}` : 'al día'}</span>
-                    </Link>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </Loaded>
-          {d.debtorPeople > 0 && <Link className="button secondary" to={`/deudores?disciplina=${d.disciplineId}`}>Ver los deudores de {d.name}</Link>}
-        </details>
-      ))}
-      {others.map((o) => <div key={o.name} className="fee-row"><FeeRow name={o.name} percent={o.fees.monthPercent} month={month} debtors={o.fees.debtors} overdueCents={o.fees.overdueCents} unit={o.unit} /></div>)}
-      <p className="fee-total"><b>Vencido en total</b><Money cents={total} strong /></p>
-    </section>
+    <Section title="Por disciplina">
+      <div className="table">
+        <table>
+          <thead><tr><th scope="col">Disciplina</th><th scope="col" className="num">Cobrado en {shortMonth(h.month.month)}.</th><th scope="col" className="num">Socios que deben</th><th scope="col" className="num">Deuda vencida</th></tr></thead>
+          <tbody>
+            {rows.map((r) => (
+              <Fragment key={r.name}>
+                <tr className={r.id ? 'row-link' : undefined}>
+                  <th scope="row" className={r.id ? undefined : 'no-detail'}>{r.id ? <button type="button" className="expand" aria-expanded={open === r.id} onClick={() => setOpen(open === r.id ? null : r.id)}><ChevronIcon size={16} />{r.name}</button> : r.name}</th>
+                  <td className="num">{r.percent === null ? <span className="muted">no se cobró</span> : `${r.percent} %`}</td>
+                  <td className="num">{r.debtors}</td>
+                  <td className="num"><Money cents={r.cents} strong /></td>
+                </tr>
+                {r.id !== null && open === r.id && (summary.data ? summary.data.categories.filter((c) => c.disciplineId === r.id && c.enrolled > 0).sort((a, b) => b.debtors / b.enrolled - a.debtors / a.enrolled).map((c) => {
+                  const high = outlier(c.leagueId, c.category);
+                  return (
+                    <tr key={`${c.leagueId}${c.category}`} className="detail row-link">
+                      <th scope="row" colSpan={2}>
+                        <Link className="open" to={categoryLink(c.disciplineId, c.leagueId, c.category)}>{c.category ?? 'Sin categoría'}</Link>
+                        <small>{c.leagueName}{high && `. Debe más que el resto: ${Math.round(high.overdueRatioBp / 100)} % de lo vencido, contra ${Math.round(high.clubRatioBp / 100)} % en el club`}</small>
+                      </th>
+                      <td className="num">{`${c.debtors}\u00a0de\u00a0${c.enrolled}`}</td>
+                      <td className="num"><Money cents={c.overdueCents} /></td>
+                    </tr>
+                  );
+                }) : <tr className="detail"><td colSpan={4}>{summary.error || 'Cargando…'}</td></tr>)}
+              </Fragment>
+            ))}
+          </tbody>
+          <tfoot><tr><th scope="row" colSpan={3} className="no-detail">Total</th><td className="num"><Money cents={rows.reduce((sum, r) => sum + r.cents, 0)} /></td></tr></tfoot>
+        </table>
+      </div>
+    </Section>
   );
 }
 
@@ -200,20 +157,16 @@ function Setup({ hasAccounts }: { hasAccounts: boolean }) {
   const next = steps.findIndex((s) => !s.done);
   return (
     <>
-      <header className="band"><ClubSwitch /><h1>Primeros pasos<small>Lo que falta para que {club.name} empiece a cobrar.</small></h1></header>
-      <div className="page">
-        <ol className="setup">
-          {steps.map((s, i) => (
-            <li key={s.title} aria-current={i === next ? 'step' : undefined}>
-              {s.done ? <span className="stamp"><CheckIcon /></span> : <span className="step num">{i + 1}</span>}
-              <div><h2>{s.title}{s.done && <span className="sr"> (hecho)</span>}</h2><p>{s.detail}</p></div>
-              {!s.done && <Link className={i === next ? 'button' : 'button secondary'} to={s.to}>{s.action}</Link>}
-            </li>
-          ))}
-        </ol>
-        {!hasAccounts && can('members.edit') && <p>¿Son pocos socios? También podés <Link to="/categorias">crear los tipos de socio</Link> y después <Link to="/cuentas">cargarlos a mano</Link>.</p>}
-        <div className="row"><SignOut /></div>
-      </div>
+      <header><h1>Primeros pasos</h1><p className="muted">Lo que falta para que {club.name} empiece a cobrar.</p></header>
+      <ol className="setup">
+        {steps.map((s, i) => (
+          <li key={s.title} aria-current={i === next ? 'step' : undefined}>
+            <div><h2>{s.title}</h2><p>{s.detail}</p></div>
+            {s.done ? <span>Hecho</span> : <Link className={i === next ? 'button' : 'button secondary'} to={s.to}>{s.action}</Link>}
+          </li>
+        ))}
+      </ol>
+      {!hasAccounts && can('members.edit') && <p>¿Son pocos socios? También podés <Link to="/categorias">crear los tipos de socio</Link> y después <Link to="/cuentas">cargarlos a mano</Link>.</p>}
     </>
   );
 }

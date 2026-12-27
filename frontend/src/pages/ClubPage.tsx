@@ -1,46 +1,48 @@
-import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { useAccess } from '../features/permissions/AccessContext';
 import { SignOut } from '../features/auth/SignOut';
+import { useAccess } from '../features/permissions/AccessContext';
 import { ClubSwitch } from '../layouts/OrganizationLayout/OrganizationLayout';
-import { BallIcon, ChevronIcon, ClockIcon, DiscountIcon, FeeIcon, FileIcon, PeopleIcon, SettingsIcon, TagIcon, TransferIcon } from '../shared/components/icons';
 import { PageHeader } from '../shared/components/layout';
-import { Section } from '../shared/components/ui';
+import { useWide } from '../shared/hooks/useWide';
 
-interface Place { to: string; title: string; detail: string; icon: ReactNode; permission?: string | string[] }
-const GROUPS: { title: string; places: Place[] }[] = [
-  { title: 'Todos los meses', places: [
-    { to: '/cuotas', title: 'Cuotas del mes', detail: 'Emitir el mes y ver los anteriores', icon: <FeeIcon size={26} />, permission: 'billing.issue' },
-    { to: '/transferencias', title: 'Transferencias', detail: 'Decir de quién es cada una', icon: <TransferIcon size={26} />, permission: 'transfers.reconcile' },
-  ] },
-  { title: 'Armar el club', places: [
-    { to: '/disciplinas', title: 'Disciplinas', detail: 'Precios, ligas y categorías por edad', icon: <BallIcon size={26} />, permission: 'members.view' },
-    { to: '/categorias', title: 'Tipos de socio', detail: 'Cuánto paga cada uno de cuota social', icon: <TagIcon size={26} />, permission: 'members.view' },
-    { to: '/descuentos', title: 'Descuentos y becas', detail: 'Hermanos, dos disciplinas y becados', icon: <DiscountIcon size={26} />, permission: ['finance.view', 'pricing.manage'] },
-    { to: '/importar', title: 'Importar socios', detail: 'Desde la planilla que ya usan', icon: <FileIcon size={26} />, permission: 'members.edit' },
-  ] },
-  { title: 'Administrar', places: [
-    { to: '/club/equipo', title: 'Equipo y permisos', detail: 'Quiénes administran y qué puede hacer cada uno', icon: <PeopleIcon size={26} /> },
-    { to: '/club/actividad', title: 'Actividad', detail: 'Quién hizo qué y cuándo', icon: <ClockIcon size={26} />, permission: ['club.settings', 'finance.view'] },
-    { to: '/club/configuracion', title: 'Configuración', detail: 'Datos del club, colores y Mercado Pago', icon: <SettingsIcon size={26} /> },
-  ] },
+interface Place { to: string; title: string; detail: string; permission?: string | string[] }
+/** En la computadora ya están en el menú. */
+const WORK: Place[] = [
+  { to: '/cuotas', title: 'Cuotas', detail: 'Emitir el mes y ver los anteriores', permission: 'billing.issue' },
+  { to: '/transferencias', title: 'Transferencias', detail: 'Decir de quién es cada una', permission: 'transfers.reconcile' },
+  { to: '/disciplinas', title: 'Disciplinas', detail: 'Precios, ligas y categorías por edad', permission: 'members.view' },
+];
+const SETTINGS: Place[] = [
+  { to: '/categorias', title: 'Tipos de socio', detail: 'Cuánto paga cada uno de cuota social', permission: 'members.view' },
+  { to: '/descuentos', title: 'Descuentos y becas', detail: 'Hermanos, dos disciplinas y becados', permission: ['finance.view', 'pricing.manage'] },
+  { to: '/importar', title: 'Importar', detail: 'Socios, desde la planilla que ya usan', permission: 'members.edit' },
+  { to: '/club/equipo', title: 'Equipo y permisos', detail: 'Quiénes administran y qué puede hacer cada uno' },
+  { to: '/club/actividad', title: 'Actividad', detail: 'Quién hizo qué y cuándo', permission: ['club.settings', 'finance.view'] },
+  { to: '/club/configuracion', title: 'Datos del club', detail: 'Nombre, colores y Mercado Pago' },
 ];
 
-/** Lo que no es de todos los días. */
+function Places({ places }: { places: Place[] }) {
+  const { can, pendingTransfers } = useAccess();
+  return (
+    <ul className="places rows">
+      {places.filter((p) => !p.permission || can(p.permission)).map((p) => (
+        <li key={p.to}><Link to={p.to}><span><b>{p.title}</b><small>{p.detail}</small></span>{p.to === '/transferencias' && pendingTransfers > 0 && <span className="muted">{pendingTransfers}</span>}</Link></li>
+      ))}
+    </ul>
+  );
+}
+
+/** «Configuración» en la computadora; en el celular es «Más», con lo que no entra en la barra. */
 export function ClubPage() {
+  const wide = useWide();
   const { can } = useAccess();
+  if (wide) return <><PageHeader title="Configuración" /><div className="sheet"><Places places={SETTINGS} /></div></>;
   return (
     <>
-      <PageHeader title="El club" />
-      <div className="narrow-only section"><ClubSwitch /></div>
-      {GROUPS.map((g) => ({ ...g, places: g.places.filter((p) => !p.permission || can(p.permission)) })).filter((g) => g.places.length > 0).map((g) => (
-        <Section key={g.title} title={g.title}>
-          <ul className="places rows">
-            {g.places.map((p) => <li key={p.to}><Link to={p.to}>{p.icon}<span><b>{p.title}</b><small>{p.detail}</small></span><ChevronIcon /></Link></li>)}
-          </ul>
-        </Section>
-      ))}
-      <p className="narrow-only"><SignOut /></p>
+      <PageHeader title="Más"><ClubSwitch /></PageHeader>
+      {WORK.some((p) => can(p.permission!)) && <div className="sheet"><Places places={WORK} /></div>}
+      <section className="section" aria-labelledby="configuracion"><h2 id="configuracion">Configuración</h2><div className="sheet"><Places places={SETTINGS} /></div></section>
+      <p><SignOut /></p>
     </>
   );
 }

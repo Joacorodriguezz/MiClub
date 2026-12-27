@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
 
 /** Filtros en la dirección: se pueden compartir y al volver de una ficha siguen puestos. */
 export function useFilters() {
@@ -8,7 +8,6 @@ export function useFilters() {
     // Se parte de la dirección y no de `params`: dos cambios seguidos, antes de volver a dibujar, no se pisan.
     const next = new URLSearchParams(window.location.search);
     for (const [name, value] of Object.entries(changes)) if (value) next.set(name, value); else next.delete(name);
-    next.delete('socio');
     setParams(next, { replace: true });
   };
   // Lo escrito se ve al instante; la consulta espera a que se deje de tipear.
@@ -26,49 +25,46 @@ export function useFilters() {
   return { params, set, search, setSearch };
 }
 
-/** Teclado en la computadora: `/` busca, las flechas recorren la lista y abren cada ficha, espacio elige. */
-export function useListKeys(enabled: boolean) {
-  const navigate = useNavigate();
+/** Teclado: `/` va al buscador, las flechas recorren los renglones, Enter abre y espacio elige. */
+export function useListKeys() {
   useEffect(() => {
-    if (!enabled) return;
     const onKey = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement;
-      const pane = document.querySelector('.list-pane');
-      if (!pane || document.querySelector('dialog[open]') || event.ctrlKey || event.metaKey || event.altKey) return;
-      const input = pane.querySelector<HTMLInputElement>('.search input');
+      const list = document.querySelector<HTMLElement>('.list-pane');
+      if (!list || list.offsetParent === null || document.querySelector('dialog[open]') || event.ctrlKey || event.metaKey || event.altKey) return;
+      const input = list.querySelector<HTMLInputElement>('input[type=search]');
       const typing = target.matches('input:not([type=checkbox]), select, textarea');
       if (event.key === '/' && !typing) { event.preventDefault(); input?.focus(); return; }
       if (typing && target !== input) return;
-      if (event.key === ' ' && target.matches('.person')) {
+      if (event.key === ' ' && target.matches('.open')) {
         event.preventDefault();
-        target.closest('.entry')?.querySelector<HTMLInputElement>('.check input')?.click();
+        target.closest('tr')?.querySelector<HTMLInputElement>('.check input')?.click();
         return;
       }
       if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
-      if (!pane.contains(target) && target !== document.body) return;
-      const links = [...pane.querySelectorAll<HTMLAnchorElement>('.person')];
-      const at = typing ? -1 : links.findIndex((a) => a.getAttribute('aria-current'));
-      const link = links[Math.max(0, Math.min(links.length - 1, at + (event.key === 'ArrowDown' ? 1 : -1)))];
-      if (!link) return;
+      if (!list.contains(target) && target !== document.body) return;
+      const links = [...list.querySelectorAll<HTMLElement>('.open')];
+      const row = target.closest('tr');
+      const at = links.findIndex((a) => a === target || (row !== null && a.closest('tr') === row));
+      const next = links[Math.max(0, Math.min(links.length - 1, at + (event.key === 'ArrowDown' ? 1 : -1)))];
+      if (!next) return;
       event.preventDefault();
-      link.focus();
-      navigate(link.pathname + link.search, { replace: true });
+      next.focus();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [enabled, navigate]);
+  }, []);
 }
 
 /** Avisa cuando el final de la lista está por aparecer, para traer el tramo que sigue. */
-export function useNearEnd(active: boolean, wide: boolean, onNear: () => void) {
+export function useNearEnd(active: boolean, onNear: () => void) {
   const ref = useRef<HTMLDivElement>(null);
   const callback = useRef(onNear);
   callback.current = onNear;
   useEffect(() => {
     const element = ref.current;
     if (!active || !element) return;
-    const observer = new IntersectionObserver((entries) => { if (entries.at(-1)?.isIntersecting) callback.current(); },
-      { root: wide ? element.closest('.list-pane') : null, rootMargin: '1200px' });
+    const observer = new IntersectionObserver((entries) => { if (entries.at(-1)?.isIntersecting) callback.current(); }, { rootMargin: '1200px' });
     observer.observe(element);
     return () => observer.disconnect();
   });

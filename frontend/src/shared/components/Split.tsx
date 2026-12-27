@@ -2,10 +2,10 @@ import { useLayoutEffect, useRef, type ReactNode } from 'react';
 import { Outlet } from 'react-router-dom';
 
 /**
- * Lista y ficha. En la computadora se ven a la vez; en el celular, una por vez: la lista queda montada y escondida,
- * así al volver está en el mismo lugar y con el foco en la fila que se había abierto.
+ * Lista y ficha, una por vez. La lista queda montada y escondida: al volver conserva los filtros, la pestaña, lo elegido,
+ * los renglones ya cargados y la posición, con el foco en el que se había abierto.
  */
-export function Split({ openId, list, empty, className = '' }: { openId: string | null; list: ReactNode; empty: string; className?: string }) {
+export function Split({ openId, children }: { openId: string | null; children: ReactNode }) {
   const detail = useRef<HTMLElement>(null);
   const root = useRef<HTMLDivElement>(null);
   const top = useRef(0);
@@ -19,10 +19,6 @@ export function Split({ openId, list, empty, className = '' }: { openId: string 
   useLayoutEffect(() => {
     const before = last.current;
     last.current = openId;
-    if (getComputedStyle(root.current!).display === 'grid') {
-      detail.current!.scrollTop = 0;
-      return;
-    }
     if (openId) {
       window.scrollTo(0, 0);
       if (before !== openId) detail.current!.focus({ preventScroll: true });
@@ -32,11 +28,9 @@ export function Split({ openId, list, empty, className = '' }: { openId: string 
     }
   }, [openId]);
   return (
-    <div ref={root} className={`split${openId ? ' open' : ''}${className && ` ${className}`}`}>
-      <div className="list-pane">{list}</div>
-      <section className="detail-pane" ref={detail} tabIndex={-1} aria-label="Ficha">
-        {openId ? <Outlet /> : <div className="pick"><p>{empty}</p></div>}
-      </section>
+    <div ref={root} className={openId ? 'split open' : 'split'}>
+      <div className="list-pane page">{children}</div>
+      <section className="detail-pane page" ref={detail} tabIndex={-1} aria-label="Ficha">{openId && <Outlet />}</section>
     </div>
   );
 }

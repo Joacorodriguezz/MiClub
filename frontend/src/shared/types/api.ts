@@ -5,6 +5,7 @@ export interface Club { id: string; name: string; role: Role; color: string | nu
 export interface AccountRow {
   id: string; name: string; phone: string | null; debtCents: number; overdueCents: number; creditCents: number;
   oldestDueDate: string | null; peopleCount: number; peopleNames: string;
+  people: { firstName: string; dni: string | null }[];
 }
 export interface Person {
   id: string; firstName: string; lastName: string; dni: string | null; status: 'ACTIVE' | 'SUSPENDED' | 'INACTIVE';
@@ -73,13 +74,18 @@ export interface FamilyMember {
 }
 export interface DebtorFamily {
   accountId: string; name: string; hasPhone: boolean; debtCents: number; overdueCents: number; monthsOwed: number;
+  /** Vencimiento más viejo de lo que debe. */
+  oldestDueDate: string | null;
   noticed: boolean; lastNotice: { at: string; channel: string } | null;
   promise: { promisedOn: string; amountCents: number; status: PromiseStatus } | null;
   /** Cuotas emitidas a la cuenta entera, sin socio. */
   accountTira: string | null;
   members: FamilyMember[];
 }
-export interface DebtorPage { total: number; totalOverdueCents: number; families: DebtorFamily[]; nextCursor: string | null }
+export interface FamilyTotals { families: number; overdueCents: number }
+/** Totales por meses que debe, con los filtros puestos menos el de meses. `months` 4 es «4 o más»; 0, solo cargos sin mes. */
+export interface FamilyTabs { all: FamilyTotals; byMonths: ({ months: number } & FamilyTotals)[] }
+export interface DebtorPage { total: number; totalOverdueCents: number; tabs: FamilyTabs | null; families: DebtorFamily[]; nextCursor: string | null }
 export type PromiseStatus = 'PENDING' | 'FULFILLED' | 'OVERDUE' | 'SUPERSEDED';
 export type NoticeChannel = 'WHATSAPP' | 'PHONE' | 'EMAIL' | 'IN_PERSON' | 'OTHER';
 export interface AccountCollection {
