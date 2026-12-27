@@ -52,14 +52,16 @@ export const chargeLedger = (organizationId: string, extra: Prisma.Sql = Prisma.
  * una consulta que ejecuta en 25 ms.
  */
 export async function withHashJoins<T>(tx: TenantTransaction, fn: () => Promise<T>): Promise<T> {
-  await tx.$executeRaw`SET LOCAL enable_nestloop = off`;
-  await tx.$executeRaw`SET LOCAL jit = off`;
+  const [before] = await tx.$queryRaw<{ nestloop: string; jit: string }[]>`
+    SELECT current_setting('enable_nestloop') AS nestloop, current_setting('jit') AS jit`;
+  // Siempre locales a la transacción (`set_config(..., true)`): la conexión vuelve al pool como estaba.
+  await tx.$executeRaw`SELECT set_config('enable_nestloop', 'off', true), set_config('jit', 'off', true)`;
   try {
     return await fn();
   } finally {
-    // Si la consulta abortó la transacción este SET también falla: no tiene que tapar el error original.
-    await tx.$executeRaw`SET LOCAL enable_nestloop = on`.catch(() => undefined);
-    await tx.$executeRaw`RESET jit`.catch(() => undefined);
+    // Si la consulta abortó la transacción esto también falla: no tiene que tapar el error original.
+    await tx.$executeRaw`SELECT set_config('enable_nestloop', ${before!.nestloop}, true), set_config('jit', ${before!.jit}, true)`
+      .catch(() => undefined);
   }
 }
 
@@ -73,8 +75,10 @@ export const plain = (column: Prisma.Sql, like: string) =>
 /**
  * Última promesa de pago de cada cuenta y su estado, DERIVADO de los pagos (nada se guarda):
  *
- *  - CUMPLIDA (`FULFILLED`): desde el día en que se registró la promesa (hora de Argentina) la cuenta recibió
- *    pagos no revertidos por al menos lo prometido.
+ *  - CUMPLIDA (`FULFILLED`): después de registrada la promesa la cuenta recibió pagos no revertidos por al menos
+ *    lo prometido. Un pago anterior no cuenta, aunque sea del mismo día: vale la hora de pago posterior a la
+ *    promesa, o un pago registrado después de ella y fechado en el momento de registrarlo (así una diferencia de
+ *    reloj entre la API y la base no lo deja afuera).
  *  - VENCIDA (`OVERDUE`): no se cumplió y la fecha prometida ya pasó (la fecha de hoy todavía es plazo).
  *  - PENDIENTE (`PENDING`): no se cumplió y todavía hay plazo.
  *
@@ -91,7 +95,7 @@ export const latestPromises = (organizationId: string, today: string, accountFil
   LEFT JOIN LATERAL (
     SELECT SUM(p.amount_cents) AS paid FROM payments p
     WHERE p.organization_id = lp.organization_id AND p.account_id = lp.account_id
-      AND ${arDate(Prisma.sql`p.paid_at`)} >= ${arDate(Prisma.sql`lp.created_at`)}
+      AND (p.paid_at >= lp.created_at OR (p.created_at > lp.created_at AND p.paid_at > p.created_at - interval '1 minute'))
       AND NOT EXISTS (SELECT 1 FROM payment_reversals r WHERE r.payment_id = p.id)) pp ON true`;
 
 /** Último aviso de cada cuenta. */

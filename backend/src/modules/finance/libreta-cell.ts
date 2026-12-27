@@ -62,12 +62,15 @@ export function resolveCell(
   let hasScholarship = false;
   let dueDate = charges[0]!.dueDate;
   let paidOn: string | null = null;
+  let pastDue = false;
   for (const c of charges) {
     amountCents += c.amountCents;
     adjustedCents += c.adjustedCents;
     paidCents += c.paidCents;
     hasScholarship ||= c.hasScholarship;
     if (c.dueDate < dueDate) dueDate = c.dueDate;
+    // Vencido es cada cargo por su fecha: uno pago con vencimiento viejo no vence a los demás del casillero.
+    pastDue ||= c.dueDate < today && c.amountCents - c.adjustedCents - c.paidCents > 0n;
     if (c.lastPaidOn && (!paidOn || c.lastPaidOn > paidOn)) paidOn = c.lastPaidOn;
   }
   const netCents = amountCents - adjustedCents;
@@ -77,7 +80,7 @@ export function resolveCell(
     return { ...base, state: hasScholarship ? 'SCHOLARSHIP' : 'VOIDED', paidOn: null, overdue: false };
   }
   if (remainingCents === 0n) return { ...base, state: 'PAID', paidOn, overdue: false };
-  return { ...base, state: paidCents > 0n ? 'PARTIAL' : 'DUE', paidOn: null, overdue: dueDate < today };
+  return { ...base, state: paidCents > 0n ? 'PARTIAL' : 'DUE', paidOn: null, overdue: pastDue };
 }
 
 /** Letra de cada estado en la miniatura de la lista (la misma del prototipo). De peor a mejor, para elegir el peor del mes. */

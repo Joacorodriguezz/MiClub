@@ -129,6 +129,9 @@ describe('los números cierran sobre todo el seed', () => {
       const hidden = statement.totals.debtCents - lDebt;
       const expectedHidden = (t?.debt ?? 0n) - (t?.fee_person_debt ?? 0n);
       if (hidden !== expectedHidden) mismatches.push(`fuera de la libreta ${accountId}: ${hidden} ≠ ${expectedHidden}`);
+      // Con «De la cuenta» y otros años, el total de la libreta es la cuenta corriente.
+      if (libreta.totals.debtCents !== statement.totals.debtCents) mismatches.push(`total libreta ${accountId}: ${libreta.totals.debtCents} ≠ ${statement.totals.debtCents}`);
+      if (libreta.totals.overdueCents !== statement.totals.overdueCents) mismatches.push(`total vencido libreta ${accountId}: ${libreta.totals.overdueCents} ≠ ${statement.totals.overdueCents}`);
     }
     expect(mismatches.slice(0, 20)).toEqual([]);
     expect(statementDebt).toBe(total((t) => t.debt));

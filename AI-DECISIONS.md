@@ -1297,6 +1297,26 @@ Libreta (12 casilleros por cuota, estado derivado del ledger), deudores agrupado
 
 ---
 
+## AID-043 · Revisión del PR #39 (libreta, deudores e inicio): arreglos
+
+**Fecha:** 2026-12-27 · **Responsable:** revisión independiente del PR #39 (asistida por IA)
+
+**Problema abordado**
+La revisión y el cierre del PR encontraron: (1) una familia que solo debía un cargo suelto no aparecía en deudores; (2) quién pagaba completo entre hermanos dependía del id; (3) el total de la libreta no coincidía con la cuenta corriente; (4) copiar excepciones re-apuntaba la única excepción de la inscripción y cambiaba la temporada vieja; (5) un pago anterior a la promesa, del mismo día, la daba por cumplida; (6) `RESET jit` no era local a la transacción; (7) `miclub_member` leía por SQL el motivo de la excepción y usuarios del club.
+
+**Prompt / Herramienta**
+Claude Code (Sonnet), un agente revisor y el agente autor cerrando los puntos.
+
+**Salida de la IA**
+(1) y (2) con test (commits del revisor). (3) Renglón «De la cuenta», saldo de otros años y `totals`. (4) Tabla aditiva `enrollment_season_exceptions` con RLS: copiar agrega, no re-apunta. (5) Cuenta el pago hecho después de la promesa. (6) Ajustes locales a la transacción, que restauran el valor anterior. (7) Permisos por columna en `enrollments` y `category_equivalences`. Además, permisos por ruta (#38) y teléfono solo con «Avisar deudores» o «Ver padrón».
+
+**Validación y corrección humana**
+- **Aceptado:** pendiente de revisión humana del PR.
+- **Corregido:** los puntos de arriba, con tests.
+- **Descartado:** comparar el pago y la promesa solo por día (deja pasar el pago anterior). Límite conocido: una transferencia solo tiene fecha y se imputa al mediodía; si la promesa se anotó más tarde ese mismo día, no la cumple.
+
+---
+
 ## Plantilla para nuevas entradas
 
 ```markdown
