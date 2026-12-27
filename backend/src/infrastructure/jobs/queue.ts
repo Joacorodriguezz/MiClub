@@ -79,9 +79,13 @@ export async function enqueueLateFees(client: PrismaClient): Promise<void> {
 }
 
 /** Vacía la cola y termina. Para correr como tarea programada (`npm run jobs`). */
-export async function drainJobs(client: PrismaClient, handlers: Record<string, JobHandler>): Promise<number> {
+export async function drainJobs(
+  client: PrismaClient,
+  handlers: Record<string, JobHandler>,
+  shouldStop: () => boolean = () => false,
+): Promise<number> {
   let count = 0;
-  while (await runNextJob(client, handlers)) count += 1;
+  while (!shouldStop() && (await runNextJob(client, handlers))) count += 1;
   return count;
 }
 

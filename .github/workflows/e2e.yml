@@ -1,0 +1,107 @@
+name: E2E (Playwright)
+
+# Levanta el docker compose del repo y corre lo que haya en e2e/.
+# Las contraseñas se generan en el momento (`npm run local:init`): no hay secretos de GitHub.
+on:
+  push:
+    branches: [main, development]
+    paths: &paths
+      - 'backend/**'
+      - 'frontend/**'
+      - 'e2e/**'
+      - 'scripts/local-init.mjs'
+      - 'docker-compose.yml'
+      - '.github/workflows/e2e.yml'
+  pull_request:
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/development' }}
+
+jobs:
+  e2e:
+    name: Recorrido en el navegador
+    # Fijado: `ubuntu-latest` ya es 26.04 y el Playwright del repo (1.59) no lo soporta.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      COMPOSE_PROJECT_NAME: miclub
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: e2e/package-lock.json
+
+      # La salida muestra la contraseña de la demo: no va al log.
+      - name: Generar el .env con valores aleatorios
+        run: npm run local:init > /dev/null
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      # Mismas etiquetas que usa el compose, con las capas cacheadas en GitHub Actions.
+      - name: Imagen del backend
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: backend
+          target: tools
+          tags: miclub-backend-tools:local
+          load: true
+          cache-from: type=gha,scope=e2e-backend
+          cache-to: type=gha,scope=e2e-backend,mode=max
+
+      - name: Imagen del frontend
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: frontend
+          tags: miclub-web
+          load: true
+          cache-from: type=gha,scope=e2e-frontend
+          cache-to: type=gha,scope=e2e-frontend,mode=max
+
+      - name: Levantar la app
+        run: docker compose up -d --no-build --wait --wait-timeout 300
+
+      - name: Instalar Playwright
+        working-directory: e2e
+        run: npm ci
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('e2e/package-lock.json') }}
+
+      - name: Instalar Chromium
+        working-directory: e2e
+        run: npx playwright install --with-deps chromium
+
+      # La configuración ya guarda captura y traza de lo que falla (test-results/).
+      - name: Correr los recorridos
+        working-directory: e2e
+        run: npm test
+
+      - name: Logs del compose
+        if: failure()
+        run: |
+          mkdir -p e2e/test-results
+          docker compose logs --no-color --timestamps > e2e/test-results/compose.log 2>&1
+
+      # Las trazas incluyen la contraseña de demo de esta corrida: es aleatoria y muere con el runner.
+      - name: Subir capturas, trazas y logs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-resultados
+          path: e2e/test-results/
+          retention-days: 7
+
+      - name: Bajar la app
+        if: always()
+        run: docker compose down -v

@@ -7,6 +7,10 @@
 | **Reemplaza parcialmente** | D6 ([doc 05](../../05-arquitectura.md), [doc 06](../../06-decisiones-abiertas.md)), solo en hosting de cómputo e IA |
 | **Relacionado** | [Arquitectura cloud checkpoint 01](../01-cloud-checkpoint-01.md), [doc 09](../../09-ia-en-el-producto.md) |
 
+> **Agregado el 2026-12-27 (dueño).** La demo tiene tope de US$ 60 hasta la muestra, se publica una semana antes,
+> se enciende solo para probar y esa semana, usa una sola copia de la API y la dirección gratuita. Se acepta perder
+> hasta un día de datos; con clubes reales, hasta una hora. El login propio ya está implementado (ADR 0002).
+
 ## Contexto
 
 D6 se decidió como Next.js + Vercel + Supabase y luego se revisó (AID-006): el stack

@@ -546,10 +546,10 @@ Convención propuesta para la sección "Convenciones":
 
 ### 11.3 `AI-DECISIONS.md`: entrada propuesta
 
-Como este diseño tuvo participación de un asistente de IA en una decisión de diseño, corresponde una entrada. El número siguiente libre es **AID-025** (el AID-019 aparece duplicado en el log; conviene revisarlo aparte).
+Como este diseño tuvo participación de un asistente de IA en una decisión de diseño, corresponde una entrada. La entrada de abajo quedó como borrador de este diseño: el número AID-025 lo usa hoy el roadmap, así que al registrarla hay que tomar el siguiente libre.
 
 ```markdown
-## AID-025 · Diseño del asistente de consultas y la guía integrada
+## AID-NNN · Diseño del asistente de consultas y la guía integrada
 
 **Fecha:** 2026-12-26 · **Responsable:** [a definir]
 

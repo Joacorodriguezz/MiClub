@@ -1,0 +1,19 @@
+{
+  "nota": "Excepciones puntuales a `npm audit` (scripts/audit-prod.mjs). Cada una vale para un paquete, un aviso y un proyecto, y vence. No subir el umbral: agregar acá con motivo y fecha.",
+  "exceptions": [
+    {
+      "project": "backend",
+      "package": "effect",
+      "advisory": "GHSA-7589-6fvf-x4pw",
+      "expires": "2027-03-31",
+      "reason": "Llega por la CLI de Prisma 7 (prisma > @prisma/config > effect). La CLI corre migraciones; la API no la ejecuta. Ninguna versión estable de Prisma 7 la corrige (npm audit solo propone bajar a 6.19.3). Revisar al evaluar Prisma 8."
+    },
+    {
+      "project": "backend",
+      "package": "mysql2",
+      "advisory": "GHSA-f763-mv98-7rv9",
+      "expires": "2027-03-31",
+      "reason": "Llega por la CLI de Prisma 7 (prisma > mysql2). MiClub usa solo PostgreSQL: ese driver no se carga. Ninguna versión estable de Prisma 7 la corrige. Revisar al evaluar Prisma 8."
+    }
+  ]
+}

@@ -1,5 +1,31 @@
 # 05 — Arquitectura
 
+## Arquitectura vigente (2026-12-27)
+
+```
+Navegador ──► web (nginx: SPA React) ──/api──► API (Express + Prisma, contenedor)
+                                               ├─ login propio (Better Auth, esquema auth)
+                                               ├─ permisos por persona y por club
+                                               ├─ worker de trabajos (cola en Postgres)
+                                               └─► PostgreSQL 16 con RLS
+                     jobs (misma imagen, opcional) ──► reconciliación programada
+Externos (opcionales): Mercado Pago · proveedor de IA · Sentry
+```
+
+| Pieza | Hoy (local, `docker compose`) | Destino (Azure, sin aprovisionar) |
+|---|---|---|
+| Web | nginx | Static Web Apps o contenedor ([ADR 0001](architecture/adr/0001-nube-demo-y-produccion.md)) |
+| API | contenedor | Container Apps, una copia en la demo |
+| Base | contenedor Postgres | Azure Database for PostgreSQL |
+| Trabajos | worker de la API y servicio `jobs` | worker de la API |
+| Login | Better Auth ([ADR 0002](architecture/adr/0002-autenticacion.md)) | igual |
+
+No se usan Vercel, Render ni Supabase. Módulos principales: `organizations`, `auth`, `memberships` (permisos),
+`people`, `sports` (disciplinas), `finance` (ledger, libreta, deudores), `payments`, `imports`, `ai`.
+
+**Lo que sigue es el análisis original** (agosto–septiembre de 2026). Los principios (multi-tenancy, dinero,
+fechas) siguen valiendo; el stack, el hosting y los nombres de carpetas, no.
+
 ## Multi-tenancy
 
 Tres modelos posibles:
@@ -241,7 +267,7 @@ Git. Ver [doc 10](10-entrega-academica.md).
 |---|---|---|
 | Tokens de MP de cada club | Acceso total a su cuenta de cobro | Cifrado en reposo con clave gestionada, jamás en logs, rotación de refresh token |
 | Link de pago público | Enumerable → exponés el padrón | Token opaco aleatorio (no id secuencial), expirable, sin datos personales en la URL |
-| Panel admin | Toma de cuenta del tesorero | 2FA disponible; obligatorio para el rol `owner` |
+| Panel admin | Toma de cuenta del tesorero | Límite de intentos y cookie `HttpOnly`. 2FA: no implementado; cuando exista, opcional (decisión del 27/12) |
 | Import CSV | Inyección de fórmulas, PII en logs | Sanitizar, no loguear contenido de filas |
 | Webhooks | Falsificación de pagos | Validación de firma obligatoria; sin firma válida, descarte |
 | Multi-tenant | Fuga entre clubes | RLS + test de aislamiento en CI |

@@ -1,0 +1,38 @@
+name: Auditoría de dependencias
+
+# Falla ante vulnerabilidades altas o críticas en las dependencias de producción de la app.
+# Las excepciones (puntuales y con vencimiento) están en .github/audit-exceptions.json.
+on:
+  push:
+    branches: [main, development]
+  pull_request:
+  # Los avisos nuevos aparecen sin que cambie el código. (Solo corre en la rama por defecto.)
+  schedule:
+    - cron: '0 12 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: audit-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  audit:
+    name: npm audit (producción)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+
+      - name: Probar el filtro de excepciones
+        run: node --test scripts/audit-prod.test.mjs
+
+      # Lee los package-lock: no hace falta instalar.
+      - name: Auditar backend y frontend
+        run: node scripts/audit-prod.mjs backend frontend
