@@ -1365,7 +1365,15 @@ familia y, en el celular, la lista «Qué debe». El color del club queda en el 
 - **Corregido por el dueño:** Inicio lleva dos números con nombres distintos, lo cobrado de la cuota del mes y la plata que entró en el mes; pagar desde la app es la acción principal del socio, y el pago en el club o por transferencia tiene que ser igual de cómodo; el DNI se muestra en Socios.
 - **Corregido sobre la maqueta:** el total de deudores estaba arriba y en la pestaña «Todas», quedó en la pestaña; quien solo debe un cargo sin mes no entraba en ninguna pestaña, y ahora aparece en «Otros cargos» para que la suma cierre.
 - **Descartado:** los diez casilleros de avance, los sellos, la miniatura de meses en la lista y la ficha al lado de la lista.
-- **Falta:** ajustar una por una las pantallas que solo heredaron los estilos nuevos, y las decisiones sobre el carnet.
+- **Falta:** ajustar una por una las pantallas que solo heredaron los estilos nuevos.
+
+**Ampliación (pago del socio y carnet)**
+- **Salida:** pago desde la app con el medio que conectó el club (AID-053), resultado acreditado, pendiente o rechazado, y recibo; pantalla «Medio de cobro»; datos para transferir por club (`transfer_details`); carnet por socio con su categoría deportiva.
+- **Regla:** «acreditado» lo dice solo la API, cuando el pago está en el ledger. Rechazado y pendiente salen de la dirección con la que vuelve el medio de cobro y no cambian nada.
+- **Datos para transferir:** los cambia solo el dueño porque definen a dónde va la plata; se valida el dígito verificador del CBU o CVU y cada cambio queda auditado con el valor anterior y el nuevo.
+- **Decidido por el dueño:** «al día» se mira por socio y no por familia; el carnet con deuda vale y avisa, salvo que el club elija lo contrario.
+- **Propuesto por la IA, a confirmar:** la deuda que es de la cuenta y no de una persona cuenta para el titular, que es el adulto de más edad. Sin ningún adulto conocido solo cuenta para quien está solo en la cuenta y no tiene fecha de nacimiento; si son varios, no marca a nadie.
+- **Corregido al probar:** abrir una ficha apenas se terminaba de escribir en el buscador devolvía a la lista.
 
 ---
 
