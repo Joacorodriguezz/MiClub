@@ -37,8 +37,10 @@ Lo que falta no se completó después: nadie puede reconstruir una revisión que
 
 **Numeración.** El log tuvo dos `AID-019` y dos `AID-023`. Quedó `AID-019` para el claim `exp` (se había
 anotado como «019 bis»), `AID-023` para la reversión de pagos y el ledger pasó a `AID-051`. Las entradas
-no están en orden numérico porque llegaron desde ramas distintas. No existe `AID-044`, `046`, `047` ni `048`
-en esta rama: pueden estar en ramas sin mergear.
+no están en orden numérico porque llegaron desde ramas distintas.
+
+**Entradas que llegan con otros PR.** `AID-045` y `046` vienen con el PR #40, `047` y `048` con el #43, `053`
+con los medios de cobro, `054` con las reglas de cobro y `055` con DNI y adelantos.
 
 ---
 
@@ -1350,7 +1352,9 @@ frontend, specs de e2e, schema ni el módulo de autenticación).
 **Salida de la IA**
 Permisos mínimos y acciones fijadas por SHA; `scripts/audit-prod.mjs` con excepciones por aviso y con
 vencimiento; workflow de Playwright contra el compose; servicio `jobs` (`node dist/scheduler.js`); modo demo
-explícito (`NODE_ENV=staging` + `MAIL_TRANSPORT=outbox` + `PAYMENTS_PROVIDER=fake`).
+explícito (`NODE_ENV=staging` + `MAIL_TRANSPORT=outbox` + `PAYMENTS_PROVIDER=fake`). Tras la revisión del PR:
+en modo demo el seed restablece las cuentas de demo y, con la API y los trabajos, se niega ante una base con
+clubes ajenos (marca en `auth.verification`, sin migración).
 
 **Validación y corrección humana**
 - **Aceptado:** pendiente de revisión humana del PR. Verificado por la IA con tests unitarios, el compose local
@@ -1359,7 +1363,8 @@ explícito (`NODE_ENV=staging` + `MAIL_TRANSPORT=outbox` + `PAYMENTS_PROVIDER=fa
   worker de la API ya la corría una vez por hora. El servicio nuevo sirve para cuando la API no está encendida
   o se quiere separar. Se evitó que un segundo compose pisara la imagen local (`BACKEND_IMAGE`).
 - **Descartado:** bajar el umbral de `npm audit`; forzar versiones con `overrides` para evitar las excepciones
-  (cambia dependencias y no se probó); permitir `outbox` o cobro simulado con `NODE_ENV=production`.
+  (cambia dependencias y no se probó); permitir `outbox` o cobro simulado con `NODE_ENV=production`; reconocer
+  la base de demo por el dominio del mail o el nombre de cada club (rechazaría los creados durante la demo).
 
 ---
 

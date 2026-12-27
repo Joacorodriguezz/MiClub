@@ -54,8 +54,8 @@ tener un sistema de socios: es la plata que no entra. Todo lo que van a ver son 
 ### 5:00 — Importar el padrón desde Excel (2 min) · `dueno.alerces`
 
 1. **El club → Importar socios** y subir `padron-ejemplo.csv`. Mostrar antes el archivo abierto: nombres en
-   una sola celda, mayúsculas mezcladas, un DNI con puntos, uno faltante, una fila de total.
-2. Mostrar qué entendió de cada columna, las familias que detectó y los avisos («Sin DNI»).
+   una sola celda, mayúsculas mezcladas, todas las filas con DNI, uno escrito con puntos, una fila de total.
+2. Mostrar qué entendió de cada columna, las familias que detectó y los avisos, si los hay.
 3. **Todavía no se guardó nada.** Confirmar **Importar 8 socios**.
 4. Frase clave: «la IA propone cómo leer la planilla; una persona confirma».
 
@@ -97,7 +97,9 @@ probar y esa semana.
 **Siete días antes (primera publicación)**
 - [ ] Saldo de créditos y alerta de presupuesto al mail del dueño.
 - [ ] Publicar en [modo demo](../infra/README.md#modo-demo-nube-con-datos-inventados): `NODE_ENV=staging`, outbox y cobro simulado; contraseña de demo nueva por entorno.
-- [ ] Base exclusiva de la demo. Migraciones, roles y carga de datos.
+- [ ] Base exclusiva de la demo (si tiene otros clubes, no arranca). Migraciones, roles y carga de datos.
+- [ ] Cambiar la contraseña de una cuenta de demo, volver a correr la carga (`node dist/seed/demo.js`) y comprobar
+      que se entra con la de `DEMO_PASSWORD`.
 - [ ] Recorrer el guion entero contra la dirección pública, también desde un celular.
 - [ ] Probar la restauración de la copia (se acepta perder hasta un día).
 
@@ -109,6 +111,8 @@ probar y esa semana.
 **El día**
 - [ ] Encender una hora antes y entrar con las dos cuentas (la primera respuesta puede tardar).
 - [ ] Datos recién cargados.
+- [ ] Volver a correr la carga: restablece la contraseña de las cuentas de demo y cierra sus sesiones, por si
+      un visitante las cambió. Entrar después.
 - [ ] Compose local ya levantado, en otra pestaña.
 
 **Después**

@@ -36,7 +36,11 @@ NODE_ENV=staging  MAIL_TRANSPORT=outbox  PAYMENTS_PROVIDER=fake
 - Sigue valiendo lo de producción: cookies `Secure` (hace falta HTTPS), `BETTER_AUTH_SECRET` fuerte y propio,
   `CORS_ORIGIN` obligatorio.
 - `NODE_ENV=production` **se niega a arrancar** con `outbox` o con cobro simulado, con test.
-- La base tiene que ser **solo para la demo**. No cargar datos reales.
+- La base tiene que ser **solo para la demo**. No cargar datos reales. La carga, la API y los trabajos **se
+  niegan** si la base tiene clubes que no son los del seed. La primera carga deja una marca en la base
+  (`auth.verification`, `miclub:demo-database`); desde ahí, los clubes creados durante la demo no molestan.
+- En modo demo, cada carga vuelve las cuentas de demo (solo esas) a `DEMO_PASSWORD` y cierra sus sesiones: si
+  un visitante cambia una contraseña, alcanza con correrla de nuevo (en el compose, `docker compose run --rm seed`).
 - La contraseña de las cuentas sale de `DEMO_PASSWORD`, que solo necesita el paso de carga
   (`node dist/seed/demo.js`), después de las migraciones y los roles.
 - Además: `DATABASE_URL`, `RUNTIME_DATABASE_URL`, `AUTH_DATABASE_URL`, `AUTH_BASE_URL`, `FRONTEND_URL`,
