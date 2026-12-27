@@ -29,54 +29,47 @@ del uso de IA.
 | Hito | Fecha | Entregable | Estado |
 |---|---|---|---|
 | Clase 1 | 24/08/2026 | One-Pager | ✅ [ONE-PAGER.md](../ONE-PAGER.md) |
-| Checkpoint 1 | 28/09/2026 | Definición de arquitectura, setup de infra, repo con actividad | ⬜ |
-| Checkpoint 2 | 09/11/2026 | Demo funcional desplegada, backend operativo, pruebas de integración | ⬜ |
-| Defensa final | 30/11/2026 | MVP en producción, presentación en vivo | ⬜ |
+| Checkpoint 1 | 28/09/2026 | Definición de arquitectura, setup de infra, repo con actividad | ⬜ Fecha pasada; ver abajo |
+| Checkpoint 2 | 09/11/2026 | Demo funcional desplegada, backend operativo, pruebas de integración | ⬜ Fecha pasada; sin despliegue |
+| Defensa final | 30/11/2026 | MVP en producción, presentación en vivo | ⬜ Fecha pasada; sin producción |
 
-**Estado del código al 2026-12-24.** Las casillas de abajo son de entrega: las marca el equipo
-cuando lo verificó desplegado. En el repositorio están implementados el padrón, el importador,
-la emisión, el ledger, OAuth, checkout, webhooks, reconciliación, IA-1, IA-2, panel, límite de
-pedidos y presupuesto de IA. **No** están hechos: la prueba en el sandbox de MP, el importador
-sobre un Excel real, las alertas, el despliegue de esta versión y el ensayo de defensa.
+El repo no registra cómo quedó cada hito ante la cátedra ni las fechas nuevas. Lo planificado es una
+muestra en **febrero de 2027** ([doc 14](14-propuestas-y-muestra.md)); confirmar con la cátedra.
 
-**Presupuesto real: 14 semanas.** Con equipo part-time, es el dato que manda sobre el
-alcance. Ver el recorte asumido al final del [doc 03](03-mvp.md).
+**Cómo leer las casillas (revisado el 2026-12-27).** Marcada = hay algo en el repo que lo prueba. Sin
+marcar = no está hecho, o no se puede verificar desde el repo. **Nada está desplegado.**
 
-### Checkpoint 1 — 28/09 (5 semanas)
+### Checkpoint 1
 
-Lo que tiene que estar funcionando, no descrito:
+- [ ] Diagrama de arquitectura cloud detallado y vigente. El del [checkpoint 01](architecture/01-cloud-checkpoint-01.md) es de la arquitectura anterior; el vigente, en [architecture/README](architecture/README.md), no está desplegado
+- [ ] Ambiente de nube creado y conectado. Azure no está aprovisionado (Bicep en el PR #33, borrador)
+- [x] Repositorio propio con actividad de los cuatro integrantes (`git shortlog -sn`). La distribución es muy despareja: la mayoría de los commits son de un integrante
+- [x] Schema inicial migrado (`backend/prisma/migrations/`)
+- [x] RLS con test de aislamiento en CI (`backend/src/infrastructure/database/tenant.integration.test.ts`, `backend/src/mvp.integration.test.ts`, `backend-ci.yml`; PR #7)
+- [x] Pipeline de GitHub Actions en verde (corridas de `development`, PR #39)
+- [ ] Tablero en uso. No se puede verificar desde el repo
+- [x] [AI-DECISIONS.md](../AI-DECISIONS.md) con entradas. Muchas sin revisión humana (ver su encabezado)
 
-- [ ] Diagrama de arquitectura cloud detallado (componentes, flujos, límites de tenant)
-- [ ] Proyecto Supabase y proyecto Vercel creados y conectados
-- [ ] Repositorio propio, con **actividad distribuida entre los integrantes**
-- [ ] Schema inicial migrado: clubes, usuarios, socios, cuentas, categorías, precios
-- [ ] RLS activo **con test de aislamiento multi-tenant corriendo en CI**
-- [ ] Pipeline de GitHub Actions en verde
-- [ ] Tablero de GitHub Projects poblado y en uso
-- [ ] `AI-DECISIONS.md` con entradas reales del período
+### Checkpoint 2
 
-> El riesgo de este checkpoint no es técnico: es llegar con un repo de tres commits.
-> La evaluación individual se hace sobre el historial.
-
-### Checkpoint 2 — 09/11 (6 semanas)
-
-- [ ] Padrón completo: socios, cuentas, grupos familiares, categorías y precios
-- [ ] **Importador inteligente (IA-1)** funcionando sobre un Excel real
-- [ ] Períodos y emisión idempotente de cargos
-- [ ] Ledger: cargos, pagos manuales, aplicación, saldo
-- [ ] OAuth de Mercado Pago y checkout en **sandbox**
-- [ ] Webhooks con validación de firma, deduplicación y job de reconciliación
-- [ ] Pruebas de integración del flujo de cobro completo
+- [x] Padrón: socios, cuentas familiares, categorías y precios (PR #17, #36)
+- [ ] Importador (IA-1) sobre un Excel **real** de un club. Implementado y probado con datos inventados (PR #17, #35)
+- [x] Períodos y emisión idempotente de cargos (PR #10, #23; `mvp.integration.test.ts`)
+- [x] Ledger: cargos, pagos manuales, aplicación y saldo (PR #10, #23)
+- [ ] OAuth y checkout en el **sandbox** de Mercado Pago. El código existe (PR #17); se probó solo con un proveedor simulado
+- [x] Webhooks con firma, deduplicación y reconciliación, contra el proveedor simulado (PR #17; `mvp.integration.test.ts`)
+- [x] Pruebas de integración del flujo de cobro, con proveedor simulado (`mvp.integration.test.ts`)
 - [ ] Desplegado y accesible por URL
 
-### Defensa final — 30/11 (3 semanas)
+### Defensa final
 
-- [ ] **Conciliación semántica (IA-2)**
-- [ ] Panel de morosos y métricas
-- [ ] Observabilidad: logs centralizados, métricas, alertas
-- [ ] Endurecimiento: rate limiting, manejo de errores, presupuesto de IA
-- [ ] Datos de demostración cargados y guion de demo ensayado
-- [ ] Ensayo de defensa con preguntas cruzadas entre integrantes
+- [ ] Conciliación semántica (IA-2) evaluada con un modelo real. Implementada (PR #17, #35); la comparación de modelos no se corrió (AID-036)
+- [x] Deudores, libreta e inicio del club en la API (PR #39). La pantalla nueva está en el PR #40, sin mergear
+- [ ] Observabilidad: hay logs estructurados (`infrastructure/logging/`) y Sentry opcional (PR #17 y anteriores); no hay métricas ni alertas
+- [x] Endurecimiento: límite de intentos y de pedidos, manejo de errores y presupuesto de IA (PR #24, #37; `modules/ai/limits.ts`)
+- [x] Datos de demostración (`backend/src/seed/demo.ts`) y [guion](14-propuestas-y-muestra.md)
+- [ ] Guion ensayado
+- [ ] Ensayo de defensa con preguntas cruzadas
 
 ## División de trabajo
 
@@ -134,6 +127,11 @@ Ramas: `tipo/modulo-descripcion-corta` → `feat/socios-importador-csv`.
 **Nadie mergea su propio PR.** Revisión cruzada obligatoria: además de calidad, es el
 mecanismo de conocimiento compartido que hace posible defender módulos ajenos.
 
+> **Cómo se está cumpliendo (2026-12-27).** Los PR #1 a #16 tienen en general revisión o merge de otra
+> persona. **Del #17 al #39 los mergeados los integró su propio autor sin revisión de otra persona** (algunos
+> con revisión de un asistente de IA, anotada en AI-DECISIONS). Las ramas `main` y `development` no tienen
+> protección. Hay que decirlo si la cátedra pregunta, y corregirlo antes de la defensa.
+
 Plantilla sugerida (`.github/pull_request_template.md`):
 
 ```markdown
@@ -172,23 +170,23 @@ revisión" fuerza a revisar los PRs de los demás antes de tomar trabajo nuevo.
 
 ## CI/CD
 
-GitHub Actions, en cada push y cada PR:
+GitHub Actions (`.github/workflows/`), con permisos de solo lectura y acciones fijadas por SHA:
 
-1. Lint y formato
-2. Typecheck
-3. Tests unitarios
-4. **Test de aislamiento multi-tenant** — intenta leer datos del club B con contexto
-   del club A y espera cero filas. Bloqueante.
-5. Build
+| Workflow | Qué hace |
+|---|---|
+| `backend-ci.yml` | Lint, schema, typecheck, build, tests, migraciones en base efímera, drift, **aislamiento multi-tenant** e integración, imagen Docker |
+| `frontend-ci.yml` | Lint, tests y build |
+| `e2e.yml` | Levanta el compose y corre Playwright; sube capturas y trazas si falla |
+| `audit.yml` | `npm audit` de producción; falla con avisos altos fuera de [las excepciones](../.github/audit-exceptions.json) |
 
-En PR: preview deployment de Vercel. En merge a `main`: despliegue a producción.
+**No hay despliegue continuo** todavía: ningún workflow publica nada. El destino es Azure
+([ADR 0001](architecture/adr/0001-nube-demo-y-produccion.md)).
 
-Migraciones versionadas en el repo y aplicadas por el pipeline. Nunca a mano contra
-la base de producción.
+Migraciones versionadas en el repo y aplicadas por comando, nunca a mano sobre la base.
 
 ## Observabilidad
 
-Lo que se instrumenta desde el Checkpoint 1, no al final:
+Objetivo. Hoy están los logs estructurados, Sentry opcional y `/health` y `/ready`; las métricas y las alertas, no.
 
 - **Logs estructurados** con `club_id` en cada línea. **Nunca** datos personales,
   tokens de Mercado Pago ni contenido de archivos importados.
@@ -204,12 +202,14 @@ pregunta segura en la defensa.
 
 ## Preparación de la defensa
 
+Respuestas cortas en el [doc 14](14-propuestas-y-muestra.md#preguntas-probables-de-la-cátedra).
+
 La evaluación es individual y se centra en la **capacidad de defender las decisiones**.
 Preguntas probables y dónde está la respuesta:
 
 | Pregunta | Respuesta en |
 |---|---|
-| ¿Por qué Supabase y no RDS? ¿Por qué Vercel y no Lambda? | [05](05-arquitectura.md), sección Stack |
+| ¿Por qué Azure y contenedores? ¿Por qué login propio? | [ADR 0001](architecture/adr/0001-nube-demo-y-produccion.md), [ADR 0002](architecture/adr/0002-autenticacion.md) |
 | ¿Cómo garantizan que un club no vea datos de otro? | [05](05-arquitectura.md), RLS + test en CI |
 | ¿Qué pasa si Mercado Pago no envía el webhook? | [04](04-pagos-y-mercadopago.md), reconciliación |
 | ¿Por qué no guardan el saldo del socio en una columna? | [02](02-glosario-y-dominio.md), el ledger |
@@ -220,5 +220,5 @@ Preguntas probables y dónde está la respuesta:
 | ¿Cómo escala si entran 200 clubes? | [05](05-arquitectura.md) |
 | ¿Qué haría fracasar el producto? | [01](01-vision-y-negocio.md), riesgos |
 
-**Ensayo obligatorio antes del 30/11:** cada integrante responde tres preguntas sobre
+**Ensayo obligatorio antes de la defensa:** cada integrante responde tres preguntas sobre
 un módulo que **no** es el suyo. Si no puede, todavía no está listo.

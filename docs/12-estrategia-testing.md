@@ -1,7 +1,18 @@
 # 12 — Estrategia de testing
 
 **Fecha:** 2026-12-26 · **Base:** `development` @ `8aa43e3`
-**Estado:** propuesta para discusión del equipo. Ningún test de esta estrategia está escrito todavía.
+**Estado:** propuesta para discusión del equipo, escrita antes de integrar el MVP.
+
+> **Qué hay hoy (2026-12-27).** Lo que sigue a esta nota describe el repo del 26/12: donde dice que no hay
+> pagos online, que la sesión es de Supabase o que hay previews de Vercel, ya no vale.
+>
+> | Capa | Hoy |
+> |---|---|
+> | Unit | Vitest en el backend, `node:test` en el frontend; en cada PR |
+> | Integración con Postgres | RLS, permisos, ledger, webhooks con proveedor simulado, login propio; en cada PR (`backend-ci.yml`) |
+> | E2E | Playwright a 390 px contra `docker compose`, en CI (`e2e.yml`) |
+> | Dependencias | `npm audit` de producción (`audit.yml`) |
+> | Property-based, contrato de API, carga, DAST | No implementados |
 
 > **Cómo se escribió este documento.** Se hizo leyendo el código, los tests, los workflows de CI y el
 > doc 11 (`docs/11-traspaso-revision-development.md`, que no está en `development`: vive en el commit

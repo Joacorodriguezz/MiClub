@@ -77,10 +77,22 @@ Si cualquiera de esos nueve pasos requiere intervención nuestra, el MVP no est�
 | Contabilidad, reservas de cancha, escuelitas, buffet | No es un ERP |
 | Multi-moneda / otros países | Argentina y ARS |
 
+## Cambios al alcance después de cerrarlo (al 2026-12-27)
+
+Lo de arriba es el alcance original. Hoy además:
+
+- **El socio tiene login propio** y ve sus cuotas y las de las personas a su cargo (el link sin login sigue).
+- **Permisos por persona:** el dueño decide qué puede hacer cada integrante del equipo (reemplaza `owner`/`admin`).
+- **Disciplinas,** ligas, categorías por edad, precios, descuentos y becas.
+- **Libreta:** qué meses debe cada socio, deudores por familia, avisos y promesas de pago (API; la pantalla, en el PR #40).
+
+El registro lo hace hoy una persona invitada o con cuenta de demo: no hay alta pública de usuarios.
+
 ## Criterios de aceptación
 
 Cada uno es verificable, no opinable. Marcado = lo prueba un test automatizado
-(`backend/src/mvp.integration.test.ts` y `ledger.integration.test.ts`). Al 2026-12-24:
+(`backend/src/mvp.integration.test.ts` y `ledger.integration.test.ts`). Al 2026-12-27, con un proveedor de
+pagos simulado:
 
 - [x] Importar un CSV de 500 socios con datos sucios (DNI faltante, mails repetidos,
       nombres en una sola columna) termina con un padrón usable y un reporte claro de descartes.
