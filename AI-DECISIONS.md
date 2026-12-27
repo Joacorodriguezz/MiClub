@@ -1317,6 +1317,26 @@ Claude Code (Sonnet), un agente revisor y el agente autor cerrando los puntos.
 
 ---
 
+## AID-045 · La libreta como interfaz de MiClub (pasos 1 a 3)
+
+**Fecha:** 2026-12-27 · **Responsable:** Joaquín (dirección elegida por el dueño del proyecto)
+
+**Problema abordado**
+La interfaz era un panel genérico: no mostraba qué meses debe cada socio, no escalaba a un club de 1.500 personas y el socio no tenía recibos ni carnet.
+
+**Prompt / Herramienta**
+Claude Code (Opus). Primero tres direcciones prototipadas; elegida la B2 («La libreta»), la instrucción fue implementarla sobre datos reales, celular primero, sin métricas en fila ni tarjetas apiladas, y mostrando cada acción solo a quien tiene permiso.
+
+**Salida de la IA**
+Base visual nueva con uno o dos colores por club, inicio del club, deudores por familia con filtros y selección, ficha con libreta, avisos de a uno, promesas, y para el socio inicio, pago, recibos y carnet con QR. En el backend: segundo color del club, código opaco del carnet, total por integrante en la libreta y un seed de 1.800 socios.
+
+**Validación y corrección humana**
+- **Aceptado:** la dirección B2, elegida por el dueño. La implementación está pendiente de su revisión en el PR.
+- **Corregido:** al probar en el navegador aparecieron dos filtros seguidos que se pisaban, el sello animado que ensanchaba la página y un cierre de sesión que se daba por hecho antes de que respondiera el servidor (con una navegación enseguida, la cookie seguía viva). Cada uno quedó con su recorrido e2e.
+- **Descartado:** sumar la deuda en el navegador (la calcula la API), marcar la deuda en rojo (hay clubes rojos) y poner datos del socio en el QR. Qué muestra la verificación del carnet queda sin construir hasta que el dueño lo defina.
+
+---
+
 ## Plantilla para nuevas entradas
 
 ```markdown
