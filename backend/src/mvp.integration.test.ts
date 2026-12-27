@@ -440,6 +440,8 @@ describe('conciliación de transferencias', () => {
     const transfer = await add('TRANSF DE RUIZ', 'T1');
     expect(transfer.suggestion).toMatchObject({ source: 'ai', confidence: 'high' });
     const { accountId } = transfer.suggestion;
+    // Con los nombres de pila, para distinguir dos familias con el mismo apellido.
+    expect(transfer.suggestion.candidates[0].members.length).toBeGreaterThan(0);
     // Sugerir no mueve plata.
     expect(await db.payment.count({ where: { organizationId: orgA, method: 'TRANSFER' } })).toBe(0);
     await ok(club.post(`/transfers/${transfer.id}/confirm`, { accountId }));

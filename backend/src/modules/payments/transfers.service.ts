@@ -75,10 +75,21 @@ export async function listTransfers(tx: TenantTransaction, organizationId: strin
   const rows = await tx.transfer.findMany({
     where: { organizationId, status: 'PENDING' }, orderBy: [{ occurredOn: 'desc' }, { createdAt: 'desc' }], take: 200,
   });
-  return rows.map((t) => ({
-    id: t.id, description: t.description, amountCents: t.amountCents, occurredOn: formatDateOnly(t.occurredOn),
-    suggestion: t.suggestion,
-  }));
+  // Puede haber tres «Familia Gómez»: sin los nombres de pila no se sabe cuál es cuál.
+  const suggestionOf = (t: (typeof rows)[number]) => t.suggestion as Suggestion | null;
+  const accountIds = [...new Set(rows.flatMap((t) => suggestionOf(t)?.candidates.map((c) => c.accountId) ?? []))];
+  const people = await tx.person.findMany({
+    where: { organizationId, accountId: { in: accountIds }, status: { not: 'INACTIVE' } },
+    orderBy: [{ birthDate: { sort: 'asc', nulls: 'last' } }, { firstName: 'asc' }], select: { accountId: true, firstName: true },
+  });
+  const membersOf = (accountId: string) => people.filter((p) => p.accountId === accountId).map((p) => p.firstName);
+  return rows.map((t) => {
+    const suggestion = suggestionOf(t);
+    return {
+      id: t.id, description: t.description, amountCents: t.amountCents, occurredOn: formatDateOnly(t.occurredOn),
+      suggestion: suggestion && { ...suggestion, candidates: suggestion.candidates.map((c) => ({ ...c, members: membersOf(c.accountId) })) },
+    };
+  });
 }
 
 async function lockPending(tx: TenantTransaction, organizationId: string, id: string) {

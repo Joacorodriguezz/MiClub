@@ -1394,6 +1394,12 @@ familia y, en el celular, la lista «Qué debe». El color del club queda en el 
 - **Deuda de la cuenta que no es de una persona:** cuenta para quien figura como titular (el vínculo «Es el titular» de su acceso) y, si no hay, para el adulto de más edad. Un menor nunca carga con ella, aunque figure como titular, porque es la opción que viene elegida al invitar. Si no se puede saber, no marca a nadie y quien verifica el carnet lee «La familia tiene un cargo sin pagar».
 - **Corregido al probar:** abrir una ficha apenas se terminaba de escribir en el buscador devolvía a la lista.
 
+**Ampliación (gestión del club en tablas)**
+- **Salida:** Cuotas, Transferencias, Disciplinas, Tipos de socio, Descuentos y becas, Equipo, Actividad e Importar en tablas; en el celular cada fila se reacomoda. `GET /billing-periods` suma emitido, cobrado y falta por mes desde el ledger.
+- **«Emitir las que faltan» solo si faltan:** se calcula con el mismo plan que usa la emisión, para los últimos 12 meses emitidos, en un pedido aparte (`GET /billing-periods/incomplete`) porque recorre el padrón mes por mes.
+- **Descartado:** los pasos numerados y el ícono del importador, y las transferencias en bloques con todas las opciones abiertas: ahora se elige de a una.
+- **Corregido al probar:** las cuentas sugeridas para una transferencia no se distinguían entre familias con el mismo apellido, y sin sugerencia no se podía identificar a mano.
+
 ---
 
 ## AID-053 · Medios de cobro intercambiables y pago simulado completo

@@ -76,7 +76,7 @@ function Identify({ transfer: t, saved }: { transfer: Transfer; saved: (text: st
   const [remember, setRemember] = useState(true);
   const { run, busy, error } = useAction();
   const accountId = picked ?? s?.accountId ?? null;
-  const options = [...(s?.candidates ?? []).map((c) => ({ id: c.accountId, name: c.name, detail: c.exactDebt ? 'Debe exactamente ese importe' : `Debe ${pesos(c.debtCents)}` })),
+  const options = [...(s?.candidates ?? []).map((c) => ({ id: c.accountId, name: c.name, detail: [c.members.join(', '), c.exactDebt ? 'Debe exactamente ese importe' : c.debtCents > 0 ? `Debe ${pesos(c.debtCents)}` : 'No debe nada'].filter(Boolean).join('. ') })),
     ...(other ? [{ ...other, detail: 'La elegiste vos' }] : [])];
   const chosen = options.find((o) => o.id === accountId);
   const send = (action: string, text: string, body?: unknown) => void run(async () => {
@@ -126,7 +126,7 @@ function AccountPicker({ label, onPick }: { label: string; onPick: (account: { i
         <div className="results">
           {query.data.accounts.length === 0 && <span className="muted" role="status">Sin resultados.</span>}
           {query.data.accounts.map((a) => (
-            <button key={a.id} type="button" className="secondary" onClick={() => { onPick({ id: a.id, name: a.name }); setSearch(''); }}>{a.name}</button>
+            <button key={a.id} type="button" className="secondary" onClick={() => { onPick({ id: a.id, name: a.name }); setSearch(''); }}><span>{a.name}<small>{a.peopleNames}</small></span></button>
           ))}
         </div>
       )}

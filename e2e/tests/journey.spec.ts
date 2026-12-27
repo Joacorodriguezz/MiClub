@@ -610,6 +610,32 @@ test.describe('club grande', () => {
     await expect.poll(() => entries.count()).toBeGreaterThan(30);
   });
 
+  test('dice de quién es una transferencia, sin confundir familias con el mismo apellido', async ({ page }) => {
+    await login(page, BIG_OWNER);
+    await expect(page.getByRole('heading', { name: 'Pendientes' })).toBeVisible();
+    await page.goto('/transferencias');
+    const dialog = page.getByRole('dialog');
+    const description = `TRANSF DE GOMEZ LUIS ${Date.now()}`;
+    await page.getByRole('button', { name: 'Cargar transferencias' }).click();
+    await dialog.getByLabel('Movimientos').fill(`05/08/2026; ${description}; 1.234,00`);
+    await dialog.getByRole('button', { name: 'Cargar 1 transferencia' }).click();
+    const row = page.getByRole('row').filter({ hasText: description });
+    await expect(row).toContainText('hay que elegir', { timeout: 20_000 });
+    await expectNoHorizontalScroll(page);
+    await row.getByRole('button').click();
+    await expect(dialog.getByRole('radio', { name: /Gómez/ }).first()).toBeVisible();
+    await expect(dialog.getByRole('button', { name: 'Elegí una cuenta' })).toBeDisabled();
+    // No se registra nada: la demo queda como estaba.
+    await dialog.getByRole('button', { name: 'No es de un socio' }).click();
+    await expect(row).toHaveCount(0);
+
+    // Cada mes dice cuánto se emitió, cuánto se cobró y cuánto falta. Ninguno ofrece completar lo que está completo.
+    await page.goto('/cuotas');
+    await expect(page.getByRole('row').nth(1)).toContainText(/Falta \$/);
+    await expect(page.getByRole('button', { name: /^Emitir/ })).toHaveCount(0);
+    await expectNoHorizontalScroll(page);
+  });
+
   test('en la ficha registra un pago, lo revierte y anota una promesa', async ({ page }) => {
     await login(page, BIG_OWNER);
     await expect(page.getByRole('heading', { name: 'Pendientes' })).toBeVisible();

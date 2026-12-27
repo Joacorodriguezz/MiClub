@@ -102,7 +102,7 @@ export interface Transfer {
   id: string; description: string; amountCents: number; occurredOn: string;
   suggestion: {
     source: 'alias' | 'ai' | 'rules' | 'manual'; accountId: string | null; confidence: 'high' | 'medium' | 'low' | null;
-    reason: string; candidates: { accountId: string; name: string; debtCents: number; exactDebt: boolean }[];
+    reason: string; candidates: { accountId: string; name: string; members: string[]; debtCents: number; exactDebt: boolean }[];
   } | null;
 }
 export interface ImportPlan {
