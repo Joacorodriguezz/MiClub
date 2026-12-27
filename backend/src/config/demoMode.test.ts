@@ -45,7 +45,7 @@ describe('modo demo', () => {
     expect(() => assertNotProduction({ ...demo, MAIL_TRANSPORT: undefined })).toThrow();
   });
 
-  it('los jobs tampoco corren con cobro simulado en producción', () => {
+  it('los jobs tampoco corren con cobro simulado en producciÃ³n', () => {
     expect(() => assertPaymentsAllowed({ ...demo, NODE_ENV: 'production' })).toThrow(/PAYMENTS_PROVIDER/);
     expect(() => assertPaymentsAllowed(demo)).not.toThrow();
     expect(() => assertPaymentsAllowed({ NODE_ENV: 'development', PAYMENTS_PROVIDER: 'fake' })).not.toThrow();

@@ -17,6 +17,6 @@ export function isDemoMode(env: NodeJS.ProcessEnv = process.env): boolean {
 /** Para los procesos sin servidor HTTP (jobs): el cobro simulado solo en desarrollo, test o modo demo. */
 export function assertPaymentsAllowed(env: NodeJS.ProcessEnv = process.env): void {
   if (env.PAYMENTS_PROVIDER?.trim().toLowerCase() === 'fake' && isProductionLike(env) && !isDemoMode(env)) {
-    throw new Error('PAYMENTS_PROVIDER=fake no puede usarse en producción.');
+    throw new Error('PAYMENTS_PROVIDER=fake no puede usarse en producciÃ³n.');
   }
 }
