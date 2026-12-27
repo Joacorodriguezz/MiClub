@@ -491,7 +491,8 @@ describe('cuenta del socio', () => {
     ]);
     for (const res of refused) {
       expect(res.status).toBe(404);
-      expect(res.body).toEqual({ error: 'Este carnet no corresponde a un socio de tu club' });
+      // `stack` solo viaja fuera de producción.
+      expect({ ...res.body, stack: undefined }).toEqual({ error: 'Este carnet no corresponde a un socio de tu club' });
     }
     expect((await as(null, clubA.id).get(`/cards/${code}`)).status).toBe(401);
   });

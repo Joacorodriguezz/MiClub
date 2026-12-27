@@ -1317,7 +1317,7 @@ Claude Code (Sonnet), un agente revisor y el agente autor cerrando los puntos.
 
 ---
 
-## AID-045 · La libreta como interfaz de MiClub (pasos 1 a 3)
+## AID-045 · La libreta como interfaz de MiClub (pasos 1 a 4 y parte del 5)
 
 **Fecha:** 2026-12-27 · **Responsable:** Joaquín (dirección elegida por el dueño del proyecto)
 
@@ -1333,7 +1333,13 @@ Base visual nueva con uno o dos colores por club, inicio del club, deudores por 
 **Validación y corrección humana**
 - **Aceptado:** la dirección B2, elegida por el dueño. La implementación está pendiente de su revisión en el PR.
 - **Corregido:** al probar en el navegador aparecieron dos filtros seguidos que se pisaban, el sello animado que ensanchaba la página y un cierre de sesión que se daba por hecho antes de que respondiera el servidor (con una navegación enseguida, la cookie seguía viva). Cada uno quedó con su recorrido e2e.
-- **Descartado:** sumar la deuda en el navegador (la calcula la API), marcar la deuda en rojo (hay clubes rojos) y poner datos del socio en el QR. Qué muestra la verificación del carnet queda sin construir hasta que el dueño lo defina.
+- **Descartado:** sumar la deuda en el navegador (la calcula la API), marcar la deuda en rojo (hay clubes rojos) y poner datos del socio en el QR.
+
+**Ampliación (paso 4 y verificación del carnet)**
+- **Salida:** pantallas de disciplinas, categorías por edad, precios, descuentos y becas; actividad en castellano y por tramos; `GET /cards/:code` y su pantalla `/c/<código>`.
+- **Decidido por el dueño:** el carnet lo verifica cualquiera del equipo, sin permiso puntual (`staff`), y solo muestra nombre, tipo de socio y si está al día.
+- **Corregido:** la primera versión respondía 500 a quien no es del equipo y 404 a un código inexistente, así que se distinguían; lo detectó el test de integración. Ahora los dos casos salen por el mismo manejador.
+- **En revisión:** el dueño vio la app y pidió reorganizar la información, porque lo visual tapa los datos. El resto del paso 5 queda frenado hasta tener esa dirección.
 
 ---
 

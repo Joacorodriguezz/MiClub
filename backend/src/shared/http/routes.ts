@@ -2,7 +2,6 @@ import type { Request, RequestHandler, Response } from 'express';
 import { tenantGuard } from '../../modules/auth/tenant-guard';
 import { type Access, hasPermission, requireAccess, requirePermission } from '../../modules/memberships/access';
 import type { Permission } from '../../modules/memberships/permissions';
-import type { HttpError } from '../../modules/auth/errors';
 import type { SessionAuth } from '../types/session-auth';
 import { centsToNumber } from '../utils/money';
 import { asyncHandler } from './async-handler';
@@ -41,7 +40,7 @@ export function tenantRoute(
   auth: SessionAuth | undefined,
   access: Access,
   handler: (ctx: RouteContext) => Promise<unknown>,
-  options: { status?: number; outsider?: () => HttpError } = {},
+  options: { status?: number; outsider?: () => Error } = {},
 ): RequestHandler[] {
   return [
     tenantGuard(auth, options.outsider),

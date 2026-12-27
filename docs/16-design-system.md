@@ -61,6 +61,6 @@ Tipografía: **Chivo** (Omnibus-Type, licencia OFL), 400 a 900, servida por la a
 6. Los importes llegan en centavos enteros: `pesos()` y `parsePesos()` son la única conversión, y los totales los calcula
    la API.
 7. Preparar un aviso no es avisar: se anota recién al abrir WhatsApp.
-8. El QR del carnet lleva un código opaco. El carnet funciona aunque se deba.
+8. El QR del carnet abre `/c/<código>`, con un código opaco. El equipo del club ve nombre, tipo de socio y si está al día; cualquier otra persona, lo mismo que con un código inexistente. El carnet funciona aunque se deba.
 9. Un color o tamaño nuevo entra como token. Si depende del club, se calcula en `theme.ts` con su test.
 10. Roles en castellano (`features/organizations/roles.ts`); ADMIN no equivale a tesorero.

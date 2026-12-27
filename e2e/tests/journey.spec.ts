@@ -352,6 +352,7 @@ test('un club nuevo se arma de cero: precios, disciplina, planilla, inscripción
 
 test('el QR del carnet: sin sesión pide ingresar y vuelve; el equipo ve si está al día y un socio no ve nada', async ({ page, browser }) => {
   await login(page, FAMILY);
+  await expect(page).toHaveURL(/\/socio$/);
   const cards = page.waitForResponse((r) => r.url().includes('/me/cards') && r.ok());
   await page.goto('/socio/carnet');
   const [card] = ((await (await cards).json()) as { cards: { code: string; firstName: string; lastName: string }[] }).cards;
