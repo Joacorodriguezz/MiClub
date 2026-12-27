@@ -58,6 +58,42 @@ Identidad propia de MiClub, dentro de la API (Better Auth 1.7.32, fijada). Ver e
 - Las queries del request pasan por `req.withTenant` (cliente de `RUNTIME_DATABASE_URL`, rol sin `SUPERUSER` ni `BYPASSRLS`).
 - `GET /session` devuelve `{ organizationId, role }`. No devuelve email.
 
+## Segundo factor (TOTP)
+
+**Opcional para cualquier cuenta, también para los OWNER** (no hay forma de exigirlo). Plugin `twoFactor`
+de Better Auth: código de 6 dígitos cada 30 s y 10 códigos de recuperación de un solo uso. Sin códigos por
+mail ni SMS. El secreto y los códigos se guardan **cifrados** (`auth."twoFactor"`).
+
+### Endpoints (para armar la pantalla)
+
+Todos bajo `/api/auth`, mismo origen, con las cookies del navegador; los `POST` llevan JSON. Las respuestas
+nunca traen el token de sesión.
+
+| Pedido | Cuerpo | Respuesta |
+|---|---|---|
+| `GET /get-session` | | `user.twoFactorEnabled` dice si está activo |
+| `POST /two-factor/enable` (con sesión) | `{ password }` | `{ totpURI, backupCodes }`. Mostrar el QR de `totpURI` y los códigos **una vez**. Todavía no queda activo |
+| `POST /two-factor/verify-totp` (con sesión, para activar) | `{ code }` | `200`: activo. Cambia la cookie de sesión (pedir otro JWT en `/token`) y **cierra las demás sesiones** |
+| `POST /sign-in/email` con 2FA activo | `{ email, password }` | `{ twoFactorRedirect: true, twoFactorMethods: ["totp"] }`, **sin sesión**; deja una cookie de desafío (10 min) |
+| `POST /two-factor/verify-totp` (sin sesión) | `{ code, trustDevice? }` | `200` y cookie de sesión. `trustDevice: true` no vuelve a pedir el código en ese navegador por 30 días |
+| `POST /two-factor/verify-backup-code` | `{ code, trustDevice? }` | Igual; el código queda gastado |
+| `POST /two-factor/generate-backup-codes` (con sesión) | `{ password }` | `{ backupCodes }` nuevos; los anteriores dejan de servir |
+| `POST /two-factor/get-totp-uri` (con sesión) | `{ password }` | `{ totpURI }` |
+| `POST /two-factor/disable` (con sesión) | `{ password }` | `200`: borra el secreto y cierra las demás sesiones |
+
+Errores del segundo paso: `401` código incorrecto (`INVALID_CODE`, `INVALID_BACKUP_CODE`) o desafío
+vencido (`INVALID_TWO_FACTOR_COOKIE`: volver a pedir la contraseña); `400`
+`TOO_MANY_ATTEMPTS_REQUEST_NEW_CODE` (5 códigos malos: volver a ingresar); `429` cuenta frenada 15 minutos
+(10 fallas seguidas) o más de 30 pedidos por minuto desde la IP.
+
+### Reglas
+
+- La contraseña sola no crea sesión, no da JWT y no anota la IP ni el dispositivo como conocidos (`auth.trusted_login`).
+- Cambiar o recuperar la contraseña, activar y desactivar olvidan los dispositivos de confianza.
+- Recuperar la contraseña **no** saltea el segundo paso. Quien pierde el teléfono y los códigos necesita que
+  quien administra la base borre su fila de `auth."twoFactor"` y ponga `twoFactorEnabled = false` (no hay pantalla).
+- Límite conocido: la librería no impide reusar un código TOTP dentro de su ventana (~90 s).
+
 ## Rotar `BETTER_AUTH_SECRET`
 
 El secreto cifra la clave privada de firma de los JWT (`auth.jwks`) y firma la cookie de sesión. Si se cambia sin más, la API no puede
@@ -75,12 +111,15 @@ descifrar la clave guardada y **no emite ningún token**. Better Auth admite var
 3. **Reemplazar la clave guardada:** `DELETE FROM auth.jwks;` (con el rol dueño). La próxima emisión genera una clave nueva ya cifrada como `$ba$2$…`. Los JWT en
    vuelo (5 minutos) dejan de verificar; el navegador pide uno nuevo con su cookie sin que nadie lo note.
    Comprobación: `SELECT left("privateKey", 8) FROM auth.jwks;` debe mostrar `"$ba$2$`.
-4. **Retirar el viejo**, recién ahora:
+4. **Volver a cifrar el segundo factor:** `npm run auth:reencrypt` (con las mismas variables del paso 2). Pasa los
+   secretos TOTP y los códigos de recuperación a la versión nueva. Sin este paso, al retirar el viejo quienes tienen
+   2FA **no pueden ingresar**.
+5. **Retirar el viejo**, recién ahora:
    ```
    BETTER_AUTH_SECRET=<NUEVO>
    BETTER_AUTH_SECRETS="2:<NUEVO>"
    ```
    Retirarlo **antes** del paso 3 rompe la emisión de tokens (lo prueba el test): ahí se vuelve al paso 2 y se sigue.
-5. Guardar el nuevo en el gestor de secretos de la nube (en Azure, el secreto de la Container App / Key Vault) y borrar el viejo de ahí y del historial de la terminal.
+6. Guardar el nuevo en el gestor de secretos de la nube (en Azure, el secreto de la Container App / Key Vault) y borrar el viejo de ahí y del historial de la terminal.
 
-No hay otros datos cifrados con este secreto: las claves de cada club para Mercado Pago usan `APP_ENCRYPTION_KEY`, que se rota aparte.
+Además de la clave de firma y las cookies, solo el segundo factor está cifrado con este secreto: las claves de cada club para Mercado Pago usan `APP_ENCRYPTION_KEY`, que se rota aparte.

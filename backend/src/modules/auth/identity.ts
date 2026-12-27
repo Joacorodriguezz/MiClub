@@ -1,11 +1,12 @@
-import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import type { RequestHandler } from 'express';
 import { createLocalJWKSet, errors as joseErrors, type JSONWebKeySet, type JWTVerifyGetKey } from 'jose';
 import { Pool } from 'pg';
 import { betterAuth } from 'better-auth';
 import { APIError, createAuthMiddleware } from 'better-auth/api';
 import { toNodeHandler } from 'better-auth/node';
-import { admin, jwt } from 'better-auth/plugins';
+import { admin, jwt, twoFactor } from 'better-auth/plugins';
+import { symmetricDecrypt, symmetricEncrypt } from 'better-auth/crypto';
 import type { AuthEnv } from '../../config/auth';
 import { isProductionLike } from '../../config/environment';
 import { readPoolSettings } from '../../infrastructure/database/pool';
@@ -16,6 +17,7 @@ import type { IdentityPort } from '../../shared/types/identity';
 import { CLIENT_IP_HEADER, stampClientIp } from './clientIp';
 import { AUTH_BASE_PATH, JWT_AUDIENCE, JWT_LIFETIME } from './identityConstants';
 import { PASSWORD_MAX, PASSWORD_MIN, passwordProblem } from './password';
+import { newDeviceId, sessionRules } from './twoFactorSession';
 
 export { AUTH_BASE_PATH, JWT_AUDIENCE, JWT_LIFETIME };
 
@@ -53,6 +55,9 @@ export interface IdentityLimits {
   /** Mails de recuperación por cuenta: pasado el tope sale a lo sumo uno por minuto, no cero. */
   resetPerAccount: Limit;
   resetPerIp: Limit;
+  /** Pedidos a `/api/auth/two-factor/*` por IP. Además, la librería corta cada desafío a los 5 códigos malos y
+   * bloquea la cuenta 15 minutos a los 10 seguidos (solo llega acá quien ya puso bien la contraseña). */
+  twoFactorPerIp: Limit;
 }
 
 export const DEFAULT_LIMITS: IdentityLimits = {
@@ -65,7 +70,11 @@ export const DEFAULT_LIMITS: IdentityLimits = {
   resetPerAccountAndIp: { window: 3600, max: 5 },
   resetPerAccount: { window: 3600, max: 20 },
   resetPerIp: { window: 60, max: 5 },
+  twoFactorPerIp: { window: 60, max: 30 },
 };
+
+/** Cuánto dura un dispositivo marcado como de confianza para el segundo paso (se renueva al usarlo). */
+const TRUSTED_SECOND_FACTOR_SECONDS = 30 * 24 * 3600;
 
 /** `AUTH_SIGNIN_PER_IP_MAX`: fallas por IP en 10 minutos (por defecto 100). Subirla abre la puerta a probar más cuentas por IP. */
 export function readLimitOverrides(env: NodeJS.ProcessEnv = process.env): Partial<IdentityLimits> {
@@ -89,6 +98,11 @@ export interface Identity extends IdentityPort {
    * crece con cada IP y cada mail que alguna vez falló. Devuelve cuántos contadores borró.
    */
   purgeAttempts(): Promise<number>;
+  /**
+   * Rotación del secreto: vuelve a cifrar con la versión vigente los secretos TOTP y los códigos de
+   * recuperación guardados. Devuelve cuántas cuentas cambió. Ver el README del módulo.
+   */
+  reencryptTwoFactor(): Promise<number>;
   /** Corre `purgeAttempts` ahora y cada `everyMs` (10 minutos por defecto). `close()` lo detiene. */
   startCleanup(everyMs?: number): void;
   /** Solo tests y el seed. */
@@ -275,6 +289,26 @@ export function createIdentity({ env, limits: overrides, mailer: makeMailer, sec
   const emailOf = (body: Record<string, unknown>) => (typeof body.email === 'string' ? body.email.trim().toLowerCase() : '');
   const ipOf = (request?: Request) => request?.headers.get(CLIENT_IP_HEADER) ?? 'unknown';
 
+  const revokeTrustedDevices = async (userId: string): Promise<void> => {
+    await pool.query("DELETE FROM auth.verification WHERE value = $1 AND identifier LIKE 'trust-device-%'", [userId]);
+  };
+  const rules = sessionRules({
+    revokeTrustedDevices,
+    revokeOtherSessions: async (userId, keepSessionId) => {
+      await pool.query('DELETE FROM auth.session WHERE "userId" = $1 AND id <> $2', [userId, keepSessionId]);
+    },
+    // Un ingreso completo (con segundo paso, si lo tiene) deja anotada la IP y el dispositivo: a quien ya entró desde ahí
+    // no se lo deja afuera ni se le gasta el tope por IP cuando se equivoca. Se guarda el hash, no la IP.
+    rememberLogin: async (context, email) => {
+      const ctx = context as { request?: Request; getCookie(name: string): string | null; setCookie(name: string, value: string, options: object): void };
+      const device = readDevice(ctx) ?? newDeviceId();
+      await rememberLogin(sha(email), sha(ipOf(ctx.request)), device);
+      ctx.setCookie(DEVICE_COOKIE, signDevice(device), {
+        httpOnly: true, sameSite: 'lax', secure: useSecure, path: '/', maxAge: DEVICE_MAX_AGE_SECONDS,
+      });
+    },
+  });
+
   const auth = betterAuth({
     appName: 'MiClub',
     baseURL: env.baseUrl,
@@ -303,6 +337,8 @@ export function createIdentity({ env, limits: overrides, mailer: makeMailer, sec
       maxPasswordLength: PASSWORD_MAX,
       revokeSessionsOnPasswordReset: true,
       resetPasswordTokenExpiresIn: 3600,
+      // Con la contraseña nueva, ningún dispositivo saltea el segundo paso.
+      onPasswordReset: async ({ user }) => revokeTrustedDevices(user.id),
       // Sin await: que el mail exista o no no puede notarse en el tiempo de la respuesta.
       sendResetPassword: async ({ user, token }) => {
         // Tope por cuenta (alto): pasado el tope no se corta, sale a lo sumo un mail por minuto.
@@ -332,6 +368,7 @@ export function createIdentity({ env, limits: overrides, mailer: makeMailer, sec
         '/sign-in/email': limits.requestsPerIp,
         '/request-password-reset': limits.resetPerIp,
         '/reset-password': { window: 60, max: 10 },
+        '/two-factor/*': limits.twoFactorPerIp,
       },
     },
     hooks: {
@@ -364,19 +401,6 @@ export function createIdentity({ env, limits: overrides, mailer: makeMailer, sec
         if (email && !failed) {
           for (const counter of counted.get(ctx.context) ?? []) await refund(counter.key, counter.window);
         }
-        // Un ingreso correcto deja anotada la IP y el dispositivo: a quien ya entró desde ahí no se lo deja afuera ni
-        // se le gasta el tope por IP cuando se equivoca. Se guarda el hash, no la IP.
-        if (email && returned && typeof returned === 'object' && !(returned instanceof Error) && 'token' in returned) {
-          const device = readDevice(ctx) ?? randomBytes(32).toString('base64url');
-          await rememberLogin(sha(email), sha(ipOf(ctx.request)), device);
-          ctx.setCookie(DEVICE_COOKIE, signDevice(device), {
-            httpOnly: true, sameSite: 'lax', secure: useSecure, path: '/', maxAge: DEVICE_MAX_AGE_SECONDS,
-          });
-        }
-        // El token de sesión va solo en la cookie HttpOnly: no se repite en el body, donde el JavaScript de la página lo leería.
-        if (returned && typeof returned === 'object' && !(returned instanceof Error) && 'token' in returned) {
-          return ctx.json({ ...(returned as object), token: null });
-        }
       }),
     },
     plugins: [
@@ -391,13 +415,22 @@ export function createIdentity({ env, limits: overrides, mailer: makeMailer, sec
           definePayload: ({ user, session }) => ({ email: user.email, sid: session.id }),
         },
       }),
+      // Segundo factor opcional, para cualquier cuenta: TOTP y códigos de recuperación, cifrados con el
+      // secreto de la identidad. Sin códigos por mail o SMS.
+      twoFactor({
+        issuer: 'MiClub',
+        backupCodeOptions: { storeBackupCodes: 'encrypted' },
+        trustDeviceMaxAge: TRUSTED_SECOND_FACTOR_SECONDS,
+      }),
+      // Siempre al final: decide con el resultado del segundo paso.
+      rules,
     ],
   });
 
   const nodeHandler = toNodeHandler(auth);
   const handler: RequestHandler = (req, res, next) => {
-    // Rutas de administración de la librería: no se usan y no se exponen.
-    if (req.path.startsWith(`${AUTH_BASE_PATH}/admin`)) {
+    // Rutas de la librería que no se usan y no se exponen: administración y códigos por mail o SMS.
+    if (req.path.startsWith(`${AUTH_BASE_PATH}/admin`) || /\/two-factor\/(send|verify)-otp\/?$/.test(req.path)) {
       res.status(404).json({ error: 'Not Found' });
       return;
     }
@@ -457,6 +490,27 @@ export function createIdentity({ env, limits: overrides, mailer: makeMailer, sec
       return rows[0] ? { link: rows[0].link, expiresAt: rows[0].expires_at } : null;
     },
     purgeAttempts,
+    async reencryptTwoFactor() {
+      const { secretConfig } = await auth.$context;
+      const current = typeof secretConfig === 'string' ? null : `$ba$${secretConfig.currentVersion}$`;
+      if (!current) return 0;
+      const { rows } = await pool.query<{ id: string; secret: string; backupCodes: string }>(
+        'SELECT id, secret, "backupCodes" FROM auth."twoFactor"',
+      );
+      let changed = 0;
+      for (const row of rows) {
+        if (row.secret.startsWith(current) && row.backupCodes.startsWith(current)) continue;
+        const again = async (data: string) =>
+          symmetricEncrypt({ key: secretConfig, data: await symmetricDecrypt({ key: secretConfig, data }) });
+        // Solo si la fila sigue igual: un código de recuperación usado en el medio no se revive.
+        const { rowCount } = await pool.query(
+          'UPDATE auth."twoFactor" SET secret = $2, "backupCodes" = $3 WHERE id = $1 AND secret = $4 AND "backupCodes" = $5',
+          [row.id, await again(row.secret), await again(row.backupCodes), row.secret, row.backupCodes],
+        );
+        changed += rowCount ?? 0;
+      }
+      return changed;
+    },
     startCleanup,
     close: () => {
       if (cleanupTimer) clearInterval(cleanupTimer);
