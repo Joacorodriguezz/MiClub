@@ -35,6 +35,8 @@ pnpm-debug.log*
 *.xlsx
 *.xls
 *.csv
+# Muestra inventada para el guion de la demo (docs/14).
+!docs/demo/*.csv
 
 # sistema operativo
 .DS_Store
