@@ -94,7 +94,7 @@ async function seedClub(owner: Session, name: string): Promise<Club> {
   const crypto = createCrypto(KEY)!;
   await db.paymentIntegration.create({
     data: {
-      organizationId: id, providerUserId: `fake-${id}`, accessTokenEnc: crypto.encrypt('fake', id), tokenExpiresAt: new Date(Date.now() + 365 * 86400_000),
+      organizationId: id, provider: 'simulated', providerUserId: `fake-${id}`, accessTokenEnc: crypto.encrypt('fake', id), tokenExpiresAt: new Date(Date.now() + 365 * 86400_000),
       connectedByUserId: (await db.user.findFirstOrThrow({ where: { authUserId: owner.authUserId } })).id,
     },
   });
@@ -118,7 +118,7 @@ beforeAll(async () => {
   const env = readAuthEnv()!;
   identity = createIdentity({ env, limits: GENEROUS_LIMITS });
   const services: Services = {
-    client: runtime, crypto: createCrypto(KEY), payments: createFakePayments(ORIGIN), ai: null, frontendUrl: ORIGIN, wakeWorker: () => undefined,
+    client: runtime, crypto: createCrypto(KEY), payments: createFakePayments(ORIGIN, { client: runtime, crypto: createCrypto(KEY) }), ai: null, frontendUrl: ORIGIN, wakeWorker: () => undefined,
   };
   app = createApp({
     identityHandler: identity.handler, services,
@@ -457,7 +457,7 @@ describe('cuenta del socio', () => {
   it('datos para transferir: los cambia solo el dueño, quedan auditados y los ven los socios y el link de ese club', async () => {
     const cbu = '2850590940090418135201';
     const options = () => as(socio, clubA.id).get('/me/payment-options');
-    expect((await options()).body).toEqual({ canPayOnline: true, transfer: null });
+    expect((await options()).body).toEqual({ paymentMethod: { id: 'simulated', name: 'Pago simulado', ready: true }, transfer: null });
 
     const treasurer = await newAccount('tesorera');
     const invited = await as(ownerA, clubA.id).post('/members/invitations', { email: treasurer.email, permissions: ['club.settings', 'finance.view', 'debtors.notify'] });

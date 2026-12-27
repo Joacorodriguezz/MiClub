@@ -1369,6 +1369,34 @@ familia y, en el celular, la lista «Qué debe». El color del club queda en el 
 
 ---
 
+## AID-053 · Medios de cobro intercambiables y pago simulado completo
+
+**Fecha:** 2026-12-27 · **Responsable:** pendiente de revisión humana (dueño del proyecto)
+
+**Problema abordado**
+El socio tiene que pagar desde la app con el medio que su club conecte, y el código estaba atado a
+Mercado Pago. Además, en la demo el pago simulado no registraba nada en la deuda.
+
+**Prompt / Herramienta**
+Claude Code (Sonnet): definir un contrato de proveedor, migrar Mercado Pago y el simulado sin
+cambiar su comportamiento, permitir cambiar de medio sin romper cobros en curso, y comprobar el
+contrato contra la documentación de Ualá Bis v2 sin implementarlo.
+
+**Salida de la IA**
+ADR 0003; contrato con adaptadores y registro; una conexión por club y proveedor con una activa;
+`provider` en intenciones, avisos, reconciliaciones y pagos; método `ONLINE`; rutas
+`/payment-methods`; simulador con `simulated_payments`, aviso firmado y el mismo camino que uno real.
+
+**Validación y corrección humana**
+- **Aceptado:** pendiente de revisión del PR.
+- **Corregido (por la propia IA con tests):** el link reusado tras cambiar de medio apuntaba al
+  proveedor anterior; el simulado nunca acreditaba; dos clubes no podían conectar el simulado.
+- **Descartado:** un valor del enum por proveedor (cada alta pediría migración); reescribir los pagos
+  históricos para completar `provider` (el ledger es inmutable); un simulador sin estado (la
+  reconciliación habría informado diferencias falsas); implementar Ualá Bis ahora.
+
+---
+
 ## Plantilla para nuevas entradas
 
 ```markdown

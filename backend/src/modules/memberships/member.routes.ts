@@ -12,7 +12,7 @@ import { getAccountStatement } from '../finance/ledger.service';
 import { getAccountLibreta, getPersonLibreta, yearQuery } from '../finance/libreta.service';
 import { getTransferDetails } from '../organizations/transfer-details';
 import { getIntentResult } from '../payments/intent-result';
-import { startAccountCheckout } from '../payments/online.service';
+import { activeMethod, activePaymentMethod, startAccountCheckout } from '../payments/online.service';
 import { cardDetails } from './card-status';
 import { authenticate } from '../auth/authenticate';
 import { getMember, requireMember } from '../auth/requireMember';
@@ -90,7 +90,9 @@ export function createMemberRouter(services: Services | undefined, auth?: Sessio
         }
         return { club, accounts: withDebt };
       });
-      res.json(serialize(result));
+      // El socio no lee la tabla de conexiones: del medio de cobro solo sale el nombre y si está listo.
+      const paymentMethod = services ? await activePaymentMethod(services, member.organizationId) : null;
+      res.json(serialize({ ...result, paymentMethod }));
     }),
   );
 
@@ -222,8 +224,7 @@ export function createMemberRouter(services: Services | undefined, auth?: Sessio
     asyncHandler(async (req, res) => {
       const { organizationId } = getMember(req);
       res.json(await withTenant(organizationId, async (tx) => ({
-        canPayOnline: Boolean(services?.payments)
-          && (await tx.paymentIntegration.count({ where: { organizationId, status: 'CONNECTED' } })) > 0,
+        paymentMethod: services ? await activeMethod(tx, services, organizationId) : null,
         transfer: await getTransferDetails(tx, organizationId),
       }), auth!.runtimeClient));
     }),
@@ -284,5 +285,6 @@ export const publicCharge = (c: Statement['charges'][number]) => ({
 
 const publicPayment = (p: Statement['payments'][number]) => ({
   id: p.id, amountCents: p.amountCents, appliedCents: p.appliedCents, method: p.method, paidAt: p.paidAt,
+  provider: p.provider, providerName: p.providerName,
   externalReference: p.externalReference, reversal: p.reversal ? { reason: p.reversal.reason } : null,
 });

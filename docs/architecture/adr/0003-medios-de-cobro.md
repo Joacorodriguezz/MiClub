@@ -1,0 +1,111 @@
+# ADR 0003 — Medios de cobro intercambiables
+
+| | |
+|---|---|
+| **Estado** | Aceptado |
+| **Fecha** | 2026-12-27 |
+| **Relacionado** | [doc 04](../../04-pagos-y-mercadopago.md), [ADR 0001](0001-nube-demo-y-produccion.md), AID-053 |
+
+## Contexto
+
+Lo primero del producto es que el socio pague desde la app con el medio que **su club**
+conecte: Mercado Pago hoy, otra billetera mañana. El código estaba atado a Mercado Pago:
+
+| Parte | Cómo estaba atada |
+|---|---|
+| Conexión del club | `payment_integrations` con una sola fila por club y sin proveedor |
+| Creación del pago | `Services.payments` único; `payment_intents` sin proveedor (cambiar de cuenta reusaba el link viejo) |
+| Avisos | Ruta `/webhooks/mercado-pago` que leía `data.id`, `user_id`, `x-signature` |
+| Lectura del estado | Ya estaba detrás de una interfaz |
+| Renovación | Margen fijo de 15 días (el token de MP dura 180) |
+| Reconciliación | `method = 'MERCADO_PAGO'` y prefijo `mp:` fijos |
+| Tablas | Enum `payment_method` con `MERCADO_PAGO`; triggers que comparaban con ese valor |
+| Rutas y mensajes | `/mercado-pago*` y textos con el nombre fijo |
+| Simulado | No avisaba ni respondía consultas: pagar en la demo no registraba nada |
+
+## Decisión
+
+El club sigue cobrando en su propia cuenta (D1): MiClub no custodia plata. Cada proveedor
+es un **adaptador** de `backend/src/infrastructure/payments/provider.ts`.
+
+| Pieza del contrato | Para qué |
+|---|---|
+| `id`, `displayName`, `referencePrefix`, `webhookSlug` | Identidad. `id` y el prefijo se guardan: no se cambian |
+| `capabilities.notifications` / `reconciliation` | Qué sabe hacer; sin reconciliación no se le pide la lista |
+| `authorizationUrl`, `exchangeCode` | Conectar la cuenta del club |
+| `refresh`, `refreshBeforeMs` | Renovar el acceso con el margen que corresponda a ese proveedor |
+| `createCheckout` | Cobro por un monto que calcula **el servidor** |
+| `readNotification` | Autenticar un aviso y decir qué pago mirar: nunca cuánto ni en qué estado |
+| `getPayment`, `listPayments` | La fuente de verdad |
+
+Desconectar no está en el contrato: hoy es local (se deja de usar la credencial) y no
+llamamos a ninguna API de revocación.
+
+Lo que **no** decide el adaptador: ledger, deduplicación, idempotencia, aislamiento por
+club, cifrado de credenciales, permisos.
+
+Reglas:
+
+- **Un medio activo por club** (índice único parcial). Conectar otro lo activa y conserva la
+  conexión anterior: sus avisos tardíos y su reconciliación siguen. Desconectar es explícito y
+  corta también eso. Para cambiar de medio **no hay que desconectar primero**.
+- Cada intención, aviso, reconciliación y pago recuerda su proveedor. La referencia del ledger
+  es `<prefijo>:<id externo>`, así el mismo id en dos proveedores son dos pagos.
+- Un aviso solo acredita intenciones **del mismo club y del mismo proveedor**.
+- `method`: `CASH`, `TRANSFER`, `OTHER` (cargados por el club), `MERCADO_PAGO` (app con
+  Mercado Pago, como hasta hoy) y `ONLINE` (app con cualquier otro; cuál, en `provider`).
+  Los pagos de MP anteriores tienen `provider` nulo porque el ledger no se reescribe.
+
+### El simulado
+
+`PAYMENTS_PROVIDER=fake` (desarrollo y demo) recorre el mismo camino: la persona elige
+aprobar, dejar pendiente o rechazar; la elección se guarda en `simulated_payments` (hace de
+servidor del proveedor), se manda un aviso firmado, se consulta y se aplica al ledger. Con
+`NODE_ENV=production` el proveedor no existe (además de que la API se niega a arrancar).
+Resolver un cobro requiere la clave firmada que viaja en la URL del checkout, que recibe
+quien lo inició. Quien inicie el mismo cobro dentro de las 24 h (mismo link o misma familia)
+recibe el mismo checkout y la misma clave, igual que con un proveedor real.
+
+## Cómo sumar un proveedor
+
+1. Identidad en `infrastructure/payments/info.ts`.
+2. Adaptador en `infrastructure/payments/<nombre>.ts` que implemente `PaymentProvider`;
+   devolver `null` si faltan sus variables.
+3. Alta en `createPaymentProviders` (`registry.ts`) y variables en `backend/.env.example`.
+4. Sus respuestas simuladas en `contract.test.ts`.
+
+No hay que tocar rutas, ledger ni migraciones: `/payment-methods`, `/webhooks/:slug` y la
+reconciliación lo toman del registro. La vuelta de la autorización usa la pantalla actual
+(`/mercado-pago/conectar`): el `state` firmado dice de qué proveedor es.
+
+## ¿Le sirve a Ualá Bis (API v2)?
+
+Leído el 2026-12-27. **No se implementó ni se llamó a la API.**
+
+| Necesidad | Qué dice la documentación | ¿Encaja? |
+|---|---|---|
+| Conectar | [Link de autorización](https://developers.ualabis.com.ar/v2/commercial-integrations/authentication-link): vuelve con `code` (vale 30 s) y `state`; se canjea por `username`, `client_id`, `client_secret_id` | Sí. `providerUserId` = `client_id`; las tres credenciales van como `refreshToken` (opaco, cifrado) |
+| Token | [`POST /auth/token`](https://developers.ualabis.com.ar/v2/authentication/create), `client_credentials`; el ejemplo dura 24 h; sin refresh token | Sí: `refresh` pide uno nuevo, `refreshBeforeMs` corto |
+| Crear cobro | [`POST /checkout`](https://developers.ualabis.com.ar/v2/orders/create): `amount` en pesos como texto, `callback_success`/`fail`, `notification_url`, `external_reference` | Sí. Mínimo $100 y máximo $9.999.999: el contrato **no** declara límites; un cobro fuera de rango daría 502 |
+| Aviso | [Webhook](https://developers.ualabis.com.ar/v2/orders/create/webhook): `uuid`, `external_reference`, `status`; reintenta hasta 3 veces; **no documenta firma** ni cuenta | Sí, con cuidado: el adaptador pone en `notification_url` la cuenta y su propia firma (el contexto trae `accountId`). Aun así el estado se consulta |
+| Consultar | [`GET /orders/:uuid`](https://developers.ualabis.com.ar/v2/orders/get): `PENDING`, `PROCESSED`, `APPROVED`, `REJECTED`, `REFUNDED` | Sí: `PROCESSED`/`APPROVED` → aprobado, `REFUNDED` → revertido |
+| Reconciliar | [`GET /orders`](https://developers.ualabis.com.ar/v2/orders/find) con `fromDate`/`toDate` (por **creación**) y `last_search_key` | En parte: una devolución de una orden creada hace más de 72 h no aparecería |
+| [Ambientes](https://developers.ualabis.com.ar/v2/ambientes) | Test y producción separados; el webhook exige URL pública | Sí |
+
+Sin verificar: firma del webhook (no figura, puede existir); moneda y unidad de `amount` en las
+respuestas; si la orden vence (el contrato manda `expiresAt` y el adaptador tendría que
+ignorarlo); idempotencia al crear; devoluciones parciales; fecha de acreditación (habría que
+usar `updated_date` o el `changelog`); vencimiento y revocación de las credenciales del link;
+si el enlace de autorización tiene un ambiente de test (solo se ven URLs de producción);
+requisitos comerciales para operar como integrador. Los ejemplos usan `limit=100` aunque el
+texto dice menos de 50, y escriben `PROCCESED` además de `PROCESSED`.
+
+## Consecuencias
+
+- La clave primaria de `payment_integrations` pasa a `(organization_id, provider)`. Es el único
+  cambio no aditivo: no borra datos, pero una API anterior no podría reconectar mientras corre
+  sobre la base migrada.
+- `/mercado-pago*` se mantiene para el frontend actual.
+- Cambiar de **cuenta** dentro del mismo proveedor reemplaza la anterior (como antes): los avisos
+  de la cuenta vieja ya no se procesan.
+- Una cuenta conectada pero inactiva sigue sin poder usarse en otro club hasta desconectarla.

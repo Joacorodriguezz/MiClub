@@ -7,7 +7,8 @@ import type { Services } from './config/services';
 import { createCrypto } from './infrastructure/crypto/crypto';
 import { withTenant } from './infrastructure/database/tenant';
 import { drainJobs } from './infrastructure/jobs/queue';
-import { verifySignature } from './infrastructure/payments/mercadopago';
+import { MERCADO_PAGO } from './infrastructure/payments/info';
+import { readNotification } from './infrastructure/payments/mercadopago';
 import { type PaymentProvider, ProviderAuthError, type ProviderPayment } from './infrastructure/payments/provider';
 import { createJobHandlers } from './jobs';
 import type { AiProvider } from './modules/ai/provider';
@@ -26,6 +27,9 @@ const WEBHOOK_SECRET = 'secreto-webhook';
 const remote = new Map<string, ProviderPayment>();
 const provider = { user: `mp-${randomUUID()}`, revoked: false, checkouts: [] as string[], returnUrl: '' };
 const payments: PaymentProvider = {
+  ...MERCADO_PAGO,
+  capabilities: { notifications: true, reconciliation: true },
+  refreshBeforeMs: 15 * 86400_000,
   authorizationUrl: (state) => `https://mp.test/auth?state=${encodeURIComponent(state)}`,
   exchangeCode: async () => ({
     providerUserId: provider.user, accessToken: 'ACCESS', refreshToken: 'REFRESH', expiresAt: new Date(Date.now() + 180 * 86400_000),
@@ -44,7 +48,7 @@ const payments: PaymentProvider = {
     return remote.get(id) ?? null;
   },
   listPayments: async () => [...remote.values()],
-  verifyNotification: (input) => verifySignature(WEBHOOK_SECRET, input),
+  readNotification: (input) => readNotification(WEBHOOK_SECRET, input),
 };
 const aiInputs: string[] = [];
 let aiValue: unknown = null;
@@ -342,7 +346,7 @@ describe('Mercado Pago', () => {
     // El state de un club no sirve para otro.
     await ok(apiAs(app, other, orgB).post('/mercado-pago/callback', { code: 'c', state }), 400);
     await ok(club.post('/mercado-pago/callback', { code: 'c', state }));
-    const row = await db.paymentIntegration.findUniqueOrThrow({ where: { organizationId: orgA } });
+    const row = await db.paymentIntegration.findFirstOrThrow({ where: { organizationId: orgA } });
     expect(JSON.stringify(row)).not.toMatch(/ACCESS|REFRESH/);
     // La misma cuenta no puede cobrar para dos clubes.
     const second = await ok(apiAs(app, other, orgB).post('/mercado-pago/connect'));
@@ -532,6 +536,8 @@ describe('aislamiento de todas las tablas', () => {
     await db.personUserLink.create({
       data: { organizationId: orgA, personId: person.id, userId: owner.id, relation: 'TITULAR', invitationId: invitation.id },
     });
+    // Cobro simulado: un caso para la tabla nueva.
+    await db.simulatedPayment.create({ data: { organizationId: orgA, intentId: randomUUID(), status: 'PENDING', amountCents: 100n } });
     // Disciplinas: un caso por tabla nueva (el socio necesita fecha de nacimiento para inscribirse).
     await db.person.update({ where: { id: person.id }, data: { birthDate: new Date('2012-04-05') } });
     const discipline = await db.discipline.create({ data: { organizationId: orgA, name: 'Aislamiento' } });
