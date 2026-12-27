@@ -6,6 +6,7 @@ import { startWorker } from './infrastructure/jobs/queue';
 import { createJobHandlers } from './jobs';
 import { createRuntimeClient } from './infrastructure/database/runtimeClient';
 import { assertDatabaseUtc } from './infrastructure/database/timezone';
+import { assertDemoDatabase } from './infrastructure/database/demoGuard';
 import { log } from './infrastructure/logging/logger';
 import { initSentry } from './infrastructure/observability/sentry';
 import { readAuthEnv, validateAuthProductionEnv } from './config/auth';
@@ -103,6 +104,15 @@ async function start(): Promise<void> {
       await assertDatabaseUtc(auth.runtimeClient);
     } catch (error) {
       log({ level: 'error', msg: error instanceof Error ? error.message : 'No se pudo comprobar la zona horaria de la base.' });
+      process.exit(1);
+    }
+  }
+  // En modo demo hay auth sí o sí (la demo es production-like): la base no puede tener clubes reales.
+  if (auth && identity && isDemoMode()) {
+    try {
+      await assertDemoDatabase(auth.runtimeClient, identity.pool);
+    } catch (error) {
+      log({ level: 'error', msg: error instanceof Error ? error.message : 'No se pudo comprobar la base de la demo.' });
       process.exit(1);
     }
   }

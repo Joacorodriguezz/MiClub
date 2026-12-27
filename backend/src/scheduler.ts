@@ -1,5 +1,6 @@
 import { assertPaymentsAllowed } from './config/demoMode';
 import { createServices } from './config/services';
+import { assertDemoDatabaseFromEnv } from './infrastructure/database/demoGuard';
 import { createRuntimeClient } from './infrastructure/database/runtimeClient';
 import { assertDatabaseUtc } from './infrastructure/database/timezone';
 import { drainJobs, enqueueReconciliations } from './infrastructure/jobs/queue';
@@ -84,6 +85,7 @@ async function main(): Promise<void> {
   const client = createRuntimeClient(url);
   try {
     await assertDatabaseUtc(client);
+    await assertDemoDatabaseFromEnv(client);
     const services = createServices(client);
     const handlers = createJobHandlers(services);
     log({ level: 'info', msg: `reconciliación programada cada ${intervalSeconds} s` });
