@@ -1317,7 +1317,7 @@ Claude Code (Sonnet), un agente revisor y el agente autor cerrando los puntos.
 
 ---
 
-## AID-051 · Reglas de cobro por club: recargo por mora y alta a mitad de mes
+## AID-054 · Reglas de cobro por club: recargo por mora y alta a mitad de mes
 
 **Fecha:** 2026-12-27 · **Responsable:** Joaquín (asistido por IA)
 
