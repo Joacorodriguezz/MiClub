@@ -1,4 +1,5 @@
 import type { ErrorRequestHandler, NextFunction, Request, Response } from 'express';
+import { isProductionLike } from '../../config/environment';
 import { clubIdFromHeader } from '../../infrastructure/logging/logger';
 import { captureError, moduleFromPath } from '../../infrastructure/observability/sentry';
 import { isUniqueViolation } from '../errors/http-error';
@@ -52,7 +53,7 @@ export const errorHandler: ErrorRequestHandler = (
   if (status === 403 && typeof err === 'object' && err !== null && 'permission' in err) body.permission = err.permission;
 
   if (
-    process.env.NODE_ENV !== 'production' &&
+    !isProductionLike() &&
     typeof err === 'object' &&
     err !== null &&
     'stack' in err &&

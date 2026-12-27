@@ -1,14 +1,15 @@
-import { createHash } from 'node:crypto';
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { RequestHandler } from 'express';
 import { createLocalJWKSet, errors as joseErrors, type JSONWebKeySet, type JWTVerifyGetKey } from 'jose';
 import { Pool } from 'pg';
 import { betterAuth } from 'better-auth';
 import { APIError, createAuthMiddleware } from 'better-auth/api';
 import { toNodeHandler } from 'better-auth/node';
-import { admin, bearer, jwt } from 'better-auth/plugins';
+import { admin, jwt } from 'better-auth/plugins';
 import type { AuthEnv } from '../../config/auth';
+import { isProductionLike } from '../../config/environment';
 import { createOutboxMailer } from '../../infrastructure/email/outbox';
-import type { Mailer } from '../../infrastructure/email/mailer';
+import { createUnavailableMailer, type Mailer } from '../../infrastructure/email/mailer';
 import { log } from '../../infrastructure/logging/logger';
 import type { IdentityPort } from '../../shared/types/identity';
 import { CLIENT_IP_HEADER, stampClientIp } from './clientIp';
@@ -17,28 +18,78 @@ import { PASSWORD_MAX, PASSWORD_MIN, passwordProblem } from './password';
 
 export { AUTH_BASE_PATH, JWT_AUDIENCE, JWT_LIFETIME };
 
+interface Limit { window: number; max: number }
+/** Tope que no corta: pasado `max`, cada intento espera su turno (`spacingMs` entre uno y otro, hasta `maxWaitMs`). */
+interface SoftLimit extends Limit { spacingMs: number; maxWaitMs: number }
+
+/**
+ * Nadie puede dejar afuera a otra persona usando su mail. Por eso:
+ * - Solo cuentan las FALLAS de ingreso: un ingreso correcto no suma.
+ * - El tope que bloquea (429) es por cuenta + IP: quien se equivoca (o ataca) se bloquea a sí
+ *   mismo; la dueña del mail, desde su IP, no se entera.
+ * - El tope por IP (todas las cuentas) frena a quien prueba una clave en muchas cuentas. Detrás de un NAT
+ *   (el wifi de la facultad) lo comparte mucha gente, así que NO cuenta las equivocaciones de quien ya ingresó
+ *   bien desde esa IP o ese dispositivo, y pasado el tope no corta a una cuenta sin fallas propias: la pone en
+ *   una cola de a un intento cada `signInPerIpOverflow.spacingMs`.
+ * - Con la cola llena (hay un ataque a una cuenta, o una IP pasada de tope), el que no ingresó bien antes desde su IP
+ *   o dispositivo recibe 429 enseguida: nadie espera de más ni hace crecer la cola. El que sí, entra sin esperar.
+ * - El tope por cuenta (todas las IP) es alto y NO bloquea: demora cada intento. Con ese
+ *   tope, la fuerza bruta repartida entre muchas IP se vuelve lenta sin que la dueña quede afuera.
+ * La cuenta de cuánto cuesta atacar está en el README del módulo.
+ */
 export interface IdentityLimits {
-  /** Intentos de ingreso por IP real por ventana. */
-  signInPerIp: { window: number; max: number };
-  /** Intentos de ingreso por cuenta (mail) por ventana, sin importar desde qué IP. */
-  signInPerAccount: { window: number; max: number };
-  /** Pedidos de recuperación por cuenta. */
-  resetPerAccount: { window: number; max: number };
-  resetPerIp: { window: number; max: number };
+  /** Cualquier pedido a `/api/auth/*` por IP: tope general contra inundación (cuenta aciertos también). */
+  requestsPerIp: Limit;
+  signInPerAccountAndIp: Limit;
+  signInPerIp: Limit;
+  signInPerAccount: SoftLimit;
+  /** Cola de la IP que pasó `signInPerIp`: un intento cada `spacingMs`, y 429 si ya hay `maxWaitMs` de cola. */
+  signInPerIpOverflow: { spacingMs: number; maxWaitMs: number };
+  /** Pedidos esperando su turno en esta réplica (memoria y conexiones): pasado esto, 429 sin esperar. */
+  signInMaxPending: number;
+  /** Pedidos de recuperación de una cuenta desde una misma IP (bloquea solo a esa IP). */
+  resetPerAccountAndIp: Limit;
+  /** Mails de recuperación por cuenta: pasado el tope sale a lo sumo uno por minuto, no cero. */
+  resetPerAccount: Limit;
+  resetPerIp: Limit;
 }
 
 export const DEFAULT_LIMITS: IdentityLimits = {
-  signInPerIp: { window: 60, max: 10 },
-  signInPerAccount: { window: 600, max: 10 },
-  resetPerAccount: { window: 3600, max: 5 },
+  requestsPerIp: { window: 60, max: 120 },
+  signInPerAccountAndIp: { window: 600, max: 10 },
+  signInPerIp: { window: 600, max: 100 },
+  signInPerAccount: { window: 3600, max: 100, spacingMs: 3000, maxWaitMs: 15_000 },
+  signInPerIpOverflow: { spacingMs: 10_000, maxWaitMs: 20_000 },
+  signInMaxPending: 500,
+  resetPerAccountAndIp: { window: 3600, max: 5 },
+  resetPerAccount: { window: 3600, max: 20 },
   resetPerIp: { window: 60, max: 5 },
 };
+
+/** `AUTH_SIGNIN_PER_IP_MAX`: fallas por IP en 10 minutos (por defecto 100). Subirla abre la puerta a probar más cuentas por IP. */
+export function readLimitOverrides(env: NodeJS.ProcessEnv = process.env): Partial<IdentityLimits> {
+  const max = Number(env.AUTH_SIGNIN_PER_IP_MAX);
+  return Number.isInteger(max) && max > 0 ? { signInPerIp: { ...DEFAULT_LIMITS.signInPerIp, max } } : {};
+}
+
+/** Cookie con un identificador al azar del navegador: se guarda solo su hash, junto a la cuenta que ingresó bien con él. */
+const DEVICE_COOKIE = 'miclub_device';
+/** Cuántos dispositivos y cuántas IP de confianza se recuerdan por cuenta (los más recientes). */
+const TRUSTED_PER_ACCOUNT = 20;
+const DEVICE_MAX_AGE_SECONDS = 180 * 24 * 3600;
 
 export interface Identity extends IdentityPort {
   /** Monta en `/api/auth/*`: antes de `express.json()`, la librería lee el body por su cuenta. */
   handler: RequestHandler;
   keys: JWTVerifyGetKey;
   sessionAlive(sessionId: string): Promise<boolean>;
+  /**
+   * Borra los contadores de intentos (y los del límite general) cuya ventana ya venció: sin esto la tabla
+   * crece con cada IP y cada mail que alguna vez falló. Devuelve cuántos contadores borró.
+   */
+  purgeAttempts(): Promise<number>;
+  /** Corre `purgeAttempts` ahora y cada `everyMs` (10 minutos por defecto). `close()` lo detiene. */
+  startCleanup(everyMs?: number): void;
   /** Solo tests y el seed. */
   api: ReturnType<typeof betterAuth>['api'];
   pool: Pool;
@@ -48,7 +99,9 @@ export interface Identity extends IdentityPort {
 export interface IdentityOptions {
   env: AuthEnv;
   limits?: Partial<IdentityLimits>;
-  /** Tests: otro transporte de mail. Por defecto, el outbox. */
+  /** Cookie de sesión con `Secure`. Por defecto sí, salvo en `development` y `test`. */
+  secureCookies?: boolean;
+  /** Tests: otro transporte de mail. Por defecto, el de `env.mailTransport`: sin él, no salen mails. */
   mailer?: (pool: Pool) => Mailer;
 }
 
@@ -59,27 +112,180 @@ const sha = (value: string) => createHash('sha256').update(value).digest('hex');
  * `miclub_auth`), ids UUID, registro público cerrado, ES256 con JWKS propio y JWT de
  * 5 minutos. Ver el ADR 0002.
  */
-export function createIdentity({ env, limits: overrides, mailer: makeMailer }: IdentityOptions): Identity {
+export function createIdentity({ env, limits: overrides, mailer: makeMailer, secureCookies }: IdentityOptions): Identity {
   const limits = { ...DEFAULT_LIMITS, ...overrides };
   const pool = new Pool({ connectionString: env.databaseUrl, options: '-c search_path=auth', max: 10 });
-  const mailer = makeMailer ? makeMailer(pool) : createOutboxMailer(pool);
+  // El outbox solo con MAIL_TRANSPORT=outbox explícito: nunca por falta de configuración.
+  const mailer = makeMailer ? makeMailer(pool) : env.mailTransport === 'outbox' ? createOutboxMailer(pool) : createUnavailableMailer();
+  if (!mailer.available) log({ level: 'warn', msg: 'Mails desactivados: falta MAIL_TRANSPORT=outbox (solo desarrollo). No salen recuperaciones ni invitaciones.' });
 
   const hit = async (key: string, windowSeconds: number, max: number): Promise<boolean> => {
     const { rows } = await pool.query<{ ok: boolean }>('SELECT auth.hit_attempt($1, $2, $3) AS ok', [key, windowSeconds, max]);
     return rows[0]?.ok === true;
   };
+  /** Devuelve un intento que no fue una falla (un ingreso correcto no suma). */
+  const refund = async (key: string, windowSeconds: number): Promise<void> => {
+    await pool.query(
+      `UPDATE auth.attempt_counter SET count = GREATEST(count - 1, 0)
+       WHERE key = $1 AND window_start > now() - make_interval(secs => $2)`,
+      [key, windowSeconds],
+    );
+  };
   const tooMany = () => new APIError('TOO_MANY_REQUESTS', { message: 'Demasiados intentos. Esperá unos minutos y probá de nuevo.' });
+
+  // Turnos del tope por cuenta (en memoria de esta réplica): demora, nunca corta.
+  // Un contador vencido no cuenta para nada: se guarda el doble de la ventana más larga y se borra el resto.
+  const retentionSeconds = 2 * Math.max(
+    limits.signInPerAccountAndIp.window, limits.signInPerIp.window, limits.signInPerAccount.window,
+    limits.resetPerAccountAndIp.window, limits.resetPerAccount.window, limits.resetPerIp.window, limits.requestsPerIp.window, 600,
+    // Las invitaciones y el resto de los usos de `hit` (ventanas de hasta una hora).
+    3600,
+  );
+  const purgeAttempts = async (): Promise<number> => {
+    const attempts = await pool.query(
+      'DELETE FROM auth.attempt_counter WHERE window_start < now() - make_interval(secs => $1)', [retentionSeconds],
+    );
+    await pool.query('DELETE FROM auth."rateLimit" WHERE "lastRequest" < $1', [Date.now() - retentionSeconds * 1000]);
+    await pool.query("DELETE FROM auth.account_turn WHERE next_at < now() - interval '1 hour'");
+    await pool.query("DELETE FROM auth.trusted_login WHERE last_ok < now() - interval '180 days'");
+    return attempts.rowCount ?? 0;
+  };
+  let cleanupTimer: NodeJS.Timeout | null = null;
+  const startCleanup = (everyMs = 600_000): void => {
+    if (cleanupTimer) return;
+    const run = () => void purgeAttempts().catch(() => log({ level: 'error', msg: 'No se pudo limpiar los contadores de intentos' }));
+    run();
+    // `unref`: la limpieza no mantiene vivo el proceso.
+    cleanupTimer = setInterval(run, everyMs);
+    cleanupTimer.unref();
+  };
+
+  /** Reserva un turno en la base (compartido entre réplicas): milisegundos a esperar, o -1 si la cola está llena. */
+  const takeTurn = async (key: string, { spacingMs, maxWaitMs }: { spacingMs: number; maxWaitMs: number }): Promise<number> => {
+    const { rows } = await pool.query<{ ms: number }>('SELECT auth.take_turn($1, $2, $3) AS ms', [key, spacingMs, maxWaitMs]);
+    return rows[0]?.ms ?? -1;
+  };
+  /** Pedidos que esperan turno en esta réplica. Se reserva el lugar ANTES de ir a la base: si no, una ráfaga lo pasa de largo. */
+  let pending = 0;
+  const failuresOf = async (key: string, windowSeconds: number): Promise<number> => {
+    const { rows } = await pool.query<{ count: number }>(
+      'SELECT count FROM auth.attempt_counter WHERE key = $1 AND window_start > now() - make_interval(secs => $2)', [key, windowSeconds],
+    );
+    return rows[0]?.count ?? 0;
+  };
+  const trustedBefore = async (account: string, ipKey: string, device: string | null): Promise<boolean> => {
+    const { rowCount } = await pool.query(
+      `SELECT 1 FROM auth.trusted_login WHERE account_key = $1
+         AND ((kind = 'ip' AND key_hash = $2) OR (kind = 'device' AND key_hash = $3)) LIMIT 1`,
+      [account, ipKey, device ? sha(device) : '-'],
+    );
+    return (rowCount ?? 0) > 0;
+  };
+  const rememberLogin = async (account: string, ipKey: string, device: string): Promise<void> => {
+    await pool.query(
+      `INSERT INTO auth.trusted_login (account_key, kind, key_hash) VALUES ($1, 'ip', $2), ($1, 'device', $3)
+       ON CONFLICT (account_key, kind, key_hash) DO UPDATE SET last_ok = now()`,
+      [account, ipKey, sha(device)],
+    );
+    // Solo los últimos de cada cuenta: quien ingresa una y otra vez desde dispositivos nuevos no hace crecer la tabla.
+    await pool.query(
+      `DELETE FROM auth.trusted_login WHERE (account_key, kind, key_hash) IN (
+         SELECT account_key, kind, key_hash FROM (
+           SELECT account_key, kind, key_hash, row_number() OVER (PARTITION BY kind ORDER BY last_ok DESC) AS rn
+           FROM auth.trusted_login WHERE account_key = $1) ranked
+         WHERE rn > $2)`,
+      [account, TRUSTED_PER_ACCOUNT],
+    );
+  };
+  /** Los contadores que sumó el `before` de cada ingreso, para devolver los que no fueron falla. */
+  const counted = new WeakMap<object, { key: string; window: number }[]>();
+  /**
+   * El identificador del dispositivo va firmado (HMAC con el secreto): solo vale uno que emitió el servidor. Si no, quien
+   * pueda escribir cookies del sitio (otro subdominio) plantaría un valor que conoce, la víctima ingresaría con él y el
+   * atacante lo usaría para saltarse el tope en la cuenta de ella.
+   */
+  const signDevice = (id: string) => `${id}.${createHmac('sha256', env.secret).update(`device:${id}`).digest('base64url')}`;
+  const readDevice = (ctx: { getCookie?: (name: string) => string | null | undefined }): string | null => {
+    const match = /^([A-Za-z0-9_-]{43})\.([A-Za-z0-9_-]{43})$/.exec(ctx.getCookie?.(DEVICE_COOKIE) ?? '');
+    if (!match) return null;
+    const expected = Buffer.from(signDevice(match[1]!));
+    const given = Buffer.from(match[0]);
+    return given.length === expected.length && timingSafeEqual(given, expected) ? match[1]! : null;
+  };
+  const useSecure = secureCookies ?? isProductionLike();
+
+  /**
+   * Admite o rechaza un intento de ingreso, antes de mirar la contraseña. Las claves salen del mail escrito, exista
+   * o no la cuenta (la respuesta es la misma). Orden: 1) cuenta+IP (estricto), 2) IP, que no cuenta a quien ya
+   * ingresó bien desde ahí, 3) cuenta (alto). Quien está bloqueado por uno no infla los siguientes.
+   */
+  const admitSignIn = async (
+    ctx: { context: object; request?: Request; getCookie?: (name: string) => string | null | undefined },
+    email: string,
+  ): Promise<void> => {
+    const ip = ipOf(ctx.request);
+    const account = sha(email);
+    const ipKey = sha(ip);
+    const hits: { key: string; window: number }[] = [];
+    counted.set(ctx.context, hits);
+    const take = async (key: string, window: number, max: number) => {
+      const ok = await hit(key, window, max);
+      hits.push({ key, window });
+      return ok;
+    };
+
+    if (!(await take(`fail:ai:${sha(`${email}|${ip}`)}`, limits.signInPerAccountAndIp.window, limits.signInPerAccountAndIp.max))) throw tooMany();
+    const trusted = await trustedBefore(account, ipKey, readDevice(ctx));
+    const accountKey = `fail:acct:${account}`;
+    const ownFailures = await failuresOf(accountKey, limits.signInPerAccount.window);
+
+    let ipOver = false;
+    if (!trusted) {
+      ipOver = !(await take(`fail:ip:${ipKey}`, limits.signInPerIp.window, limits.signInPerIp.max));
+      // IP pasada de tope: solo entra, por la cola, una cuenta que no tiene fallas propias (no se prueban cuentas ya atacadas).
+      if (ipOver && ownFailures > 0) throw tooMany();
+    }
+    const accountOver = !(await hit(accountKey, limits.signInPerAccount.window, limits.signInPerAccount.max));
+    hits.push({ key: accountKey, window: limits.signInPerAccount.window });
+    if (trusted || (!ipOver && !accountOver)) return;
+
+    // Cola de turnos en la base. Llena (o esta réplica ya espera demasiado): 429 sin esperar y sin dejar contadores de falla.
+    const reject = async (): Promise<never> => {
+      for (const counter of hits.filter((h) => h.key !== accountKey)) await refund(counter.key, counter.window);
+      throw tooMany();
+    };
+    if (pending >= limits.signInMaxPending) return reject();
+    pending++;
+    try {
+      const waits: number[] = [];
+      if (accountOver) waits.push(await takeTurn(`acct:${account}`, limits.signInPerAccount));
+      if (ipOver && !waits.includes(-1)) waits.push(await takeTurn(`ip:${ipKey}`, limits.signInPerIpOverflow));
+      if (waits.includes(-1)) return await reject();
+      await new Promise<void>((resolve) => setTimeout(resolve, Math.max(...waits)));
+    } finally {
+      pending--;
+    }
+  };
+  const emailOf = (body: Record<string, unknown>) => (typeof body.email === 'string' ? body.email.trim().toLowerCase() : '');
+  const ipOf = (request?: Request) => request?.headers.get(CLIENT_IP_HEADER) ?? 'unknown';
 
   const auth = betterAuth({
     appName: 'MiClub',
     baseURL: env.baseUrl,
     basePath: AUTH_BASE_PATH,
     secret: env.secret,
+    // Con `secrets` (rotación) cifra con el primero y descifra con todos; `secret` queda para lo guardado sin versión.
+    ...(env.secrets ? { secrets: env.secrets } : {}),
     database: pool,
     telemetry: { enabled: false },
     trustedOrigins: env.trustedOrigins,
     advanced: {
       database: { generateId: 'uuid' },
+      // La sesión es una cookie que el JavaScript de la página no puede leer (HttpOnly) y que no
+      // viaja en pedidos entre sitios que cambian estado (Lax). El navegador y la API comparten
+      // origen (proxy `/api`): no hay CORS con credenciales ni token en `localStorage`.
+      useSecureCookies: secureCookies ?? isProductionLike(),
+      defaultCookieAttributes: { httpOnly: true, sameSite: 'lax' },
       // La IP sale solo de la cabecera que escribe `stampClientIp` (según TRUST_PROXY).
       ipAddress: { ipAddressHeaders: [CLIENT_IP_HEADER] },
     },
@@ -93,6 +299,11 @@ export function createIdentity({ env, limits: overrides, mailer: makeMailer }: I
       resetPasswordTokenExpiresIn: 3600,
       // Sin await: que el mail exista o no no puede notarse en el tiempo de la respuesta.
       sendResetPassword: async ({ user, token }) => {
+        // Tope por cuenta (alto): pasado el tope no se corta, sale a lo sumo un mail por minuto.
+        // Se decide acá, con la cuenta ya existente, y la respuesta del pedido no cambia.
+        const account = sha(user.email.toLowerCase());
+        const { window, max } = limits.resetPerAccount;
+        if (!(await hit(`reset:acct:${account}`, window, max)) && !(await hit(`reset:slow:${account}`, 60, 1))) return;
         // El token va en el fragmento (#): no sale del navegador en ningún pedido ni queda en logs.
         const link = `${env.frontendUrl}/restablecer#${token}`;
         void mailer
@@ -107,10 +318,12 @@ export function createIdentity({ env, limits: overrides, mailer: makeMailer }: I
     rateLimit: {
       enabled: true,
       storage: 'database',
-      window: 60,
-      max: 120,
+      window: limits.requestsPerIp.window,
+      max: limits.requestsPerIp.max,
       customRules: {
-        '/sign-in/email': limits.signInPerIp,
+        // La librería limita el ingreso a 3 por 10 s por defecto y cuenta los aciertos: acá solo hay un tope general
+        // contra inundación (los topes de fallas están en los hooks).
+        '/sign-in/email': limits.requestsPerIp,
         '/request-password-reset': limits.resetPerIp,
         '/reset-password': { window: 60, max: 10 },
       },
@@ -118,13 +331,14 @@ export function createIdentity({ env, limits: overrides, mailer: makeMailer }: I
     hooks: {
       before: createAuthMiddleware(async (ctx) => {
         const body = (ctx.body ?? {}) as Record<string, unknown>;
-        if (ctx.path === '/sign-in/email' || ctx.path === '/request-password-reset') {
-          const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
-          if (email) {
-            const rule = ctx.path === '/sign-in/email' ? limits.signInPerAccount : limits.resetPerAccount;
-            // Por cuenta, desde cualquier IP, exista o no la cuenta: la respuesta es la misma.
-            if (!(await hit(`acct:${sha(`${ctx.path}|${email}`)}`, rule.window, rule.max))) throw tooMany();
-          }
+        if (ctx.path === '/sign-in/email') {
+          const email = emailOf(body);
+          if (email) await admitSignIn(ctx, email);
+        }
+        if (ctx.path === '/request-password-reset') {
+          const email = emailOf(body);
+          const { window, max } = limits.resetPerAccountAndIp;
+          if (email && !(await hit(`reset:ai:${sha(`${email}|${ipOf(ctx.request)}`)}`, window, max))) throw tooMany();
         }
         if (ctx.path === '/reset-password' || ctx.path === '/change-password') {
           const problem = passwordProblem(body.newPassword);
@@ -135,10 +349,32 @@ export function createIdentity({ env, limits: overrides, mailer: makeMailer }: I
           return { context: { ...ctx, body: { ...body, revokeOtherSessions: true } } };
         }
       }),
+      after: createAuthMiddleware(async (ctx) => {
+        if (ctx.path !== '/sign-in/email') return;
+        const returned = ctx.context.returned;
+        const email = emailOf((ctx.body ?? {}) as Record<string, unknown>);
+        // Solo cuentan las fallas de credenciales. Todo lo demás (ingreso correcto, pedido mal formado) devuelve el intento.
+        const failed = returned instanceof APIError && (returned.statusCode === 401 || returned.statusCode === 403);
+        if (email && !failed) {
+          for (const counter of counted.get(ctx.context) ?? []) await refund(counter.key, counter.window);
+        }
+        // Un ingreso correcto deja anotada la IP y el dispositivo: a quien ya entró desde ahí no se lo deja afuera ni
+        // se le gasta el tope por IP cuando se equivoca. Se guarda el hash, no la IP.
+        if (email && returned && typeof returned === 'object' && !(returned instanceof Error) && 'token' in returned) {
+          const device = readDevice(ctx) ?? randomBytes(32).toString('base64url');
+          await rememberLogin(sha(email), sha(ipOf(ctx.request)), device);
+          ctx.setCookie(DEVICE_COOKIE, signDevice(device), {
+            httpOnly: true, sameSite: 'lax', secure: useSecure, path: '/', maxAge: DEVICE_MAX_AGE_SECONDS,
+          });
+        }
+        // El token de sesión va solo en la cookie HttpOnly: no se repite en el body, donde el JavaScript de la página lo leería.
+        if (returned && typeof returned === 'object' && !(returned instanceof Error) && 'token' in returned) {
+          return ctx.json({ ...(returned as object), token: null });
+        }
+      }),
     },
     plugins: [
       admin(),
-      bearer(),
       jwt({
         jwks: { keyPairConfig: { alg: 'ES256' } },
         jwt: {
@@ -214,6 +450,12 @@ export function createIdentity({ env, limits: overrides, mailer: makeMailer }: I
       );
       return rows[0] ? { link: rows[0].link, expiresAt: rows[0].expires_at } : null;
     },
-    close: () => pool.end(),
+    purgeAttempts,
+    startCleanup,
+    close: () => {
+      if (cleanupTimer) clearInterval(cleanupTimer);
+      cleanupTimer = null;
+      return pool.end();
+    },
   };
 }

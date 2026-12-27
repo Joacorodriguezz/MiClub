@@ -1,8 +1,13 @@
+import { HttpError } from '../../shared/errors/http-error';
+
 /**
  * Puerto de envío de mails. La API arma el mensaje (con el link ya hecho) y un transporte
  * lo entrega. Hoy hay uno: `outbox`, que NO envía nada: guarda el mensaje y su link en la
  * base para que se vea y se copie desde la app (desarrollo y demo, con datos inventados).
  * Un transporte real (SMTP o API de un proveedor) se agrega acá sin tocar el flujo.
+ *
+ * El `outbox` solo se usa con `MAIL_TRANSPORT=outbox` EXPLÍCITO: nunca por falta de configuración.
+ * Sin transporte, los mails no salen (`createUnavailableMailer`) y las invitaciones responden 503.
  */
 export type MailKind = 'password-reset' | 'invitation-staff' | 'invitation-member';
 
@@ -22,6 +27,8 @@ export interface MailMessage {
 }
 
 export interface Mailer {
+  /** false: no hay transporte configurado y `send` falla. Las invitaciones lo consultan antes de crear nada. */
+  readonly available: boolean;
   /** `outbox` guarda el link y la app puede mostrárselo a quien invitó. Un transporte real, no. */
   readonly exposesLinks: boolean;
   send(message: MailMessage): Promise<void>;
@@ -29,10 +36,18 @@ export interface Mailer {
 
 export type MailTransportName = 'outbox';
 
-export function readMailTransport(env: NodeJS.ProcessEnv): MailTransportName {
-  const name = (env.MAIL_TRANSPORT?.trim() || 'outbox').toLowerCase();
-  if (name !== 'outbox') {
-    throw new Error(`MAIL_TRANSPORT "${name}" no está implementado. Por ahora solo existe "outbox" (solo desarrollo).`);
-  }
-  return name;
+/** El transporte pedido por `MAIL_TRANSPORT`, o null si falta o no existe (no hay un valor por defecto). */
+export function readMailTransport(env: NodeJS.ProcessEnv): MailTransportName | null {
+  return env.MAIL_TRANSPORT?.trim().toLowerCase() === 'outbox' ? 'outbox' : null;
+}
+
+/** Sin transporte configurado: no se guarda ni se manda nada, y `send` falla con un 503 claro. */
+export function createUnavailableMailer(): Mailer {
+  return {
+    available: false,
+    exposesLinks: false,
+    async send() {
+      throw new HttpError(503, 'El envío de mails no está configurado en este entorno');
+    },
+  };
 }

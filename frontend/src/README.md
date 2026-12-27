@@ -29,4 +29,5 @@ descarga sin el código de administración. `/estado` muestra `/health` y `/read
 - Las acciones abren un `Dialog` (`shared/components/`) y las definitivas pasan por `Confirm`.
 - Los pedidos pasan por `useClub()` (con token y club) o por `request()` (públicos).
 - Los importes viajan en centavos enteros. `pesos()` y `parsePesos()` son la única conversión.
-- Sin `VITE_API_URL`, la app avisa que falta configurar la dirección de la API.
+- La API se llama por el mismo origen (`/api/...`; proxy de Vite en desarrollo y de nginx en el contenedor). La sesión es una
+  cookie `HttpOnly` que el JavaScript no lee; el JWT de 5 minutos vive solo en memoria y no hay nada de la sesión en `localStorage`.

@@ -2,7 +2,8 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { ApiError, request, type RequestOptions } from '../../shared/api/client';
 import { useQuery } from '../../shared/hooks/useQuery';
 import type { Club } from '../../shared/types/api';
-import { fetchAccessToken, signInRequest, signOutRequest, storedSession } from './identity';
+import { dropLegacySession, fetchAccessToken, signInRequest, signOutRequest } from './identity';
+import { callWithSession, sameUser } from './session';
 import { isFresh, readClaims } from './token';
 
 const CLUB_KEY = 'miclub.club';
@@ -15,6 +16,8 @@ interface Auth {
   signOut: () => Promise<void>;
   /** JWT vigente: lo renueva si le quedan menos de 30 segundos. */
   getToken: () => Promise<string>;
+  /** Descarta el JWT en memoria: el próximo `getToken` pide uno nuevo con la cookie (o cierra la sesión si ya no existe). */
+  forgetToken: () => void;
 }
 const AuthContext = createContext<Auth | null>(null);
 
@@ -24,7 +27,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const renewing = useRef<Promise<string> | null>(null);
 
   const drop = useCallback(() => {
-    storedSession.clear();
     cached.current = null;
     renewing.current = null;
     setSession(null);
@@ -33,15 +35,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const getToken = useCallback(async () => {
     const current = cached.current;
     if (current && isFresh(current.exp, Date.now())) return current.token;
-    const stored = storedSession.read();
-    if (!stored) throw new ApiError(401, 'Tu sesión venció. Volvé a ingresar.');
+    // El JWT vive solo en memoria. Sin él (primera carga, recarga de la página) se pide con la cookie de sesión.
     // Varios pedidos a la vez comparten una sola renovación.
-    renewing.current ??= fetchAccessToken(stored)
+    renewing.current ??= fetchAccessToken()
       .then((token) => {
         const claims = readClaims(token);
         if (!claims) throw new ApiError(401, 'Tu sesión venció. Volvé a ingresar.');
         cached.current = { token, exp: claims.exp };
-        setSession((previous) => previous ?? { user: { id: claims.sub, email: claims.email } });
+        // Si en otra pestaña ingresó otra persona, la cookie ya es de ella: la pantalla pasa a ser de ella (no mezcla datos).
+        setSession((previous) => (sameUser(previous, claims.sub) ? previous : { user: { id: claims.sub, email: claims.email } }));
         return token;
       })
       .catch((error: unknown) => {
@@ -52,25 +54,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return renewing.current;
   }, [drop]);
 
-  // Al abrir la app: si hay una sesión guardada, se comprueba contra el servidor.
+  // Al abrir (o recargar) la app: la cookie de sesión, si hay, devuelve un JWT; si no, 401 y se pide ingresar.
   useEffect(() => {
-    if (!storedSession.read()) { setSession(null); return; }
+    dropLegacySession();
     getToken().catch(() => undefined);
   }, [getToken]);
 
+  const forgetToken = useCallback(() => { cached.current = null; }, []);
+
   const signIn = useCallback(async (email: string, password: string) => {
-    storedSession.write(await signInRequest(email.trim(), password));
+    await signInRequest(email.trim(), password);
     cached.current = null;
     await getToken();
   }, [getToken]);
 
   const signOut = useCallback(async () => {
-    const stored = storedSession.read();
     drop();
-    if (stored) await signOutRequest(stored);
+    await signOutRequest();
   }, [drop]);
 
-  const value = useMemo(() => ({ session, signIn, signOut, getToken }), [session, signIn, signOut, getToken]);
+  const value = useMemo(() => ({ session, signIn, signOut, getToken, forgetToken }), [session, signIn, signOut, getToken, forgetToken]);
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 
@@ -82,10 +85,11 @@ export function useAuth(): Auth {
 
 /** Llamadas autenticadas. El JWT se pide en cada una: se renueva solo antes de vencer. */
 export function useRequest(clubId: string | null) {
-  const { getToken } = useAuth();
+  const { getToken, forgetToken } = useAuth();
   return useCallback(
-    async (path: string, options?: RequestOptions) => request(path, options, { token: await getToken(), clubId }),
-    [getToken, clubId],
+    (path: string, options?: RequestOptions) =>
+      callWithSession((token) => request(path, options, { token, clubId }), { get: getToken, forget: forgetToken }),
+    [getToken, forgetToken, clubId],
   );
 }
 

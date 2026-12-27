@@ -46,14 +46,14 @@ export function listRoutes(app: Express): DeclaredRoute[] {
 
 /**
  * Rutas que NO son del equipo de un club y por eso no declaran un permiso:
- * - salud y sesión (`/health`, `/ready`, `/session`) y la identidad propia (`/api/auth/*`);
+ * - salud y sesión (`/health`, `/ready`, también bajo `/api`, y `/session`) y la identidad propia (`/api/auth/*`);
  * - lo público: link de pago del socio, avisos de Mercado Pago, invitaciones por link;
  * - la cuenta de cada persona (`/api/v1/me/*`: «mis clubes», las cuotas del socio) y el alta de un club.
  * Cada una tiene su propia guarda; cualquier otra ruta tiene que declarar un permiso.
  */
 export function isOutsideClubStaff(route: Pick<DeclaredRoute, 'method' | 'path'>): boolean {
   const { method, path } = route;
-  if (path === '/health' || path === '/ready' || path === '/session') return true;
+  if (['/health', '/api/health', '/ready', '/api/ready', '/session'].includes(path)) return true;
   if (path.startsWith('/api/auth/')) return true;
   if (path.startsWith('/api/v1/public/') || path.startsWith('/api/v1/webhooks/')) return true;
   if (path.startsWith('/api/v1/me/')) return true;
