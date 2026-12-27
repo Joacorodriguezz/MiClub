@@ -13,8 +13,8 @@ export function NewAccount({ categories, saved }: { categories: Category[]; save
   if (categories.length === 0) {
     return (
       <>
-        <p>Cada socio pertenece a una categoría, que define cuánto paga. Primero creá al menos una.</p>
-        <Link className="button" to="/categorias">Crear categoría</Link>
+        <p>Cada socio es de un tipo (activo, cadete, vitalicio), que define cuánto paga. Primero creá al menos uno.</p>
+        <Link className="button" to="/categorias">Crear tipo de socio</Link>
       </>
     );
   }

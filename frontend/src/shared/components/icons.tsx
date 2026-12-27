@@ -28,3 +28,6 @@ export const TransferIcon = /* @__PURE__ */ icon(<path d="M4 8h15M15 4l4 4-4 4M2
 export const TagIcon = /* @__PURE__ */ icon(<path d="M4 4h8l8.5 8.5-8 8L4 12zM8.5 8.5v.1" />);
 export const FileIcon = /* @__PURE__ */ icon(<path d="M6 3h8l5 5v13H6zM14 3v5h5M9.5 13h6M9.5 17h6" />);
 export const SettingsIcon = /* @__PURE__ */ icon(<path d="M4 7h9M17 7h3M4 17h3M11 17h9M15 4.5v5M9 14.5v5" />);
+export const BallIcon = /* @__PURE__ */ icon(<><circle cx="12" cy="12" r="9" /><path d="M12 3c-4 5-4 13 0 18M3 12h18M12 3c4 5 4 13 0 18" /></>);
+export const DiscountIcon = /* @__PURE__ */ icon(<><path d="M19 5 5 19" /><circle cx="7.5" cy="7.5" r="2.7" /><circle cx="16.5" cy="16.5" r="2.7" /></>);
+export const ClockIcon = /* @__PURE__ */ icon(<><circle cx="12" cy="12" r="9" /><path d="M12 7v5.5l3.5 2" /></>);

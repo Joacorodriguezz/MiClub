@@ -157,13 +157,15 @@ async function home(tx: TenantTransaction, organizationId: string, today: string
   const prev = sameHeightLastMonth(today);
   const seasonId = (await currentSeason(tx, organizationId, today))?.id ?? null;
 
-  // Una sola pasada por el ledger: una fila 'H' con los totales del club y una fila 'E' por inscripción (y una más
-  // para la cuota social, con enrollment_id nulo).
+  // Una sola pasada por el ledger: una fila 'H' con los totales del club, una 'E' por inscripción (y una más para la
+  // cuota social, con enrollment_id nulo) y una 'A' con lo que se cobró a la cuenta entera, sin socio. Entre 'E' y 'A'
+  // está cada cargo una sola vez: la suma de lo vencido es la deuda vencida del club.
   const ledgerRows = await tx.$queryRaw<{
-    kind: 'H' | 'E'; enrollment_id: string | null;
+    kind: 'H' | 'E' | 'A'; enrollment_id: string | null;
     cur_net: bigint | null; cur_paid: bigint | null; cur_missing: bigint | null; before_missing: bigint | null; prev_net: bigint | null;
     debtor_families: number | null; unnoticed: number | null; no_phone: number | null; promise_overdue: number | null;
     billed: bigint | null; overdue: bigint | null; month_net: bigint | null; month_paid: bigint | null;
+    debtors: number | null;
   }[]>`
     WITH led AS MATERIALIZED (${chargeLedger(organizationId)}),
     m AS (
@@ -189,15 +191,17 @@ async function home(tx: TenantTransaction, organizationId: string, today: string
            (SELECT count(*) FROM st WHERE has_phone AND NOT noticed)::int AS unnoticed,
            (SELECT count(*) FROM st WHERE NOT has_phone)::int AS no_phone,
            (SELECT count(*) FROM st WHERE promise_status = 'OVERDUE')::int AS promise_overdue,
-           NULL::bigint AS billed, NULL::bigint AS overdue, NULL::bigint AS month_net, NULL::bigint AS month_paid
+           NULL::bigint AS billed, NULL::bigint AS overdue, NULL::bigint AS month_net, NULL::bigint AS month_paid,
+           NULL::int AS debtors
     FROM m
     UNION ALL
-    SELECT 'E', enrollment_id, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
+    SELECT CASE WHEN enrollment_id IS NULL AND person_id IS NULL THEN 'A' ELSE 'E' END, enrollment_id, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
            COALESCE(SUM(net) FILTER (WHERE net > 0 AND due_date < ${today}::date), 0)::bigint,
            COALESCE(SUM(outstanding) FILTER (WHERE outstanding > 0 AND due_date < ${today}::date), 0)::bigint,
            COALESCE(SUM(net) FILTER (WHERE due_date BETWEEN ${cur.first}::date AND ${cur.last}::date), 0)::bigint,
-           COALESCE(SUM(paid) FILTER (WHERE due_date BETWEEN ${cur.first}::date AND ${cur.last}::date), 0)::bigint
-    FROM led WHERE person_id IS NOT NULL GROUP BY enrollment_id`;
+           COALESCE(SUM(paid) FILTER (WHERE due_date BETWEEN ${cur.first}::date AND ${cur.last}::date), 0)::bigint,
+           (count(DISTINCT COALESCE(person_id, account_id)) FILTER (WHERE outstanding > 0 AND due_date < ${today}::date))::int
+    FROM led GROUP BY enrollment_id, (enrollment_id IS NULL AND person_id IS NULL)`;
   const headline = ledgerRows.find((r) => r.kind === 'H')!;
   const perEnrollment = ledgerRows.filter((r) => r.kind === 'E');
 
@@ -238,7 +242,13 @@ async function home(tx: TenantTransaction, organizationId: string, today: string
       billed: o?.billed ?? 0n, overdue: o?.overdue ?? 0n, monthNet: o?.month_net ?? 0n, monthPaid: o?.month_paid ?? 0n,
     };
   }));
-  const social = owed.get(null);
+  const undisciplined = (row: (typeof ledgerRows)[number] | undefined) => ({
+    billedCents: row?.billed ?? 0n,
+    overdueCents: row?.overdue ?? 0n,
+    overdueRatioBp: ratioBp(row?.overdue ?? 0n, row?.billed ?? 0n),
+    monthPercent: percentOf(row?.month_paid ?? 0n, row?.month_net ?? 0n),
+    debtors: row?.debtors ?? 0,
+  });
 
   const h = headline as { [K in keyof typeof headline]: NonNullable<(typeof headline)[K]> };
   const percent = percentOf(h.cur_paid, h.cur_net);
@@ -270,12 +280,10 @@ async function home(tx: TenantTransaction, organizationId: string, today: string
       receivedThisMonthCents: received?.received ?? 0n,
     },
     disciplines,
-    socialFee: {
-      billedCents: social?.billed ?? 0n,
-      overdueCents: social?.overdue ?? 0n,
-      overdueRatioBp: ratioBp(social?.overdue ?? 0n, social?.billed ?? 0n),
-      monthPercent: percentOf(social?.month_paid ?? 0n, social?.month_net ?? 0n),
-    },
+    /** Cuota social: cargos de un socio sin disciplina. `debtors` son socios. */
+    socialFee: undisciplined(owed.get(null)),
+    /** Cargos a la cuenta entera, sin socio (cuota familiar, matrícula). `debtors` son familias. */
+    accountCharges: undisciplined(ledgerRows.find((r) => r.kind === 'A')),
     outliers,
     outlierRule: OUTLIER_RULE,
   };

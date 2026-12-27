@@ -17,7 +17,12 @@ export interface Category {
 }
 export interface Period { id: string; year: number; month: number; dueDate: string; status: 'OPEN' | 'ISSUED' | 'CLOSED' }
 export interface FeePreview {
-  items: { accountId: string; accountName: string; amountCents: number; concept: string }[];
+  /** Con disciplinas hay un renglón por socio y cuota, con `key`, `personName` y sus descuentos. Sin disciplinas, uno por cuenta. */
+  items: {
+    accountId: string; accountName: string; amountCents: number; concept: string;
+    key?: string; personName?: string; netCents?: number; discounts?: { reason: string }[];
+  }[];
+  discountCents?: number; netCents?: number;
   totalCents: number; alreadyIssuedCount: number; exemptCount: number; joinedLaterCount: number; categoriesWithoutPrice: string[];
 }
 export interface Statement {
@@ -51,8 +56,13 @@ export interface ClubHome {
   progress: { percent: number | null; previousPercent: number | null; chargedCents: number; previousChargedCents: number };
   collection: { collectedCents: number; missingThisMonthCents: number; missingPreviousMonthsCents: number; receivedThisMonthCents: number };
   disciplines: { disciplineId: string; name: string; enrolled: number; debtorPeople: number; overdueCents: number; monthPercent: number | null }[];
+  /** Cuota social: lo que se le cobra a cada socio sin disciplina. `debtors` son socios. */
+  socialFee: OtherFees;
+  /** Lo que se cobró a la cuenta entera, sin socio. `debtors` son familias. */
+  accountCharges: OtherFees;
   outliers: { disciplineId: string; disciplineName: string; leagueId: string; category: string; enrolled: number; overdueCents: number; overdueRatioBp: number; clubRatioBp: number }[];
 }
+interface OtherFees { billedCents: number; overdueCents: number; monthPercent: number | null; debtors: number }
 export interface DisciplinesSummary {
   disciplines: { disciplineId: string; disciplineName: string; enrolled: number }[];
   categories: { disciplineId: string; leagueId: string; leagueName: string; category: string | null; enrolled: number; debtors: number; overdueCents: number }[];

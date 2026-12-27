@@ -17,13 +17,13 @@ export function CategoriesPage() {
   const add = () => { setDone(''); setAdding(true); };
   return (
     <>
-      <PageHeader title="Categorías y precios" back={{ to: '/club', label: 'El club' }} actions={manage && <button type="button" onClick={add}>Agregar categoría</button>}>
-        <p>Cada cuota usa el precio vigente el día que vence. Un aumento no cambia las que ya emitiste.</p>
+      <PageHeader title="Tipos de socio" back={{ to: '/club', label: 'El club' }} actions={manage && <button type="button" onClick={add}>Agregar tipo de socio</button>}>
+        <p>Cuánto paga cada uno de cuota social. Cada cuota usa el precio vigente el día que vence. Un aumento no cambia las que ya emitiste.</p>
       </PageHeader>
       <Done>{done}</Done>
       <Loaded query={query}>
         {({ categories }) => categories.length === 0 ? (
-          <Empty title="Todavía no hay categorías" actions={manage && <button type="button" className="secondary" onClick={add}>Agregar la primera</button>}>
+          <Empty title="Todavía no hay tipos de socio" actions={manage && <button type="button" className="secondary" onClick={add}>Agregar la primera</button>}>
             Por ejemplo: Activo, Cadete, Vitalicio. Si importás la planilla, se crean solas y después les ponés precio.
           </Empty>
         ) : (
@@ -33,8 +33,8 @@ export function CategoriesPage() {
         )}
       </Loaded>
       {adding && (
-        <Dialog title="Categoría nueva" onClose={() => setAdding(false)}>
-          <PriceForm path="/categories" label="Crear categoría" named saved={() => { setAdding(false); setDone('Categoría creada.'); query.reload(); }} />
+        <Dialog title="Tipo de socio nuevo" onClose={() => setAdding(false)}>
+          <PriceForm path="/categories" label="Crear tipo de socio" named saved={() => { setAdding(false); setDone('Tipo de socio creado.'); query.reload(); }} />
         </Dialog>
       )}
     </>
@@ -56,7 +56,7 @@ function CategoryItem({ category: c, manage, saved }: { category: Category; mana
         </div>
         <div className="row">
           {manage && c.peopleCount === 0 && <Confirm label="Dar de baja" title={`Dar de baja «${c.name}»`} question="Deja de ofrecerse para socios nuevos." disabled={busy}
-            onConfirm={() => void run(async () => { await api(`/categories/${c.id}`, { method: 'DELETE' }); saved(`Se dio de baja la categoría ${c.name}.`); })} />}
+            onConfirm={() => void run(async () => { await api(`/categories/${c.id}`, { method: 'DELETE' }); saved(`Se dio de baja el tipo de socio ${c.name}.`); })} />}
           <button type="button" className={manage && missing ? undefined : 'secondary'} onClick={() => setOpen(true)}>{!manage ? 'Ver historial' : missing ? 'Poner precio' : 'Cambiar precio'}</button>
         </div>
       </div>
@@ -93,7 +93,7 @@ function PriceForm({ path, label, named, saved }: { path: string; label: string;
   return (
     <form className="form" onSubmit={submit}>
       {named && <Field label="Nombre"><input name="name" required maxLength={80} /></Field>}
-      <Field label="Precio por mes" hint="Poné 0 si esta categoría no paga."><input name="amount" className="amount" required inputMode="decimal" autoComplete="off" /></Field>
+      <Field label="Precio por mes" hint="Poné 0 si no paga."><input name="amount" className="amount" required inputMode="decimal" autoComplete="off" /></Field>
       <Field label="Vigente desde"><input name="validFrom" type="date" required defaultValue={today()} /></Field>
       <Notice>{error}</Notice>
       <div className="dialog-actions"><button disabled={busy}>{label}</button></div>

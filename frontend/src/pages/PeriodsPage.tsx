@@ -3,10 +3,10 @@ import { Link } from 'react-router-dom';
 import { useClub, useClubQuery } from '../features/auth/AuthContext';
 import { Dialog } from '../shared/components/Dialog';
 import { Empty, PageHeader } from '../shared/components/layout';
-import { Field, Loaded, Money, Notice, Section, Table } from '../shared/components/ui';
+import { Field, Loaded, Money, Notice, Section } from '../shared/components/ui';
 import { useAction } from '../shared/hooks/useQuery';
 import type { FeePreview, Period } from '../shared/types/api';
-import { capital, day, periodName, pesos, today } from '../shared/utils/format';
+import { capital, day, periodName, pesos, plural, today } from '../shared/utils/format';
 
 const STATUS = { OPEN: 'Sin emitir', ISSUED: 'Emitida', CLOSED: 'Cerrada' };
 
@@ -60,28 +60,32 @@ function Issue({ period, issued }: { period: Period; issued: (text: string) => v
   const { api } = useClub();
   const query = useClubQuery<FeePreview>(`/billing-periods/${period.id}/preview`);
   const { run, busy, error } = useAction();
+  const [shown, setShown] = useState(30);
   return (
     <Loaded query={query}>
       {(p) => {
-        const count = `${p.items.length} ${p.items.length === 1 ? 'cuota' : 'cuotas'}`;
+        const count = plural(p.items.length, 'cuota', 'cuotas');
+        // Lo que se confirma es lo que van a pagar: el precio menos los descuentos.
+        const toCollect = p.netCents ?? p.totalCents;
+        const missing = p.categoriesWithoutPrice.map((name) => name.replace(' · ', ', '));
         return (
           <>
             {p.items.length > 0 ? (
               <>
-                <p>Se van a generar <strong>{count}</strong> por un total de</p>
-                <p><Money cents={p.totalCents} big /></p>
-                <p className="muted">Vencen el {day(period.dueDate)}.</p>
+                <p>Se van a generar <strong>{count}</strong> por</p>
+                <p><Money cents={toCollect} big /></p>
+                {(p.discountCents ?? 0) > 0 && <p>Ya con {pesos(p.discountCents!)} de descuentos y becas.</p>}
+                <p>{period.dueDate < today() ? 'Vencieron' : 'Vencen'} el {day(period.dueDate)}.</p>
               </>
-            ) : <p><strong>No hay cuotas para generar en este mes.</strong></p>}
-            {p.categoriesWithoutPrice.length > 0 && (
-              <Notice>Falta el precio de {p.categoriesWithoutPrice.join(', ')}. <Link to="/categorias">Cargar precios</Link></Notice>
+            ) : missing.length === 0 && <p><strong>No hay cuotas para generar en este mes.</strong></p>}
+            {missing.length > 0 && (
+              <Notice>Antes de emitir falta el precio de:
+                <ul>{missing.map((name) => <li key={name}>{name}</li>)}</ul>
+                <Link to={p.items.some((i) => i.key) || missing.some((name) => name.includes(', ')) ? '/disciplinas' : '/categorias'}>Cargar precios</Link>
+              </Notice>
             )}
-            {(p.alreadyIssuedCount > 0 || p.exemptCount > 0) && (
-              <ul className="muted">
-                {p.alreadyIssuedCount > 0 && <li>Ya emitidas, no se duplican: {p.alreadyIssuedCount}</li>}
-                {p.exemptCount > 0 && <li>Cuentas que no pagan cuota: {p.exemptCount}</li>}
-              </ul>
-            )}
+            {p.alreadyIssuedCount > 0 && <p>Ya emitidas, no se duplican: {p.alreadyIssuedCount.toLocaleString('es-AR')}.</p>}
+            {p.exemptCount > 0 && <p>No pagan cuota: {p.exemptCount.toLocaleString('es-AR')}.</p>}
             {p.joinedLaterCount > 0 && (
               <Notice kind="info">
                 {p.joinedLaterCount} {p.joinedLaterCount === 1 ? 'socio queda' : 'socios quedan'} afuera por tener fecha de ingreso posterior a {periodName(period)}. Si no es así, corregí la fecha en su cuenta.
@@ -90,10 +94,15 @@ function Issue({ period, issued }: { period: Period; issued: (text: string) => v
             {p.items.length > 0 && (
               <details>
                 <summary>Ver a quiénes y cuánto</summary>
-                <Table caption="Cuotas a emitir" head={['Cuenta', { label: 'Concepto', wideOnly: true }, { label: 'Importe', money: true }]}>
-                  {p.items.slice(0, 500).map((i) => <tr key={i.accountId}><th scope="row">{i.accountName}</th><td className="wide-only">{i.concept}</td><td className="num"><Money cents={i.amountCents} /></td></tr>)}
-                </Table>
-                {p.items.length > 500 && <p className="muted">Se muestran las primeras 500.</p>}
+                <ul className="rows">
+                  {p.items.slice(0, shown).map((i) => (
+                    <li key={i.key ?? i.accountId} className="line price-line">
+                      <div><b>{i.personName ?? i.accountName}</b><small>{i.concept}{i.discounts && i.discounts.length > 0 && `. ${i.discounts.map((d) => d.reason).join(', ')}`}</small></div>
+                      <Money cents={i.netCents ?? i.amountCents} />
+                    </li>
+                  ))}
+                </ul>
+                {p.items.length > shown && <p><button type="button" className="secondary" onClick={() => setShown(shown + 100)}>Ver más</button></p>}
               </details>
             )}
             <Notice>{error}</Notice>
@@ -104,8 +113,8 @@ function Issue({ period, issued }: { period: Period; issued: (text: string) => v
                   const result = await api<{ createdCount: number; allocatedCount: number }>(`/billing-periods/${period.id}/issue`, {
                     method: 'POST', body: { expectedTotalCents: p.totalCents },
                   });
-                  issued(`Se emitieron ${result.createdCount} cuotas de ${periodName(period)}.${result.allocatedCount > 0 ? ` En ${result.allocatedCount} casos se usó el saldo a favor.` : ''}`);
-                })}>{busy ? 'Emitiendo…' : `Emitir ${count} por ${pesos(p.totalCents)}`}</button>
+                  issued(`Se emitieron ${plural(result.createdCount, 'cuota', 'cuotas')} de ${periodName(period)}.${result.allocatedCount > 0 ? ` En ${result.allocatedCount} casos se usó el saldo a favor.` : ''}`);
+                })}>{busy ? 'Emitiendo…' : `Emitir ${count} por ${pesos(toCollect)}`}</button>
               )}
             </div>
           </>

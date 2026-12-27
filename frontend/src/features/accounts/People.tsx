@@ -8,6 +8,7 @@ import { useClub, useClubQuery } from '../auth/AuthContext';
 import { PersonAccess } from '../invitations/PersonAccess';
 import { PersonFields, readPerson } from '../people/PersonFields';
 import { useAccess } from '../permissions/AccessContext';
+import { PersonSports } from '../sports/PersonSports';
 
 const PERSON_STATUS = { ACTIVE: 'Activo', SUSPENDED: 'Suspendido', INACTIVE: 'Baja' };
 
@@ -17,6 +18,7 @@ export function People({ account, saved }: { account: Account; saved: (message?:
   const categories = useClubQuery<{ categories: Category[] }>(can('members.edit') ? '/categories' : null);
   const [editing, setEditing] = useState<Person | 'new' | null>(null);
   const [access, setAccess] = useState<Person | null>(null);
+  const [sports, setSports] = useState<Person | null>(null);
   const { run, busy, error, setError } = useAction();
   const edit = (target: typeof editing) => { setError(''); setEditing(target); };
   const send = (path: string, method: 'POST' | 'PATCH', body: unknown) => run(async () => {
@@ -36,6 +38,7 @@ export function People({ account, saved }: { account: Account; saved: (message?:
             </div>
             {p.status !== 'INACTIVE' && (
               <div className="row">
+                <button type="button" className="link" onClick={() => setSports(p)}>Disciplinas y becas</button>
                 {can('members.edit') && <button type="button" className="link" onClick={() => edit(p)}>Editar</button>}
                 {can('people.invite') && <button type="button" className="link" onClick={() => setAccess(p)}>Acceso del socio</button>}
                 {can('members.edit') && <button type="button" className="link" disabled={busy}
@@ -53,6 +56,11 @@ export function People({ account, saved }: { account: Account; saved: (message?:
       {access && (
         <Dialog title={`Acceso de ${access.firstName} a sus cuotas`} onClose={() => setAccess(null)}>
           <PersonAccess personId={access.id} />
+        </Dialog>
+      )}
+      {sports && (
+        <Dialog title={`${sports.firstName} en el club`} onClose={() => setSports(null)}>
+          <PersonSports person={sports} changed={() => saved()} edit={() => { setSports(null); edit(sports); }} />
         </Dialog>
       )}
       {editing !== null && (

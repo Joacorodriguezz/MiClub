@@ -27,10 +27,10 @@ test('una dirección inventada no rompe la consulta', () => {
 
 test('una familia muestra solo a los que deben, por su nombre', () => {
   const rows = debtorRows(family([
-    member('Acosta, Ana', 100, { enrollments: [{ id: '1', disciplineName: 'Fútbol', leagueName: 'Liga', category: 'Octava', active: true }, { id: '2', disciplineName: 'Vóley', leagueName: 'Liga', category: null, active: false }] }),
+    member('Acosta, Ana', 100, { enrollments: [{ id: '1', disciplineName: 'Fútbol', leagueName: 'Liga', category: 'Octava', active: true }, { id: '2', disciplineName: 'Vóley', leagueName: 'Liga', category: null, active: true }, { id: '3', disciplineName: 'Tenis', leagueName: 'Liga', category: null, active: false }] }),
     member('Acosta, Bruno', 50), member('Acosta, Carla', 0),
   ], 150));
-  assert.deepEqual(rows.map((r) => [r.name, r.detail, r.amountCents]), [['Ana', 'Fútbol Octava', 100], ['Bruno', 'Cuota social', 50]]);
+  assert.deepEqual(rows.map((r) => [r.name, r.detail, r.amountCents]), [['Ana', 'Fútbol Octava, Vóley', 100], ['Bruno', 'Cuota social', 50]]);
 });
 
 test('si debe uno solo, el renglón lleva apellido y nombre', () => {

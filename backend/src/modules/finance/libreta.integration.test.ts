@@ -438,6 +438,25 @@ describe('inicio del club', () => {
     expect(home.outliers.map((o) => `${o.disciplineName} ${o.category}`)).toEqual(['Fútbol Novena']);
     expect(home.outlierRule).toContain('al menos 5 inscriptos');
   });
+
+  it('las disciplinas, la cuota social y lo cobrado a la familia entera suman la deuda vencida del club', T, async () => {
+    const c = await club('Inicio Suma');
+    const w = await world(c);
+    const f = await fam(c, w, 'Suma', [{ first: 'Ana', birth: '2014-06-01' }, { first: 'Bruno', birth: '2012-06-01' }]);
+    await enrollIn(c, f.people[0]!.id, w.futbol, w.liga, '2026-05-01');
+    await issue(c, await period(c, 5));
+    await db.charge.create({
+      data: { organizationId: c.orgId, accountId: f.accountId, type: 'REGISTRATION', concept: 'Matrícula', amountCents: 7_000n, dueDate: date('2026-05-10') },
+    });
+    const home = await c.as((tx) => getClubHome(tx, c.orgId, { today: TODAY }));
+    const debtors = await c.as((tx) => listDebtorFamilies(tx, c.orgId, {}, { today: TODAY }));
+    expect(home.accountCharges).toMatchObject({ overdueCents: 7_000n, debtors: 1, monthPercent: null });
+    expect(home.socialFee.debtors).toBe(2);
+    expect(home.socialFee.overdueCents).toBeGreaterThan(0n);
+    expect(home.disciplines[0]!.overdueCents).toBeGreaterThan(0n);
+    const sum = home.disciplines.reduce((total, d) => total + d.overdueCents, 0n) + home.socialFee.overdueCents + home.accountCharges.overdueCents;
+    expect(sum).toBe(debtors.totalOverdueCents);
+  });
 });
 
 describe('correcciones de la revisión de disciplinas', () => {
@@ -730,7 +749,7 @@ describe('aislamiento: el socio ve solo su familia y cada club solo lo suyo', ()
     expect((await api.get('/debtors/families?cursor=basura')).status).toBe(400);
     const home = await api.get('/home');
     expect(home.status, JSON.stringify(home.body)).toBe(200);
-    expect(Object.keys(home.body).sort()).toEqual(['collection', 'disciplines', 'month', 'outlierRule', 'outliers', 'progress', 'socialFee', 'tasks', 'today']);
+    expect(Object.keys(home.body).sort()).toEqual(['accountCharges', 'collection', 'disciplines', 'month', 'outlierRule', 'outliers', 'progress', 'socialFee', 'tasks', 'today']);
     // Un club ajeno no encuentra la cuenta.
     const other = apiAs(app, owner, b.orgId);
     expect((await other.get(`/accounts/${propia.accountId}/collection`)).status).toBeGreaterThanOrEqual(403);

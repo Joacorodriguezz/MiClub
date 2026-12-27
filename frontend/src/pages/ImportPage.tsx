@@ -3,13 +3,13 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useClub, useClubQuery } from '../features/auth/AuthContext';
 import { FileIcon } from '../shared/components/icons';
 import { PageHeader } from '../shared/components/layout';
-import { Field, Loaded, Loading, Notice, Section, Table } from '../shared/components/ui';
+import { Field, Loaded, Loading, Notice, Section } from '../shared/components/ui';
 import { useAction } from '../shared/hooks/useQuery';
 import type { ImportBatch, ImportPlan } from '../shared/types/api';
 import { day } from '../shared/utils/format';
 
 const FIELDS: Record<string, string> = {
-  ignore: 'No importar', fullName: 'Apellido y nombre', lastName: 'Apellido', firstName: 'Nombre', dni: 'DNI', category: 'Categoría',
+  ignore: 'No importar', fullName: 'Apellido y nombre', lastName: 'Apellido', firstName: 'Nombre', dni: 'DNI', category: 'Tipo de socio',
   phone: 'Teléfono', email: 'Email', birthDate: 'Nacimiento', joinedOn: 'Fecha de ingreso', status: 'Estado', familyGroup: 'Grupo familiar',
 };
 
@@ -129,7 +129,7 @@ function PlanEditor({ batch, saved }: { batch: ImportBatch; saved: () => void })
   return (
     <details className="sheet" open={Boolean(batch.problem) || batch.planSource === 'rules' || doubtful}>
       <summary>Cómo leímos las columnas {batch.planSource === 'ai' && '(con IA)'}</summary>
-      <p className="muted">Arriba de cada columna está el dato que tomamos. Cambialo si no corresponde.</p>
+      <p>Al lado de cada columna de tu planilla está el dato que tomamos. Cambialo si no corresponde.</p>
       <div className="grid">
         {batch.sheets.length > 1 && (
           <Field label="Hoja">
@@ -152,19 +152,20 @@ function PlanEditor({ batch, saved }: { batch: ImportBatch; saved: () => void })
           </Field>
         )}
       </div>
-      <div className="table" tabIndex={0} role="region" aria-label="Columnas de la planilla">
-        <table>
-          <thead><tr>{Array.from({ length: width }, (_, i) => (
-            <th key={i} scope="col">
-              <select aria-label={`Columna ${i + 1}`} value={fieldOf(i)} onChange={(e) => setField(i, e.target.value)}>
+      <ul className="rows import-columns">
+        {Array.from({ length: width }, (_, i) => {
+          const title = (plan.headerRow >= 0 && sheet.head[plan.headerRow]?.[i]?.trim()) || `Columna ${i + 1}`;
+          const samples = sheet.head.slice(plan.headerRow + 1).map((row) => row[i]?.trim()).filter(Boolean).slice(0, 3);
+          return (
+            <li key={i}>
+              <div><b>{title}</b>{plan.columns.some((c) => c.index === i && c.field !== 'ignore' && c.confidence !== 'high') && <> <span className="tag wait">Revisar</span></>}<small>{samples.length > 0 ? samples.join(', ') : 'Vacía'}</small></div>
+              <select aria-label={`Qué es «${title}»`} value={fieldOf(i)} onChange={(e) => setField(i, e.target.value)}>
                 {Object.entries(FIELDS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
               </select>
-              {plan.columns.find((c) => c.index === i && c.field !== 'ignore' && c.confidence !== 'high') && <span className="tag wait">Revisar</span>}
-            </th>
-          ))}</tr></thead>
-          <tbody>{sheet.head.map((row, i) => <tr key={i} className={i === plan.headerRow ? 'header-row' : undefined}>{Array.from({ length: width }, (_, c) => <td key={c}>{row[c]}</td>)}</tr>)}</tbody>
-        </table>
-      </div>
+            </li>
+          );
+        })}
+      </ul>
       <Notice>{error}</Notice>
       <button type="button" disabled={busy || (!changed && batch.status === 'READY')} onClick={() => void run(async () => {
         await api(`/imports/${batch.id}/plan`, { method: 'PUT', body: plan });
@@ -179,6 +180,7 @@ function Preview({ batch, preview, saved }: { batch: ImportBatch; preview: NonNu
   const [excluded, setExcluded] = useState<ReadonlySet<number>>(new Set());
   const [split, setSplit] = useState<ReadonlySet<number>>(new Set());
   const [onlyWarnings, setOnlyWarnings] = useState(false);
+  const [visible, setVisible] = useState(50);
   const { run, busy, error } = useAction();
   const toggle = (set: ReadonlySet<number>, value: number) => {
     const next = new Set(set);
@@ -192,7 +194,7 @@ function Preview({ batch, preview, saved }: { batch: ImportBatch; preview: NonNu
   const warnings = preview.people.filter((p) => p.warnings.length > 0).length;
   return (
     <>
-      <p>Por categoría: {preview.categories.map((c) => `${c.name} (${c.count})`).join(', ')}.</p>
+      <p>Por tipo de socio: {preview.categories.map((c) => `${c.name} (${c.count})`).join(', ')}.</p>
       {families.length > 0 && (
         <Section title="Grupos familiares">
           <p className="muted">Cada grupo comparte una cuenta y recibe una sola cuota. Desmarcá los que no son familia.</p>
@@ -210,24 +212,26 @@ function Preview({ batch, preview, saved }: { batch: ImportBatch; preview: NonNu
       )}
       {preview.discarded.length > 0 && (
         <Section title="Filas descartadas">
-          <Table caption="Filas descartadas" head={['Fila', 'Motivo', 'Contenido']}>
-            {preview.discarded.slice(0, 200).map((d) => <tr key={d.row}><td>{d.row + 1}</td><td>{d.reason}</td><td>{d.content}</td></tr>)}
-          </Table>
+          <Discarded rows={preview.discarded.map((d) => ({ ...d, row: d.row + 1 }))} />
         </Section>
       )}
       <Section title="Socios" actions={warnings > 0 && (
         <label className="choice"><input type="checkbox" checked={onlyWarnings} onChange={(e) => setOnlyWarnings(e.target.checked)} /><span>Solo con avisos</span></label>
       )}>
-        <Table caption="Socios a importar" head={['Importar', 'Apellido y nombre', 'DNI', 'Categoría', 'Nacimiento', 'Avisos']}>
-          {shown.slice(0, 500).map((p) => (
-            <tr key={p.row} className={excluded.has(p.row) ? 'voided' : undefined}>
-              <td><input type="checkbox" aria-label={`Importar a ${p.lastName}, ${p.firstName}`} checked={!excluded.has(p.row)} onChange={() => setExcluded(toggle(excluded, p.row))} /></td>
-              <th scope="row">{p.lastName}, {p.firstName}</th><td>{p.dni}</td><td>{p.category}</td>
-              <td>{p.birthDate && day(p.birthDate)}</td><td>{p.warnings.length > 0 && <span className="warning">{p.warnings.join('. ')}</span>}</td>
-            </tr>
+        <ul className="rows">
+          {shown.slice(0, visible).map((p) => (
+            <li key={p.row}>
+              <label className="choice">
+                <input type="checkbox" checked={!excluded.has(p.row)} onChange={() => setExcluded(toggle(excluded, p.row))} />
+                <span className={excluded.has(p.row) ? 'left-out' : undefined}><strong>{p.lastName}, {p.firstName}</strong>
+                  <small className="num">{[p.category, p.dni ? `DNI ${p.dni}` : 'sin DNI', p.birthDate && `nació el ${day(p.birthDate)}`].filter(Boolean).join(', ')}</small>
+                  {p.warnings.length > 0 && <small><b>{p.warnings.join('. ')}</b></small>}
+                </span>
+              </label>
+            </li>
           ))}
-        </Table>
-        {shown.length > 500 && <p className="muted">Se muestran los primeros 500 de {shown.length}. Se importan todos.</p>}
+        </ul>
+        {shown.length > visible && <p><button type="button" className="secondary" onClick={() => setVisible(visible + 100)}>Ver más</button> Se ven {visible} de {shown.length}. Se importan todos los tildados.</p>}
       </Section>
       <div className="confirm-bar">
         <div className="line">
@@ -258,7 +262,7 @@ function Report({ batch }: { batch: ImportBatch }) {
         <h2>Qué sigue</h2>
         {r.newCategories.length > 0 ? (
           <>
-            <p>Se crearon las categorías {r.newCategories.join(', ')}. Poneles precio para poder emitir la cuota.</p>
+            <p>Se crearon los tipos de socio {r.newCategories.join(', ')}. Poneles precio para poder emitir la cuota.</p>
             <div className="row"><Link className="button" to="/categorias">Cargar precios</Link><Link className="button secondary" to="/cuentas">Ver socios</Link></div>
           </>
         ) : (
@@ -270,9 +274,19 @@ function Report({ batch }: { batch: ImportBatch }) {
       </section>
       {r.discarded.length > 0 && (
         <Section title={`Filas que no entraron: ${r.discarded.length}`}>
-          <Table caption="Filas descartadas" head={['Fila', 'Motivo']}>{r.discarded.slice(0, 500).map((d) => <tr key={d.row}><td>{d.row}</td><td>{d.reason}</td></tr>)}</Table>
+          <Discarded rows={r.discarded} />
         </Section>
       )}
+    </>
+  );
+}
+
+function Discarded({ rows }: { rows: { row: number; reason: string; content?: string }[] }) {
+  const [visible, setVisible] = useState(20);
+  return (
+    <>
+      <ul className="rows">{rows.slice(0, visible).map((d) => <li key={d.row}><b className="num">Fila {d.row}</b>: {d.reason}{d.content && <small>{d.content}</small>}</li>)}</ul>
+      {rows.length > visible && <p><button type="button" className="secondary" onClick={() => setVisible(visible + 100)}>Ver más</button></p>}
     </>
   );
 }

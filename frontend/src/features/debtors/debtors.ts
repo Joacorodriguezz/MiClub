@@ -45,7 +45,7 @@ export function debtorRows(family: DebtorFamily): DebtorRow[] {
   const rows: DebtorRow[] = owing.map((m) => ({
     personId: m.personId,
     name: alone ? m.name : m.name.split(', ').at(-1)!,
-    detail: m.enrollments.filter((e) => e.active).map((e) => `${e.disciplineName} ${e.category ?? 'sin categoría'}`).join(', ') || 'Cuota social',
+    detail: m.enrollments.filter((e) => e.active).map((e) => (e.category ? `${e.disciplineName} ${e.category}` : e.disciplineName)).join(', ') || 'Cuota social',
     amountCents: m.overdueCents, tira: m.tira, monthsOwed: m.monthsOwed,
   }));
   if (rest > 0) {

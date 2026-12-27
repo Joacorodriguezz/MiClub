@@ -125,21 +125,39 @@ function Overview({ home: h }: { home: ClubHome }) {
 const categoryLink = (disciplineId: string, leagueId: string, category: string | null) =>
   `/deudores?${new URLSearchParams({ disciplina: disciplineId, categoria: category === null ? 'sin' : `${leagueId}|${category}` })}`;
 
+/** Un renglón de «Por disciplina»: cómo viene el mes y cuánto quedó vencido. */
+function FeeRow({ name, percent, month, debtors, overdueCents, unit }: { name: string; percent: number | null; month: string; debtors: number; overdueCents: number; unit: [string, string] }) {
+  // Sin cuota este mes, lo que se debe es de antes: si no se aclara, parece un error.
+  const before = percent === null ? ', de meses anteriores' : '';
+  return (
+    <>
+      <b>{name}</b>
+      <span className="num">{percent !== null && `${percent} %`}</span>
+      {percent === null ? <span>Sin cuota en {month}</span> : <Tenths percent={percent} />}
+      <span className="num">{debtors === 0 ? 'nadie debe' : `${debtors === 1 ? 'debe' : 'deben'} ${plural(debtors, ...unit)}${before}`}</span>
+      <span className="num">{overdueCents > 0 && <Money cents={overdueCents} />}</span>
+    </>
+  );
+}
+
 function Disciplines({ home: h }: { home: ClubHome }) {
   const summary = useClubQuery<DisciplinesSummary>('/disciplines-summary');
+  const month = monthName(h.month.month);
   const list = [...h.disciplines].sort((a, b) => (a.monthPercent ?? 101) - (b.monthPercent ?? 101) || b.overdueCents - a.overdueCents);
+  // Lo que no es de ninguna disciplina va aparte: así la lista suma toda la deuda vencida.
+  const others = [
+    { name: 'Cuota social', fees: h.socialFee, unit: ['socio', 'socios'] as [string, string] },
+    { name: 'Cargos a la familia entera', fees: h.accountCharges, unit: ['familia', 'familias'] as [string, string] },
+  ].filter((o) => o.fees.overdueCents > 0 || o.fees.monthPercent !== null);
+  const total = [...list, ...others.map((o) => o.fees)].reduce((sum, r) => sum + r.overdueCents, 0);
   return (
     <section className="by-discipline" aria-labelledby="disciplinas">
       <h2 id="disciplinas">Por disciplina</h2>
-      <p>Primero la más atrasada. Tocá una para ver sus categorías.</p>
+      <p>Cuánto se cobró de {month} y cuánto hay vencido. Tocá una disciplina para ver sus categorías.</p>
       {list.map((d) => (
         <details key={d.disciplineId}>
-          <summary>
-            <b>{d.name}</b>
-            <span className="num">{d.monthPercent === null ? 'Sin cuota' : `${d.monthPercent} %`}</span>
-            {d.monthPercent === null ? <span /> : <Tenths percent={d.monthPercent} />}
-            <span className="num">{d.debtorPeople === 0 ? 'nadie debe' : `deben ${plural(d.debtorPeople, 'socio', 'socios')}`}</span>
-            <span className="num">{d.overdueCents > 0 && <Money cents={d.overdueCents} />}</span>
+          <summary className="fee-row">
+            <FeeRow name={d.name} percent={d.monthPercent} month={month} debtors={d.debtorPeople} overdueCents={d.overdueCents} unit={['socio', 'socios']} />
             <ChevronIcon size={20} />
           </summary>
           <Loaded query={summary}>
@@ -160,6 +178,8 @@ function Disciplines({ home: h }: { home: ClubHome }) {
           {d.debtorPeople > 0 && <Link className="button secondary" to={`/deudores?disciplina=${d.disciplineId}`}>Ver los deudores de {d.name}</Link>}
         </details>
       ))}
+      {others.map((o) => <div key={o.name} className="fee-row"><FeeRow name={o.name} percent={o.fees.monthPercent} month={month} debtors={o.fees.debtors} overdueCents={o.fees.overdueCents} unit={o.unit} /></div>)}
+      <p className="fee-total"><b>Vencido en total</b><Money cents={total} strong /></p>
     </section>
   );
 }
@@ -173,7 +193,7 @@ function Setup({ hasAccounts }: { hasAccounts: boolean }) {
   const priced = categories.length > 0 && categories.every((c) => c.currentPriceCents !== null);
   const steps = [
     can('members.edit') && { title: 'Cargá el padrón', detail: 'Subí la planilla que ya usan, sin acomodarla.', to: '/importar', action: 'Importar planilla', done: hasAccounts },
-    can('pricing.manage') && { title: 'Poné los precios', detail: 'Cuánto paga por mes cada categoría de socio.', to: '/categorias', action: 'Cargar precios', done: priced },
+    can('pricing.manage') && { title: 'Poné los precios', detail: 'Cuánto paga por mes cada tipo de socio.', to: '/categorias', action: 'Cargar precios', done: priced },
     role === 'OWNER' && mercadoPago?.available && { title: 'Conectá Mercado Pago', detail: 'Para cobrar desde el celular. La plata va directo a la cuenta del club.', to: '/club/configuracion', action: 'Ir a conectar', done: mercadoPago.status === 'CONNECTED' },
     can('billing.issue') && { title: 'Emití la primera cuota', detail: 'Vas a ver a quiénes y por cuánto antes de confirmar.', to: '/cuotas', action: 'Emitir cuota', done: false },
   ].filter((s) => s !== false && s !== undefined);
@@ -191,7 +211,7 @@ function Setup({ hasAccounts }: { hasAccounts: boolean }) {
             </li>
           ))}
         </ol>
-        {!hasAccounts && can('members.edit') && <p>¿Son pocos socios? También podés <Link to="/categorias">crear las categorías</Link> y después <Link to="/cuentas">cargarlos a mano</Link>.</p>}
+        {!hasAccounts && can('members.edit') && <p>¿Son pocos socios? También podés <Link to="/categorias">crear los tipos de socio</Link> y después <Link to="/cuentas">cargarlos a mano</Link>.</p>}
         <div className="row"><SignOut /></div>
       </div>
     </>

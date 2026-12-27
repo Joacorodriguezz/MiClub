@@ -266,6 +266,18 @@ describe('importación, padrón y emisión', () => {
     expect(after.people[0]).toMatchObject({ status: 'INACTIVE', firstName: 'Rita' });
     const { entries } = await ok(club.get('/audit-logs'));
     expect(entries[0]).toMatchObject({ entity: 'person', action: 'update', by: owner.email, before: { status: 'ACTIVE' }, after: { status: 'INACTIVE' } });
+
+    // De a tramos: ninguna entrada se repite ni se pierde.
+    const seen: string[] = [];
+    let cursor: string | null = null;
+    do {
+      const page: { entries: { id: string }[]; nextCursor: string | null } = await ok(club.get(`/audit-logs?limit=2${cursor ? `&cursor=${cursor}` : ''}`));
+      expect(page.entries.length).toBeLessThanOrEqual(2);
+      seen.push(...page.entries.map((e) => e.id));
+      cursor = page.nextCursor;
+    } while (cursor && seen.length < entries.length);
+    expect(seen.slice(0, entries.length)).toEqual(entries.map((e: { id: string }) => e.id).slice(0, seen.length));
+    await ok(club.get('/audit-logs?cursor=basura'), 400);
   });
 });
 

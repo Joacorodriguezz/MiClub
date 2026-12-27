@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { NavLink, Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { Link, Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { ClubProvider, useAuth, useClub, useRequest } from '../../features/auth/AuthContext';
 import { SignOut } from '../../features/auth/SignOut';
 import { ColorField, type ClubColors } from '../../features/organizations/ColorField';
@@ -14,7 +14,7 @@ const NAV = [
   { to: '/deudores', label: 'Deudores', Icon: DebtsIcon, permission: 'finance.view', also: [] },
   { to: '/cuentas', label: 'Socios', Icon: PeopleIcon, permission: 'members.view', also: [] },
   // Todo lo que no es de todos los días se abre desde «El club».
-  { to: '/club', label: 'El club', Icon: ClubIcon, permission: null, also: ['/cuotas', '/transferencias', '/categorias', '/importar', '/mercado-pago'] },
+  { to: '/club', label: 'El club', Icon: ClubIcon, permission: null, also: ['/cuotas', '/transferencias', '/categorias', '/disciplinas', '/descuentos', '/importar', '/mercado-pago', '/pagos'] },
 ];
 
 export function OrganizationLayout() {
@@ -49,7 +49,7 @@ function Shell() {
       <nav className="nav" aria-label="Principal">
         <ClubSwitch />
         {NAV.filter((n) => !n.permission || can(n.permission)).map(({ to, label, Icon, also }) => (
-          <NavLink key={to} to={to} end={to === '/'} aria-current={also.some((a) => pathname.startsWith(a)) ? 'page' : undefined}><Icon />{label}</NavLink>
+          <Link key={to} to={to} aria-current={[to, ...also].some((a) => (a === '/' ? pathname === a : pathname.startsWith(a))) ? 'page' : undefined}><Icon />{label}</Link>
         ))}
         <SignOut className="leave" />
       </nav>

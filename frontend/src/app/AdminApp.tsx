@@ -5,10 +5,14 @@ import { MemberLayout } from '../layouts/MemberLayout/MemberLayout';
 import { OrganizationLayout, Page } from '../layouts/OrganizationLayout/OrganizationLayout';
 import { AccountPage } from '../pages/AccountPage';
 import { AccountsPage } from '../pages/AccountsPage';
+import { ActivityPage } from '../pages/ActivityPage';
 import { CategoriesPage } from '../pages/CategoriesPage';
 import { ClubPage } from '../pages/ClubPage';
 import { ConnectPage } from '../pages/ConnectPage';
 import { DebtorsPage } from '../pages/DebtorsPage';
+import { DisciplinePage } from '../pages/DisciplinePage';
+import { DisciplinesPage } from '../pages/DisciplinesPage';
+import { DiscountsPage } from '../pages/DiscountsPage';
 import { HomePage } from '../pages/HomePage';
 import { EnterPage } from '../pages/EnterPage';
 import { ImportPage } from '../pages/ImportPage';
@@ -23,6 +27,7 @@ import { ReceiptPage } from '../pages/ReceiptPage';
 import { ResetPage } from '../pages/ResetPage';
 import { SettingsPage } from '../pages/SettingsPage';
 import { StatusPage } from '../pages/StatusPage';
+import { TeamPage } from '../pages/TeamPage';
 import { TransfersPage } from '../pages/TransfersPage';
 import './admin.css';
 
@@ -50,6 +55,11 @@ export default function AdminApp() {
           <Route element={<Page />}>
             <Route path="club" element={<ClubPage />} />
             <Route path="club/configuracion" element={<SettingsPage />} />
+            <Route path="club/equipo" element={<TeamPage />} />
+            <Route path="club/actividad" element={<Needs permission={['club.settings', 'finance.view']}><ActivityPage /></Needs>} />
+            <Route path="disciplinas" element={<Needs permission="members.view"><DisciplinesPage /></Needs>} />
+            <Route path="disciplinas/:id" element={<Needs permission="members.view"><DisciplinePage /></Needs>} />
+            <Route path="descuentos" element={<Needs permission={['finance.view', 'pricing.manage']}><DiscountsPage /></Needs>} />
             <Route path="importar/:id?" element={<Needs permission="members.edit"><ImportPage /></Needs>} />
             <Route path="cuotas" element={<Needs permission="billing.issue"><PeriodsPage /></Needs>} />
             <Route path="transferencias" element={<Needs permission="transfers.reconcile"><TransfersPage /></Needs>} />

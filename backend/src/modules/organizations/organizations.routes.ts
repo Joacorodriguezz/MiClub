@@ -6,7 +6,7 @@ import { badRequest, HttpError, notFound } from '../../shared/errors/http-error'
 import { asyncHandler } from '../../shared/http/async-handler';
 import { tenantRoute } from '../../shared/http/routes';
 import { normalizeText } from '../../shared/utils/text';
-import { parseWith, text } from '../../shared/validation/body';
+import { parseWith, text, uuid } from '../../shared/validation/body';
 import { parseUuid } from '../../shared/validation/ids';
 import { audit } from '../audit/audit.service';
 import { getUser, requireUser } from '../auth/requireUser';
@@ -19,6 +19,7 @@ const STAFF_AUDIT_ENTITIES = ['membership', 'membership_permissions', 'membershi
 const color = z.string().trim().toLowerCase().regex(/^#[0-9a-f]{6}$/, 'El color no es válido');
 const newOrganization = z.object({ name: text(120), color: color.optional(), secondaryColor: color.nullish() });
 const settings = z.object({ name: text(120).optional(), dueDay: z.number().int().min(1).max(28).optional(), color: color.optional(), secondaryColor: color.nullish() });
+const auditPage = z.object({ cursor: uuid.optional(), limit: z.coerce.number().int().min(1).max(200).default(100) });
 const newMember = z.object({ email: text(200), role: z.enum(['OWNER', 'ADMIN']).default('ADMIN') });
 
 const slugOf = (name: string) =>
@@ -153,24 +154,28 @@ export function createOrganizationsRouter(auth?: SessionAuth): Router {
 
   router.get(
     '/audit-logs',
-    tenantRoute(auth, ['club.settings', 'finance.view'], async ({ organizationId, run, can }) => {
+    tenantRoute(auth, ['club.settings', 'finance.view'], async ({ req, organizationId, run, can }) => {
+      const { cursor, limit } = parseWith(auditPage, req.query);
       // «Ver deudas y pagos» alcanza para la actividad, no para el detalle del equipo ni de los permisos:
       // sin «Configuración del club» no se listan esos registros ni los datos de antes y después.
       const full = await can('club.settings');
-      return {
-      entries: await run(async (tx) => {
+      return run(async (tx) => {
         const rows = await tx.auditLog.findMany({
           where: { organizationId, ...(full ? {} : { entity: { notIn: [...STAFF_AUDIT_ENTITIES] } }) },
-          orderBy: { createdAt: 'desc' },
-          take: 100,
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+          ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+          take: limit + 1,
           include: { user: { select: { email: true } } },
         });
-        return rows.map((r) => ({
-          id: r.id, at: r.createdAt, by: r.user?.email ?? null, entity: r.entity, entityId: r.entityId,
-          action: r.action, ...(full ? { before: r.before, after: r.after } : {}),
-        }));
-      }),
-      };
+        const page = rows.slice(0, limit);
+        return {
+          entries: page.map((r) => ({
+            id: r.id, at: r.createdAt, by: r.user?.email ?? null, entity: r.entity, entityId: r.entityId,
+            action: r.action, ...(full ? { before: r.before, after: r.after } : {}),
+          })),
+          nextCursor: rows.length > limit ? page.at(-1)!.id : null,
+        };
+      });
     }),
   );
 
