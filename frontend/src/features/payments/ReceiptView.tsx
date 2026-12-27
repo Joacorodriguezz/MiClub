@@ -3,11 +3,12 @@ import type { Receipt } from '../../shared/types/api';
 import { METHODS, moment } from '../../shared/utils/format';
 
 /** Recibo de pago: la misma hoja para el club y para el socio, lista para imprimir o guardar en PDF. */
-export function ReceiptView({ receipt: r }: { receipt: Omit<Receipt, 'accountId'> }) {
+export function ReceiptView({ receipt: r, nested }: { receipt: Omit<Receipt, 'accountId'>; /** Debajo del título de otra pantalla. */ nested?: boolean }) {
+  const Title = nested ? 'h2' : 'h1';
   return (
     <>
       <article className="receipt">
-        <header><h1>{r.organizationName}</h1><p>Recibo de pago</p></header>
+        <header><Title>{r.organizationName}</Title><p>Recibo de pago</p></header>
         {r.reversal && <Notice>Este pago se revirtió: {r.reversal.reason}</Notice>}
         <div className={r.reversal ? 'paid reverted' : 'paid'}><Money cents={r.amountCents} big /></div>
         <dl>
@@ -21,7 +22,7 @@ export function ReceiptView({ receipt: r }: { receipt: Omit<Receipt, 'accountId'
         )}
         <small>Documento no válido como factura. Identificador: {r.id}</small>
       </article>
-      <p className="no-print receipt-actions"><button type="button" onClick={() => window.print()}>Imprimir o guardar en PDF</button></p>
+      <p className="no-print receipt-actions"><button type="button" className={nested ? 'secondary' : undefined} onClick={() => window.print()}>Imprimir o guardar en PDF</button></p>
     </>
   );
 }

@@ -148,6 +148,7 @@ tfoot :is(th, td) { border-bottom: 0; font-weight: 650; }
 .member-card { display: flex; flex-direction: column; min-height: calc(100dvh - var(--pie)); }
 .card-face { flex: 1; padding: 20px 24px 22px; border-bottom: 6px solid var(--segundo); background: var(--club); color: var(--sobre-club); }
 .card-face .club-line { width: fit-content; font-size: 1.0625rem; }
+.card-face a { color: inherit; font-weight: 600; }
 .card-face h1 { margin: 26px 0 18px; font-size: min(52px, 13.4vw); font-weight: 800; line-height: 1; letter-spacing: -0.03em; }
 .card-face dl { display: flex; flex-wrap: wrap; gap: 8px 24px; }
 .card-face dt { font-size: 14px; }
@@ -244,7 +245,6 @@ dialog::backdrop { background: rgb(12 14 18 / 0.5); }
 .sum:not(.applied, .history) div:last-child:not(:first-child) { border-color: var(--linea-fuerte); font-weight: 650; }
 .sum dd { text-align: right; }
 .notice ul { margin: var(--e1) 0; padding-left: 1.1rem; list-style: disc; }
-details > summary { min-height: 44px; padding: 0.6rem 0; cursor: pointer; font-weight: 500; }
 
 /* Primeros pasos: es una secuencia, por eso va numerada */
 .setup { counter-reset: paso; margin-top: var(--e4); border-top: 1px solid var(--linea); }
@@ -256,7 +256,7 @@ details > summary { min-height: 44px; padding: 0.6rem 0; cursor: pointer; font-w
 /* Transferencias */
 .transfer { display: grid; gap: var(--e4); padding: var(--e4) 0; border-top: 1px solid var(--linea-fuerte); }
 .transfer .bank .money { display: block; }
-.option { display: flex; gap: var(--e3); align-items: center; min-height: 48px; border-bottom: 1px solid var(--linea); cursor: pointer; }
+.option { display: flex; gap: var(--e3); align-items: center; min-height: 48px; padding: 8px 0; border-bottom: 1px solid var(--linea); cursor: pointer; }
 .option > span { min-width: 0; font-weight: 500; overflow-wrap: anywhere; }
 
 /* Importador */
@@ -276,15 +276,7 @@ details > summary { min-height: 44px; padding: 0.6rem 0; cursor: pointer; font-w
 .left-out strong { text-decoration: line-through; }
 
 /* Recibo */
-.receipt { max-width: 38rem; padding-top: var(--e4); }
-.receipt > header p { margin: 0; color: var(--gris); }
-.receipt .paid { margin: var(--e4) 0; }
 .reverted .money { text-decoration: line-through; }
-.receipt h2 { margin: var(--e5) 0 var(--e2); }
-.receipt dl div { display: flex; justify-content: space-between; gap: var(--e4); padding: 8px 0; border-top: 1px solid var(--linea); }
-.receipt dd { min-width: 0; font-weight: 500; text-align: right; overflow-wrap: anywhere; }
-.receipt > small { margin-top: var(--e5); overflow-wrap: anywhere; }
-.receipt-actions { margin-top: var(--e5); }
 dl.data { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--e2) var(--e5); }
 
 /* Ingreso */

@@ -1,3 +1,5 @@
+import { PROVIDER } from './provider.ts';
+
 /** Montos: la API los manda como enteros de centavos. Los centavos se escriben solo si hay. */
 export function pesos(cents: number): string {
   const value = BigInt(Math.abs(cents));
@@ -53,7 +55,7 @@ export function afterPayment(debtCents: number, creditCents: number, amountCents
   };
 }
 
-export const METHODS = { CASH: 'Efectivo', TRANSFER: 'Transferencia', MERCADO_PAGO: 'Mercado Pago', OTHER: 'Otro' } as const;
+export const METHODS = { CASH: 'Efectivo', TRANSFER: 'Transferencia', MERCADO_PAGO: PROVIDER, OTHER: 'Otro' } as const;
 
 export interface PastedTransfer {
   occurredOn: string;

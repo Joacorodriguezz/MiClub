@@ -67,12 +67,17 @@ function Verified({ club, card }: { club: Club; card: CardCheck }) {
       <section className="card-face" aria-label="Carnet verificado">
         <ClubLine name={club.name} />
         <h1>{card.firstName}<br />{card.lastName}</h1>
-        <dl><div><dt>Socio</dt><dd>{card.categoryName}</dd></div></dl>
+        <dl>
+          <div><dt>Socio</dt><dd>{card.categoryName}</dd></div>
+          {card.sports.length > 0 && <div><dt>Juega en</dt><dd>{card.sports.join(', ')}</dd></div>}
+        </dl>
       </section>
       <div className="verdict" role="status">
         {card.suspended && <p><strong>Suspendido</strong></p>}
         <p><strong>{card.upToDate ? 'Al día' : 'No está al día'}</strong></p>
-        {!card.upToDate && <p className="muted">Tiene cuotas vencidas. El carnet sigue siendo válido.</p>}
+        {!card.upToDate && (card.valid
+          ? <p>Tiene cuotas vencidas. En este club el carnet vale igual.</p>
+          : <p><b>El carnet no vale:</b> tiene cuotas vencidas, y este club pide estar al día.</p>)}
       </div>
       <p><Link className="button wide secondary" to="/">Ir al club</Link></p>
     </main>

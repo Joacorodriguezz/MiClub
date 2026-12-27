@@ -3,8 +3,9 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { useClub } from '../features/auth/AuthContext';
 import { PageHeader } from '../shared/components/layout';
 import { Loading, Notice } from '../shared/components/ui';
+import { PROVIDER } from '../shared/utils/provider';
 
-/** Vuelta de Mercado Pago después de autorizar. */
+/** Vuelta del medio de cobro después de autorizar. */
 export function ConnectPage() {
   const { api } = useClub();
   const [params] = useSearchParams();
@@ -12,7 +13,7 @@ export function ConnectPage() {
   const state = params.get('state');
   const started = useRef(false);
   const [result, setResult] = useState<{ ok: boolean; text: string } | null>(
-    code && state ? null : { ok: false, text: 'No se completó la autorización en Mercado Pago.' },
+    code && state ? null : { ok: false, text: `No se completó la autorización en ${PROVIDER}.` },
   );
   useEffect(() => {
     // El código sirve una sola vez, y StrictMode monta dos veces.
@@ -26,7 +27,7 @@ export function ConnectPage() {
   }, [api, code, state]);
   return (
     <>
-      <PageHeader title="Conectar Mercado Pago" />
+      <PageHeader title={`Conectar ${PROVIDER}`} />
       {result ? <Notice kind={result.ok ? 'ok' : 'bad'}>{result.text}</Notice> : <><p>Conectando la cuenta…</p><Loading label="Conectando la cuenta…" /></>}
       {result && <div className="row"><Link className="button" to="/">Ir al inicio</Link><Link className="button secondary" to="/club/configuracion">Ver la configuración</Link></div>}
     </>

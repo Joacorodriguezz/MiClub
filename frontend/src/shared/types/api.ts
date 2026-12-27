@@ -130,10 +130,22 @@ export interface MercadoPago {
 }
 export interface PublicStatement {
   organizationName: string; organizationColor: string | null; organizationSecondaryColor: string | null; accountName: string; canPayOnline: boolean; debtCents: number;
-  /** Estado del pago con el que se vuelve de Mercado Pago. Null si no se preguntó por uno. */
+  transfer: TransferDetails | null;
+  /** Estado del pago con el que se vuelve del medio online, y su recibo si se acreditó. Null si no se preguntó por uno. */
   paymentStatus: 'PAID' | 'PENDING' | null;
-  charges: { id: string; concept: string; dueDate: string; overdue: boolean; outstandingCents: number }[];
+  receipt: PaymentResult['receipt'];
+  charges: { id: string; concept: string; personId: string | null; personName: string | null; dueDate: string; overdue: boolean; outstandingCents: number; status: string }[];
 }
+/** A dónde transferir por fuera de la app. */
+export interface TransferDetails { alias: string | null; cbu: string | null; holder: string; notes: string | null }
+/** Cómo se le puede pagar al club. */
+export interface PaymentOptions { canPayOnline: boolean; transfer: TransferDetails | null }
+/** Una cuota para elegir y pagar. */
+export interface Payable {
+  id: string; person: { id: string; name: string } | null; concept: string; dueDate: string; overdue: boolean; outstandingCents: number; status?: string;
+}
+/** Cómo terminó un pago online: el recibo aparece cuando el pago entró a la cuenta. */
+export interface PaymentResult { status: 'PAID' | 'PENDING'; receipt: Omit<Receipt, 'organizationName' | 'accountId' | 'accountName'> | null }
 export interface Receipt {
   id: string; organizationName: string; accountId: string; accountName: string; amountCents: number;
   method: Statement['payments'][number]['method']; paidAt: string; externalReference: string | null;
@@ -147,7 +159,7 @@ export interface MemberAccount {
   people: { id: string; firstName: string; lastName: string; status: 'ACTIVE' | 'SUSPENDED' | 'INACTIVE' }[];
 }
 export interface MemberCharge {
-  id: string; concept: string; dueDate: string; amountCents: number; adjustedCents: number; paidCents: number;
+  id: string; personId: string | null; concept: string; dueDate: string; amountCents: number; adjustedCents: number; paidCents: number;
   outstandingCents: number; overdue: boolean; status: 'PENDING' | 'PARTIAL' | 'PAID' | 'VOIDED' | 'WAIVED';
 }
 export interface MemberPayment {
@@ -157,11 +169,14 @@ export interface MemberPayment {
 }
 export interface MemberCard {
   personId: string; accountId: string; firstName: string; lastName: string; status: Person['status']; categoryName: string;
-  disciplines: string[];
+  /** Deporte con su categoría: «Fútbol Quinta». */
+  sports: string[];
+  /** Falso solo si el club decidió que con cuotas vencidas no vale, y tiene. */
+  valid: boolean;
   /** Aleatorio: no dice nada por sí mismo. El QR lleva una dirección de la app con este código. */
   code: string;
 }
 /** Lo que ve el equipo al escanear un carnet. */
-export interface CardCheck { firstName: string; lastName: string; categoryName: string; suspended: boolean; upToDate: boolean }
+export interface CardCheck { firstName: string; lastName: string; categoryName: string; sports: string[]; suspended: boolean; upToDate: boolean; valid: boolean }
 export interface Invitation { id: string; email: string; expiresAt: string; role?: Role; relation?: string; permissions?: string[] }
 export interface InvitationCreated { id: string; email: string; expiresAt: string; link: string | null }

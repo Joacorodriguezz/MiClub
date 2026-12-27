@@ -7,8 +7,10 @@ import { Confirm, Dialog } from '../shared/components/Dialog';
 import { PageHeader } from '../shared/components/layout';
 import { Field, Loaded, Money, Notice, Section, Table } from '../shared/components/ui';
 import { useAction } from '../shared/hooks/useQuery';
-import type { MercadoPago } from '../shared/types/api';
+import type { MercadoPago, TransferDetails } from '../shared/types/api';
+import { TransferData } from '../features/payments/OfflineWays';
 import { moment } from '../shared/utils/format';
+import { PROVIDER } from '../shared/utils/provider';
 
 export function SettingsPage() {
   const { selectClub, reloadClubs } = useClub();
@@ -18,15 +20,17 @@ export function SettingsPage() {
   const settings = can('club.settings');
   return (
     <>
-      <PageHeader title="Configuración" back={{ to: '/club', label: 'El club' }} />
+      <PageHeader title="Datos del club" back={{ to: '/club', label: 'Configuración' }} />
       {!settings && <Notice kind="info">Para cambiar los datos del club te falta el permiso «{label('club.settings')}». Pedíselo al dueño del club.</Notice>}
       {can('finance.view') && <MercadoPagoSection owner={owner} />}
+      <TransferSection owner={owner} />
       <General owner={settings} />
+      <CardRule owner={settings} />
       <ClubColor owner={settings} />
       {settings && <AiUsage />}
       <Section title="Otro club">
         <div className="sheet line">
-          <p>¿Administrás más de un club? Cada uno tiene su padrón y su cuenta de Mercado Pago por separado.</p>
+          <p>¿Administrás más de un club? Cada uno tiene su padrón y su cuenta para cobrar por separado.</p>
           <button type="button" className="secondary" onClick={() => setAdding(true)}>Crear otro club</button>
         </div>
       </Section>
@@ -45,7 +49,7 @@ function MercadoPagoSection({ owner }: { owner: boolean }) {
     window.location.assign((await api<{ url: string }>('/mercado-pago/connect', { method: 'POST', body: {} })).url);
   });
   return (
-    <Section title="Mercado Pago">
+    <Section title={`Cobro online con ${PROVIDER}`}>
       <Loaded query={query}>
         {(mp) => (
           <div className="sheet">
@@ -59,14 +63,14 @@ function MercadoPagoSection({ owner }: { owner: boolean }) {
                     setChecking(true);
                     setTimeout(query.reload, 5000);
                   })}>Controlar pagos ahora</button>}
-                  {owner && <Confirm label="Desconectar" title="Desconectar Mercado Pago" question="Los socios no van a poder pagar por link hasta que vuelvas a conectar la cuenta." disabled={busy}
+                  {owner && <Confirm label="Desconectar" title={`Desconectar ${PROVIDER}`} question="Los socios no van a poder pagar por link hasta que vuelvas a conectar la cuenta." disabled={busy}
                     onConfirm={() => void run(async () => { await api('/mercado-pago', { method: 'DELETE' }); query.reload(); })} />}
                 </div>
               </>
             ) : (
               <>
                 <p>{mp.status === 'REVOKED' ? 'La conexión se cortó: hay que volver a autorizarla.' : 'Conectá la cuenta del club para cobrar por link. MiClub nunca toca la plata.'}</p>
-                {owner && <button type="button" disabled={busy} onClick={connect}>Conectar Mercado Pago</button>}
+                {owner && <button type="button" disabled={busy} onClick={connect}>Conectar {PROVIDER}</button>}
               </>
             )}
             <Notice>{error}</Notice>
@@ -82,6 +86,68 @@ function MercadoPagoSection({ owner }: { owner: boolean }) {
               </>
             )}
           </div>
+        )}
+      </Loaded>
+    </Section>
+  );
+}
+
+/** A dónde transfieren los socios. Lo cambia solo el dueño: define a dónde va la plata. */
+function TransferSection({ owner }: { owner: boolean }) {
+  const { api } = useClub();
+  const query = useClubQuery<{ transfer: TransferDetails | null }>('/transfer-details');
+  const { run, busy, error } = useAction();
+  const [editing, setEditing] = useState(false);
+  return (
+    <Section title="Datos para transferir" actions={owner && query.data && !editing && <button type="button" className="link" onClick={() => setEditing(true)}>{query.data.transfer ? 'Cambiar' : 'Cargar'}</button>}>
+      <Loaded query={query}>
+        {({ transfer: t }) => !editing ? (
+          t ? <TransferData transfer={t} /> : <p>El club no cargó a dónde transferir. {owner ? 'Si los cargás, los socios los ven en la app y en el link de pago.' : 'Los puede cargar el dueño del club.'}</p>
+        ) : (
+          <form className="form" onSubmit={(event) => {
+            event.preventDefault();
+            const body = Object.fromEntries(new FormData(event.currentTarget));
+            void run(async () => {
+              await api('/transfer-details', { method: 'PUT', body });
+              setEditing(false);
+              query.reload();
+            });
+          }}>
+            <div className="grid">
+              <Field label="Alias"><input name="alias" maxLength={20} autoCapitalize="none" autoComplete="off" spellCheck={false} defaultValue={t?.alias ?? ''} /></Field>
+              <Field label="CBU o CVU" hint="22 números. Con el alias o con este alcanza."><input name="cbu" inputMode="numeric" maxLength={40} autoComplete="off" defaultValue={t?.cbu ?? ''} /></Field>
+              <Field label="Titular" hint="Como aparece en el banco o la billetera."><input name="holder" maxLength={120} autoComplete="off" defaultValue={t?.holder ?? ''} /></Field>
+              <Field label="Aclaración (opcional)" hint="Por ejemplo, a dónde mandar el comprobante."><input name="notes" maxLength={300} autoComplete="off" defaultValue={t?.notes ?? ''} /></Field>
+            </div>
+            <p>Revisalos bien: ahí van a transferir los socios. El cambio queda en la actividad del club. Para dejar de mostrarlos, borrá todo.</p>
+            <Notice>{error}</Notice>
+            <div className="row"><button className="secondary" disabled={busy}>Guardar datos para transferir</button><button type="button" className="link" onClick={() => setEditing(false)}>Cancelar</button></div>
+          </form>
+        )}
+      </Loaded>
+    </Section>
+  );
+}
+
+/** Si el carnet vale con cuotas vencidas. */
+function CardRule({ owner }: { owner: boolean }) {
+  const { api } = useClub();
+  const query = useClubQuery<{ cardValidWithDebt: boolean }>('/organization');
+  const { run, busy, error } = useAction();
+  return (
+    <Section title="Carnet">
+      <Loaded query={query}>
+        {({ cardValidWithDebt }) => (
+          <>
+            <label className="option">
+              <input type="checkbox" checked={cardValidWithDebt} disabled={!owner || busy} onChange={(e) => {
+                const value = e.target.checked;
+                void run(async () => { await api('/organization', { method: 'PATCH', body: { cardValidWithDebt: value } }); query.reload(); });
+              }} />
+              <span>El carnet vale aunque el socio tenga cuotas vencidas<small>Quien lo verifica ve siempre si está al día. Se mira cada socio por separado: a un chico no lo marca la deuda de un hermano.</small></span>
+            </label>
+            <Notice>{error}</Notice>
+          </>
         )}
       </Loaded>
     </Section>

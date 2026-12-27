@@ -106,18 +106,40 @@ button.wide, .button.wide { width: 100%; min-height: 3rem; font-size: 1.0625rem;
 .check input:focus-visible + .box { outline: 2px solid var(--tinta); outline-offset: 2px; }
 
 /* Cuotas para elegir y pagar */
-.dues { border-top: 1px solid var(--linea); }
+.dues { margin-top: var(--e4); }
+.dues ul { border-top: 1px solid var(--linea); }
+.dues h2 { margin-bottom: 6px; }
 .dues li { border-bottom: 1px solid var(--linea); }
 .due { display: grid; grid-template-columns: 18px 1fr auto; gap: 14px; align-items: center; min-height: 60px; padding: 8px 0; }
 label.due { cursor: pointer; }
 .due.plain { grid-template-columns: 1fr auto; }
-.due b { font-weight: 500; }
 .pay-page { display: flex; flex-direction: column; min-height: 100dvh; max-width: 560px; margin: 0 auto; padding: 18px var(--lado) 0; }
 .pay-page > .club-line { margin-bottom: var(--e5); }
 .pay-page > h1 { margin-bottom: var(--e2); }
 .pay-foot { position: sticky; bottom: 0; margin: auto calc(-1 * var(--lado)) 0; padding: 12px var(--lado) 14px; border-top: 1px solid var(--linea-fuerte); background: #fff; }
 .pay-foot > p { display: flex; justify-content: space-between; align-items: baseline; max-width: none; margin: 0 0 10px; }
 .pay-foot small { margin-top: 8px; text-align: center; }
+.pay-total { padding: var(--e3) 0 var(--e5); }
+.pay-total p { display: flex; justify-content: space-between; align-items: baseline; max-width: none; margin: 0; }
+.other-ways { margin: var(--e4) 0; }
+.offline h3 { margin-top: var(--e4); }
+.offline dl div { display: grid; grid-template-columns: 1fr auto; gap: 0 var(--e3); align-items: center; padding: 8px 0; border-bottom: 1px solid var(--linea); }
+.offline dt { grid-column: 1; font-size: 0.875rem; color: var(--gris); }
+.offline dd { grid-column: 1; }
+.offline dl button { grid-column: 2; grid-row: 1 / 3; }
+.offline dd { min-width: 0; font-weight: 500; overflow-wrap: anywhere; }
+.pay-result { padding: var(--e4) 0 var(--e5); }
+.pay-result .wide { margin-top: var(--e3); }
+/* Recibo: también se ve desde el link de pago, que no carga la hoja de administración. */
+details > summary { min-height: 44px; padding: 0.6rem 0; cursor: pointer; font-weight: 500; }
+.receipt { max-width: 38rem; padding-top: var(--e4); }
+.receipt > header p { margin: 0; color: var(--gris); }
+.receipt .paid { margin: var(--e4) 0; }
+.receipt h2 { margin: var(--e5) 0 var(--e2); }
+.receipt dl div { display: flex; justify-content: space-between; gap: var(--e4); padding: 8px 0; border-top: 1px solid var(--linea); }
+.receipt dd { min-width: 0; font-weight: 500; text-align: right; overflow-wrap: anywhere; }
+.receipt > small { margin-top: var(--e5); overflow-wrap: anywhere; }
+.receipt-actions { margin-top: var(--e5); }
 .settled { margin: var(--e5) 0; }
 
 /* Espera */

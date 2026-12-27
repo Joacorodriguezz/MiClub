@@ -1,4 +1,5 @@
 import { periodName } from '../../shared/utils/format.ts';
+import { PROVIDER } from '../../shared/utils/provider.ts';
 
 /** Un registro de la auditoría. `before` y `after` solo llegan con el permiso «Configuración del club». */
 export interface AuditEntry { id: string; at: string; by: string | null; entity: string; action: string; before?: unknown; after?: unknown }
@@ -28,15 +29,16 @@ const PHRASES: Record<string, string> = {
   'membership_invitation.revoke': 'Canceló una invitación al equipo', 'membership_permissions.backfill': 'Quedaron asignados los permisos iniciales de alguien del equipo',
   'membership_permissions.update': 'Cambió los permisos de alguien del equipo',
   'organization.update': 'Cambió los datos del club',
-  'payment.provider-payment': 'Entró un pago por Mercado Pago', 'payment.provider-reversal': 'Mercado Pago devolvió un pago',
-  'payment_integration.connect': 'Conectó Mercado Pago', 'payment_integration.disconnect': 'Desconectó Mercado Pago',
-  'payment_integration.revoked': 'Se cortó la conexión con Mercado Pago',
+  'payment.provider-payment': `Entró un pago por ${PROVIDER}`, 'payment.provider-reversal': `${PROVIDER} devolvió un pago`,
+  'payment_integration.connect': `Conectó ${PROVIDER}`, 'payment_integration.disconnect': `Desconectó ${PROVIDER}`,
+  'payment_integration.revoked': `Se cortó la conexión con ${PROVIDER}`,
   'payment_promise.create': 'Anotó una promesa de pago',
   'person.create': 'Agregó un socio', 'person.update': 'Cambió los datos de un socio',
   'person_invitation.create': 'Invitó a un socio a ver sus cuotas', 'person_invitation.revoke': 'Canceló la invitación de un socio',
   'person_user_link.accept': 'Aceptó la invitación para ver sus cuotas', 'person_user_link.revoke': 'Le quitó el acceso a un socio',
   'scholarship.create': 'Dio una beca', 'scholarship.revoke': 'Terminó una beca',
   'season.create': 'Agregó una temporada', 'season.update': 'Cambió las fechas de una temporada',
+  'transfer_details.update': 'Cambió los datos para transferir al club',
   'transfer.confirm': 'Dijo de quién era una transferencia', 'transfer.discard': 'Descartó una transferencia',
 };
 const STATUS: Record<string, string> = { ACTIVE: 'Reactivó a un socio', SUSPENDED: 'Suspendió a un socio', INACTIVE: 'Dio de baja a un socio' };

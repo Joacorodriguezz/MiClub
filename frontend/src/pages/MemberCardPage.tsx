@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useMember, useMemberQuery } from '../features/auth/MemberContext';
 import { Empty, useTitle } from '../shared/components/layout';
 import { ClubLine, Loaded, Notice } from '../shared/components/ui';
@@ -10,7 +11,7 @@ export function MemberCardPage() {
   return <Loaded query={query}>{({ cards }) => <Cards cards={cards.filter((c) => c.status !== 'INACTIVE')} />}</Loaded>;
 }
 
-/** El carnet funciona aunque se deba: no muestra deuda ni estado de pago. */
+/** No muestra deuda ni estado de pago. Solo avisa si el club decidió que con cuotas vencidas no vale, para no enterarse en la puerta. */
 function Cards({ cards }: { cards: MemberCard[] }) {
   const { club, clubs, selectClub } = useMember();
   const [chosen, choose] = useState<string | null>(null);
@@ -23,9 +24,10 @@ function Cards({ cards }: { cards: MemberCard[] }) {
         <h1>{card.firstName}<br />{card.lastName}</h1>
         <dl>
           <div><dt>Socio</dt><dd>{card.categoryName}</dd></div>
-          {card.disciplines.length > 0 && <div><dt>{card.disciplines.length === 1 ? 'Disciplina' : 'Disciplinas'}</dt><dd>{card.disciplines.join(', ')}</dd></div>}
+          {card.sports.length > 0 && <div><dt>Juega en</dt><dd>{card.sports.join(', ')}</dd></div>}
           {card.status === 'SUSPENDED' && <div><dt>Estado</dt><dd>Suspendido</dd></div>}
         </dl>
+        {!card.valid && <p>No vale mientras tenga cuotas vencidas. <Link to="/socio/pagar">Pagar</Link></p>}
         <Qr key={card.code} code={card.code} name={`${card.firstName} ${card.lastName}`} />
       </section>
       {cards.length > 1 && (

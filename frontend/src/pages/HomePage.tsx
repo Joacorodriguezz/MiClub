@@ -6,6 +6,7 @@ import { ChevronIcon } from '../shared/components/icons';
 import { useTitle } from '../shared/components/layout';
 import { Loaded, Loading, Money, Section } from '../shared/components/ui';
 import type { Category, ClubHome, Dashboard, DisciplinesSummary, MercadoPago, Period } from '../shared/types/api';
+import { PROVIDER } from '../shared/utils/provider';
 import { capital, monthName, periodName, pesos, plural, shortMonth } from '../shared/utils/format';
 
 const longDate = (iso: string) => capital(new Intl.DateTimeFormat('es-AR', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' }).format(new Date(iso)));
@@ -114,7 +115,7 @@ function Disciplines({ home: h }: { home: ClubHome }) {
               <Fragment key={r.name}>
                 <tr className={r.id ? 'row-link' : undefined}>
                   <th scope="row" className={r.id ? undefined : 'no-detail'}>{r.id ? <button type="button" className="expand" aria-expanded={open === r.id} onClick={() => setOpen(open === r.id ? null : r.id)}><ChevronIcon size={16} />{r.name}</button> : r.name}</th>
-                  <td className="num">{r.percent === null ? <span className="muted">no se cobró</span> : `${r.percent} %`}</td>
+                  <td className="num">{r.percent === null ? <span className="muted">Sin cuota este mes</span> : `${r.percent} %`}</td>
                   <td className="num">{r.debtors}</td>
                   <td className="num"><Money cents={r.cents} strong /></td>
                 </tr>
@@ -151,7 +152,7 @@ function Setup({ hasAccounts }: { hasAccounts: boolean }) {
   const steps = [
     can('members.edit') && { title: 'Cargá el padrón', detail: 'Subí la planilla que ya usan, sin acomodarla.', to: '/importar', action: 'Importar planilla', done: hasAccounts },
     can('pricing.manage') && { title: 'Poné los precios', detail: 'Cuánto paga por mes cada tipo de socio.', to: '/categorias', action: 'Cargar precios', done: priced },
-    role === 'OWNER' && mercadoPago?.available && { title: 'Conectá Mercado Pago', detail: 'Para cobrar desde el celular. La plata va directo a la cuenta del club.', to: '/club/configuracion', action: 'Ir a conectar', done: mercadoPago.status === 'CONNECTED' },
+    role === 'OWNER' && mercadoPago?.available && { title: `Conectá ${PROVIDER}`, detail: 'Para cobrar desde el celular. La plata va directo a la cuenta del club.', to: '/club/configuracion', action: 'Ir a conectar', done: mercadoPago.status === 'CONNECTED' },
     can('billing.issue') && { title: 'Emití la primera cuota', detail: 'Vas a ver a quiénes y por cuánto antes de confirmar.', to: '/cuotas', action: 'Emitir cuota', done: false },
   ].filter((s) => s !== false && s !== undefined);
   const next = steps.findIndex((s) => !s.done);

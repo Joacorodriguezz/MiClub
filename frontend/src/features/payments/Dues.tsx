@@ -2,54 +2,70 @@ import { useState, type ReactNode } from 'react';
 import { CheckIcon } from '../../shared/components/icons';
 import { Money, Notice } from '../../shared/components/ui';
 import { useAction } from '../../shared/hooks/useQuery';
+import type { Payable, PaymentOptions } from '../../shared/types/api';
 import { shortDay } from '../../shared/utils/format';
+import { PROVIDER } from '../../shared/utils/provider';
+import { byPerson, payableLabel } from './checkout';
+import { OfflineWays } from './OfflineWays';
 
-interface Due { id: string; concept: string; dueDate: string; overdue: boolean; outstandingCents: number; status?: string }
-
-/** Elegir cuotas y pagarlas. La misma pieza para el link de WhatsApp y para la cuenta del socio. */
-export function Dues({ dues, start, unavailable }: { dues: Due[]; start: (chargeIds: string[]) => Promise<{ url: string }>; unavailable?: ReactNode }) {
-  // Se guarda lo que se saca: así todo arranca elegido, también una cuota que aparece después.
+/**
+ * Elegir cuotas y pagarlas. La misma pieza para el link de WhatsApp y para la cuenta del socio. Todo arranca elegido:
+ * pagar lo que se debe es un solo toque. Sin medio online, dice cómo pagar en el club o por transferencia.
+ */
+export function Dues({ dues, options, start }: { dues: Payable[]; options: PaymentOptions; start: (chargeIds: string[]) => Promise<{ url: string }> }) {
+  // Se guarda lo que se saca: así una cuota que aparece después también queda elegida.
   const [skipped, setSkipped] = useState<ReadonlySet<string>>(new Set());
   const { run, busy, error } = useAction();
-  const chosen = dues.filter((c) => !skipped.has(c.id));
-  const text = (c: Due) => (
-    <span><b>{c.concept}</b><small>{c.overdue ? 'Venció' : 'Vence'} el {shortDay(c.dueDate)}{c.status === 'PARTIAL' && '. Ya pagaste una parte'}</small></span>
+  const online = options.canPayOnline;
+  const chosen = online ? dues.filter((c) => !skipped.has(c.id)) : dues;
+  const groups = byPerson(dues);
+  const row = (c: Payable): ReactNode => (
+    <>
+      <span>{payableLabel(c.concept, c.person?.name ?? null)}<small>{c.overdue ? 'Venció' : 'Vence'} el {shortDay(c.dueDate)}{c.status === 'PARTIAL' && '. Ya pagaste una parte'}</small></span>
+      <Money cents={c.outstandingCents} />
+    </>
   );
+  const total = <p role="status"><span>Total</span><Money cents={chosen.reduce((sum, c) => sum + c.outstandingCents, 0)} big /></p>;
   return (
     <>
-      <ul className="dues">
-        {dues.map((c) => (
-          <li key={c.id}>
-            {unavailable ? <div className="due plain">{text(c)}<Money cents={c.outstandingCents} /></div> : (
-              <label className="due check">
-                <input type="checkbox" checked={!skipped.has(c.id)} disabled={busy} onChange={() => {
-                  const next = new Set(skipped);
-                  if (!next.delete(c.id)) next.add(c.id);
-                  setSkipped(next);
-                }} />
-                <span className="box"><CheckIcon size={14} /></span>{text(c)}<Money cents={c.outstandingCents} />
-              </label>
-            )}
-          </li>
-        ))}
-      </ul>
-      <div className="pay-foot">
-        <p role="status"><span>Total</span><Money cents={chosen.reduce((sum, c) => sum + c.outstandingCents, 0)} big /></p>
-        <Notice>{error}</Notice>
-        {unavailable ?? (
-          <>
+      {groups.map((g) => (
+        <section key={g.key} className="dues" aria-label={g.name}>
+          {(groups.length > 1 || g.key !== '') && <h2>{g.name}</h2>}
+          <ul>
+            {g.dues.map((c) => (
+              <li key={c.id}>
+                {online ? (
+                  <label className="due check">
+                    <input type="checkbox" checked={!skipped.has(c.id)} disabled={busy} onChange={() => {
+                      const next = new Set(skipped);
+                      if (!next.delete(c.id)) next.add(c.id);
+                      setSkipped(next);
+                    }} />
+                    <span className="box"><CheckIcon size={14} /></span>{row(c)}
+                  </label>
+                ) : <div className="due plain">{row(c)}</div>}
+              </li>
+            ))}
+          </ul>
+        </section>
+      ))}
+      {online ? (
+        <>
+          <details className="other-ways"><summary>Pagar de otra forma</summary><OfflineWays transfer={options.transfer} /></details>
+          <div className="pay-foot">
+            {total}
+            <Notice>{error}</Notice>
             <button type="button" className="wide" disabled={busy || chosen.length === 0} onClick={() => void run(async () => {
               window.location.assign((await start(chosen.map((c) => c.id))).url);
-            })}>{busy ? 'Abriendo Mercado Pago…' : chosen.length === 0 ? 'Elegí al menos una cuota' : 'Pagar con Mercado Pago'}</button>
-            <small>La plata va directo a la cuenta del club.</small>
-          </>
-        )}
-      </div>
+            })}>{busy ? `Abriendo ${PROVIDER}…` : chosen.length === 0 ? 'Elegí al menos una cuota' : `Pagar con ${PROVIDER}`}</button>
+          </div>
+        </>
+      ) : <><div className="pay-total">{total}</div><h2>Cómo pagar</h2><OfflineWays transfer={options.transfer} /></>}
     </>
   );
 }
 
-/** Sin deuda, o recién pagado. */
+/** Sin deuda. */
 export const Settled = ({ title, children }: { title: string; children?: ReactNode }) => (
   <div className="settled" role="status"><h2>{title}</h2>{children && <p>{children}</p>}</div>
 );

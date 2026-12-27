@@ -18,7 +18,7 @@ const SETTINGS: Place[] = [
   { to: '/importar', title: 'Importar', detail: 'Socios, desde la planilla que ya usan', permission: 'members.edit' },
   { to: '/club/equipo', title: 'Equipo y permisos', detail: 'Quiénes administran y qué puede hacer cada uno' },
   { to: '/club/actividad', title: 'Actividad', detail: 'Quién hizo qué y cuándo', permission: ['club.settings', 'finance.view'] },
-  { to: '/club/configuracion', title: 'Datos del club', detail: 'Nombre, colores y Mercado Pago' },
+  { to: '/club/configuracion', title: 'Datos del club', detail: 'Nombre, colores, cómo se cobra y carnet' },
 ];
 
 function Places({ places }: { places: Place[] }) {

@@ -5,6 +5,8 @@ import type { MemberClub } from '../../shared/types/api';
 import { useAuth, useRequest } from './AuthContext';
 
 const KEY = 'miclub.socio.club';
+/** Dura lo que la pestaña: al volver de pagar, la familia elegida es la misma. */
+const ACCOUNT_KEY = 'miclub.socio.cuenta';
 
 interface MemberContextValue {
   club: MemberClub;
@@ -24,7 +26,8 @@ export function MemberProvider({ children, empty, fallback }: {
   fallback: (query: { error: string; reload: () => void }) => ReactNode;
 }) {
   const { session } = useAuth();
-  const [accountId, selectAccount] = useState<string | null>(null);
+  const [accountId, setAccountId] = useState(() => sessionStorage.getItem(ACCOUNT_KEY));
+  const selectAccount = useCallback((id: string) => { sessionStorage.setItem(ACCOUNT_KEY, id); setAccountId(id); }, []);
   const [selected, setSelected] = useState(() => localStorage.getItem(KEY));
   const asUser = useRequest(null);
   const query = useQuery(session ? `member-clubs:${session.user.id}` : null, async (signal) =>
@@ -34,7 +37,7 @@ export function MemberProvider({ children, empty, fallback }: {
   const raw = useRequest(club?.id ?? null);
   const api = useCallback(async <T,>(path: string, options?: RequestOptions) => (await (await raw(path, options)).json()) as T, [raw]);
   const selectClub = useCallback((id: string) => { localStorage.setItem(KEY, id); setSelected(id); }, []);
-  const value = useMemo(() => (club && clubs ? { club, clubs, selectClub, accountId, selectAccount, api } : null), [club, clubs, selectClub, accountId, api]);
+  const value = useMemo(() => (club && clubs ? { club, clubs, selectClub, accountId, selectAccount, api } : null), [club, clubs, selectClub, accountId, selectAccount, api]);
   if (!clubs) return fallback(query);
   if (!value) return empty;
   return <MemberContext.Provider value={value}>{children}</MemberContext.Provider>;
