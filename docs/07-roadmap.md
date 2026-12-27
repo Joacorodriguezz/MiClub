@@ -15,6 +15,20 @@ Cada fase termina con algo que un club real usa. No hay fases de "infraestructur
 | Fase 1 — Cierre y endurecimiento | Defensa final · MVP en producción | 30/11/2026 |
 | Fase 1.5 en adelante | — | post-defensa |
 
+## Dónde estamos (2026-12-27)
+
+Las fechas académicas de 2026 ya pasaron. El producto tiene el MVP, login propio, permisos, disciplinas y la
+API de la libreta; todo corre en local y en CI, **nada está desplegado** y ningún club lo usa.
+
+| Sigue | Cuándo |
+|---|---|
+| Pantalla de la libreta (PR #40) y reglas de cobro (mora, alta a mitad de mes) | enero 2027 |
+| Elegir proveedor de IA; Mercado Pago en sandbox | enero 2027 |
+| Congelar funciones | dos semanas antes de la muestra |
+| Publicar en Azure (demo) | una semana antes |
+| **Muestra** ([doc 14](14-propuestas-y-muestra.md)) | febrero 2027, día sin definir |
+| Débito automático | después de la muestra |
+
 ## Fase 0 — Definición ✅
 
 - [x] Decidir D1 (dónde cae la plata), D6 (stack) y D12 (qué IA)
@@ -91,7 +105,7 @@ Convierte la deuda en algo concreto: si debe, no entra. Multiplica el efecto de 
 
 Recién acá, y solo si hay clubes pagando:
 
-- Autogestión del socio con login y comprobantes históricos
+- Autogestión del socio con login y comprobantes históricos (adelantado: ya existe)
 - Multi-club para un mismo administrador
 - Reportes y exportaciones contables
 - White-label (logo, colores, subdominio propio)

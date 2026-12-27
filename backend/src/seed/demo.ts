@@ -1,12 +1,15 @@
 import { randomBytes } from 'node:crypto';
+import { hashPassword } from 'better-auth/crypto';
 import type { PrismaClient } from '@prisma/client';
 import { readAuthEnv } from '../config/auth';
+import { isDemoMode } from '../config/demoMode';
 import { isProductionLike } from '../config/environment';
 import { createCrypto } from '../infrastructure/crypto/crypto';
 import { createRuntimeClient } from '../infrastructure/database/runtimeClient';
 import { withTenant } from '../infrastructure/database/tenant';
 import { log } from '../infrastructure/logging/logger';
 import { createIdentity, type Identity } from '../modules/auth/identity';
+import { assertDemoDatabase, DEMO_SEED_CLUBS, markDemoDatabase } from '../infrastructure/database/demoGuard';
 import { passwordProblem } from '../modules/auth/password';
 import { createBillingPeriod, issueBillingPeriod } from '../modules/finance/billing-periods.service';
 import { previewFees } from '../modules/finance/fees.service';
@@ -24,7 +27,7 @@ import { SIMULATED } from '../infrastructure/payments/info';
  *
  * - Es idempotente: correrlo dos veces no duplica nada (cuentas, clubes, vínculos).
  * - Usa los mismos servicios y funciones que la API (no escribe tablas por fuera de RLS).
- * - Se NIEGA a correr con `NODE_ENV=production`, y la contraseña de las cuentas sale de `DEMO_PASSWORD`.
+ * - Se NIEGA a correr con `NODE_ENV=production` (en la nube solo en modo demo), y la contraseña de las cuentas sale de `DEMO_PASSWORD`.
  */
 
 /**
@@ -53,8 +56,8 @@ export const DEMO_USERS = {
 } as const;
 
 const CLUBS = {
-  alerces: { name: 'Club Atlético Los Alerces', color: '#1b6b4a' },
-  lago: { name: 'Club Náutico Lago Azul', color: '#1f4e8c' },
+  alerces: { name: DEMO_SEED_CLUBS.alerces.name, color: '#1b6b4a' },
+  lago: { name: DEMO_SEED_CLUBS.lago.name, color: '#1f4e8c' },
 } as const;
 
 const FIRST = ['Ana', 'Luis', 'Marta', 'Juan', 'Sofía', 'Pedro', 'Elena', 'Bruno', 'Carla', 'Hugo', 'Irene', 'Nicolás'];
@@ -62,11 +65,13 @@ const LAST = ['Gómez', 'Pérez', 'Acosta', 'Benítez', 'Sosa', 'Molina', 'Ferre
 const SEED_TX_MS = 120_000;
 /** Patrón de pagos de la familia de la demo: el mes más viejo pago, el siguiente en parte y el último sin pagar. */
 const FAMILY_PATTERN = 200;
+/** Dueña del club grande (`SEED_LARGE=1`). */
+const LARGE_OWNER = { email: DEMO_SEED_CLUBS.granSur.owner, name: 'Silvia Arrieta' };
 const day = (year: number, month: number, date: number) => new Date(Date.UTC(year, month - 1, date));
 
 export function assertNotProduction(env: NodeJS.ProcessEnv = process.env): void {
-  if (isProductionLike(env)) {
-    throw new Error('El seed de demostración solo corre con NODE_ENV=development o test: la demo no se carga en producción (ni sin NODE_ENV).');
+  if (isProductionLike(env) && !isDemoMode(env)) {
+    throw new Error('El seed de demostración solo corre con NODE_ENV=development o test, o en modo demo (config/demoMode.ts): nunca en producción (ni sin NODE_ENV).');
   }
 }
 
@@ -273,8 +278,30 @@ async function connectFakePayments(deps: Deps, organizationId: string, actorUser
     }), deps.runtime);
 }
 
+/**
+ * Solo en modo demo: las cuentas de demo (y ninguna otra) vuelven a la contraseña recibida y se cierran
+ * sus sesiones. Si un visitante la cambió, volver a correr el seed recupera la demo.
+ */
+async function restoreDemoAccounts(deps: Deps): Promise<void> {
+  const hash = await hashPassword(deps.password);
+  for (const { email } of [...Object.values(DEMO_USERS), LARGE_OWNER, LARGE_FAMILY]) {
+    const authUserId = await deps.identity.findUserIdByEmail(email);
+    if (!authUserId) continue;
+    await deps.identity.pool.query(
+      `UPDATE auth."account" SET "password" = $1, "updatedAt" = now() WHERE "userId" = $2 AND "providerId" = 'credential'`,
+      [hash, authUserId],
+    );
+    await deps.identity.pool.query('DELETE FROM auth."session" WHERE "userId" = $1', [authUserId]);
+  }
+}
+
 export async function seedDemo(deps: Deps): Promise<void> {
   assertNotProduction();
+  if (isDemoMode()) {
+    // Antes de crear cualquier cuenta: en una base con clubes reales no se escribe nada.
+    await assertDemoDatabase(deps.runtime, deps.identity.pool);
+    await markDemoDatabase(deps.identity.pool);
+  }
   const ownerA = await ensureAccount(deps, DEMO_USERS.ownerAlerces);
   const ownerL = await ensureAccount(deps, DEMO_USERS.ownerLago);
   const admin = await ensureAccount(deps, DEMO_USERS.adminAlerces);
@@ -310,6 +337,8 @@ export async function seedDemo(deps: Deps): Promise<void> {
   await ensureLink(deps, inLago, lago.people['doble-lago']!, { ...both, email: DEMO_USERS.both.email }, 'TITULAR');
   // El administrativo del club también es socio: ve las dos caras con una sola cuenta.
   await ensureLink(deps, inAlerces, alerces.people['admin-alerces']!, { ...admin, email: DEMO_USERS.adminAlerces.email }, 'TITULAR');
+
+  if (isDemoMode()) await restoreDemoAccounts(deps);
 }
 
 /**
@@ -318,8 +347,8 @@ export async function seedDemo(deps: Deps): Promise<void> {
  */
 export async function seedLargeDemo(deps: Deps): Promise<void> {
   assertNotProduction();
-  const owner = await ensureAccount(deps, { email: mail('dueno.gransur'), name: 'Silvia Arrieta' });
-  const id = await ensureClub(deps, { ...owner, email: mail('dueno.gransur') }, { name: 'Club Deportivo Gran Sur', color: '#1638a8', secondaryColor: '#d81f2a' });
+  const owner = await ensureAccount(deps, LARGE_OWNER);
+  const id = await ensureClub(deps, { ...owner, email: LARGE_OWNER.email }, { name: DEMO_SEED_CLUBS.granSur.name, color: '#1638a8', secondaryColor: '#d81f2a' });
   const result = await seedLargeClub(deps.runtime, id, owner.userId, { months: 10 });
   await connectFakePayments(deps, id, owner.userId);
 

@@ -1,5 +1,7 @@
+import { assertPaymentsAllowed } from './config/demoMode';
 import type { Services } from './config/services';
 import { createServices } from './config/services';
+import { assertDemoDatabaseFromEnv } from './infrastructure/database/demoGuard';
 import { createRuntimeClient } from './infrastructure/database/runtimeClient';
 import { assertDatabaseUtc } from './infrastructure/database/timezone';
 import { drainJobs, enqueueReconciliations, type JobHandler } from './infrastructure/jobs/queue';
@@ -35,11 +37,16 @@ async function main(): Promise<void> {
   initSentry();
   const url = process.env.RUNTIME_DATABASE_URL?.trim();
   if (!url) throw new Error('Falta RUNTIME_DATABASE_URL');
+  assertPaymentsAllowed();
   const client = createRuntimeClient(url);
   try {
     // Nuestro mensaje (sin DSN ni datos): se muestra completo.
     await assertDatabaseUtc(client).catch((error: unknown) => {
       log({ level: 'error', msg: error instanceof Error ? error.message : 'La base no está en UTC' });
+      throw error;
+    });
+    await assertDemoDatabaseFromEnv(client).catch((error: unknown) => {
+      log({ level: 'error', msg: error instanceof Error ? error.message : 'No se pudo comprobar la base de la demo' });
       throw error;
     });
     await enqueueReconciliations(client);
