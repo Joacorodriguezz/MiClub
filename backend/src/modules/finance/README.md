@@ -74,3 +74,16 @@ Ver pide «Ver deudas y pagos»; registrar avisos y promesas, «Avisar deudores�
 | POST | `/accounts/:id/notices` | `{ channel, note?, requestId? }` (idempotente por `requestId`) |
 | POST | `/accounts/:id/promises` | `{ promisedOn, amountCents?, note?, requestId? }` |
 | POST | `/leagues/:id/equivalences/copy-exceptions` | Copia las excepciones manuales a la temporada nueva sin tocar la anterior |
+
+### Reglas de cobro (recargo por mora y alta a mitad de mes)
+
+Las reglas están en el doc 02. Montos en centavos, porcentajes en puntos básicos.
+
+| Método | Ruta | Permiso | Qué hace |
+|---|---|---|---|
+| GET | `/collection-rules` | `finance.view` o `pricing.manage` | `{ lateFee: { enabled, type, fixedCents, percentBp, daysAfterDue, enabledOn }, joinProration }` |
+| PUT | `/collection-rules` | `pricing.manage` | `{ lateFee?: { enabled, type?: FIXED\|PERCENT, fixedCents?, percentBp?, daysAfterDue? }, joinProration?: FULL_MONTH\|PRORATED\|NEXT_MONTH }`. `lateFee` se reemplaza entero |
+
+El resumen de emisión suma `deferredCount` y, en el modo por disciplinas, `items[].proration`
+(`{ days, monthDays, fullCents }` o `null`). En el estado de cuenta un recargo es un cargo `type: LATE_FEE` con
+`lateFee: { sourceChargeId, sourcePaidInTime }`. `late-fees.service.ts` lo aplica desde el job `finance.late-fees`.

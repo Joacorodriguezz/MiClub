@@ -16,10 +16,21 @@ import {
   PERIOD_YEAR_MAX,
   PERIOD_YEAR_MIN,
 } from './billing-periods.service';
+import { getCollectionRules, updateCollectionRules } from './collection-rules.service';
 import { billingModeOf, issueDisciplineFees, planDisciplineFees } from './discipline-billing.service';
 import { adjustCharge, createCharge, previewFees } from './fees.service';
 import { getAccountStatement } from './ledger.service';
 
+const collectionRules = z.object({
+  lateFee: z.object({
+    enabled: z.boolean(),
+    type: z.enum(['FIXED', 'PERCENT']).nullish(),
+    fixedCents: cents().nullish(),
+    percentBp: z.number().int().min(1).max(10000).nullish(),
+    daysAfterDue: z.number().int().min(1).max(365).nullish(),
+  }).optional(),
+  joinProration: z.enum(['FULL_MONTH', 'PRORATED', 'NEXT_MONTH']).optional(),
+}).refine((v) => v.lateFee !== undefined || v.joinProration !== undefined, 'No hay nada para cambiar');
 const issueInput = z.object({ expectedTotalCents: cents(0) });
 const newCharge = z.object({
   type: z.enum(['REGISTRATION', 'EXTRAORDINARY']),
@@ -82,6 +93,20 @@ export function createFinanceRouter(auth?: SessionAuth): Router {
   router.get(
     '/dashboard',
     tenantRoute(auth, 'finance.view', ({ organizationId, run }) => run((tx) => getDashboard(tx, organizationId))),
+  );
+
+  router.get(
+    '/collection-rules',
+    tenantRoute(auth, ['finance.view', 'pricing.manage'], ({ organizationId, run }) =>
+      run((tx) => getCollectionRules(tx, organizationId))),
+  );
+
+  router.put(
+    '/collection-rules',
+    tenantRoute(auth, 'pricing.manage', ({ req, organizationId, run, userId }) => {
+      const input = parseWith(collectionRules, req.body);
+      return run(async (tx) => updateCollectionRules(tx, organizationId, input, await userId(tx)));
+    }),
   );
 
   router.get(
@@ -149,7 +174,7 @@ export function createFinanceRouter(auth?: SessionAuth): Router {
           throw conflict(`Falta cargar el precio de: ${preview.categoriesWithoutPrice.join(', ')}`);
         }
         if (preview.items.length === 0) {
-          if (preview.alreadyIssuedCount === 0) throw conflict('No hay socios activos con cuota para emitir');
+          if (preview.alreadyIssuedCount === 0 && preview.deferredCount === 0) throw conflict('No hay socios activos con cuota para emitir');
         } else if (preview.totalCents !== expectedTotalCents) {
           throw conflict('El padrón o los precios cambiaron desde el resumen. Revisalo de nuevo antes de emitir');
         }

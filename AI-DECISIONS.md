@@ -1317,6 +1317,34 @@ Claude Code (Sonnet), un agente revisor y el agente autor cerrando los puntos.
 
 ---
 
+## AID-051 · Reglas de cobro por club: recargo por mora y alta a mitad de mes
+
+**Fecha:** 2026-12-27 · **Responsable:** Joaquín (asistido por IA)
+
+**Problema abordado**
+El doc 02 tenía abiertas dos reglas: qué pasa con quien paga tarde y cuánto paga quien ingresa a mitad de mes. El
+dueño decidió que las configura cada club (recargo apagado por defecto, fijo o porcentaje, una vez por cuota y no
+retroactivo; alta con mes completo, proporcional o desde el mes siguiente).
+
+**Prompt / Herramienta**
+Claude Code (Sonnet 5.6) en un worktree propio, con esas reglas y las del CLAUDE.md como especificación.
+
+**Salida de la IA**
+Tabla `collection_rules` (RLS), recargo como cargo `LATE_FEE` con `source_charge_id` e índice único por cuota, job
+`finance.late-fees` en la cola existente, prorrateo del precio base antes de descuentos y `GET/PUT /collection-rules`.
+Puntos que el pedido no definía: el vencimiento del recargo es el día teórico (no el de la corrida); una cuota emitida
+ya vencida cuenta los días desde su emisión; el monto fijo no se topa en el saldo; anular una cuota anula su recargo;
+el descuento fijo no se prorratea.
+
+**Validación y corrección humana**
+- **Aceptado:** pendiente de revisión humana del PR.
+- **Corregido:** —
+- **Descartado:** anular solo el recargo al cargar un pago con fecha anterior (exige un contraasiento sin persona y
+  tocar el permiso de ajustes): queda marcado para que alguien decida. Guardar la configuración en `billing_settings`
+  (el job necesita una política nueva y no se tocan las de tablas existentes).
+
+---
+
 ## Plantilla para nuevas entradas
 
 ```markdown

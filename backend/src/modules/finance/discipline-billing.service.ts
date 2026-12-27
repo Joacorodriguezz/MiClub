@@ -8,7 +8,9 @@ import { audit } from '../audit/audit.service';
 import { accountsWithCredit } from './balances.service';
 import { billsInMonth, isEnrolledIn, monthBounds } from './billing-months';
 import { type AppliedDiscount, type BillLine, computeDiscounts, type DiscountValue } from './discounts';
+import { getJoinProration } from './collection-rules.service';
 import { allocateOpenBalances } from './ledger.service';
+import { chargeForJoin, type ProrationDetail, prorationLabel } from './proration';
 
 /**
  * Emisión de un período con disciplinas (doc 02). Por cada socio activo:
@@ -24,6 +26,9 @@ import { allocateOpenBalances } from './ledger.service';
  *
  * Los descuentos (multidisciplina, hermano, becas) se asientan como ajustes visibles de cada
  * cargo, con su motivo; el cargo conserva el precio base. Ver `discounts.ts`.
+ *
+ * El mes del alta (del socio para la cuota social, de la inscripción para la disciplina) sigue la regla del club
+ * (`proration.ts`): el precio base del cargo ya sale prorrateado y los descuentos se calculan sobre él.
  *
  * La emisión es idempotente: un cargo por inscripción y período, y uno por socio y período
  * para la cuota social (índices únicos parciales). Reemitir no toca lo ya emitido y puede
@@ -48,6 +53,8 @@ export interface DisciplineFeeItem {
   discountCents: bigint;
   /** Lo que se cobra: base − descuentos. Nunca negativo. */
   netCents: bigint;
+  /** Si el precio base es proporcional por el alta a mitad de mes. */
+  proration: ProrationDetail | null;
 }
 
 export interface DisciplineFeePlan {
@@ -63,6 +70,8 @@ export interface DisciplineFeePlan {
   exemptCount: number;
   /** Socios activos que ingresaron después de ese mes: no se les cobra. */
   joinedLaterCount: number;
+  /** Cuotas que se cobran recién desde el mes siguiente al alta. */
+  deferredCount: number;
   /** Precios que faltan cargar (tipo de socio, o disciplina · tipo de socio): bloquean la emisión. */
   categoriesWithoutPrice: string[];
 }
@@ -111,7 +120,7 @@ export async function planDisciplineFees(
     tx.person.findMany({
       where: { organizationId, status: 'ACTIVE', joinedOn: { lte: lastDate }, account: { deletedAt: null } },
       select: {
-        id: true, accountId: true, firstName: true, lastName: true, categoryId: true, birthDate: true,
+        id: true, accountId: true, firstName: true, lastName: true, categoryId: true, birthDate: true, joinedOn: true,
         account: { select: { name: true } }, category: { select: { name: true } },
       },
     }),
@@ -143,6 +152,8 @@ export async function planDisciplineFees(
     tx.billingSettings.findUnique({ where: { organizationId } }),
   ]);
 
+  const rule = await getJoinProration(tx, organizationId);
+
   // Una cuenta que ya tiene su cuota emitida por cuenta (antes de cargar disciplinas) está cobrada: no se le suma otra.
   const billedByAccount = new Set(existing.filter((c) => c.personId === null).map((c) => c.accountId));
 
@@ -170,6 +181,7 @@ export async function planDisciplineFees(
 
   const missing = new Set<string>();
   let exemptCount = 0;
+  let deferredCount = 0;
   const fresh: DisciplineFeeItem[] = [];
   const label = monthLabel(period);
   const consider = (
@@ -178,6 +190,7 @@ export async function planDisciplineFees(
     price: { cents: bigint; months: number[] | null } | undefined,
     missingLabel: string,
     describe: { disciplineId: string | null; disciplineName: string | null; enrollmentId: string | null },
+    startedOn: string,
   ) => {
     if (issuedKeys.has(key) || billedByAccount.has(person.accountId)) return;
     if (!price) {
@@ -185,22 +198,29 @@ export async function planDisciplineFees(
       return;
     }
     if (!billsInMonth(price.months, period.month)) return;
-    if (price.cents === 0n) {
+    const join = chargeForJoin(rule, price.cents, startedOn, period.year, period.month);
+    if (join.deferred) {
+      // Una disciplina o un tipo de socio gratuito sigue siendo exento, no «desde el mes siguiente».
+      if (price.cents === 0n) exemptCount += 1;
+      else deferredCount += 1;
+      return;
+    }
+    if (join.cents === 0n) {
       exemptCount += 1;
       return;
     }
     fresh.push({
       key, accountId: person.accountId, accountName: person.account.name, personId: person.id,
       personName: `${person.lastName}, ${person.firstName}`, ...describe,
-      concept: `${describe.disciplineName ?? 'Cuota social'} ${label} (${person.firstName})`,
-      amountCents: price.cents, discounts: [], discountCents: 0n, netCents: price.cents,
+      concept: `${describe.disciplineName ?? 'Cuota social'} ${label} (${person.firstName}${join.proration ? `, ${prorationLabel(join.proration)}` : ''})`,
+      amountCents: join.cents, discounts: [], discountCents: 0n, netCents: join.cents, proration: join.proration,
     });
   };
 
   for (const person of people) {
     consider(person, `s:${person.id}`, priceOf.get(`|${person.categoryId}`), person.category.name, {
       disciplineId: null, disciplineName: null, enrollmentId: null,
-    });
+    }, formatDateOnly(person.joinedOn));
   }
   // Una persona paga UNA cuota por disciplina y mes. Si se dio de baja y volvió a inscribirse en la misma
   // disciplina dentro del mes, hay dos inscripciones vigentes ese mes (el índice único es por inscripción):
@@ -208,6 +228,14 @@ export async function planDisciplineFees(
   const billedPersonDiscipline = new Set(
     existing.filter((c) => c.enrollmentId && c.disciplineId).map((c) => `${c.personId}|${c.disciplineId}`),
   );
+  // Quien se dio de baja y volvió en el mismo mes no es un alta nueva: cuenta el inicio más viejo de ese mes.
+  const firstStartOf = new Map<string, string>();
+  for (const e of enrollments) {
+    const slot = `${e.personId}|${e.disciplineId}`;
+    const startedOn = formatDateOnly(e.startedOn);
+    const current = firstStartOf.get(slot);
+    if (!current || startedOn < current) firstStartOf.set(slot, startedOn);
+  }
   const latestFirst = [...enrollments].sort((x, y) => y.startedOn.getTime() - x.startedOn.getTime() || x.id.localeCompare(y.id));
   for (const e of latestFirst) {
     const person = personById.get(e.personId);
@@ -219,7 +247,7 @@ export async function planDisciplineFees(
     billedPersonDiscipline.add(slot);
     consider(person, `e:${e.id}`, priceOf.get(`${e.disciplineId}|${person.categoryId}`), `${e.discipline.name} · ${person.category.name}`, {
       disciplineId: e.disciplineId, disciplineName: e.discipline.name, enrollmentId: e.id,
-    });
+    }, firstStartOf.get(slot)!);
   }
   for (const item of fresh) {
     lines.push({
@@ -260,6 +288,7 @@ export async function planDisciplineFees(
     alreadyIssuedCount: issuedKeys.size + billedByAccount.size,
     exemptCount,
     joinedLaterCount,
+    deferredCount,
     categoriesWithoutPrice: [...missing].sort(),
   };
 }
@@ -302,7 +331,7 @@ export async function issueDisciplineFees(
     throw conflict(`Falta cargar el precio de: ${plan.categoriesWithoutPrice.join(', ')}`);
   }
   if (plan.items.length === 0) {
-    if (plan.alreadyIssuedCount === 0 && plan.exemptCount === 0) throw conflict('No hay socios activos con cuota para emitir');
+    if (plan.alreadyIssuedCount === 0 && plan.exemptCount === 0 && plan.deferredCount === 0) throw conflict('No hay socios activos con cuota para emitir');
   } else if (expectedTotalCents !== null && plan.totalCents !== expectedTotalCents) {
     throw conflict('El padrón, las inscripciones o los precios cambiaron desde el resumen. Revisalo de nuevo antes de emitir');
   }

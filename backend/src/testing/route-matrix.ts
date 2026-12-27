@@ -39,6 +39,8 @@ export const ROUTE_MATRIX: Record<string, Access> = {
   'GET /payments/:id/receipt': 'finance.view',
   'GET /disciplines/:id/prices': ['finance.view', 'pricing.manage'],
   'GET /discounts': ['finance.view', 'pricing.manage'],
+  'GET /collection-rules': ['finance.view', 'pricing.manage'],
+  'PUT /collection-rules': 'pricing.manage',
   'GET /debtors': 'finance.view',
   'GET /disciplines-summary': 'finance.view',
   'GET /mercado-pago': 'finance.view',

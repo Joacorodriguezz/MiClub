@@ -289,7 +289,8 @@ Elegidas por ser lo más simple y configurables después; el dueño puede cambia
   exenta. Un tipo de socio sin precio en una disciplina inscripta **bloquea** la emisión.
 - **Meses de cobro** por precio (`billingMonths`; nulo = todo el año). Enero y febrero: la cuota social
   se cobra; las disciplinas, según sus meses (las de marzo a diciembre no).
-- **Sin prorrateo.** Una inscripción vigente algún día del mes cobra el mes completo (alta y baja a mitad de mes).
+- **Baja a mitad de mes.** Sin prorrateo: una inscripción vigente algún día del mes se cobra ese mes. Para el alta,
+  ver «Alta a mitad de mes».
 - **Redondeo.** Porcentajes en puntos básicos (10 % = 1000). Descuento = `floor((base × bp + 5000) / 10000)`:
   al centavo, mitades hacia arriba. Un monto fijo se topa en el precio base. El total nunca es negativo.
 - **Descuentos.** Una regla por tipo y club. *Multidisciplina*: la cuota de disciplina más cara se paga
@@ -309,14 +310,61 @@ Elegidas por ser lo más simple y configurables después; el dueño puede cambia
 - **Socio (rol `miclub_member`)**: ve las inscripciones de las personas de sus cuentas vinculadas y los nombres de
   disciplinas, ligas, temporadas y equivalencias confirmadas; no ve becas, reglas ni configuración.
 
+## Reglas de cobro por club
+
+Decisiones del dueño del producto (2026-12-27). Se cambian en `PUT /collection-rules` con «Precios y disciplinas»;
+cada cambio queda en `audit_logs`. Tabla `collection_rules`; sin fila rigen los valores por defecto.
+
+### Recargo por mora
+
+Apagado por defecto. El club elige **monto fijo** o **porcentaje** (en puntos básicos) y **N días** (1 a 365) después
+del vencimiento. Lo aplica el job `finance.late-fees` (`npm run jobs` o el worker de la API), una vez por hora por club.
+
+- Es un cargo aparte (`LATE_FEE`) que apunta a su cuota (`source_charge_id`), con la misma cuenta, socio, disciplina y
+  período. La cuota no cambia. Vence el día en que correspondía aplicarlo, corra cuando corra el job.
+- **Solo cuotas** (`FEE`): no sobre matrículas, extraordinarias ni otro recargo. **Una vez por cuota**, también si se
+  anula (índice único en la base).
+- El porcentaje se calcula sobre **lo que falta pagar** de la cuota en ese momento (precio − descuentos − pagos),
+  al centavo con mitades hacia arriba. El monto fijo se cobra entero aunque falte menos.
+- **No es retroactivo:** solo alcanza cuotas que vencen desde el día en que se encendió. Apagarlo y volver a
+  encenderlo mueve esa fecha; cambiar el monto o los días, no. Una cuota emitida ya vencida cuenta los N días desde
+  su emisión.
+- **Becas y gratuitas:** sobre el neto; una cuota en cero (beca total) o una disciplina gratuita (no genera cargo) no
+  tienen recargo.
+- **Pagos parciales:** recargo sobre el saldo. El **saldo a favor** se aplica antes de calcular.
+- **Pagos informados sin confirmar** (transferencia sin conciliar, checkout sin acreditar): no frenan el recargo.
+- **Pago cargado después con fecha anterior:** el recargo no se borra solo. El estado de cuenta lo marca
+  (`lateFee.sourcePaidInTime`) y lo anula quien tiene «Anular pagos y cargos».
+- **Pago revertido:** la cuota vuelve a deber; si no tenía recargo, la próxima corrida lo aplica sobre lo que falte.
+  Un recargo ya aplicado no se recalcula.
+- **Anular** el recargo: `POST /charges/:id/adjustments` como cualquier cargo (`VOID` con «Anular pagos y cargos»,
+  `DISCOUNT` con «Descuentos y becas»). Anular la **cuota** anula también lo que falte de su recargo; bonificarla no.
+
+### Alta a mitad de mes
+
+Cada club elige: **mes completo** (por defecto), **proporcional** o **desde el mes siguiente**. Vale para la cuota
+social (fecha de ingreso del socio) y para la cuota de cada disciplina (inicio de la inscripción).
+
+- Solo cambia el mes del alta. Con alta el día 1 se cobra completo en las tres reglas.
+- **Proporcional** = precio × días / días del mes, contando el día del alta; en centavos, mitades hacia arriba. Ese
+  es el precio base del cargo (lo dice su concepto).
+- Los **descuentos y becas se calculan después**, sobre el proporcional. Un descuento de monto fijo no se prorratea:
+  se aplica entero y se topa en el precio base, así nunca queda negativo. Para «paga completo el más caro»
+  (multidisciplina, hermano) se comparan los precios ya prorrateados.
+- Volver a inscribirse en la misma disciplina dentro del mes no es un alta nueva.
+- Reemitir no duplica ni cambia lo emitido. Lo que quedó «desde el mes siguiente» sí se cobra si el club cambia la
+  regla y vuelve a emitir ese mes (se ve en el resumen previo).
+- Las fechas de ingreso e inscripción valen como están cargadas. Importar el padrón o inscribir a socios antiguos sin
+  fecha usa la de hoy, y con proporcional eso se cobra como alta de hoy: revisar el resumen antes de emitir.
+
 ## Reglas de negocio a confirmar con clubes reales
 
 Cada una es configurable por club, pero necesitamos el **default correcto**:
 
-- [ ] **Prorrateo en el alta.** Socio que entra el día 20: ¿paga el mes completo,
-      la parte proporcional, o nada?
+- [x] **Prorrateo en el alta.** Resuelto: lo elige cada club (ver «Alta a mitad de mes»).
 - [ ] **Vencimiento.** ¿Día fijo del mes (ej. 10) o N días desde la emisión?
-- [ ] **Recargo por mora.** ¿Existe? ¿% fijo, monto fijo, o acumulativo mensual?
+- [x] **Recargo por mora.** Resuelto: apagado por defecto; monto fijo o porcentaje, una vez por cuota, no
+      acumulativo (ver «Recargo por mora»).
 - [ ] **Descuento por pago adelantado / anual.** Muy común y muy rentable para el club.
 - [ ] **Corte por deuda.** ¿A partir de cuántos meses impagos se suspende el acceso?
 - [ ] **Cuota familiar.** ¿Precio del grupo, o suma de individuales con descuento?

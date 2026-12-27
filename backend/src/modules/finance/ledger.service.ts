@@ -164,6 +164,11 @@ export interface StatementCharge {
   /** Socio y disciplina del cargo. Null en los cargos por cuenta y en los sueltos. */
   personId: string | null;
   disciplineId: string | null;
+  /**
+   * Recargo por mora: la cuota que lo originó y si pagos con fecha anterior al recargo (cargados después) ya la
+   * cubrían, para ofrecer anularlo. Solo en la vista del club.
+   */
+  lateFee?: { sourceChargeId: string; sourcePaidInTime: boolean };
   paidCents: bigint;
   outstandingCents: bigint;
   dueDate: string;
@@ -202,6 +207,34 @@ export interface AccountStatement {
   };
   charges: StatementCharge[];
   payments: StatementPayment[];
+}
+
+/**
+ * Recargos de una cuenta, por id del cargo de recargo. «En término» = los pagos no revertidos con fecha anterior a la
+ * del recargo (en hora de Argentina) alcanzan para lo que se cobraba de la cuota.
+ */
+async function lateFeeSources(tx: TenantTransaction, organizationId: string, accountId: string) {
+  const fees = await tx.charge.findMany({
+    where: { organizationId, accountId, sourceChargeId: { not: null } },
+    select: {
+      id: true, sourceChargeId: true, dueDate: true,
+      sourceCharge: {
+        select: {
+          amountCents: true,
+          adjustments: { select: { amountCents: true } },
+          allocations: { where: { payment: { reversal: null } }, select: { amountCents: true, payment: { select: { paidAt: true } } } },
+        },
+      },
+    },
+  });
+  return new Map(fees.map((f) => {
+    const source = f.sourceCharge!;
+    const appliedBefore = sum(source.allocations
+      .filter((a) => todayInArgentina(a.payment.paidAt) < formatDateOnly(f.dueDate))
+      .map((a) => a.amountCents));
+    const net = source.amountCents - sum(source.adjustments.map((a) => a.amountCents));
+    return [f.id, { sourceChargeId: f.sourceChargeId!, sourcePaidInTime: appliedBefore >= net }] as const;
+  }));
 }
 
 /** Cuenta corriente de una cuenta, calculada desde el ledger. */
@@ -246,6 +279,8 @@ export async function getAccountStatement(
     }),
   ]);
 
+  const lateFees = view === 'club' ? await lateFeeSources(tx, organizationId, accountId) : new Map<string, never>();
+
   const statementCharges: StatementCharge[] = charges.map((c) => {
     const paidCents = sum(c.allocations.map((a) => a.amountCents));
     const adjustedCents = sum(c.adjustments.map((a) => a.amountCents));
@@ -262,6 +297,7 @@ export async function getAccountStatement(
       adjustments: c.adjustments,
       personId: c.personId,
       disciplineId: c.disciplineId,
+      ...(lateFees.has(c.id) ? { lateFee: lateFees.get(c.id)! } : {}),
       paidCents,
       outstandingCents,
       dueDate,

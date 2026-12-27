@@ -1,10 +1,12 @@
+import { withTenant } from './infrastructure/database/tenant';
 import type { Services } from './config/services';
 import { createServices } from './config/services';
 import { createRuntimeClient } from './infrastructure/database/runtimeClient';
 import { assertDatabaseUtc } from './infrastructure/database/timezone';
-import { drainJobs, enqueueReconciliations, type JobHandler } from './infrastructure/jobs/queue';
+import { drainJobs, enqueueLateFees, enqueueReconciliations, type JobHandler } from './infrastructure/jobs/queue';
 import { log } from './infrastructure/logging/logger';
 import { initSentry } from './infrastructure/observability/sentry';
+import { applyLateFees } from './modules/finance/late-fees.service';
 import { analyzeBatch } from './modules/imports/imports.service';
 import { reconcile, syncPayment } from './modules/payments/online.service';
 import { suggestTransfer } from './modules/payments/transfers.service';
@@ -22,13 +24,16 @@ export function createJobHandlers(services: Services): Record<string, JobHandler
       // El aviso puede llegar antes de que la API muestre el pago: se reintenta.
       if (outcome === 'not-found') throw new Error('El pago todavía no está disponible');
     },
+    'finance.late-fees': async (job) => {
+      await withTenant(job.organizationId, (tx) => applyLateFees(tx, job.organizationId), services.client, { timeoutMs: 60_000 });
+    },
     'payments.reconcile': (job) => reconcile(services, job.organizationId),
     'imports.analyze': (job) => analyzeBatch(services, job.organizationId, field(job.payload, 'id')),
     'transfers.suggest': (job) => suggestTransfer(services, job.organizationId, field(job.payload, 'id')),
   };
 }
 
-/** `npm run jobs`: encola las reconciliaciones, vacía la cola y termina. */
+/** `npm run jobs`: encola las reconciliaciones y los recargos por mora, vacía la cola y termina. */
 async function main(): Promise<void> {
   initSentry();
   const url = process.env.RUNTIME_DATABASE_URL?.trim();
@@ -41,6 +46,7 @@ async function main(): Promise<void> {
       throw error;
     });
     await enqueueReconciliations(client);
+    await enqueueLateFees(client);
     const count = await drainJobs(client, createJobHandlers(createServices(client)));
     log({ level: 'info', msg: `trabajos procesados: ${count}` });
   } finally {

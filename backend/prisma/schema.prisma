@@ -65,6 +65,7 @@ model Organization {
   discountRules         DiscountRule[]
   scholarships          Scholarship[]
   billingSettings       BillingSettings?
+  collectionRules       CollectionRules?
   collectionNotices     CollectionNotice[]
   paymentPromises       PaymentPromise[]
   seasonExceptions      EnrollmentSeasonException[]
@@ -234,6 +235,8 @@ model Charge {
   disciplineId    String?    @map("discipline_id") @db.Uuid
   /// Inscripción que originó la cuota. Null en la cuota social.
   enrollmentId    String?    @map("enrollment_id") @db.Uuid
+  /// Solo en un recargo por mora (`LATE_FEE`): la cuota que lo origina. Una vez por cuota (índice único parcial).
+  sourceChargeId  String?    @map("source_charge_id") @db.Uuid
 
   organization  Organization        @relation(fields: [organizationId], references: [id])
   account       Account             @relation(fields: [organizationId, accountId], references: [organizationId, id], onDelete: Restrict)
@@ -244,6 +247,8 @@ model Charge {
   createdBy     User?               @relation(fields: [createdByUserId], references: [id])
   allocations   PaymentAllocation[]
   adjustments   ChargeAdjustment[]
+  sourceCharge  Charge?             @relation("LateFeeSource", fields: [organizationId, sourceChargeId], references: [organizationId, id], onDelete: Restrict)
+  lateFees      Charge[]            @relation("LateFeeSource")
 
   @@unique([organizationId, id])
   // La emisión idempotente la hacen tres índices únicos parciales (ver la migración `disciplines`):
@@ -1136,4 +1141,39 @@ model EnrollmentSeasonException {
 
   @@index([organizationId, enrollmentId])
   @@map("enrollment_season_exceptions")
+}
+
+enum LateFeeKind {
+  FIXED
+  PERCENT
+
+  @@map("late_fee_kind")
+}
+
+/// Qué se cobra el mes del alta.
+enum JoinProration {
+  FULL_MONTH
+  PRORATED
+  NEXT_MONTH
+
+  @@map("join_proration")
+}
+
+/// Reglas de cobro del club: recargo por mora y alta a mitad de mes. Sin fila, apagado y mes completo.
+model CollectionRules {
+  organizationId   String        @id @map("organization_id") @db.Uuid
+  lateFeeEnabled   Boolean       @default(false) @map("late_fee_enabled")
+  lateFeeKind      LateFeeKind?  @map("late_fee_kind")
+  lateFeeFixedCents BigInt?      @map("late_fee_fixed_cents")
+  lateFeePercentBp Int?          @map("late_fee_percent_bp")
+  lateFeeDays      Int?          @map("late_fee_days")
+  /// Día en que se encendió: el recargo alcanza las cuotas que vencen desde ese día.
+  lateFeeEnabledOn DateTime?     @map("late_fee_enabled_on") @db.Date
+  joinProration    JoinProration @default(FULL_MONTH) @map("join_proration")
+  updatedByUserId  String        @map("updated_by_user_id") @db.Uuid
+  updatedAt        DateTime      @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id])
+
+  @@map("collection_rules")
 }
