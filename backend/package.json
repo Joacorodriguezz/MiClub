@@ -18,6 +18,7 @@
     "lint": "eslint .",
     "jobs": "node dist/jobs.js",
     "auth:reencrypt": "node dist/modules/auth/reencryptCli.js",
+    "auth:reset-2fa": "node dist/modules/auth/resetTwoFactorCli.js",
     "ai:eval": "ts-node --transpile-only src/modules/ai/eval/cli.ts",
     "seed": "node dist/seed/demo.js",
     "seed:demo": "ts-node --transpile-only src/testing/seed-demo.ts",

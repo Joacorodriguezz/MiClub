@@ -382,7 +382,7 @@ describe('auditoría', () => {
     await b.post('/two-factor/disable', { password: PASSWORD }).expect(200);
     expect(await events(email)).toEqual(['two_factor.enabled', 'two_factor.backup_codes_regenerated', 'two_factor.backup_code_used', 'two_factor.disabled']);
     const { rows } = await identity.pool.query('SELECT * FROM auth.security_event LIMIT 1');
-    expect(Object.keys(rows[0]).sort()).toEqual(['created_at', 'event', 'id', 'user_id']);
+    expect(Object.keys(rows[0]).sort()).toEqual(['actor', 'created_at', 'event', 'id', 'reason', 'user_id']);
     await expect(identity.pool.query('DELETE FROM auth.security_event')).rejects.toThrow(/permission denied/);
     await expect(identity.pool.query("UPDATE auth.security_event SET event = 'x'")).rejects.toThrow(/permission denied/);
   });

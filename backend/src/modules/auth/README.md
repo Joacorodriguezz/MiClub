@@ -116,11 +116,37 @@ vencido (`INVALID_TWO_FACTOR_COOKIE`: volver a pedir la contraseña); `400`
 
 - La contraseña sola no crea sesión, no da JWT y no anota la IP ni el dispositivo como conocidos (`auth.trusted_login`).
 - Cambiar o recuperar la contraseña, activar y desactivar olvidan los dispositivos de confianza.
-- Recuperar la contraseña **no** saltea el segundo paso. Quien pierde el teléfono y los códigos necesita que
-  quien administra la base borre su fila de `auth."twoFactor"` y ponga `twoFactorEnabled = false` (no hay pantalla).
+- Recuperar la contraseña **no** saltea el segundo paso. Quien pierde el teléfono y los códigos le pide al equipo de
+  MiClub el reinicio (ver abajo).
 - Activar (solo con `verify-totp`; `verify-backup-code` antes de activar responde `400` y no gasta el código),
   desactivar, regenerar códigos y usar un código de recuperación quedan en `auth.security_event` (quién, cuándo,
   qué; sin secretos; el rol de identidad solo puede leer y agregar).
+
+### Reiniciar el segundo factor (equipo de MiClub)
+
+Para quien perdió el teléfono **y** los códigos de recuperación. No hay endpoint web: solo consola, con las variables
+`AUTH_DATABASE_URL` y `BETTER_AUTH_SECRET` del entorno.
+
+**Antes, confirmar la identidad.** El comando no puede saber quién lo pide: un mail o un mensaje no alcanzan, porque
+quien robó la contraseña puede escribirlos. Hace falta, como mínimo:
+
+1. Que el pedido llegue por un canal que ya se conocía de antes: el OWNER del club confirma por teléfono o en persona
+   que es esa persona (si quien perdió el teléfono es el OWNER, se confirma contra el contacto con el que se dio de
+   alta el club).
+2. Hablar con la persona por un número o un medio **registrado antes del pedido**, nunca el que trae el pedido.
+3. Ante cualquier duda, no reiniciar.
+
+Anotar en el motivo cómo se confirmó.
+
+```
+npm run auth:reset-2fa -- --email persona@club.com --motivo "Perdió el teléfono; confirmado por teléfono con el OWNER" --quien "Nombre Apellido"
+```
+
+En un contenedor: `node dist/modules/auth/resetTwoFactorCli.js` con los mismos argumentos. Muestra a quién afecta y pide
+escribir de nuevo su mail para confirmar. Borra el secreto y los códigos, cierra **todas** sus sesiones, olvida sus
+dispositivos de confianza y links de recuperación pendientes y anota en `auth.security_event`
+(`two_factor.reset_by_support`, con `actor` y `reason`). No imprime secretos. La persona después ingresa con su
+contraseña; si la contraseña también pudo quedar expuesta, que la cambie antes de reactivar.
 
 ### Sesiones
 
