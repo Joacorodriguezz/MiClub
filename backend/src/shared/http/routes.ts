@@ -34,15 +34,16 @@ export interface RouteContext extends TenantContext {
  * lista, `owner` o `staff`; ver `memberships/access`), ejecuta el handler y responde con lo que devuelve.
  * `access` es obligatorio: una ruta sin permiso declarado no compila, y el chequeo de arranque
  * (`assertRoutesDeclareAccess`) frena las que se armen a mano sin pasar por `tenantRoute`.
+ * `outsider` cambia el 403 de quien no es del equipo por otra respuesta (para no distinguirlo de «no existe»).
  */
 export function tenantRoute(
   auth: SessionAuth | undefined,
   access: Access,
   handler: (ctx: RouteContext) => Promise<unknown>,
-  options: { status?: number } = {},
+  options: { status?: number; outsider?: () => Error } = {},
 ): RequestHandler[] {
   return [
-    tenantGuard(auth),
+    tenantGuard(auth, options.outsider),
     requireAccess(access),
     asyncHandler(async (req, res) => {
       const tenant = getTenant(req);

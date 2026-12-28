@@ -68,6 +68,16 @@ test('cerrar sesión no necesita ningún token', async () => {
   assert.equal(headersOf(calls[0]!).has('authorization'), false);
 });
 
+test('si el servidor no cerró la sesión, salir falla y lo dice', async () => {
+  stubFetch(() => new Response('{}', { status: 500 }));
+  await assert.rejects(signOutRequest(), (error) => error instanceof ApiError && /No se pudo cerrar la sesión/.test(error.message));
+  stubFetch(() => { throw new TypeError('sin red'); });
+  await assert.rejects(signOutRequest(), (error) => error instanceof ApiError && error.status === 0);
+  // Ya no había sesión: salir está bien igual.
+  stubFetch(() => new Response('{}', { status: 401 }));
+  await signOutRequest();
+});
+
 test('el código de la sesión no usa localStorage ni el header del token de sesión', () => {
   const identity = readFileSync(new URL('./identity.ts', import.meta.url), 'utf8');
   const context = readFileSync(new URL('./AuthContext.tsx', import.meta.url), 'utf8');

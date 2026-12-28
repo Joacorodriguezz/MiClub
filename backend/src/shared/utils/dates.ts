@@ -1,4 +1,5 @@
 import { badRequest } from '../errors/http-error';
+import { fieldError } from '../validation/labels';
 
 /** Zona horaria de los clubes (regla 7 del CLAUDE.md). */
 export const ORGANIZATION_TIME_ZONE = 'America/Argentina/Buenos_Aires';
@@ -12,11 +13,11 @@ const DATE_ONLY = /^(\d{4})-(\d{2})-(\d{2})$/;
 export function parseDateOnly(value: unknown, field: string): Date {
   const match = typeof value === 'string' ? DATE_ONLY.exec(value) : null;
   if (!match) {
-    throw badRequest(`${field} tiene que ser una fecha con formato YYYY-MM-DD`);
+    throw badRequest(fieldError(field, value ? 'no es una fecha válida' : 'es obligatorio'));
   }
   const date = new Date(`${value}T00:00:00.000Z`);
   if (Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== value) {
-    throw badRequest(`${field} no es una fecha válida`);
+    throw badRequest(fieldError(field, 'no es una fecha válida'));
   }
   return date;
 }

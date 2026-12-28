@@ -6,9 +6,12 @@ export type ApiCheck = {
 /** Error con un mensaje listo para mostrar. */
 export class ApiError extends Error {
   readonly status: number;
-  constructor(status: number, message: string) {
+  /** El resto de lo que mandó la API con el error, como `openCheckouts`. */
+  readonly details: Record<string, unknown>;
+  constructor(status: number, message: string, details: Record<string, unknown> = {}) {
     super(message);
     this.status = status;
+    this.details = details;
   }
 }
 
@@ -50,11 +53,12 @@ export async function request(
   }
   if (response.ok) return response;
   if (credentials && response.status === 401) throw new ApiError(401, 'Tu sesión venció. Salí y volvé a ingresar.');
-  const detail = (await response.json().catch(() => null)) as { error?: unknown } | null;
+  const detail = (await response.json().catch(() => null)) as Record<string, unknown> | null;
   const known = response.status < 500 || response.status === 502 || response.status === 503;
   throw new ApiError(
     response.status,
     known && typeof detail?.error === 'string' ? detail.error : 'El servidor tuvo un problema. Probá de nuevo.',
+    detail ?? {},
   );
 }
 

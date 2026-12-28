@@ -256,7 +256,7 @@ nginx y la API van en la misma réplica y la web llama a `/api`. Sirve la direcc
 Static Web Apps necesitaría el plan Standard, pago, para enlazar la API
 ([planes](https://learn.microsoft.com/azure/static-web-apps/plans)). `TRUST_PROXY=2` (ingress y nginx).
 
-La franja «DEMO: datos inventados, no se cobra nada» aparece en todas las pantallas solo si el servidor dice que está
+La franja «Demo: datos inventados, no se cobra nada» aparece en todas las pantallas solo si el servidor dice que está
 en modo demo (`demo` en `/api/health`).
 
 ### Copias

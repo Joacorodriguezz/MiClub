@@ -11,13 +11,13 @@ describe('parsePeriodInput: dueDate en el mes del período', () => {
 
   it('rechaza un vencimiento de otro mes', () => {
     expect(() => parsePeriodInput({ year: 2026, month: 3, dueDate: '2026-04-01' })).toThrow(
-      /caer en el mes del período \(2026-03\)/,
+      /Vencimiento: tiene que caer en 03\/2026/,
     );
   });
 
   it('rechaza un vencimiento del mismo mes de otro año', () => {
     expect(() => parsePeriodInput({ year: 2026, month: 3, dueDate: '2025-03-10' })).toThrow(
-      /caer en el mes del período/,
+      /Vencimiento: tiene que caer en 03\/2026/,
     );
   });
 

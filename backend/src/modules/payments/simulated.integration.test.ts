@@ -7,6 +7,9 @@ import { createServices, type Services } from '../../config/services';
 import { drainJobs } from '../../infrastructure/jobs/queue';
 import { createJobHandlers } from '../../jobs';
 import { adminClient, apiAs, createTokens, createUser, deleteOrganizations, runtimeClient, type TestUser } from '../../testing/helpers';
+import { withTenant } from '../../infrastructure/database/tenant';
+import { paymentLinks } from './checkout.service';
+import { getIntentResult } from './intent-result';
 import { reconcile } from './reconcile.service';
 
 /** El cobro de la demo: la página simulada recorre el mismo camino que un proveedor real. */
@@ -120,6 +123,66 @@ describe('pago simulado', () => {
     for (const result of ['approve', 'pending', 'reject']) await ok(resolve(key, result), 409);
     await runJobs();
     expect(await debt()).toBe(7_000);
+  });
+
+  describe('el recibo de cada intento', () => {
+    const charge = async (concept: string) =>
+      (await ok(club.post(`/accounts/${accountId}/charges`, { type: 'REGISTRATION', concept, amountCents: 3_000, dueDate: '2026-08-20' }), 201)).id as string;
+    const pay = async (intent: { key: string }) => {
+      await ok(resolve(intent.key, 'approve'));
+      await runJobs();
+    };
+    const result = (intent: { intentId: string }) => withTenant(org, (tx) => getIntentResult(tx, org, accountId, intent.intentId), client);
+    const paymentOf = async (intent: { intentId: string }) => {
+      const { id } = await db.simulatedPayment.findFirstOrThrow({ where: { organizationId: org, intentId: intent.intentId } });
+      return (await db.payment.findFirstOrThrow({ where: { organizationId: org, externalReference: `sim:${id}` } })).id;
+    };
+    const refund = async (intent: { intentId: string }) =>
+      ok(club.post(`/accounts/${accountId}/payments/${await paymentOf(intent)}/refund`, { reason: 'Devolución de prueba' }));
+    const reversed = { status: 'REVERSED', receipt: { reversal: { reason: 'Devolución de prueba' } } };
+
+    it('devuelto y pagado de nuevo: cada intento muestra su propio recibo', async () => {
+      await charge('Cuota devuelta');
+      const first = await start();
+      await pay(first);
+      expect(await result(first)).toMatchObject({ status: 'PAID', receipt: { id: await paymentOf(first), reversal: null } });
+      await refund(first);
+      expect(await result(first)).toMatchObject(reversed);
+      const second = await start();
+      expect(second.intentId).not.toBe(first.intentId);
+      await pay(second);
+      expect(await result(first)).toMatchObject({ ...reversed, receipt: { ...reversed.receipt, id: await paymentOf(first) } });
+      expect(await result(second)).toMatchObject({ status: 'PAID', receipt: { id: await paymentOf(second), reversal: null } });
+    });
+
+    it('dos pagos de la misma cuota: cada uno con el suyo, y el abierto sigue pendiente', async () => {
+      await charge('Cuota pagada dos veces');
+      const first = await start();
+      // Con otra cuota de por medio el segundo intento es distinto, y los dos incluyen la primera.
+      await charge('Otra cuota');
+      const second = await start();
+      expect(first.intentId).not.toBe(second.intentId);
+      await pay(first);
+      expect(await result(second)).toEqual({ status: 'PENDING', receipt: null });
+      await pay(second);
+      expect(await result(first)).toMatchObject({ status: 'PAID', receipt: { id: await paymentOf(first) } });
+      expect(await result(second)).toMatchObject({ status: 'PAID', receipt: { id: await paymentOf(second) } });
+    });
+
+    it('un pago anterior a guardar el vínculo: se informa que se pagó, sin recibo', async () => {
+      const intent = await db.paymentIntent.create({ data: { organizationId: org, accountId, amountCents: 100n, provider: 'simulated', status: 'PAID', expiresAt: new Date() } });
+      expect(await result({ intentId: intent.id })).toEqual({ status: 'PAID', receipt: null });
+    });
+
+    it('el intento de otra cuenta no se informa, tampoco con el link de pago', async () => {
+      const intent = await db.paymentIntent.findFirstOrThrow({ where: { organizationId: org, accountId, payments: { some: {} } } });
+      const other = await db.account.create({ data: { organizationId: org, name: 'Otra familia' } });
+      expect(await withTenant(org, (tx) => getIntentResult(tx, org, other.id, intent.id), client)).toBeNull();
+      const links = await withTenant(org, (tx) => paymentLinks(tx, services, org, [other.id]), client);
+      const otherToken = links.get(other.id)!.split('/').at(-1)!;
+      expect(await ok(request(app).get(`/api/v1/public/pay/${otherToken}`).query({ pago: intent.id })))
+        .toMatchObject({ paymentStatus: null, receipt: null });
+    });
   });
 
   it('con NODE_ENV=production la página no existe, ni con una clave válida', async () => {

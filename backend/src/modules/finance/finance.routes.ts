@@ -13,12 +13,14 @@ import {
   createBillingPeriod,
   issueBillingPeriod,
   listBillingPeriods,
+  periodTotals,
   PERIOD_YEAR_MAX,
   PERIOD_YEAR_MIN,
 } from './billing-periods.service';
 import { getCollectionRules, updateCollectionRules } from './collection-rules.service';
 import { billingModeOf, issueDisciplineFees, planDisciplineFees } from './discipline-billing.service';
 import { adjustCharge, createCharge, previewFees } from './fees.service';
+import { listIncompletePeriods } from './incomplete-periods';
 import { listLateFeesToReview } from './late-fee-review';
 import { getAccountStatement } from './ledger.service';
 
@@ -60,15 +62,15 @@ function body(req: Request): Record<string, unknown> {
 export function parsePeriodInput(raw: Record<string, unknown>) {
   const { year, month } = raw;
   if (typeof year !== 'number' || !Number.isInteger(year) || year < PERIOD_YEAR_MIN || year > PERIOD_YEAR_MAX) {
-    throw badRequest(`year tiene que ser un año entre ${PERIOD_YEAR_MIN} y ${PERIOD_YEAR_MAX}`);
+    throw badRequest(`Año: tiene que estar entre ${PERIOD_YEAR_MIN} y ${PERIOD_YEAR_MAX}`);
   }
   if (typeof month !== 'number' || !Number.isInteger(month) || month < 1 || month > 12) {
-    throw badRequest('month tiene que ser un número de mes entre 1 y 12');
+    throw badRequest('Mes: tiene que estar entre 1 y 12');
   }
   const dueDate = parseDateOnly(raw.dueDate, 'dueDate');
   const periodMonth = `${year}-${String(month).padStart(2, '0')}`;
   if (!formatDateOnly(dueDate).startsWith(`${periodMonth}-`)) {
-    throw badRequest(`dueDate tiene que caer en el mes del período (${periodMonth})`);
+    throw badRequest(`Vencimiento: tiene que caer en ${periodMonth.split('-').reverse().join('/')}`);
   }
   return { year, month, dueDate };
 }
@@ -112,9 +114,22 @@ export function createFinanceRouter(auth?: SessionAuth): Router {
 
   router.get(
     '/billing-periods',
-    tenantRoute(auth, 'finance.view', async ({ organizationId, run }) => ({
-      billingPeriods: (await run((tx) => listBillingPeriods(tx, organizationId))).map(serializeBillingPeriod),
+    tenantRoute(auth, 'finance.view', ({ organizationId, run }) => run(async (tx) => {
+      const totals = await periodTotals(tx, organizationId);
+      const none = { feeCount: 0, issuedCents: 0n, collectedCents: 0n, outstandingCents: 0n };
+      return {
+        billingPeriods: (await listBillingPeriods(tx, organizationId)).map((p) => ({ ...serializeBillingPeriod(p), ...(totals.get(p.id) ?? none) })),
+      };
     })),
+  );
+
+  // Meses ya emitidos en los que falta emitir alguna cuota (alguien se sumó después). Va aparte de la lista porque
+  // recalcula cada mes desde el padrón: la lista se ve enseguida y esto llega un momento después.
+  router.get(
+    '/billing-periods/incomplete',
+    tenantRoute(auth, 'billing.issue', ({ organizationId, run }) => run(async (tx) => ({
+      incomplete: await listIncompletePeriods(tx, organizationId),
+    }), { timeoutMs: ISSUE_TRANSACTION_TIMEOUT_MS })),
   );
 
   router.post(

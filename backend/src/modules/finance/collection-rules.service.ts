@@ -48,10 +48,10 @@ export const getJoinProration = async (tx: TenantTransaction, organizationId: st
 function lateFeeColumns(input: LateFeeInput, previousEnabledOn: Date | null, today: string) {
   const kind = input.type ?? null;
   if (input.enabled) {
-    if (!kind) throw badRequest('lateFee.type: elegí monto fijo o porcentaje');
-    if (kind === 'FIXED' && !input.fixedCents) throw badRequest('lateFee.fixedCents: es obligatorio');
-    if (kind === 'PERCENT' && !input.percentBp) throw badRequest('lateFee.percentBp: es obligatorio');
-    if (!input.daysAfterDue) throw badRequest('lateFee.daysAfterDue: es obligatorio');
+    if (!kind) throw badRequest('Recargo por mora: elegí monto fijo o porcentaje');
+    if (kind === 'FIXED' && !input.fixedCents) throw badRequest('Importe del recargo: es obligatorio');
+    if (kind === 'PERCENT' && !input.percentBp) throw badRequest('Porcentaje del recargo: es obligatorio');
+    if (!input.daysAfterDue) throw badRequest('Días después del vencimiento: es obligatorio');
   }
   return {
     lateFeeEnabled: input.enabled,

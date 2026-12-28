@@ -17,7 +17,7 @@ export function normalizeMonths(months: readonly number[] | null | undefined): n
   if (!months) return null;
   const unique = [...new Set(months)].sort((a, b) => a - b);
   if (unique.length === 0 || unique.some((m) => !Number.isInteger(m) || m < 1 || m > 12)) {
-    throw badRequest('months tiene que ser una lista de meses entre 1 y 12');
+    throw badRequest('Meses que se cobran: elegí al menos uno, de enero a diciembre');
   }
   return unique.length === 12 ? null : unique;
 }
@@ -89,10 +89,10 @@ export interface DiscountRuleInput {
 export function assertDiscountValue(input: { valueType: DiscountValueType; percentBp?: number | null; fixedCents?: bigint | null }) {
   if (input.valueType === 'PERCENT') {
     if (!input.percentBp || input.percentBp < 1 || input.percentBp > 10000 || input.fixedCents) {
-      throw badRequest('percentBp: tiene que estar entre 1 y 10000 (1000 = 10 %) y no se combina con fixedCents');
+      throw badRequest('Porcentaje: tiene que estar entre 0,01 % y 100 %, y no se combina con un importe fijo');
     }
   } else if (!input.fixedCents || input.fixedCents <= 0n || input.percentBp) {
-    throw badRequest('fixedCents: tiene que ser un monto positivo en centavos y no se combina con percentBp');
+    throw badRequest('Importe fijo: tiene que ser mayor que cero, y no se combina con un porcentaje');
   }
 }
 
@@ -113,8 +113,8 @@ export async function upsertDiscountRule(
   userId: string,
 ) {
   assertDiscountValue(input);
-  if (kind === 'SIBLING' && !input.siblingScope) throw badRequest('siblingScope: es obligatorio en el precio hermano');
-  if (kind !== 'SIBLING' && input.siblingScope) throw badRequest('siblingScope: solo aplica al precio hermano');
+  if (kind === 'SIBLING' && !input.siblingScope) throw badRequest('Precio hermano: elegí a quién alcanza');
+  if (kind !== 'SIBLING' && input.siblingScope) throw badRequest('A quién alcanza: solo corresponde al precio hermano');
   const data = {
     valueType: input.valueType,
     percentBp: input.valueType === 'PERCENT' ? input.percentBp! : null,
@@ -184,7 +184,7 @@ export async function grantScholarship(
   if (!person) throw notFound('Socio inexistente');
   if (input.disciplineId) await requireDiscipline(tx, organizationId, input.disciplineId);
   const validFrom = input.validFrom ?? parseDateOnly(todayInArgentina(), 'validFrom');
-  if (input.validTo && input.validTo < validFrom) throw badRequest('validTo no puede ser anterior a validFrom');
+  if (input.validTo && input.validTo < validFrom) throw badRequest('La fecha de fin no puede ser anterior a la de inicio');
   const scholarship = await tx.scholarship.create({
     data: {
       organizationId, personId, disciplineId: input.disciplineId ?? null, valueType: input.valueType,
