@@ -11,11 +11,10 @@ import { parseUuid } from '../../shared/validation/ids';
 import { parseWith, text, uuid } from '../../shared/validation/body';
 import type { SessionAuth } from '../../shared/types/session-auth';
 import { listBalances } from '../finance/balances.service';
-import {
-  activateMethod, activeMethod, connectAccount, connectionAlerts, connectUrl, disconnectAccount, lastReconciliation, legacyProviderId,
-  listPaymentMethods, paymentLinks, providersOf, publicStatement, receiveNotification, requireConfirmationToReconnect,
-  requireOnline, startCheckout,
-} from './online.service';
+import { activateMethod, activeMethod, connectAccount, connectionAlerts, connectUrl, disconnectAccount, lastReconciliation, listPaymentMethods, requireConfirmationToReconnect } from './connection.service';
+import { legacyProviderId, providersOf, requireOnline } from './providers';
+import { paymentLinks, publicStatement, startCheckout } from './checkout.service';
+import { receiveNotification } from './sync.service';
 import { dismissNotices, listNotices } from './notices.service';
 import { recordAppRefund } from './payments.service';
 import { resolveSimulatedCheckout, simulatedCheckout } from './simulated.service';

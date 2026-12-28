@@ -11,7 +11,8 @@ import { createMercadoPago } from '../../infrastructure/payments/mercadopago';
 import { type PaymentProvider, ProviderAuthError, type ProviderPayment } from '../../infrastructure/payments/provider';
 import { createJobHandlers } from '../../jobs';
 import { adminClient, apiAs, createTokens, createUser, deleteOrganizations, runtimeClient, type TestUser } from '../../testing/helpers';
-import { reconcile, startCheckout } from './online.service';
+import { reconcile } from './reconcile.service';
+import { startCheckout } from './checkout.service';
 
 /**
  * Cambio de medio de cobro (ADR 0003) con dos proveedores: Mercado Pago (adaptador real, sin red)

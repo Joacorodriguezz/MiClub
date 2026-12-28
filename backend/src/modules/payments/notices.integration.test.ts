@@ -11,7 +11,9 @@ import { type PaymentProvider, ProviderAuthError, ProviderError, type ProviderPa
 import { createJobHandlers } from '../../jobs';
 import { adminClient, apiAs, createTokens, createUser, deleteOrganizations, runtimeClient, type TestUser } from '../../testing/helpers';
 import { getIntentPayments } from './intent-payments';
-import { reconcile, startCheckout, syncPayment } from './online.service';
+import { reconcile } from './reconcile.service';
+import { startCheckout } from './checkout.service';
+import { syncPayment } from './sync.service';
 import { withRetiredToken } from './retired.service';
 
 /**

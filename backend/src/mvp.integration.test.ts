@@ -12,7 +12,7 @@ import { readNotification } from './infrastructure/payments/mercadopago';
 import { type PaymentProvider, ProviderAuthError, type ProviderPayment } from './infrastructure/payments/provider';
 import { createJobHandlers } from './jobs';
 import type { AiProvider } from './modules/ai/provider';
-import { reconcile } from './modules/payments/online.service';
+import { reconcile } from './modules/payments/reconcile.service';
 import { adminClient, apiAs, createTokens, createUser, deleteOrganizations, runtimeClient, type TestUser } from './testing/helpers';
 
 /**

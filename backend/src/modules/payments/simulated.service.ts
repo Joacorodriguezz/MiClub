@@ -4,7 +4,8 @@ import { isSimulated, SIMULATED_KEY_PURPOSE, type SimulatedProvider } from '../.
 import { SIMULATED } from '../../infrastructure/payments/info';
 import { conflict, notFound } from '../../shared/errors/http-error';
 import { lockAccount } from '../finance/ledger.service';
-import { providersOf, receiveNotification } from './online.service';
+import { providersOf } from './providers';
+import { receiveNotification } from './sync.service';
 
 /**
  * La página de pago simulada (solo existe si el proveedor simulado está configurado, y en

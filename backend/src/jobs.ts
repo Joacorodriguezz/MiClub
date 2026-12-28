@@ -10,7 +10,8 @@ import { log } from './infrastructure/logging/logger';
 import { initSentry } from './infrastructure/observability/sentry';
 import { applyLateFees } from './modules/finance/late-fees.service';
 import { analyzeBatch } from './modules/imports/imports.service';
-import { reconcile, syncPayment } from './modules/payments/online.service';
+import { reconcile } from './modules/payments/reconcile.service';
+import { syncPayment } from './modules/payments/sync.service';
 import { suggestTransfer } from './modules/payments/transfers.service';
 
 const field = (payload: unknown, name: string): string => {

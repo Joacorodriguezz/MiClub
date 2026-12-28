@@ -1,0 +1,172 @@
+import type { Services } from '../../config/services';
+import { type TenantTransaction, withTenant } from '../../infrastructure/database/tenant';
+import { enqueue } from '../../infrastructure/jobs/queue';
+import { MERCADO_PAGO } from '../../infrastructure/payments/info';
+import {
+  type NotificationRequest, type PaymentProvider, type ProviderContext, type ProviderPayment,
+} from '../../infrastructure/payments/provider';
+import { badRequest, HttpError, notFound } from '../../shared/errors/http-error';
+import { CURRENCY } from '../../shared/utils/money';
+import { audit } from '../audit/audit.service';
+import { lockAccount, allocateOpenBalance, allocateToCharges } from '../finance/ledger.service';
+import { withAccessToken } from './access-token';
+import { UUID, type ApplyOutcome, providerReference } from './decisions';
+import { appMethodFor, isAppPayment } from './entry';
+import { routeToOwnerClub } from './notices.service';
+import { requireOnline, providersOf, providerById, legacyProvider, legacyProviderId } from './providers';
+import { isClosedNotice, withRetiredToken } from './retired.service';
+
+// Lo que informa el proveedor: recibir el aviso, consultarlo y llevarlo al ledger.
+
+/**
+ * Lleva el estado de un pago del proveedor al ledger. Es idempotente: el lock de la
+ * cuenta y la referencia única (con el prefijo del proveedor) hacen que repetirlo no duplique nada.
+ */
+export async function applyProviderPayment(
+  tx: TenantTransaction,
+  organizationId: string,
+  provider: PaymentProvider,
+  payment: ProviderPayment,
+): Promise<ApplyOutcome> {
+  // El club puede usar su cuenta para otras ventas: esas no son de MiClub.
+  if (!payment.externalReference || !UUID.test(payment.externalReference)) return 'ignored';
+  // La intención tiene que ser de este club y de este proveedor, sea o no el activo hoy.
+  const intent = await tx.paymentIntent.findFirst({
+    where: { organizationId, id: payment.externalReference, provider: provider.id },
+  });
+  if (!intent) return 'unknown-reference';
+  if (payment.status === 'OTHER') return 'ignored';
+  await lockAccount(tx, intent.accountId);
+
+  const externalReference = providerReference(provider, payment.id);
+  const existing = await tx.payment.findFirst({
+    where: { organizationId, externalReference },
+    include: { reversal: true },
+  });
+  // Alguien cargó a mano un pago con esa referencia: lo resuelve una persona.
+  if (existing && !isAppPayment(existing.method)) return 'reference-taken';
+  // Se vuelve a leer con la cuenta bloqueada.
+  const { reversedReferences } = await tx.paymentIntent.findUniqueOrThrow({
+    where: { id: intent.id, organizationId }, select: { reversedReferences: true },
+  });
+
+  if (payment.status === 'REVERSED') {
+    // Devuelto antes de haberlo acreditado: se recuerda, por si después llega un «aprobado» viejo.
+    if (!existing && !reversedReferences.includes(externalReference)) {
+      await tx.paymentIntent.update({
+        where: { id: intent.id, organizationId }, data: { reversedReferences: { push: externalReference } },
+      });
+    }
+    if (!existing || existing.reversal) return existing ? 'unchanged' : 'ignored';
+    await tx.paymentReversal.create({
+      data: {
+        organizationId, paymentId: existing.id, userId: null,
+        reason: `Devolución o contracargo informado por ${provider.displayName}`,
+      },
+    });
+    await allocateOpenBalance(tx, organizationId, intent.accountId);
+    await audit(tx, organizationId, { userId: null, entity: 'payment', entityId: existing.id, action: 'provider-reversal' });
+    return 'reversed';
+  }
+
+  if (existing) {
+    if (existing.reversal) return 'reversed-but-approved';
+    return payment.refundedCents > 0n ? 'partial-refund' : 'unchanged';
+  }
+  if (reversedReferences.includes(externalReference)) return 'reversed-but-approved';
+  if (payment.currency !== CURRENCY || payment.amountCents <= 0n) return 'wrong-currency';
+
+  const created = await tx.payment.create({
+    data: {
+      organizationId, accountId: intent.accountId, intentId: intent.id, amountCents: payment.amountCents,
+      method: appMethodFor(provider.id), provider: provider.id, paidAt: payment.paidAt, externalReference,
+    },
+  });
+  await allocateToCharges(tx, organizationId, intent.accountId, created.id, intent.chargeIds);
+  await tx.paymentIntent.update({ where: { id: intent.id, organizationId }, data: { status: 'PAID' } });
+  await audit(tx, organizationId, {
+    userId: null, entity: 'payment', entityId: created.id, action: 'provider-payment',
+    after: { amountCents: created.amountCents, provider: provider.id },
+  });
+  return payment.refundedCents > 0n ? 'partial-refund' : 'recorded';
+}
+
+/**
+ * Un aviso de un proveedor. No escribe plata: lo valida, lo deduplica y encola la consulta.
+ * La cuenta que cobra dice de qué club es, aunque ese medio ya no sea el activo.
+ */
+export async function receiveNotification(services: Services, slug: string, request: NotificationRequest) {
+  const { client } = requireOnline(services);
+  const provider = slug === MERCADO_PAGO.webhookSlug
+    ? legacyProvider(services)
+    : providersOf(services).find((p) => p.webhookSlug === slug);
+  if (!provider) throw notFound('Medio de cobro desconocido');
+  const notice = provider.readNotification(request);
+  if (notice.kind === 'invalid') throw badRequest('Aviso sin recurso');
+  if (notice.kind === 'forged') throw new HttpError(401, 'Firma inválida');
+  if (notice.kind === 'ignored') return;
+
+  const { eventKey, topic, resourceId, accountId } = notice;
+  const rows = await client.$queryRaw<{ id: string }[]>`
+    SELECT id FROM app_organizations_by_provider_account(${provider.id}, ${accountId}) AS id`;
+  // Un aviso de una cuenta que no está conectada ni tiene cobros recientes se acepta y se ignora.
+  for (const { id: organizationId } of rows) {
+    await withTenant(organizationId, async (tx) => {
+      // De una cuenta cerrada y sin coincidencia: queda el registro, pero no suma pendientes.
+      const ignored = await isClosedNotice(tx, organizationId, provider, accountId, resourceId);
+      await tx.webhookEvent.createMany({
+        data: [{
+          organizationId, provider: provider.id, eventKey, topic, resourceId, providerUserId: accountId,
+          ...(ignored ? { processedAt: new Date(), outcome: 'ignored' } : {}),
+        }],
+        skipDuplicates: true,
+      });
+      if (ignored) return;
+      await enqueue(tx, organizationId, {
+        type: 'payments.sync', payload: { resourceId, provider: provider.id, account: accountId },
+        dedupeKey: `payment:${provider.id}:${eventKey}`,
+      });
+    }, client);
+  }
+  if (rows.length > 0) services.wakeWorker();
+}
+
+/**
+ * Trabajo `payments.sync`: el aviso solo dice "mirá este pago"; la verdad la da la API, consultada
+ * con las credenciales de la cuenta del aviso (la conectada o una retenida).
+ */
+export async function syncPayment(
+  services: Services, organizationId: string, resourceId: string, providerId = legacyProviderId(services), account?: string,
+): Promise<string> {
+  const online = requireOnline(services);
+  const provider = providerById(services, providerId);
+  if (!provider) throw new Error('El proveedor del aviso no está configurado');
+  // La cuenta del aviso se fija acá; los anteriores a anotarla usan la de la conexión de hoy.
+  const expected = account ?? (await withTenant(organizationId, (tx) => tx.paymentIntegration.findFirst({
+    where: { organizationId, provider: provider.id }, select: { providerUserId: true },
+  }), services.client))?.providerUserId;
+  if (!expected) return 'not-connected';
+  const get = async (token: string, context: ProviderContext) =>
+    ({ payment: await provider.getPayment(token, resourceId, context), consulted: context.accountId });
+  const found = await withAccessToken(online, organizationId, provider, get, expected)
+    ?? await withRetiredToken(online, organizationId, provider, expected, get);
+  // Sin credenciales de esa cuenta el aviso queda pendiente: se reprocesa al reconectarla.
+  if (!found) return 'not-connected';
+  const { payment, consulted } = found;
+  const outcome = payment
+    ? await withTenant(organizationId, (tx) => applyProviderPayment(tx, organizationId, provider, payment), services.client)
+    : 'not-found';
+  if (payment && outcome === 'unknown-reference') {
+    await routeToOwnerClub(services, organizationId, provider, consulted, payment);
+  }
+  await withTenant(organizationId, (tx) =>
+    tx.webhookEvent.updateMany({
+      where: {
+        organizationId, provider: provider.id, resourceId, processedAt: null,
+        // Solo se cierra con la cuenta que se consultó. «No existe» no cierra uno sin cuenta anotada.
+        OR: [{ providerUserId: consulted }, ...(payment ? [{ providerUserId: null }] : [])],
+      },
+      data: { processedAt: new Date(), outcome },
+    }), services.client);
+  return outcome;
+}

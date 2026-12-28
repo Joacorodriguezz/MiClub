@@ -22,7 +22,12 @@ Mercado Pago, pero el dominio NO se acopla al SDK: la integración vive en
 
 Un reintento de reversión devuelve el asiento original. La cuenta corriente conserva el pago y su motivo de reversión, descuenta el importe de los totales y vuelve a aplicar cualquier otro crédito disponible por orden FIFO.
 
-## Cobro online (`online.service.ts`, ADR 0003)
+## Cobro online (ADR 0003)
+
+Un archivo por caso de uso: `connection.service.ts` (conectar, elegir, desconectar),
+`access-token.ts` y `credentials.ts` (acceso y renovación), `checkout.service.ts` (iniciar un cobro),
+`sync.service.ts` (avisos y ledger), `reconcile.service.ts` (conciliación), `providers.ts` (registro)
+y `decisions.ts` (reglas puras).
 
 - Cada club conecta su cuenta en un proveedor; uno solo está activo para los cobros nuevos. Los
   tokens se guardan cifrados. Los adaptadores están en `infrastructure/payments/`.
