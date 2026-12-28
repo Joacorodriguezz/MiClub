@@ -1,5 +1,7 @@
 import { Link } from 'react-router-dom';
 import { useMemberQuery } from '../features/auth/MemberContext';
+import { useTwoFactor } from '../features/auth/useTwoFactor';
+import { TWO_FACTOR_GUIDE } from '../features/help/guides';
 import { OfflineWays } from '../features/payments/OfflineWays';
 import { Back, useTitle } from '../shared/components/layout';
 import { Loaded, Section } from '../shared/components/ui';
@@ -10,6 +12,7 @@ import { GuideBody } from './HelpPage';
 export function MemberHelpPage() {
   useTitle('Cómo pagar');
   const query = useMemberQuery<PaymentOptions>('/me/payment-options');
+  const { offered } = useTwoFactor();
   return (
     <div className="page">
       <Back to="/socio" label="Inicio" />
@@ -42,6 +45,13 @@ export function MemberHelpPage() {
           );
         }}
       </Loaded>
+      {offered && (
+        <Section title={TWO_FACTOR_GUIDE.title}>
+          <p>{TWO_FACTOR_GUIDE.detail}. Es opcional.</p>
+          <details><summary>Cómo se activa</summary><GuideBody guide={TWO_FACTOR_GUIDE} /></details>
+          <p><Link to="/socio/ingreso">Ir a Ingreso en dos pasos</Link></p>
+        </Section>
+      )}
     </div>
   );
 }

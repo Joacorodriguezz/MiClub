@@ -289,6 +289,15 @@ dl.data { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--
 .password input:not([type='checkbox'], [type='radio']) { padding-right: 5.5rem; }
 .password button { position: absolute; inset: 0 0 0 auto; min-width: 44px; padding: 0 var(--e3); }
 
+/* Ingreso en dos pasos */
+input.code { font-size: 1.25rem; font-weight: 600; letter-spacing: 0.08em; }
+.two-factor h2:focus { outline: none; }
+.two-factor .qr { margin: var(--e2) 0; width: min(100%, 220px); }
+.two-factor .offline { max-width: 34rem; margin-bottom: var(--e4); }
+.codes { display: grid; grid-template-columns: repeat(2, max-content); gap: var(--e2) var(--e6); padding: var(--e4); border-radius: 6px; background: var(--suelo); }
+.codes code { font-size: 1.0625rem; }
+.gate nav + details { margin-top: var(--e2); }
+
 /* Reglas de cobro */
 .form > .section > .grid { margin: var(--e4) 0; }
 

@@ -8,6 +8,8 @@ import { createAuthMiddleware } from 'better-auth/api';
  * segundo paso (los `hooks.after` generales de la librería corren antes que los de los plugins).
  */
 export interface SessionRulesDeps {
+  /** ¿Se puede activar el segundo factor? La web lo lee de `/get-session` para no ofrecer lo que está apagado. */
+  enrollment: boolean;
   /** Anota IP y dispositivo de una sesión que se concedió, y pone la cookie del dispositivo. */
   rememberLogin(ctx: unknown, email: string): Promise<void>;
   /** Borra las demás sesiones de la cuenta (menos `keepSessionId`). */
@@ -48,7 +50,7 @@ export function sessionRules(deps: SessionRulesDeps): BetterAuthPlugin {
           // Ninguna lectura de sesiones devuelve su token: la cookie es `HttpOnly` para que la página no lo lea.
           if (ctx.path === '/list-sessions' && Array.isArray(returned)) return ctx.json((returned as SessionData[]).map(withoutToken));
           if ((ctx.path === '/get-session' || ctx.path === '/update-session') && body.session) {
-            return ctx.json({ ...body, session: withoutToken(body.session) });
+            return ctx.json({ ...body, session: withoutToken(body.session), twoFactorAvailable: deps.enrollment });
           }
 
           // Sigue pendiente el segundo paso: la respuesta no trae `token`.

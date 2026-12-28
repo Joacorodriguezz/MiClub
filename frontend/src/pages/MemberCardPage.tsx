@@ -1,8 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useMember, useMemberQuery } from '../features/auth/MemberContext';
+import { cardUrl } from '../features/libreta/cardUrl';
 import { Empty, useTitle } from '../shared/components/layout';
-import { ClubLine, Loaded, Notice } from '../shared/components/ui';
+import { Qr } from '../shared/components/Qr';
+import { ClubLine, Loaded } from '../shared/components/ui';
 import type { MemberCard } from '../shared/types/api';
 
 export function MemberCardPage() {
@@ -28,31 +30,12 @@ function Cards({ cards }: { cards: MemberCard[] }) {
           {card.status === 'SUSPENDED' && <div><dt>Estado</dt><dd>Suspendido</dd></div>}
         </dl>
         {!card.valid && <p>No vale mientras tenga cuotas vencidas. <Link to="/socio/pagar">Pagar</Link></p>}
-        <Qr key={card.code} code={card.code} name={`${card.firstName} ${card.lastName}`} />
+        <Qr key={card.code} text={cardUrl(window.location.origin, card.code)} label={`Código QR del carnet de ${card.firstName} ${card.lastName}`} />
       </section>
       {cards.length > 1 && (
         <div className="family" role="group" aria-label="Carnet de">
           {cards.map((c) => <button key={c.personId} type="button" aria-current={c === card ? 'true' : undefined} onClick={() => choose(c.personId)}><b>{c.firstName}</b></button>)}
         </div>
-      )}
-    </div>
-  );
-}
-
-/** El generador se descarga aparte: el resto de la cuenta no lo necesita. */
-function Qr({ code, name }: { code: string; name: string }) {
-  const [drawn, setDrawn] = useState<{ size: number; path: string } | null>(null);
-  const [failed, setFailed] = useState(false);
-  useEffect(() => {
-    let current = true;
-    import('../features/libreta/qr').then(({ cardUrl, qrPath }) => { if (current) setDrawn(qrPath(cardUrl(window.location.origin, code))); }, () => { if (current) setFailed(true); });
-    return () => { current = false; };
-  }, [code]);
-  if (failed) return <Notice>No se pudo dibujar el código. Revisá la conexión y volvé a entrar.</Notice>;
-  return (
-    <div className="qr">
-      {drawn && (
-        <svg viewBox={`-3 -3 ${drawn.size + 6} ${drawn.size + 6}`} role="img" aria-label={`Código QR del carnet de ${name}`} shapeRendering="crispEdges"><path d={drawn.path} fill="#000" /></svg>
       )}
     </div>
   );

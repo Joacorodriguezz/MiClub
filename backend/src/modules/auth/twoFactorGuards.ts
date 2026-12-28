@@ -17,7 +17,11 @@ export interface TwoFactorGuardDeps {
   forget(key: string): Promise<void>;
 }
 
-/** Intentos fallidos por cuenta (códigos de los dos tipos sumados; contraseña aparte). */
+/**
+ * Intentos fallidos (códigos de los dos tipos sumados; contraseña aparte). Los del ingreso van por cuenta; los de una
+ * sesión abierta, por sesión: con una sesión robada no se puede frenar el ingreso de la persona. No da intentos de más
+ * a quien adivina, porque abrir otra sesión exige pasar el ingreso.
+ */
 export const ACCOUNT_ATTEMPTS = { window: 900, max: 10 };
 /** Un código TOTP se acepta en tres pasos de 30 s (90 s): no se puede repetir en ese lapso. */
 const USED_CODE_SECONDS = 120;
@@ -82,7 +86,7 @@ export function twoFactorGuards(deps: TwoFactorGuardDeps) {
       }
       const userId = session?.user.id ?? (await challengedUser(ctx));
       if (!userId) return; // Sin sesión ni desafío válido: la librería lo rechaza.
-      const counter = `2fa:code:${userId}`;
+      const counter = session ? `2fa:session:${session.session.id}` : `2fa:code:${userId}`;
       await take(counter);
       const state: Taken = { counter };
       const code = (ctx.body as { code?: unknown } | undefined)?.code;

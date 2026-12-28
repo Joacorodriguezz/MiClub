@@ -3,6 +3,7 @@ import { Link, NavLink, Navigate, Outlet, useLocation } from 'react-router-dom';
 import { useAuth, useRequest } from '../../features/auth/AuthContext';
 import { SignOut } from '../../features/auth/SignOut';
 import { MemberProvider, useMember } from '../../features/auth/MemberContext';
+import { useTwoFactor } from '../../features/auth/useTwoFactor';
 import { Loading, Notice } from '../../shared/components/ui';
 import { useClubColor } from '../../shared/hooks/useClubColor';
 import { useQuery } from '../../shared/hooks/useQuery';
@@ -55,13 +56,15 @@ function Shell() {
   );
 }
 
-/** Salir, y volver a la administración para quien además trabaja en un club. */
+/** El ingreso en dos pasos, salir, y volver a la administración para quien además trabaja en un club. */
 export function OwnLinks() {
   const asUser = useRequest(null);
   const staff = useQuery('staff-clubs', async (signal) =>
     ((await (await asUser('/me/organizations', { signal })).json()) as { organizations: unknown[] }).organizations.length);
+  const { offered } = useTwoFactor();
   return (
     <div className="own-links no-print">
+      {offered && <Link to="/socio/ingreso">Ingreso en dos pasos</Link>}
       {(staff.data ?? 0) > 0 && <Link to="/">Administrar el club</Link>}
       <SignOut />
     </div>

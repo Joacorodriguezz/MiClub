@@ -1,5 +1,6 @@
 import { Link } from 'react-router-dom';
 import { SignOut } from '../features/auth/SignOut';
+import { useTwoFactor } from '../features/auth/useTwoFactor';
 import { useAccess } from '../features/permissions/AccessContext';
 import { ClubSwitch } from '../layouts/OrganizationLayout/OrganizationLayout';
 import { PageHeader } from '../shared/components/layout';
@@ -23,6 +24,8 @@ const SETTINGS: Place[] = [
   { to: '/club/configuracion', title: 'Datos del club', detail: 'Nombre, vencimiento, colores y carnet' },
   { to: '/club/ayuda', title: 'Ayuda', detail: 'Cobrar, avisar, importar e identificar transferencias' },
 ];
+/** De la persona, no del club. Solo si se puede activar o ya lo tiene. */
+const OWN: Place = { to: '/club/ingreso', title: 'Ingreso en dos pasos', detail: 'Tu cuenta: contraseña y un código del teléfono' };
 
 function Places({ places }: { places: Place[] }) {
   const { can, pendingTransfers } = useAccess();
@@ -39,12 +42,14 @@ function Places({ places }: { places: Place[] }) {
 export function ClubPage() {
   const wide = useWide();
   const { can } = useAccess();
-  if (wide) return <><PageHeader title="Configuración" /><div className="sheet"><Places places={SETTINGS} /></div></>;
+  const { offered } = useTwoFactor();
+  const settings = offered ? [...SETTINGS, OWN] : SETTINGS;
+  if (wide) return <><PageHeader title="Configuración" /><div className="sheet"><Places places={settings} /></div></>;
   return (
     <>
       <PageHeader title="Más"><ClubSwitch /></PageHeader>
       {WORK.some((p) => can(p.permission!)) && <div className="sheet"><Places places={WORK} /></div>}
-      <section className="section" aria-labelledby="configuracion"><h2 id="configuracion">Configuración</h2><div className="sheet"><Places places={SETTINGS} /></div></section>
+      <section className="section" aria-labelledby="configuracion"><h2 id="configuracion">Configuración</h2><div className="sheet"><Places places={settings} /></div></section>
       <p><SignOut /></p>
     </>
   );

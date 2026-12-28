@@ -29,7 +29,7 @@ export interface AuthEnv {
   sessionHours: number;
   /** Solo con `MAIL_TRANSPORT=outbox` explícito. Null: los mails no salen. */
   mailTransport: MailTransportName | null;
-  /** `AUTH_TWO_FACTOR_ENABLED=true`: se puede activar el segundo factor. Apagado mientras la web no tenga la pantalla. */
+  /** `AUTH_TWO_FACTOR_ENABLED=true`: se puede activar el segundo factor. Apagado si no se define. */
   twoFactorEnrollment: boolean;
 }
 
