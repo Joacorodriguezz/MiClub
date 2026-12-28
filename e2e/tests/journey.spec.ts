@@ -1005,7 +1005,16 @@ async function activate(page: Page) {
   await expect(page.getByRole('img', { name: 'Código QR para la aplicación de códigos' })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Abrila desde acá' })).toHaveAttribute('href', /^otpauth:\/\/totp\//);
   await expectNoHorizontalScroll(page);
-  const key = await page.locator('dt:text-is("Clave") + dd > span').innerText();
+  const shown = page.locator('dt:text-is("Clave") + dd > span');
+  const key = await shown.innerText();
+  // «Copiar» va debajo de la clave y no la tapa, tampoco en un celular angosto.
+  const size = page.viewportSize()!;
+  for (const width of [320, 360, 390]) {
+    await page.setViewportSize({ width, height: 740 });
+    const [text, copy] = await Promise.all([shown.boundingBox(), page.getByRole('button', { name: 'Copiar la clave' }).boundingBox()]);
+    expect(copy!.y).toBeGreaterThanOrEqual(text!.y + text!.height);
+  }
+  await page.setViewportSize(size);
   await page.getByRole('button', { name: 'Ya la agregué' }).click();
 
   // Sin decir que los guardó, no se sigue.
@@ -1022,7 +1031,8 @@ async function activate(page: Page) {
 
   await page.getByLabel('Código de la aplicación').fill(wrongCode(key));
   await page.getByRole('button', { name: 'Activar' }).click();
-  await expect(page.getByRole('alert')).toContainText('Ese código no sirve');
+  await expect(page.getByRole('alert')).toContainText('la hora del teléfono esté en automático');
+  await expect(page.getByLabel('Código de la aplicación')).toBeFocused();
   const used = appCode(key);
   await page.getByLabel('Código de la aplicación').fill(used);
   await page.getByRole('button', { name: 'Activar' }).click();
@@ -1052,14 +1062,17 @@ test('el ingreso en dos pasos: activarlo, ingresar con el código, quedar frenad
     const attempt = async (code: string) => { await field.fill(code); await enter.click(); };
     await login(phone, EMAIL);
     await expect(phone.getByRole('heading', { name: 'Escribí tu código' })).toBeVisible();
+    await expect(field).toBeFocused();
     await expectNoHorizontalScroll(phone);
     // Todavía no entró: con la contraseña sola no hay sesión.
     expect((await phone.request.get('/api/auth/token')).status()).toBe(401);
     // El código con el que lo activó ya se usó.
     await attempt(used);
     await expect(phone.getByRole('alert')).toContainText('Esperá a que la aplicación muestre el siguiente');
+    await expect(field).toBeFocused();
     await attempt(appCode(key, 1));
     await expect(phone).not.toHaveURL(/ingresar/);
+    await expect(phone.getByRole('main')).toBeFocused();
     await phone.context().clearCookies();
 
     // Cinco códigos equivocados: vuelve a pedir la contraseña. Y si insiste, frena un rato.
@@ -1071,6 +1084,7 @@ test('el ingreso en dos pasos: activarlo, ingresar con el código, quedar frenad
     await attempt(wrongCode(key));
     await expect(phone.getByRole('heading', { name: 'Ingresar' })).toBeVisible();
     await expect(phone.getByRole('alert')).toContainText('Empezá de nuevo con tu contraseña');
+    await expect(phone.getByLabel('Contraseña', { exact: true })).toBeFocused();
     await login(phone, EMAIL);
     await expect(async () => {
       await attempt(wrongCode(key));
@@ -1083,6 +1097,7 @@ test('el ingreso en dos pasos: activarlo, ingresar con el código, quedar frenad
     const dialog = page.getByRole('dialog');
     await dialog.getByLabel('Tu contraseña').fill(PASSWORD);
     await dialog.getByRole('button', { name: 'Pedir códigos nuevos' }).click();
+    await expect(page.getByRole('heading', { name: 'Tus códigos nuevos' })).toBeFocused();
     await expect(page.getByRole('button', { name: 'Listo' })).toBeDisabled();
     await page.getByLabel('Ya los guardé').check();
     await page.getByRole('button', { name: 'Listo' }).click();
@@ -1124,10 +1139,11 @@ test('el socio también lo puede activar, e ingresa con un código de recuperaci
     const other = await context.newPage();
     await login(other, FAMILY);
     await other.getByText('No tengo el teléfono ni los códigos').click();
-    await expect(other.getByText('Avisale a quien administra tu club')).toBeVisible();
+    await expect(other.getByText('Hablá con quien administra tu club')).toBeVisible();
     await expectNoHorizontalScroll(other);
     await other.getByRole('button', { name: 'Usar un código de recuperación' }).click();
     const field = other.getByLabel('Código de recuperación');
+    await expect(field).toBeFocused();
     // Escrito sin el guion también vale.
     await field.fill(codes[0]!.replace('-', ' '));
     await other.getByLabel('No volver a pedirlo en este dispositivo por 30 días').check();

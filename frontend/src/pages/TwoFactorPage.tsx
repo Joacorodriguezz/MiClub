@@ -9,6 +9,7 @@ import { Dialog } from '../shared/components/Dialog';
 import { Done, Empty, PageHeader, SETTINGS } from '../shared/components/layout';
 import { Qr } from '../shared/components/Qr';
 import { Field, Loaded, Notice, Section } from '../shared/components/ui';
+import { useFieldFocus } from '../shared/hooks/useFieldFocus';
 import { useAction } from '../shared/hooks/useQuery';
 import { saveFile } from '../shared/utils/download';
 
@@ -25,11 +26,15 @@ function TwoFactorPage({ back }: { back: { to: string; label: string } }) {
   const [asking, setAsking] = useState<'codes' | 'disable' | null>(null);
   const [codes, setCodes] = useState<string[]>([]);
   const [done, setDone] = useState('');
+  const result = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (done) result.current?.focus(); }, [done]);
 
   const changed = (message: string) => {
     // Activar o desactivar cambia la sesión en el servidor: el próximo pedido usa un token nuevo.
     forgetToken();
     query.reload();
+    // Junto con el resultado: con el diálogo abierto, el resto de la página no puede recibir el foco.
+    setAsking(null);
     setView('status');
     setDone(message);
   };
@@ -37,7 +42,7 @@ function TwoFactorPage({ back }: { back: { to: string; label: string } }) {
   return (
     <>
       <PageHeader title="Ingreso en dos pasos" back={back}><p>Además de tu contraseña, un código de tu teléfono.</p></PageHeader>
-      <Done>{done}</Done>
+      <div ref={result} tabIndex={-1} className="result"><Done>{done}</Done></div>
       <Loaded query={query}>
         {({ available, enabled }) => {
           if (view === 'setup') {
@@ -78,7 +83,7 @@ function TwoFactorPage({ back }: { back: { to: string; label: string } }) {
       </Loaded>
       {asking === 'codes' && (
         <PasswordDialog title="Códigos de recuperación nuevos" action="Pedir códigos nuevos" close={() => setAsking(null)}
-          run={async (password) => { setCodes(await newRecoveryCodes(password)); setView('codes'); }}>
+          run={async (password) => { setCodes(await newRecoveryCodes(password)); setAsking(null); setView('codes'); }}>
           Los que tenés guardados dejan de servir en el momento.
         </PasswordDialog>
       )}
@@ -97,9 +102,10 @@ function PasswordDialog({ title, action, danger, close, run: act, children }: {
 }) {
   const [password, setPassword] = useState('');
   const { run, busy, error } = useAction();
+  const form = useFieldFocus(error);
   return (
     <Dialog title={title} onClose={close}>
-      <form className="form" onSubmit={(e) => { e.preventDefault(); void run(() => act(password)).then((ok) => { if (ok) close(); }); }}>
+      <form ref={form} className="form" onSubmit={(e) => { e.preventDefault(); void run(() => act(password)).then((ok) => { if (ok) close(); }); }}>
         <p>{children}</p>
         <PasswordField label="Tu contraseña" value={password} onChange={setPassword} />
         <Notice>{error}</Notice>
@@ -122,12 +128,13 @@ function Setup({ email, cancel, finish }: { email: string; cancel: () => void; f
   const [code, setCode] = useState('');
   const [data, setData] = useState<Enrollment | null>(null);
   const { run, busy, error, setError } = useAction();
+  const form = useFieldFocus(error);
   const leave = <button type="button" className="link" onClick={cancel}>Cancelar</button>;
 
   if (step === 'password' || !data) {
     return (
       <Step title="Primero, tu contraseña">
-        <form className="form" onSubmit={(e) => { e.preventDefault(); void run(async () => { setData(await startEnrollment(password)); setPassword(''); setStep('app'); }); }}>
+        <form ref={form} className="form" onSubmit={(e) => { e.preventDefault(); void run(async () => { setData(await startEnrollment(password)); setPassword(''); setStep('app'); }); }}>
           <PasswordField label="Tu contraseña" value={password} onChange={setPassword} />
           <Notice>{error}</Notice>
           <button disabled={busy}>{busy ? 'Un momento…' : 'Seguir'}</button>
@@ -157,7 +164,7 @@ function Setup({ email, cancel, finish }: { email: string; cancel: () => void; f
   }
   return (
     <Step title="3 de 3. Escribí el código que ves ahora">
-      <form className="form" onSubmit={(e: FormEvent) => { e.preventDefault(); void run(async () => { await confirmEnrollment(code); finish(); }); }}>
+      <form ref={form} className="form" onSubmit={(e: FormEvent) => { e.preventDefault(); void run(async () => { await confirmEnrollment(code); finish(); }); }}>
         <AppCodeField value={code} onChange={(v) => { setCode(v); setError(''); }} />
         <Notice>{error}</Notice>
         <button disabled={busy}>{busy ? 'Un momento…' : 'Activar'}</button>

@@ -7,6 +7,7 @@ import { PasswordField } from '../features/auth/PasswordField';
 import { safeReturn } from '../features/auth/return';
 import { mustRestart, type CodeKind } from '../features/auth/twoFactor';
 import { ClubLine, Field, Notice } from '../shared/components/ui';
+import { useFieldFocus } from '../shared/hooks/useFieldFocus';
 import { useAction } from '../shared/hooks/useQuery';
 import { AppCodeField } from './TwoFactorPage';
 
@@ -17,17 +18,21 @@ export function LoginPage() {
   const { session, signIn } = useAuth();
   const [params] = useSearchParams();
   const [mode, setMode] = useState<Mode>('login');
+  const [moved, setMoved] = useState(false);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [sent, setSent] = useState(params.get('listo') ? 'Listo: ya podés ingresar con tu contraseña nueva.' : '');
   const { run, busy, error, setError } = useAction();
   const title = TITLES[mode];
+  // Al abrir la página el foco no se mueve; después, sigue a lo que hay que completar.
+  const form = useFieldFocus(moved || error ? `${mode}:${error}` : '');
   useEffect(() => { document.title = `${title} | MiClub`; }, [title]);
 
   if (session) return <Navigate to={safeReturn(params.get('volver')) ?? '/entrar'} replace />;
 
   const go = (next: Mode) => {
     setMode(next);
+    setMoved(true);
     setError('');
     setSent('');
   };
@@ -59,7 +64,7 @@ export function LoginPage() {
       <h1>{title}</h1>
       {/* Pedido el link, no queda nada por completar: volver a mandarlo solo confunde. */}
       <Notice kind="ok">{sent}</Notice>
-      {!(mode === 'recover' && sent) && <form className="form" onSubmit={submit}>
+      {!(mode === 'recover' && sent) && <form ref={form} className="form" onSubmit={submit}>
         <Field label="Email" hint={mode === 'recover' ? 'Te mandamos un link para elegir otra contraseña.' : undefined}>
           <input type="email" name="email" autoComplete="username" required value={email} onChange={(e) => setEmail(e.target.value)} />
         </Field>
@@ -85,6 +90,7 @@ function SecondStep({ restart }: { restart: (message: string) => void }) {
   const [code, setCode] = useState('');
   const [trust, setTrust] = useState(false);
   const { run, busy, error, setError } = useAction();
+  const form = useFieldFocus(`${kind}:${error}`);
   const write = (value: string) => { setCode(value); setError(''); };
 
   function submit(event: FormEvent) {
@@ -102,7 +108,7 @@ function SecondStep({ restart }: { restart: (message: string) => void }) {
 
   return (
     <>
-      <form className="form" onSubmit={submit}>
+      <form ref={form} className="form" onSubmit={submit}>
         {kind === 'app' ? <AppCodeField value={code} onChange={write} /> : (
           <Field label="Código de recuperación" hint="Uno de los que guardaste al activarlo. Cada uno sirve una sola vez.">
             <input className="code" name="recovery" required autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false} maxLength={20} value={code} onChange={(e) => write(e.target.value)} />

@@ -1706,7 +1706,8 @@ códigos TOTP calculados en la prueba. Contador por sesión, aparte del de ingre
   así que se saltearía los dos pasos: ahora dice fuera del teléfono, por ejemplo impresos.
 - **Límite aceptado:** la API no distingue un código vencido de uno repetido, y el mensaje cubre los dos casos.
 - **Decidido:** quien pierde el teléfono y los códigos lo recupera con un comando auditado del equipo de MiClub, que va en otro
-  PR. La pantalla lo avisa al dar los códigos y dice a quién escribir; falta el contacto del equipo, que todavía no está definido.
+  PR. La pantalla lo avisa al dar los códigos y dice con quién hablar. El contacto del equipo se conecta en
+  `features/auth/support.ts`; mientras no haya uno, el texto no lo inventa.
 
 ---
 

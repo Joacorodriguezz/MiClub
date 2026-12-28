@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { Link, NavLink, Navigate, Outlet, useLocation } from 'react-router-dom';
+import { focusOnEntry } from '../../features/auth/entry';
 import { useAuth, useRequest } from '../../features/auth/AuthContext';
 import { SignOut } from '../../features/auth/SignOut';
 import { MemberProvider, useMember } from '../../features/auth/MemberContext';
@@ -53,7 +54,7 @@ function Shell() {
         <NavLink to="/socio/ayuda">Ayuda</NavLink>
       </nav>
       {/* Cambiar de club reinicia la pantalla: ningún dato queda del anterior. */}
-      <main id="contenido" tabIndex={-1} key={club.id}><Outlet /></main>
+      <main ref={focusOnEntry} id="contenido" tabIndex={-1} key={club.id}><Outlet /></main>
     </div>
   );
 }

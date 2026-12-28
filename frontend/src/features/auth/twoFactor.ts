@@ -9,7 +9,7 @@ export interface Enrollment { uri: string; key: string; codes: string[] }
 const EXPIRED = 'Tu sesión venció. Volvé a ingresar.';
 const MESSAGES: Record<string, string> = {
   // La API no distingue un código vencido de uno repetido: el mensaje sirve para los dos.
-  INVALID_CODE: 'Ese código no sirve: está mal escrito, venció o ya lo usaste. Esperá a que la aplicación muestre el siguiente y escribí ese.',
+  INVALID_CODE: 'Ese código no sirve: está mal escrito, venció o ya lo usaste. Esperá a que la aplicación muestre el siguiente y escribí ese. Si sigue fallando, revisá que la hora del teléfono esté en automático.',
   INVALID_BACKUP_CODE: 'Ese código de recuperación no está en tu lista o ya lo usaste. Cada uno sirve una sola vez: probá con otro.',
   INVALID_TWO_FACTOR_COOKIE: 'Pasó mucho tiempo desde que pusiste la contraseña. Escribila de nuevo.',
   TOO_MANY_ATTEMPTS_REQUEST_NEW_CODE: 'Fueron varios códigos equivocados. Empezá de nuevo con tu contraseña.',

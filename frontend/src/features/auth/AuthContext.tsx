@@ -2,8 +2,10 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { ApiError, request, type RequestOptions } from '../../shared/api/client';
 import { useQuery } from '../../shared/hooks/useQuery';
 import type { Club } from '../../shared/types/api';
+import { markEntry } from './entry';
 import { dropLegacySession, fetchAccessToken, signInRequest, signOutRequest } from './identity';
 import { callWithSession, sameUser } from './session';
+import './auth.css';
 import { finishSignIn, type CodeKind } from './twoFactor';
 import { isFresh, readClaims } from './token';
 
@@ -69,6 +71,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const signIn = useCallback(async (email: string, password: string) => {
     const result = await signInRequest(email.trim(), password);
     if (result === 'code') return result;
+    markEntry();
     cached.current = null;
     await getToken();
     return result;
@@ -76,6 +79,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const enterCode = useCallback(async (kind: CodeKind, code: string, trustDevice: boolean) => {
     await finishSignIn(kind, code, trustDevice);
+    markEntry();
     cached.current = null;
     await getToken();
   }, [getToken]);
