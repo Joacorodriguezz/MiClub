@@ -1,6 +1,6 @@
 # 05 — Arquitectura
 
-## Arquitectura vigente (2026-12-27)
+## Arquitectura vigente (2026-12-28)
 
 ```
 Navegador ──► web (nginx: SPA React) ──/api──► API (Express + Prisma, contenedor)
@@ -21,7 +21,22 @@ Externos (opcionales): Mercado Pago · proveedor de IA · Sentry
 | Login | Better Auth ([ADR 0002](architecture/adr/0002-autenticacion.md)) | igual |
 
 No se usan Vercel, Render ni Supabase. Módulos principales: `organizations`, `auth`, `memberships` (permisos),
-`people`, `sports` (disciplinas), `finance` (ledger, libreta, deudores), `payments`, `imports`, `ai`.
+`people`, `sports` (disciplinas), `finance` (ledger, libreta, deudores), `payments`, `imports`, `ai`, `audit`.
+`notifications`, `platform` y `subscriptions` solo tienen su README.
+
+### Límites entre capas
+
+```
+src/http  (armado de rutas con permisos)  →  modules  →  shared, infrastructure
+```
+
+- `shared/` e `infrastructure/` no importan `modules/`. Lo hace cumplir ESLint.
+- Las reglas puras nuevas van en `modules/<módulo>/domain/`: reciben los datos (incluida la fecha), usan centavos
+  enteros y devuelven una decisión. No importan Prisma, Express, infraestructura, configuración ni `http-error`.
+  Las anteriores a la convención están listadas en `backend/eslint.config.mjs` (`PURE_RULE_FILES`).
+- La deuda que ya existe (servicios que importan infraestructura o `http-error`, rutas que consultan con `tx`,
+  módulos que se importan en los dos sentidos) está en `backend/architecture-baseline.json`. `npm test` falla si
+  sube, y también si baja sin actualizar el archivo (`npm run arch:baseline`).
 
 **Lo que sigue es el análisis original** (agosto–septiembre de 2026). Los principios (multi-tenancy, dinero,
 fechas) siguen valiendo; el stack, el hosting y los nombres de carpetas, no.
@@ -160,6 +175,12 @@ escalado y despliegue, lo que choca con el pilar de servicios gestionados del TP
 
 ## Arquitectura cloud-native
 
+> **Análisis original: no describe lo que corre hoy.** No hay funciones serverless ni escalado a cero: la API es
+> un contenedor y nada está desplegado. La cola es una tabla en Postgres (trabajos `payments.sync`,
+> `payments.reconcile`, `imports.analyze`, `transfers.suggest` y `finance.late-fees`); la emisión de un período es
+> sincrónica. Mercado Pago está en `infrastructure/payments/` y los proveedores de IA en `modules/ai/`, no en
+> `pagos-mp/` ni `ia/`. Las copias de seguridad de Azure todavía no están configuradas.
+
 Los tres pilares que pide el enunciado, y cómo se materializan acá:
 
 ### Elasticidad
@@ -215,6 +236,9 @@ el uso y cómo se acotan:
 
 ## Estructura por dominio, no por capa técnica
 
+> Nombres del diseño original. La estructura real es `backend/src/{modules,infrastructure,shared,http}` y
+> `frontend/src/`, con los módulos en inglés.
+
 ```
 src/
   socios/          modelo, casos de uso, UI
@@ -236,18 +260,22 @@ un módulo con dueño, lo que hace legible la contribución individual en el his
 Git. Ver [doc 10](10-entrega-academica.md).
 
 > **Cómo quedó construido (2026-12).** El diseño de arriba usa los nombres del stack original.
-> Hoy: `backend/src/modules/` (people, finance, payments, imports, ai, organizations, auth,
-> audit) y `backend/src/infrastructure/` (payments, jobs, crypto, database). Mercado Pago vive
-> solo en `infrastructure/payments/` y Claude solo en `modules/ai/`.
+> Hoy: `backend/src/modules/` (ver la lista de arriba) y `backend/src/infrastructure/` (payments, jobs,
+> crypto, database, email, logging, observability). Mercado Pago vive solo en
+> `infrastructure/payments/`; Claude y DeepSeek, solo en `modules/ai/`.
 >
 > - **Jobs:** tabla `jobs` en Postgres. Un worker dentro del proceso de la API los toma con
 >   `SKIP LOCKED`; `npm run jobs` los corre aparte. Tipos: `payments.sync`,
->   `payments.reconcile`, `imports.analyze` y `transfers.suggest`.
+>   `payments.reconcile`, `imports.analyze`, `transfers.suggest` y `finance.late-fees`.
 > - **Emisión:** es sincrónica, en una sola transacción. El test emite 502 cuentas.
 > - **Diferencias con la tabla de seguridad:** el link de pago va firmado pero no vence, para
->   que el mensaje de WhatsApp viejo siga sirviendo; y no hay 2FA todavía.
+>   que el mensaje de WhatsApp viejo siga sirviendo. El segundo factor (TOTP, opcional) está en la API y
+>   apagado por defecto (`AUTH_TWO_FACTOR_ENABLED`): la web todavía no tiene la pantalla.
 
 ## Dinero
+
+> Hoy: las utilidades están en `backend/src/shared/utils/money.ts` y los montos son `bigint`. Que solo se sume desde
+> ahí no lo controla nada.
 
 - Tipo `bigint` en centavos. Nunca `float`, nunca `decimal` de JS.
 - Todo monto va acompañado de moneda explícita, aunque hoy siempre sea `ARS`.
@@ -267,7 +295,7 @@ Git. Ver [doc 10](10-entrega-academica.md).
 |---|---|---|
 | Tokens de MP de cada club | Acceso total a su cuenta de cobro | Cifrado en reposo con clave gestionada, jamás en logs, rotación de refresh token |
 | Link de pago público | Enumerable → exponés el padrón | Token opaco aleatorio (no id secuencial), expirable, sin datos personales en la URL |
-| Panel admin | Toma de cuenta del tesorero | Límite de intentos y cookie `HttpOnly`. 2FA: no implementado; cuando exista, opcional (decisión del 27/12) |
+| Panel admin | Toma de cuenta del tesorero | Límite de intentos y cookie `HttpOnly`. 2FA opcional (decisión del 27/12): implementado en la API, apagado por defecto |
 | Import CSV | Inyección de fórmulas, PII en logs | Sanitizar, no loguear contenido de filas |
 | Webhooks | Falsificación de pagos | Validación de firma obligatoria; sin firma válida, descarte |
 | Multi-tenant | Fuga entre clubes | RLS + test de aislamiento en CI |

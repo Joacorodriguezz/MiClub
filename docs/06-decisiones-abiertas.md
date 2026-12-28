@@ -2,14 +2,15 @@
 
 Ordenadas por **costo de equivocarse**, no por urgencia.
 
-**Decididas:** D1, D2, D4, D5, D6, D8, D9, D11 y D12.
+**Decididas:** D1, D2, D4, D5, D6, D7, D8, D9, D11 y D12.
 **En curso:** D3 (club de diseño).
-**Abiertas:** D7 (DNI). D10 quedó resuelta en el código con permisos por persona.
+**Abiertas:** ninguna de las numeradas salvo D3. D10 quedó resuelta en el código con permisos por persona.
 
 ## Decisiones del dueño del 2026-12-27
 
 | Tema | Decisión |
 |---|---|
+| D7 · identidad del socio | El DNI es obligatorio y único dentro de cada club. El código de `development` todavía no lo exige (PR #45) |
 | D2 · cómo cobramos | Precio fijo por club, revisable. Importe sin definir |
 | D4 · cuenta corriente | Por familia (cuenta). Confirmada |
 | D5 · débito automático | Después de la muestra |
@@ -102,15 +103,17 @@ después de validar el cobro simple (recomendado) · más adelante.
 
 ## D6 — Stack 🟢 reversible
 
-Next.js + Vercel + Supabase vs. AWS (Lambda/RDS/Cognito) vs. Rails o Django en contenedores.
+**Vigente (2026-12-26):** React + Vite en el frontend; Node, Express, Prisma y PostgreSQL en el backend; login
+propio; desarrollo local y destino Azure ([ADR 0001](architecture/adr/0001-nube-demo-y-produccion.md),
+[ADR 0002](architecture/adr/0002-autenticacion.md)). No se usan Vercel, Render ni Supabase.
 
-**Estado: ✅ DECIDIDA (2026-08-25) — Next.js (App Router) + TypeScript en Vercel,
+**Historia.** Se comparó Next.js + Vercel + Supabase con AWS (Lambda/RDS/Cognito) y con Rails o Django en contenedores.
+
+**Estado original (reemplazado): ✅ DECIDIDA (2026-08-25) — Next.js (App Router) + TypeScript en Vercel,
 con Supabase Postgres, Auth y Storage.** Se eligió por cobertura completa de la matriz
 de componentes del TPI con servicios gestionados, aceptando el costo conocido de
 escribir el CRUD administrativo a mano. Comparativo completo, matriz justificada y
 alternativas descartadas en el [doc 05](05-arquitectura.md).
-
-**Estado (2026-12-26): reemplazada parcialmente por el [ADR 0001](architecture/adr/0001-nube-demo-y-produccion.md):** el stack de aplicación es React + Vite + Node/Express + Prisma + PostgreSQL, el desarrollo es local y el destino es Azure. No se usan Vercel, Render ni Supabase. El texto de arriba es el registro de la decisión original.
 
 ---
 
@@ -133,17 +136,13 @@ Diseño, arquitectura, costos y degradación en el [doc 09](09-ia-en-el-producto
 
 ---
 
-## D7 — Identidad del socio 🟡
+## D7 — Identidad del socio 🟢
 
-¿Cuál es la clave natural de una persona en el padrón?
+**Decidida (2026-12-27):** la identidad del socio es el **DNI, obligatorio y único dentro de cada club**, entre los
+no dados de baja. La clave de la base sigue siendo el id interno, nunca el DNI.
 
-DNI es el candidato obvio, pero: los menores muchas veces no lo tienen cargado,
-los Excel viejos lo tienen mal tipeado, y hay socios históricos sin el dato.
-
-**Recomendación:** id interno como clave real; DNI como identificador *opcional*
-con unicidad por club cuando está presente. Nunca como PK.
-
-**Estado:** 🟠 ABIERTA. Hoy el código lo toma opcional y único por club entre las personas no dadas de baja.
+**Lo que hace hoy el código de `development`:** el DNI es opcional (`Person.dni` admite vacío) y único por club
+cuando está cargado. La obligatoriedad y el tratamiento de los socios sin DNI llegan con el PR #45.
 
 ---
 

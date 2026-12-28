@@ -168,7 +168,7 @@ Competidores: la búsqueda web dio resultados sobre todo de **agregadores** (Cap
 | # | Problema | Propuesta concreta | Valor | Esfuerzo | Momento |
 |---|---|---|---|---|---|
 | T1 | La cuenta corriente pide pegar el **UUID de la cuenta** (`development`). Inviable para alguien de 50+ años. | Buscador de socios por nombre o DNI que resuelve la cuenta. Ya está en PR #19. | Alto | S | Muestra |
-| T2 | La sesión no se restaura: hay que volver a ingresar email, contraseña y club en cada visita. | Sesión persistente con Supabase Auth y selección de club desde una lista de los clubes del usuario (no UUID). PR #19. | Alto | S | Muestra |
+| T2 | La sesión no se restaura: hay que volver a ingresar email, contraseña y club en cada visita. | *(Histórico: hoy el login es propio, ADR 0002.)* Sesión persistente con Supabase Auth y selección de club desde una lista de los clubes del usuario (no UUID). PR #19. | Alto | S | Muestra |
 | T3 | La primera pantalla que ve es técnica (estado de `/health` con timestamps ISO). | Pantalla de inicio con tres números (cobrado del mes, emitido, morosos) y el próximo paso sugerido. | Alto | S | Muestra |
 | T4 | Los cargos vencidos se validan pero no se muestran. | Lista de morosos ordenada por días de atraso, con filtro por categoría. Ya está en el alcance del MVP (doc 03). | Muy alto | S | Muestra |
 | T5 | Un pago en efectivo cambia el saldo sin explicación; el tesorero deja de confiar. | **Diferenciador.** Cada movimiento de la cuenta corriente muestra "por qué cambió": cargo emitido, pago aplicado a qué cargo, contraasiento y quién lo hizo. Reutiliza el ledger. | Muy alto | M | Muestra (versión mínima) |

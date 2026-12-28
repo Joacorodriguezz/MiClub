@@ -9,4 +9,5 @@ sastre: si algo pertenece a un dominio, va dentro de su módulo en `modules/`.
 - `constants/` — constantes globales.
 - `utils/` — utilidades puras y reutilizables.
 
-Nada implementado todavía.
+No importa `modules/` (lo controla ESLint). `http/` tiene lo transversal de Express; el armado de rutas con
+permisos está en [`../http/`](../http/README.md).
