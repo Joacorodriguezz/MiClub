@@ -4,6 +4,7 @@ import { readSentryDsn } from '../features/observability/dsn';
 import { App } from './App';
 import { ErrorBoundary } from './ErrorBoundary';
 import './index.css';
+import { DemoBanner } from '../shared/components/DemoBanner';
 
 const root = document.getElementById('root');
 if (!root) {
@@ -17,6 +18,7 @@ const sentry = readSentryDsn(import.meta.env.VITE_SENTRY_DSN)
 
 createRoot(root).render(
   <StrictMode>
+    <DemoBanner />
     <ErrorBoundary onError={(error) => void sentry.then((module) => module?.captureException(error))}>
       <App />
     </ErrorBoundary>

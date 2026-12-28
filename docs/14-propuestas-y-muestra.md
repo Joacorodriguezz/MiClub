@@ -145,8 +145,8 @@ probar y esa semana.
 - **Cómo mostrar un pago que se acredita solo.** El modo demo exige cobro simulado, que no registra pagos.
   Mostrar el sandbox de Mercado Pago requiere credenciales y hacerlo en local, fuera del modo demo.
 - Decidir si el PR #40 entra, y ajustar este guion a la pantalla final.
-- Aprovisionar Azure: el Bicep del PR #33 (borrador) no contempla todavía el modo demo, el tope de US$ 60
-  ni la copia única de la API.
+- Aprovisionar Azure: la infraestructura y la guía están en [infra/azure](../infra/azure/README.md) (modo demo,
+  tope de US$ 60 y una sola copia). Falta que el dueño haga el ensayo: nunca se desplegó.
 - Confirmar la fecha con la cátedra.
 
 ---
