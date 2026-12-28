@@ -19,6 +19,9 @@ La propuesta del checkpoint 01 (Vercel + Render + Supabase) queda como registro 
 | [`docker-compose.yml`](../docker-compose.yml) | Entorno local completo: Postgres 16 (UTC, volumen), migraciones, roles, seed de demostración, API y frontend. Solo desarrollo |
 | [`backend/Dockerfile`](../backend/Dockerfile) | Imagen de la API y de los trabajos (`node dist/jobs.js`). Corre en cualquier plataforma de contenedores; el destino es Azure Container Apps |
 | [`.github/workflows/backend-ci.yml`](../.github/workflows/backend-ci.yml) | Lint, typecheck, build, tests, migraciones en base efímera, drift, aislamiento y build de la imagen. **No migra ni despliega ningún ambiente** |
+| [`azure/`](azure/README.md) | Bicep, scripts para pausar/reanudar/borrar y guía de la demo |
+| [`.github/workflows/infra-ci.yml`](../.github/workflows/infra-ci.yml) | Lint y build del Bicep, shellcheck y ensayo local del despliegue. No inicia sesión en Azure |
+| [`.github/workflows/deploy-azure.yml`](../.github/workflows/deploy-azure.yml) | Publicación **manual** con aprobación y OIDC |
 | [`.github/workflows/frontend-ci.yml`](../.github/workflows/frontend-ci.yml) | Lint, tests y build del frontend. No publica |
 | [`.github/workflows/e2e.yml`](../.github/workflows/e2e.yml) | Playwright contra el compose; capturas y trazas si falla |
 | [`.github/workflows/audit.yml`](../.github/workflows/audit.yml) | `npm audit` de producción, con excepciones que vencen |
@@ -120,7 +123,13 @@ o Front Door delante), hay que **repetir** lo siguiente donde termine el tráfic
 
 Con la plantilla propia del repo (la imagen), solo hace falta `API_UPSTREAM_URL` (la URL de la API, p. ej. `https://api.<env>.azurecontainerapps.io`).
 
+## Azure
+
+La infraestructura como código, los costos y la guía paso a paso están en [`azure/README.md`](azure/README.md).
+Publicar es siempre manual y con aprobación ([`deploy-azure.yml`](../.github/workflows/deploy-azure.yml)). En Azure la
+web es la **misma imagen de nginx** que en local, junto a la API en la misma réplica: no hay que repetir los
+encabezados a mano.
+
 ## Fuera de alcance
 
-- Aprovisionar Azure: lo define el ADR 0001 y va en otros PR.
 - Alertas y métricas técnicas centralizadas.

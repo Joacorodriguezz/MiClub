@@ -1,0 +1,9 @@
+.is-demo { --franja: 1.75rem; }
+.demo-banner { position: fixed; z-index: 10; inset: 0 0 auto; display: flex; align-items: center; justify-content: center; height: var(--franja); max-width: none; margin: 0; padding: 0 0.5rem; overflow: hidden; background: #ffd84d; color: #17140a; font-size: 0.8125rem; font-weight: 700; line-height: 1.2; white-space: nowrap; }
+.is-demo body { padding-top: var(--franja); }
+/* Las barras laterales y los encabezados pegados arriba quedan debajo de la franja. */
+@media (min-width: 60rem) {
+  .is-demo .side, .is-demo .app:not(.member) .nav { top: var(--franja); height: calc(100dvh - var(--franja)); }
+  .is-demo .table:not(.scroll) thead th { top: var(--franja); }
+}
+@media print { .demo-banner { position: static; } .is-demo body { padding-top: 0; } }

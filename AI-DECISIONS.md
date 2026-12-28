@@ -1616,6 +1616,40 @@ el descuento fijo no se prorratea.
 
 ---
 
+## AID-058 · Infraestructura de la demo en Azure: identidades separadas, costo y publicación manual
+
+**Fecha:** 2026-12-28 · **Responsable:** Joaquín (asistido por IA)
+
+**Problema abordado**
+El borrador del PR #33 daba a API, trabajos y migraciones una sola identidad con lectura de toda la bóveda (la
+auditoría lo marcó alto), usaba variables anteriores al login propio y no tenía forma de publicar, apagar ni estimar
+el gasto contra el tope de US$ 60.
+
+**Prompt / Herramienta**
+Claude Code (Sonnet 5.6) en un worktree propio, con las decisiones del dueño (ADR 0001, encuesta del 27/12) y el
+informe de revisión como especificación. Sin acceso a Azure.
+
+**Salida de la IA**
+Tres identidades de ejecución con permiso por secreto e identidad de publicación OIDC; `main.bicep` (dueño) separado
+de `apps.bicep` (GitHub); trabajo de base de datos en cuatro pasos; nginx y API en la misma réplica en lugar de
+Static Web Apps; workflow manual con aprobación; scripts para preparar, pausar, reanudar y borrar; tabla de costos con
+la Retail Prices API; ensayo local contra PostgreSQL 16 sin superusuario.
+
+**Validación y corrección humana**
+- **Aceptado:** pendiente de revisión humana del PR.
+- **Corregido durante el trabajo:** el ensayo local daba un falso fallo por usar `/dev/null` con el `curl` de
+  Windows; `bicep build` rechazó armar las referencias a la bóveda con `vaultUri`; el balanceador y las IP que crea
+  la red propia (unos US$ 25 por mes aunque la app esté detenida) no estaban en la estimación anterior.
+- **Corregido por la revisión del PR:** el sujeto OIDC usaba el formato viejo (el repo usa el inmutable y el ingreso
+  habría fallado); la red privada obligaba a pagar un balanceador que el dueño no quería, así que la base de la demo
+  pasó a acceso público restringido a «servicios de Azure» (riesgo anotado en el ADR 0001); *Contributor* se cambió
+  por un rol a medida; `borrar` exige la etiqueta del proyecto y confirmación; la clave de DeepSeek ya no va en la
+  línea de comandos; se agregó la franja de demo.
+- **Descartado:** Static Web Apps (enlazar la API exige plan pago); guardar claves de Azure en GitHub; impedir que
+  quien publica use la identidad de base de datos (las migraciones la necesitan: lo controla la aprobación humana).
+
+---
+
 ## Plantilla para nuevas entradas
 
 ```markdown

@@ -171,3 +171,6 @@ main { container-type: inline-size; }
 @media (prefers-reduced-motion: reduce) {
   *, ::before, ::after { animation: none !important; transition: none !important; }
 }
+
+/* Ingreso e invitación: un email largo no puede ensanchar la pantalla del teléfono. */
+.gate p { overflow-wrap: anywhere; }
