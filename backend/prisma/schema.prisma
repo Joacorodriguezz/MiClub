@@ -282,6 +282,8 @@ model Payment {
   /// Única por club: registrar dos veces el mismo pago falla.
   externalReference String?       @map("external_reference")
   requestId         String?       @map("request_id") @db.Uuid
+  /// Intención de la que salió un cobro en línea. Null en los manuales y en los anteriores.
+  intentId          String?       @map("intent_id") @db.Uuid
   notes             String?
   recordedByUserId  String?       @map("recorded_by_user_id") @db.Uuid
   createdAt         DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
@@ -291,6 +293,7 @@ model Payment {
   recordedBy   User?               @relation(fields: [recordedByUserId], references: [id])
   allocations  PaymentAllocation[]
   transfer     Transfer?
+  intent       PaymentIntent?      @relation(fields: [organizationId, intentId], references: [organizationId, id], onDelete: Restrict, onUpdate: NoAction)
 
   reversal PaymentReversal?
 
@@ -298,6 +301,7 @@ model Payment {
   @@unique([organizationId, requestId])
   @@unique([organizationId, externalReference])
   @@index([organizationId, accountId])
+  @@index([organizationId, intentId])
   @@map("payments")
 }
 
@@ -621,6 +625,8 @@ model PaymentIntent {
   providerUserId String?             @map("provider_user_id")
   /// Pagos informados como devueltos: no se vuelven a acreditar.
   reversedReferences String[]        @default([]) @map("reversed_references")
+  /// Mientras el proveedor arma el checkout: cuenta como abierto hasta este momento.
+  preparingUntil DateTime?           @map("preparing_until") @db.Timestamptz(6)
   /// Identificador del checkout en el proveedor.
   preferenceId   String?             @map("preference_id")
   checkoutUrl    String?             @map("checkout_url")
@@ -631,6 +637,9 @@ model PaymentIntent {
 
   account Account @relation(fields: [organizationId, accountId], references: [organizationId, id], onDelete: Restrict)
 
+  payments Payment[]
+
+  @@unique([organizationId, id])
   @@index([organizationId, accountId])
   @@map("payment_intents")
 }

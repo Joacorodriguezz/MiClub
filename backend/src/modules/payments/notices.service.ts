@@ -55,7 +55,10 @@ async function matchNotices(
     const match = payment
       ? { family: payment.account, amountCents: payment.amountCents, paymentId: payment.id, reversed: Boolean(payment.reversal) }
       : intent
-        ? { family: intent.account, amountCents: n.amountCents ?? intent.amountCents, paymentId: null, reversed: false }
+        ? {
+          family: intent.account, paymentId: null, reversed: false,
+          amountCents: n.paymentStatus === 'PARTIAL_REFUND' ? intent.amountCents : n.amountCents ?? intent.amountCents,
+        }
         : null;
     return [n.id, match] as const;
   }));
@@ -72,7 +75,8 @@ export async function listNotices(tx: TenantTransaction, organizationId: string,
       ?? { provider: n.provider, providerName: providerName(n.provider), providerAccountId: n.providerUserId, notices: [] };
     group.notices.push({
       id: n.id, resourceId: n.resourceId, topic: n.topic, receivedAt: n.receivedAt,
-      paymentStatus: n.paymentStatus, match: matches.get(n.id) ?? null,
+      paymentStatus: n.paymentStatus, refundedCents: n.paymentStatus === 'PARTIAL_REFUND' ? n.amountCents : null,
+      match: matches.get(n.id) ?? null,
     });
     groups.set(key, group);
   }
@@ -100,19 +104,21 @@ export async function dismissNotices(
     );
   }
   const ids = notices.map((n) => n.id);
-  await tx.webhookEvent.updateMany({
+  // Otro proceso pudo cerrar alguno recién: se informa y se audita solo lo que se modificó.
+  const closed = (await tx.webhookEvent.updateManyAndReturn({
     where: { organizationId, id: { in: ids }, processedAt: null }, data: { processedAt: new Date(), outcome: 'dismissed' },
-  });
+    select: { id: true },
+  })).map((event) => event.id);
   // Sin cuenta anotada no hay nada que cerrar.
   const stopNotices = input.stopNotices && input.providerAccountId !== null;
   if (stopNotices) await closeAccount(tx, organizationId, input.provider, input.providerAccountId!);
   await audit(tx, organizationId, {
     userId, entity: 'payment_notices', entityId: organizationId, action: 'dismiss',
     after: {
-      provider: input.provider, providerAccountId: input.providerAccountId, ids, count: ids.length, reason: input.reason, stopNotices,
+      provider: input.provider, providerAccountId: input.providerAccountId, ids: closed, count: closed.length, reason: input.reason, stopNotices,
     },
   });
-  return { dismissed: ids.length };
+  return { dismissed: closed.length };
 }
 
 /**
@@ -130,18 +136,22 @@ export async function routeToOwnerClub(
   const owner = row?.id;
   if (!owner || owner === organizationId) return false;
   if (payment.status === 'OTHER') return true;
+  // Una devolución parcial llega como «aprobado» con monto devuelto.
+  const partial = payment.status === 'APPROVED' && payment.refundedCents > 0n;
+  const status = partial ? 'PARTIAL_REFUND' : payment.status;
   await withTenant(owner, async (tx) => {
     const recorded = await tx.payment.findFirst({
       where: { organizationId: owner, externalReference: `${provider.referencePrefix}:${payment.id}` },
       select: { reversal: { select: { paymentId: true } } },
     });
     // Ya reflejado en su ledger: no hay nada que avisar.
-    if (payment.status === 'APPROVED' ? recorded : !recorded || recorded.reversal) return;
-    const eventKey = `routed:${payment.id}:${payment.status}`;
+    if (status === 'APPROVED' ? recorded : status === 'REVERSED' ? !recorded || recorded.reversal : recorded?.reversal) return;
+    const eventKey = `routed:${payment.id}:${status}${partial ? `:${payment.refundedCents}` : ''}`;
     const { count } = await tx.webhookEvent.createMany({
       data: [{
         organizationId: owner, provider: provider.id, eventKey, topic: 'payment', resourceId: payment.id,
-        providerUserId: account, intentId: reference, amountCents: payment.amountCents, paymentStatus: payment.status,
+        providerUserId: account, intentId: reference, amountCents: partial ? payment.refundedCents : payment.amountCents,
+        paymentStatus: status,
       }],
       skipDuplicates: true,
     });

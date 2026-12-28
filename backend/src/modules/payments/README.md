@@ -61,6 +61,7 @@ Para reintentar un pago manual sin referencia externa, el cliente genera un UUID
 
 ## Cambiar de cuenta
 
+`intent-payments.ts` (`getIntentPayments`) devuelve los cobros de una intención y su estado.
 `retired.service.ts` guarda las credenciales de la cuenta reemplazada mientras tenga cobros abiertos.
 `pendingNotices` son los avisos guardados que hoy no se pueden consultar; se procesan al volver a
 conectar la cuenta a la que pertenecen. Detalle en el ADR 0003.

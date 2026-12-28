@@ -10,7 +10,8 @@ import { drainJobs } from '../../infrastructure/jobs/queue';
 import { type PaymentProvider, ProviderAuthError, ProviderError, type ProviderPayment } from '../../infrastructure/payments/provider';
 import { createJobHandlers } from '../../jobs';
 import { adminClient, apiAs, createTokens, createUser, deleteOrganizations, runtimeClient, type TestUser } from '../../testing/helpers';
-import { reconcile, startCheckout } from './online.service';
+import { getIntentPayments } from './intent-payments';
+import { reconcile, startCheckout, syncPayment } from './online.service';
 import { withRetiredToken } from './retired.service';
 
 /**
@@ -25,9 +26,20 @@ const revoked = new Set<string>();
 const broken = new Set<string>();
 let nextAccount = '';
 
+/** Puntos donde una prueba frena o cambia al proveedor. */
+const hooks: {
+  createCheckout?: () => Promise<void>;
+  refresh?: (refreshToken: string) => Promise<{ accessToken: string; refreshToken: string }>;
+} = {};
+/** Cuentas con las que se consultó cada pago. */
+const consultedBy: [string, string][] = [];
+/** Cuentas cuyo acceso está por vencer al conectarse. */
+const expiring = new Set<string>();
+
 const of = (account: string) => payments.get(account) ?? payments.set(account, new Map()).get(account)!;
 const tokens = (providerUserId: string) => ({
-  providerUserId, accessToken: 'ACCESS', refreshToken: null, expiresAt: new Date(Date.now() + 86400_000),
+  providerUserId, accessToken: 'ACCESS', refreshToken: expiring.has(providerUserId) ? 'R1' : null,
+  expiresAt: new Date(Date.now() + (expiring.has(providerUserId) ? 30_000 : 86400_000)),
 });
 const wallet: PaymentProvider = {
   id: 'test_wallet', displayName: 'Billetera de prueba', referencePrefix: 'tw', webhookSlug: 'test-wallet',
@@ -35,11 +47,16 @@ const wallet: PaymentProvider = {
   refreshBeforeMs: 60_000,
   authorizationUrl: (state) => `https://wallet.test/auth?state=${encodeURIComponent(state)}`,
   exchangeCode: async () => tokens(nextAccount),
-  refresh: async () => {
-    throw new ProviderAuthError('revocado');
+  refresh: async (refreshToken) => {
+    if (!hooks.refresh) throw new ProviderAuthError('revocado');
+    return { providerUserId: 'renovada', expiresAt: new Date(Date.now() + 86400_000), ...(await hooks.refresh(refreshToken)) };
   },
-  createCheckout: async (_token, { intentId }) => ({ id: `w-${intentId}`, url: `https://wallet.test/pay/${intentId}` }),
+  createCheckout: async (_token, { intentId }) => {
+    await hooks.createCheckout?.();
+    return { id: `w-${intentId}`, url: `https://wallet.test/pay/${intentId}` };
+  },
   getPayment: async (_token, id, { accountId }) => {
+    consultedBy.push([id, accountId]);
     if (revoked.has(accountId)) throw new ProviderAuthError('revocado');
     return of(accountId).get(id) ?? null;
   },
@@ -104,6 +121,7 @@ async function club(account: string) {
   return {
     id, api, accountId, charge, connect,
     /** El socio toca «pagar» en su link. */
+    token,
     async checkout() {
       const { url } = await startCheckout(services, token, undefined);
       return db.paymentIntent.findFirstOrThrow({ where: { id: url.split('/').at(-1)! } });
@@ -388,5 +406,260 @@ describe('cerrar avisos de una cuenta que no vuelve', () => {
     const log = await db.auditLog.findFirstOrThrow({ where: { organizationId: c.id, action: 'dismiss' } });
     expect(log.after).toMatchObject({ providerAccountId: a, count: 2, reason: 'Se cerró la cuenta' });
     expect((log.after as { ids: string[] }).ids.sort()).toEqual(events.map((e) => e.id).sort());
+  });
+});
+
+/** Una barrera: `wait` se queda hasta `release`; `reached` avisa cuando llegaron `n`. */
+function gate(n = 1) {
+  let release!: () => void;
+  let arrive!: () => void;
+  const released = new Promise<void>((resolve) => (release = resolve));
+  const reached = new Promise<void>((resolve) => (arrive = resolve));
+  let count = 0;
+  return { release, reached, wait: async () => { if (++count === n) arrive(); await released; } };
+}
+
+/** El cliente de la base, que ejecuta `then` justo después de la primera transacción. */
+function afterFirstTransaction(then: () => Promise<unknown>): Services {
+  let done = false;
+  const proxy = new Proxy(client, {
+    get(target, key) {
+      if (key !== '$transaction') return Reflect.get(target, key);
+      return async (...args: Parameters<typeof client.$transaction>) => {
+        const result = await target.$transaction(...args);
+        if (!done) {
+          done = true;
+          await then();
+        }
+        return result;
+      };
+    },
+  });
+  return { ...services, client: proxy };
+}
+
+const integrationOf = (organizationId: string) => db.paymentIntegration.findFirstOrThrow({ where: { organizationId } });
+
+describe('H1: un aviso solo se cierra con la cuenta que se consultó', () => {
+  for (const annotated of [true, false]) {
+    it(`cambio de cuenta antes de obtener el token (${annotated ? 'aviso con cuenta' : 'aviso anterior, sin cuenta'})`, async () => {
+      const [a, b] = [unique('a'), unique('b')];
+      const c = await club(a);
+      const id = unique('p');
+      pay(a, id, await c.checkout());
+      await db.webhookEvent.create({
+        data: {
+          organizationId: c.id, provider: 'test_wallet', eventKey: id, topic: 'order', resourceId: id,
+          providerUserId: annotated ? a : null,
+        },
+      });
+      // Con la cuenta en el aviso, el cambio ya ocurrió al buscar el token. Sin ella, ocurre justo
+      // después de leer cuál es la conectada, que es la primera transacción.
+      if (annotated) await c.connect(b);
+      const running = annotated ? services : afterFirstTransaction(() => c.connect(b));
+      await syncPayment(running, c.id, id, 'test_wallet', annotated ? a : undefined);
+      const asked = consultedBy.filter(([p]) => p === id).map(([, account]) => account);
+      // Un aviso sin cuenta anotada también se prueba con la nueva al conectarla, sin cerrarlo.
+      if (annotated) expect(asked).toEqual([a]);
+      else expect(asked).toContain(a);
+      expect(await c.debt()).toBe(0);
+      await notify(a, id);
+      await notify(a, id, 'AGAIN');
+      expect(await c.payments()).toHaveLength(1);
+    });
+  }
+
+  it('aviso de A que llega a la cola cuando ya cobra B y A no tiene credenciales: queda pendiente', async () => {
+    const [a, b] = [unique('a'), unique('b')];
+    const c = await club(a);
+    const id = unique('p');
+    await c.connect(b);
+    await db.webhookEvent.create({
+      data: { organizationId: c.id, provider: 'test_wallet', eventKey: id, topic: 'order', resourceId: id, providerUserId: a },
+    });
+    expect(await syncPayment(services, c.id, id, 'test_wallet', a)).toBe('not-connected');
+    expect(consultedBy.filter(([p]) => p === id)).toEqual([]);
+    expect((await c.method()).pendingNotices).toBe(1);
+  });
+
+  it('cambio de cuenta durante la renovación: se consulta A y lo renovado queda en la copia de A', async () => {
+    const [a, b] = [unique('a'), unique('b')];
+    expiring.add(a);
+    const c = await club(a);
+    const intent = await c.checkout();
+    const id = unique('p');
+    pay(a, id, intent);
+    const pause = gate();
+    hooks.refresh = async () => {
+      await pause.wait();
+      return { accessToken: 'NUEVO', refreshToken: 'R2' };
+    };
+    const syncing = syncPayment(services, c.id, id, 'test_wallet', a);
+    await pause.reached;
+    await c.connect(b);
+    pause.release();
+    await syncing;
+    delete hooks.refresh;
+    expect(consultedBy.filter(([p]) => p === id).map(([, account]) => account)).toEqual([a]);
+    expect(await c.debt()).toBe(0);
+    const retired = await db.paymentRetiredAccount.findFirstOrThrow({ where: { organizationId: c.id, providerUserId: a } });
+    expect([crypto.decrypt(retired.accessTokenEnc!, c.id), crypto.decrypt(retired.refreshTokenEnc!, c.id)]).toEqual(['NUEVO', 'R2']);
+    expect((await integrationOf(c.id)).providerUserId).toBe(b);
+  });
+});
+
+describe('H2: un link no se entrega si la cuenta cambió mientras se preparaba', () => {
+  it('desconectar con el proveedor respondiendo: pide confirmación y el link no sale', async () => {
+    const c = await club(unique('a'));
+    const pause = gate();
+    hooks.createCheckout = pause.wait;
+    const starting = startCheckout(services, c.token, undefined);
+    const outcome = expect(starting).rejects.toMatchObject({ status: 409 });
+    await pause.reached;
+    expect(await ok(c.api.delete('/payment-methods/test_wallet'), 409)).toMatchObject({ openCheckouts: 1 });
+    await c.disconnect();
+    pause.release();
+    await outcome;
+    delete hooks.createCheckout;
+    expect(await db.paymentIntent.findFirstOrThrow({ where: { organizationId: c.id } }))
+      .toMatchObject({ checkoutUrl: null, preparingUntil: null });
+  });
+
+  it('dos inicios a la vez con la misma selección terminan en el mismo link', async () => {
+    const c = await club(unique('a'));
+    const pause = gate(2);
+    hooks.createCheckout = pause.wait;
+    const both = Promise.all([startCheckout(services, c.token, undefined), startCheckout(services, c.token, undefined)]);
+    await pause.reached;
+    pause.release();
+    const [one, two] = await both;
+    delete hooks.createCheckout;
+    expect(one.url).toBe(two.url);
+    expect(await db.paymentIntent.count({ where: { organizationId: c.id } })).toBe(1);
+  });
+
+  it('una preparación que se cortó deja de contar al vencer', async () => {
+    const c = await club(unique('a'));
+    await db.paymentIntent.create({
+      data: {
+        organizationId: c.id, accountId: c.accountId, chargeIds: [], amountCents: 1n, provider: 'test_wallet',
+        preparingUntil: new Date(Date.now() - 1000), expiresAt: new Date(Date.now() + 3600_000),
+      },
+    });
+    expect((await c.method()).openCheckouts).toBe(0);
+  });
+});
+
+describe('renovación más lenta que una transacción común', () => {
+  it('con 6 s de respuesta no se pierde lo renovado, en la cuenta actual ni en la retenida', async () => {
+    const a = unique('a');
+    expiring.add(a);
+    const c = await club(a);
+    hooks.refresh = async () => {
+      await new Promise((resolve) => setTimeout(resolve, 6_000));
+      return { accessToken: 'LENTO', refreshToken: 'R2' };
+    };
+    await reconcile(services, c.id);
+    expect(crypto.decrypt((await integrationOf(c.id)).refreshTokenEnc!, c.id)).toBe('R2');
+    const old = unique('retenida');
+    await db.paymentRetiredAccount.create({
+      data: {
+        organizationId: c.id, provider: 'test_wallet', providerUserId: old, keepUntil: new Date(Date.now() + 3600_000),
+        accessTokenEnc: crypto.encrypt('VIEJO', c.id), refreshTokenEnc: crypto.encrypt('R1', c.id), tokenExpiresAt: new Date(),
+      },
+    });
+    const token = await withRetiredToken({ ...services, crypto }, c.id, wallet, old, async (value) => {
+      if (value === 'VIEJO') throw new ProviderAuthError('vencido');
+      return value;
+    });
+    delete hooks.refresh;
+    expect(token).toBe('LENTO');
+    const row = await db.paymentRetiredAccount.findFirstOrThrow({ where: { organizationId: c.id, providerUserId: old } });
+    expect(crypto.decrypt(row.accessTokenEnc!, c.id)).toBe('LENTO');
+  }, 40_000);
+});
+
+describe('cerrar avisos mientras otro proceso cierra uno', () => {
+  it('la respuesta y la auditoría cuentan solo los modificados', async () => {
+    const [a, b] = [unique('a'), unique('b')];
+    const c = await club(a);
+    await c.connect(b);
+    const ids = [unique('1'), unique('2')];
+    await db.webhookEvent.createMany({
+      data: ids.map((id) => ({
+        organizationId: c.id, provider: 'test_wallet', eventKey: id, topic: 'order', resourceId: id, providerUserId: a,
+      })),
+    });
+    const pause = gate();
+    const other = db.$transaction(async (tx) => {
+      await tx.webhookEvent.updateMany({
+        where: { organizationId: c.id, resourceId: ids[0] }, data: { processedAt: new Date(), outcome: 'recorded' },
+      });
+      await pause.wait();
+    });
+    await pause.reached;
+    const dismissing = ok(c.api.post('/payment-methods/notices/dismiss', { provider: 'test_wallet', providerAccountId: a, reason: 'Cerrada' }));
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    pause.release();
+    await other;
+    expect(await dismissing).toEqual({ dismissed: 1 });
+    const log = await db.auditLog.findFirstOrThrow({ where: { organizationId: c.id, action: 'dismiss' } });
+    expect(log.after).toMatchObject({ count: 1 });
+  });
+});
+
+describe('devolución parcial de una cuenta que pasó a otro club', () => {
+  it('conocida solo por la conciliación, avisa al club del cobro y el otro no ve nada', async () => {
+    const shared = unique('s');
+    const first = await club(shared);
+    const id = unique('p');
+    pay(shared, id, await first.checkout());
+    await notify(shared, id);
+    await first.connect(unique('b'));
+    await db.paymentRetiredAccount.updateMany({ where: { organizationId: first.id }, data: { accessTokenEnc: null, refreshTokenEnc: null } });
+    const second = await club(shared);
+    of(shared).get(id)!.refundedCents = 4_000n;
+    await reconcile(services, second.id);
+    await reconcile(services, second.id);
+    expect(await second.discrepancies()).toEqual([]);
+    expect(await second.notices()).toEqual([]);
+    const [group] = await first.notices();
+    expect(group).toMatchObject({
+      count: 1,
+      notices: [{ resourceId: id, paymentStatus: 'PARTIAL_REFUND', refundedCents: 4_000, match: { family: { id: first.accountId }, amountCents: 10_000 } }],
+    });
+  });
+});
+
+describe('cada cobro en línea recuerda su intención', () => {
+  it('con un duplicado real y una devolución, la intención devuelve los dos', async () => {
+    const a = unique('a');
+    const c = await club(a);
+    const intent = await c.checkout();
+    const ofIntent = () => withTenant(c.id, (tx) => getIntentPayments(tx, c.id, intent.id), client);
+    expect(await ofIntent()).toMatchObject({ state: 'PENDING', payments: [] });
+    const [one, two] = [unique('1'), unique('2')];
+    pay(a, one, intent);
+    await notify(a, one);
+    pay(a, two, intent);
+    await notify(a, two);
+    pay(a, one, intent, 'REVERSED');
+    await notify(a, one, 'REFUNDED');
+    const result = await ofIntent();
+    expect(result).toMatchObject({ accountId: c.accountId, state: 'PAID' });
+    expect(result!.payments.map((p) => [p.externalReference, Boolean(p.reversal)])).toEqual([[`tw:${one}`, true], [`tw:${two}`, false]]);
+  });
+
+  it('otro club no ve la intención ni puede colgar un pago de ella', async () => {
+    const first = await club(unique('a'));
+    const intent = await first.checkout();
+    const other = await club(unique('b'));
+    expect(await withTenant(other.id, (tx) => getIntentPayments(tx, other.id, intent.id), client)).toBeNull();
+    await expect(withTenant(other.id, (tx) => tx.payment.create({
+      data: {
+        organizationId: other.id, accountId: other.accountId, intentId: intent.id, amountCents: 1n, method: 'ONLINE',
+        provider: 'test_wallet', paidAt: new Date(), externalReference: unique('tw'),
+      },
+    }), client)).rejects.toThrow(/Foreign key|intent_id/i);
   });
 });

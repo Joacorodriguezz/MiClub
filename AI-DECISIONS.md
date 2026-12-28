@@ -1554,6 +1554,10 @@ rutas con clave.
   registra devoluciones y cierra avisos. Una prueba existente frenó que el permiso de devolución
   habilitara la anulación manual de un cobro de la app: se separó con `is_refund`. Al cerrar avisos se
   puede cerrar la cuenta, para no recibir para siempre los de ventas ajenas a MiClub.
+- **Tras la auditoría externa (doc 17):** la cuenta esperada viaja con cada consulta y renovación; el
+  checkout se registra como «en preparación» y se revalida antes de entregar el link; la renovación
+  usa un lock propio y 30 s (el proveedor corta a los 10 s); cada cobro en línea guarda su intención.
+  Los históricos quedan sin vínculo: atribuirlos sería adivinar.
 
 ---
 

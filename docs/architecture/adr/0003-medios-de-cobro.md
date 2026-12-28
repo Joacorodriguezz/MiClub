@@ -49,6 +49,15 @@ Reglas:
 - **Un medio activo por club** (índice único parcial). Conectar otro lo activa y conserva la
   conexión anterior: sus avisos tardíos y su reconciliación siguen. Desconectar es explícito y
   corta también eso. Para cambiar de medio **no hay que desconectar primero**.
+- **La cuenta de una operación no cambia en el medio.** Un aviso se consulta, y se cierra, solo con
+  su cuenta (conectada o retenida); sin credenciales queda pendiente.
+- **Preparar un checkout** se registra (`preparing_until`, 2 minutos) y cuenta como cobro abierto. La
+  llamada al proveedor va sin transacción abierta; antes de entregar el link se revalida que la cuenta
+  siga siendo la activa, y si no, se responde 409.
+- **Renovar el acceso** toma un lock por club y cuenta y dura hasta 30 s: un token ya rotado se guarda
+  aunque el club cambie de cuenta mientras tanto.
+- Cada cobro en línea guarda **la intención** de la que salió (`payments.intent_id`); los anteriores
+  quedan sin vínculo.
 - **Desconectar a mano** con cobros abiertos (checkout creado, sin pagar y sin vencer) responde 409
   con `openCheckouts` y pide `?confirm=true`. No se retienen credenciales: los avisos posteriores de
   esos cobros se **guardan sin procesar** y quedan visibles en `pendingNotices`.

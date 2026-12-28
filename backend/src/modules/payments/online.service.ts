@@ -1,5 +1,4 @@
 import { createHmac } from 'node:crypto';
-import type { PaymentIntegration } from '@prisma/client';
 import type { Services } from '../../config/services';
 import { type TenantTransaction, withTenant } from '../../infrastructure/database/tenant';
 import { MERCADO_PAGO } from '../../infrastructure/payments/info';
@@ -12,6 +11,7 @@ import { badRequest, conflict, HttpError, isUniqueViolation, notFound } from '..
 import { CURRENCY } from '../../shared/utils/money';
 import { audit, toJson } from '../audit/audit.service';
 import { getAccountStatement, lockAccount, allocateOpenBalance, allocateToCharges } from '../finance/ledger.service';
+import { refreshCredentials } from './credentials';
 import { appMethodFor, isAppPayment } from './entry';
 import { routeToOwnerClub, stuckNotices } from './notices.service';
 import { isClosedNotice, purgeRetiredAccounts, reinstateAccount, retireAccount, withRetiredToken } from './retired.service';
@@ -19,6 +19,8 @@ import { isClosedNotice, purgeRetiredAccounts, reinstateAccount, retireAccount, 
 const LINK_DAYS = 90;
 const LINK_MIN_DAYS_LEFT = 30;
 const CHECKOUT_HOURS = 24;
+/** Cuánto cuenta como abierto un checkout que el proveedor todavía no devolvió. */
+const PREPARING_MS = 2 * 60_000;
 const RECONCILE_WINDOW_MS = 72 * 3600_000;
 /** Cuánto después de cambiar de cuenta puede asentarse todavía un pago de la anterior. */
 const CHANGE_MARGIN_MS = 5 * 60_000;
@@ -99,8 +101,12 @@ const openCheckouts = (
 ) =>
   tx.paymentIntent.count({
     where: {
-      organizationId, provider, status: 'CREATED', checkoutUrl: { not: null }, expiresAt: { gt: new Date() },
-      OR: [{ providerUserId }, { providerUserId: null }],
+      organizationId, provider, status: 'CREATED', expiresAt: { gt: new Date() },
+      AND: [
+        { OR: [{ providerUserId }, { providerUserId: null }] },
+        // También el que se está preparando: su link puede salir en cualquier momento.
+        { OR: [{ checkoutUrl: { not: null } }, { preparingUntil: { gt: new Date() } }] },
+      ],
       ...(since ? { createdAt: { gt: since } } : {}),
     },
   });
@@ -234,6 +240,9 @@ export async function connectAccount(
       };
       const previous = await activeAccount(tx, organizationId);
       await makeActive(tx, organizationId, provider.id);
+      // Bloqueada antes de leerla: una renovación en curso guarda el token nuevo antes o después, no en el medio.
+      await tx.$queryRaw`SELECT organization_id FROM payment_integrations
+        WHERE organization_id = ${organizationId}::uuid AND provider = ${provider.id} FOR UPDATE`;
       const replaced = await tx.paymentIntegration.findFirst({
         where: { organizationId, provider: provider.id },
       });
@@ -293,12 +302,13 @@ const sealed = (crypto: Crypto, organizationId: string, tokens: ProviderTokens) 
  */
 export async function disconnectAccount(
   tx: TenantTransaction, organizationId: string, providerId: string, userId: string | null, confirmed = false,
+  account?: string,
 ) {
   // Un link que se está generando termina antes, y sus cobros cuentan.
   await lockPaymentMethod(tx, organizationId);
   const row = await tx.paymentIntegration.findFirst({
     where: {
-      organizationId, provider: providerId,
+      organizationId, provider: providerId, ...(account ? { providerUserId: account } : {}),
       ...(userId ? { OR: [{ status: 'CONNECTED' }, { authFailedAt: { not: null } }] } : { status: 'CONNECTED' }),
     },
   });
@@ -325,48 +335,33 @@ export async function disconnectAccount(
 }
 
 /**
- * Ejecuta `call` con el token del club en ese proveedor. Lo renueva si está por vencer; si lo
- * rechazan, renueva una vez y si tampoco sirve marca la conexión como revocada.
- * Devuelve null cuando el club no está conectado.
+ * Ejecuta `call` con el token de la cuenta conectada del club en ese proveedor. Con `account`, solo
+ * si sigue siendo esa: una operación empezada con una cuenta nunca termina con otra. El acceso se
+ * renueva si está por vencer; si lo rechazan, se renueva una vez y si tampoco sirve la conexión
+ * queda revocada. Devuelve null cuando el club no tiene conectada esa cuenta.
  */
 async function withAccessToken<T>(
   services: OnlineServices,
   organizationId: string,
   provider: PaymentProvider,
   call: (accessToken: string, context: ProviderContext) => Promise<T>,
+  account?: string,
 ): Promise<T | null> {
   const { client, crypto } = services;
-  const open = (i: PaymentIntegration) => crypto.decrypt(i.accessTokenEnc, organizationId);
-  const load = (tx: TenantTransaction) =>
-    tx.paymentIntegration.findFirst({ where: { organizationId, provider: provider.id, status: 'CONNECTED' } });
-
-  /** Renueva con la fila bloqueada: dos procesos no gastan el mismo refresh token. */
-  const refresh = (usedTokenEnc: string) =>
-    withTenant(organizationId, async (tx) => {
-      await tx.$queryRaw`SELECT organization_id FROM payment_integrations
-        WHERE organization_id = ${organizationId}::uuid AND provider = ${provider.id} FOR UPDATE`;
-      const current = await load(tx);
-      if (!current) return null;
-      if (current.accessTokenEnc !== usedTokenEnc) return open(current);
-      if (!current.refreshTokenEnc) throw new ProviderAuthError('Sin refresh token');
-      const tokens = await provider.refresh(crypto.decrypt(current.refreshTokenEnc, organizationId));
-      const data = sealed(crypto, organizationId, tokens);
-      await tx.paymentIntegration.update({
-        where: { organizationId_provider: { organizationId, provider: provider.id } },
-        data: { ...data, refreshTokenEnc: data.refreshTokenEnc ?? current.refreshTokenEnc },
-      });
-      return tokens.accessToken;
-    }, client);
-
-  const integration = await withTenant(organizationId, load, client);
+  const integration = await withTenant(organizationId, (tx) => tx.paymentIntegration.findFirst({
+    where: { organizationId, provider: provider.id, status: 'CONNECTED', ...(account ? { providerUserId: account } : {}) },
+  }), client);
   if (!integration) return null;
-  const context = { organizationId, accountId: integration.providerUserId };
+  const consulted = integration.providerUserId;
+  const open = () => crypto.decrypt(integration.accessTokenEnc, organizationId);
+  const refresh = () => refreshCredentials(services, organizationId, provider, consulted, integration.accessTokenEnc);
+  const context = { organizationId, accountId: consulted };
   try {
-    let token: string | null = open(integration);
+    let token: string | null = open();
     if (integration.tokenExpiresAt.getTime() - Date.now() < provider.refreshBeforeMs && integration.refreshTokenEnc) {
-      token = await refresh(integration.accessTokenEnc).catch((error: unknown) => {
+      token = await refresh().catch((error: unknown) => {
         // Si todavía no venció, un tropiezo al renovar no corta el cobro.
-        if (integration.tokenExpiresAt.getTime() > Date.now()) return open(integration);
+        if (integration.tokenExpiresAt.getTime() > Date.now()) return open();
         throw error;
       });
     }
@@ -375,12 +370,12 @@ async function withAccessToken<T>(
       return await call(token, context);
     } catch (error) {
       if (!(error instanceof ProviderAuthError)) throw error;
-      const renewed = await refresh(integration.accessTokenEnc);
+      const renewed = await refresh();
       return renewed ? await call(renewed, context) : null;
     }
   } catch (error) {
     if (!(error instanceof ProviderAuthError)) throw error;
-    await withTenant(organizationId, (tx) => disconnectAccount(tx, organizationId, provider.id, null), client);
+    await withTenant(organizationId, (tx) => disconnectAccount(tx, organizationId, provider.id, null, false, consulted), client);
     return null;
   }
 }
@@ -484,7 +479,7 @@ export async function startAccountCheckout(
   const online = requireOnline(services);
   const { client } = online;
 
-  const { intent, provider } = await withTenant(organizationId, async (tx) => {
+  const { intent, provider, account } = await withTenant(organizationId, async (tx) => {
     // El mismo lock que cambiar de cuenta: un cobro nuevo no se cruza con el cambio.
     await lockPaymentMethod(tx, organizationId);
     const { charges } = await getAccountStatement(tx, organizationId, accountId);
@@ -495,46 +490,65 @@ export async function startAccountCheckout(
     const method = await activeMethod(tx, services, organizationId);
     const provider = method?.ready ? providerById(services, method.id) : undefined;
     if (!provider) throw conflict(notConnected(services, method?.name));
-    // Tocar "pagar" dos veces vuelve al mismo checkout, si es de la misma cuenta del club.
-    const account = await tx.paymentIntegration.findUniqueOrThrow({
+    const { providerUserId } = await tx.paymentIntegration.findUniqueOrThrow({
       where: { organizationId_provider: { organizationId, provider: provider.id } }, select: { providerUserId: true },
     });
+    // Tocar "pagar" dos veces vuelve al mismo checkout, si es de la misma cuenta del club. Uno que
+    // todavía se está preparando también: los dos pedidos terminan con el mismo link.
     const reusable = await tx.paymentIntent.findFirst({
       where: {
         organizationId, accountId, amountCents, status: 'CREATED', provider: provider.id, chargeIds: { equals: chargeIds },
-        providerUserId: account.providerUserId,
-        checkoutUrl: { not: null }, expiresAt: { gt: new Date(Date.now() + 3600_000) },
+        providerUserId, expiresAt: { gt: new Date(Date.now() + 3600_000) },
+        OR: [{ checkoutUrl: { not: null } }, { preparingUntil: { gt: new Date() } }],
       },
       orderBy: { createdAt: 'desc' },
     });
-    if (reusable) return { intent: { ...reusable, title: '' }, provider };
-    const created = await tx.paymentIntent.create({
-      data: {
-        organizationId, accountId, chargeIds, amountCents, provider: provider.id, providerUserId: account.providerUserId,
-        expiresAt: new Date(Date.now() + CHECKOUT_HOURS * 3600_000),
-      },
-    });
     const title = open.length === 1 ? open[0]!.concept : `${open.length} cuotas del club`;
-    return { intent: { ...created, title }, provider };
+    if (reusable?.checkoutUrl) return { intent: { ...reusable, title }, provider, account: providerUserId };
+    const preparingUntil = new Date(Date.now() + PREPARING_MS);
+    const intent = reusable
+      ? await tx.paymentIntent.update({ where: { id: reusable.id, organizationId }, data: { preparingUntil } })
+      : await tx.paymentIntent.create({
+        data: {
+          organizationId, accountId, chargeIds, amountCents, provider: provider.id, providerUserId, preparingUntil,
+          expiresAt: new Date(Date.now() + CHECKOUT_HOURS * 3600_000),
+        },
+      });
+    return { intent: { ...intent, title }, provider, account: providerUserId };
   }, client);
   if (intent.checkoutUrl) return { url: intent.checkoutUrl };
 
-  const checkout = await withAccessToken(online, organizationId, provider, async (accessToken, context) => ({
-    ...(await provider.createCheckout(accessToken, {
+  const where = { id: intent.id, organizationId };
+  const abandon = () => withTenant(organizationId, (tx) =>
+    tx.paymentIntent.update({ where, data: { preparingUntil: null } }), client);
+  // Sin transacción abierta mientras responde el proveedor.
+  const checkout = await withAccessToken(online, organizationId, provider, (accessToken, context) =>
+    provider.createCheckout(accessToken, {
       intentId: intent.id, title: intent.title, amountCents: intent.amountCents, expiresAt: intent.expiresAt,
       returnUrl: returnUrl(intent.id),
-    }, context)),
-    providerUserId: context.accountId,
-  })
-  ).catch(() => {
+    }, context), account,
+  ).catch(async () => {
+    await abandon();
     throw new HttpError(502, `${provider.displayName} no respondió. Probá de nuevo en unos minutos`);
   });
-  if (!checkout) throw conflict(notConnected(services, provider.displayName));
-  await withTenant(organizationId, (tx) =>
-    tx.paymentIntent.update({
-      where: { id: intent.id, organizationId }, data: { preferenceId: checkout.id, checkoutUrl: checkout.url, providerUserId: checkout.providerUserId },
-    }), client);
-  return { url: checkout.url };
+
+  // Antes de entregar el link: la cuenta que lo creó tiene que seguir siendo la que cobra.
+  const url = checkout && await withTenant(organizationId, async (tx) => {
+    await lockPaymentMethod(tx, organizationId);
+    const current = await tx.paymentIntegration.count({
+      where: { organizationId, provider: provider.id, providerUserId: account, status: 'CONNECTED', isActive: true },
+    });
+    if (current === 0) return null;
+    const { checkoutUrl } = await tx.paymentIntent.findUniqueOrThrow({ where, select: { checkoutUrl: true } });
+    if (checkoutUrl) return checkoutUrl;
+    await tx.paymentIntent.update({ where, data: { preferenceId: checkout.id, checkoutUrl: checkout.url, preparingUntil: null } });
+    return checkout.url;
+  }, client);
+  if (!url) {
+    await abandon();
+    throw conflict('El medio de cobro del club cambió mientras se preparaba el pago. Volvé a intentar');
+  }
+  return { url };
 }
 
 // --- Aplicación de pagos informados por el proveedor ------------------------
@@ -606,7 +620,7 @@ export async function applyProviderPayment(
 
   const created = await tx.payment.create({
     data: {
-      organizationId, accountId: intent.accountId, amountCents: payment.amountCents,
+      organizationId, accountId: intent.accountId, intentId: intent.id, amountCents: payment.amountCents,
       method: appMethodFor(provider.id), provider: provider.id, paidAt: payment.paidAt, externalReference,
     },
   });
@@ -669,29 +683,30 @@ export async function syncPayment(
   const online = requireOnline(services);
   const provider = providerById(services, providerId);
   if (!provider) throw new Error('El proveedor del aviso no está configurado');
-  const current = await withTenant(organizationId, (tx) => tx.paymentIntegration.findFirst({
+  // La cuenta del aviso se fija acá; los anteriores a anotarla usan la de la conexión de hoy.
+  const expected = account ?? (await withTenant(organizationId, (tx) => tx.paymentIntegration.findFirst({
     where: { organizationId, provider: provider.id }, select: { providerUserId: true },
-  }), services.client);
-  const get = async (token: string, context: ProviderContext) => ({ payment: await provider.getPayment(token, resourceId, context) });
-  const found = !account || current?.providerUserId === account
-    ? await withAccessToken(online, organizationId, provider, get)
-    : await withRetiredToken(online, organizationId, provider, account, get);
+  }), services.client))?.providerUserId;
+  if (!expected) return 'not-connected';
+  const get = async (token: string, context: ProviderContext) =>
+    ({ payment: await provider.getPayment(token, resourceId, context), consulted: context.accountId });
+  const found = await withAccessToken(online, organizationId, provider, get, expected)
+    ?? await withRetiredToken(online, organizationId, provider, expected, get);
   // Sin credenciales de esa cuenta el aviso queda pendiente: se reprocesa al reconectarla.
   if (!found) return 'not-connected';
-  const { payment } = found;
+  const { payment, consulted } = found;
   const outcome = payment
     ? await withTenant(organizationId, (tx) => applyProviderPayment(tx, organizationId, provider, payment), services.client)
     : 'not-found';
-  const usedAccount = account ?? current?.providerUserId;
-  if (payment && usedAccount && outcome === 'unknown-reference') {
-    await routeToOwnerClub(services, organizationId, provider, usedAccount, payment);
+  if (payment && outcome === 'unknown-reference') {
+    await routeToOwnerClub(services, organizationId, provider, consulted, payment);
   }
   await withTenant(organizationId, (tx) =>
     tx.webhookEvent.updateMany({
       where: {
         organizationId, provider: provider.id, resourceId, processedAt: null,
-        // Los de otra cuenta siguen pendientes. «No existe» no alcanza para cerrar uno sin cuenta anotada.
-        ...(account ? { OR: [{ providerUserId: account }, ...(payment ? [{ providerUserId: null }] : [])] } : {}),
+        // Solo se cierra con la cuenta que se consultó. «No existe» no cierra uno sin cuenta anotada.
+        OR: [{ providerUserId: consulted }, ...(payment ? [{ providerUserId: null }] : [])],
       },
       data: { processedAt: new Date(), outcome },
     }), services.client);

@@ -3,6 +3,7 @@ import type { Services } from '../../config/services';
 import { type TenantTransaction, withTenant } from '../../infrastructure/database/tenant';
 import { type PaymentProvider, ProviderAuthError, type ProviderContext } from '../../infrastructure/payments/provider';
 import type { Crypto } from '../../infrastructure/crypto/crypto';
+import { refreshCredentials } from './credentials';
 
 /**
  * Cuentas de cobro que dejaron de usarse (ADR 0003). Mientras tengan cobros abiertos se conservan
@@ -105,8 +106,9 @@ export async function isClosedNotice(
   if (recorded > 0) return false;
   const uncredited = await tx.paymentIntent.count({
     where: {
-      organizationId, provider: provider.id, providerUserId, status: 'CREATED', checkoutUrl: { not: null },
+      organizationId, provider: provider.id, providerUserId, status: 'CREATED',
       expiresAt: { gt: new Date(Date.now() - GRACE_MS) },
+      OR: [{ checkoutUrl: { not: null } }, { preparingUntil: { gt: new Date() } }],
     },
   });
   return uncredited === 0;
@@ -128,33 +130,12 @@ export async function withRetiredToken<T>(
   const row = await withTenant(organizationId, (tx) => tx.paymentRetiredAccount.findUnique({ where }), client);
   if (!row?.accessTokenEnc) return null;
   const context = { organizationId, accountId: providerUserId };
-  /** Renueva con la fila bloqueada: dos procesos no gastan el mismo refresh token. */
-  const refresh = (usedTokenEnc: string) =>
-    withTenant(organizationId, async (tx) => {
-      await tx.$queryRaw`SELECT organization_id FROM payment_retired_accounts
-        WHERE organization_id = ${organizationId}::uuid AND provider = ${provider.id}
-          AND provider_user_id = ${providerUserId} FOR UPDATE`;
-      const current = await tx.paymentRetiredAccount.findUnique({ where });
-      if (!current?.accessTokenEnc) return null;
-      if (current.accessTokenEnc !== usedTokenEnc) return crypto.decrypt(current.accessTokenEnc, organizationId);
-      if (!current.refreshTokenEnc) throw new ProviderAuthError('Sin refresh token');
-      const tokens = await provider.refresh(crypto.decrypt(current.refreshTokenEnc, organizationId));
-      await tx.paymentRetiredAccount.update({
-        where,
-        data: {
-          accessTokenEnc: crypto.encrypt(tokens.accessToken, organizationId),
-          ...(tokens.refreshToken ? { refreshTokenEnc: crypto.encrypt(tokens.refreshToken, organizationId) } : {}),
-          tokenExpiresAt: tokens.expiresAt,
-        },
-      });
-      return tokens.accessToken;
-    }, client);
   try {
     try {
       return await call(crypto.decrypt(row.accessTokenEnc, organizationId), context);
     } catch (error) {
       if (!(error instanceof ProviderAuthError)) throw error;
-      const renewed = await refresh(row.accessTokenEnc);
+      const renewed = await refreshCredentials(services, organizationId, provider, providerUserId, row.accessTokenEnc);
       return renewed ? await call(renewed, context) : null;
     }
   } catch (error) {
