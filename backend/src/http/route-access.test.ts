@@ -1,10 +1,10 @@
 import { Router } from 'express';
 import { describe, expect, it } from 'vitest';
-import { createApp } from '../../app';
-import { PERMISSION_KEYS } from '../../modules/memberships/permissions';
-import { ROUTE_MATRIX } from '../../testing/route-matrix';
+import { createApp } from '../app';
+import { PERMISSION_KEYS } from '../modules/memberships/permissions';
+import { ROUTE_MATRIX } from '../testing/route-matrix';
 import { assertRoutesDeclareAccess, isOutsideClubStaff, listRoutes, undeclaredRoutes } from './route-access';
-import { tenantRoute } from './routes';
+import { tenantRoute } from './tenant-route';
 
 describe('permiso declarado en cada ruta', () => {
   it('la app real arranca: ninguna ruta del equipo queda sin permiso', () => {

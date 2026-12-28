@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { tenantRoute } from '../../shared/http/routes';
+import { tenantRoute } from '../../http/tenant-route';
 import { formatDateOnly } from '../../shared/utils/dates';
 import { optionalDate, parseWith, text, uuid } from '../../shared/validation/body';
 import { parseUuid } from '../../shared/validation/ids';

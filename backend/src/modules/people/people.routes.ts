@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { badRequest } from '../../shared/errors/http-error';
-import { tenantRoute } from '../../shared/http/routes';
+import { tenantRoute } from '../../http/tenant-route';
 import { formatDateOnly } from '../../shared/utils/dates';
 import { normalizeDni, toCsv } from '../../shared/utils/text';
 import { cents, optionalDate, optionalEmail, optionalText, parseWith, text, uuid } from '../../shared/validation/body';

@@ -1,8 +1,8 @@
 import type { Request, Response } from 'express';
 import { describe, expect, it, vi } from 'vitest';
-import { accessOf } from '../../modules/memberships/access';
-import type { Permission } from '../../modules/memberships/permissions';
-import { tenantRoute } from './routes';
+import { accessOf } from '../modules/memberships/access';
+import type { Permission } from '../modules/memberships/permissions';
+import { tenantRoute } from './tenant-route';
 
 /** Corre el middleware de permisos de una ruta con el rol y los permisos que leería de la base. */
 async function accessCheck(chain: ReturnType<typeof tenantRoute>, role: 'OWNER' | 'ADMIN', granted: Permission[]) {

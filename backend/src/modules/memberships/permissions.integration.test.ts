@@ -3,7 +3,7 @@ import type { Express } from 'express';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../../app';
 import { withTenant } from '../../infrastructure/database/tenant';
-import { listRoutes, isOutsideClubStaff } from '../../shared/http/route-access';
+import { listRoutes, isOutsideClubStaff } from '../../http/route-access';
 import {
   adminClient, apiAs, createTokens, createUser, deleteOrganizations, runtimeClient, type TestUser,
 } from '../../testing/helpers';

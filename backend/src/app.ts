@@ -22,7 +22,7 @@ import { createLibretaRouter } from './modules/finance/libreta.routes';
 import { createSportsRouter } from './modules/sports/sports.routes';
 import { createPaymentsRouter } from './modules/payments/payments.routes';
 import { errorHandler } from './shared/http/error-handler';
-import { assertRoutesDeclareAccess } from './shared/http/route-access';
+import { assertRoutesDeclareAccess } from './http/route-access';
 import { AUTH_BASE_PATH } from './modules/auth/identityConstants';
 import { readTrustedOrigins } from './config/auth';
 import { originGuard } from './shared/http/origin-guard';
