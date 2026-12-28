@@ -6,14 +6,14 @@
       "package": "effect",
       "advisory": "GHSA-7589-6fvf-x4pw",
       "expires": "2027-03-31",
-      "reason": "Llega por la CLI de Prisma 7 (prisma > @prisma/config > effect). La CLI corre migraciones; la API no la ejecuta. Ninguna versión estable de Prisma 7 la corrige (npm audit solo propone bajar a 6.19.3). Revisar al evaluar Prisma 8."
+      "reason": "Llega por la CLI de Prisma 7 (prisma > @prisma/config > effect), que queda instalada en la imagen por ser peer de @prisma/client. La CLI corre migraciones; la API no carga effect (comprobado el 2026-12-28 en el proceso arrancado). Ninguna versión estable de Prisma 7 la corrige (7.10.1 es la última). Prisma 8.0.1 salió el 2026-12-22 con otra CLI, y @prisma/client sigue en 7.10.1: es una migración, no una actualización. Revisar al evaluar Prisma 8."
     },
     {
       "project": "backend",
       "package": "mysql2",
       "advisory": "GHSA-f763-mv98-7rv9",
       "expires": "2027-03-31",
-      "reason": "Llega por la CLI de Prisma 7 (prisma > mysql2). MiClub usa solo PostgreSQL: ese driver no se carga. Ninguna versión estable de Prisma 7 la corrige. Revisar al evaluar Prisma 8."
+      "reason": "Llega por la CLI de Prisma 7 (prisma > mysql2; better-auth usa la misma copia como peer opcional). MiClub usa solo PostgreSQL: el driver no se carga (comprobado el 2026-12-28 en el proceso arrancado). Ninguna versión estable de Prisma 7 la corrige. Revisar al evaluar Prisma 8."
     }
   ]
 }
