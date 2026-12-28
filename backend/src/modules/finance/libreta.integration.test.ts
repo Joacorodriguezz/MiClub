@@ -12,11 +12,11 @@ import type { Permission } from '../memberships/permissions';
 import { createAccount, createCategory } from '../people/people.service';
 import { endEnrollment, enroll } from '../sports/enrollments.service';
 import { addEquivalence, confirmEquivalences, createDiscipline, createLeague, createSeason } from '../sports/sports.service';
-import { createBillingPeriod } from './billing-periods.service';
+import { createBillingPeriod, periodTotals } from './billing-periods.service';
 import { getAccountCollection, recordNotice, recordPromise } from './collection.service';
 import { issueDisciplineFees } from './discipline-billing.service';
 import { listDebtorFamilies } from './families.service';
-import { adjustCharge } from './fees.service';
+import { adjustCharge, createCharge } from './fees.service';
 import { getClubHome } from './home.service';
 import { getAccountStatement } from './ledger.service';
 import { getAccountLibreta, getPersonLibreta } from './libreta.service';
@@ -129,6 +129,25 @@ describe('libreta: cada estado, pagos que cruzan meses, reversión y día de pag
     for (const m of [6, 11]) expect(fut.months[m].state).toBe('NOT_ISSUED');
     expect(libreta.people[0]!.tira).toBe('PPADDDFFFFFF');
     expect(fut.totals).toMatchObject({ debtCents: 10_500n + 60_000n, paidCents: 49_500n + 0n + 0n });
+  });
+
+  it('una cuota de la cuenta entera, sin socio, aparece en su propia fila y en la miniatura', T, async () => {
+    const sola = await fam(c, w, 'Entera', [{ first: 'Ema', birth: '2014-06-01' }]);
+    expect((await c.as((tx) => getAccountLibreta(tx, c.orgId, sola.accountId, { year: 2026, today: TODAY }))).accountLine).toBeNull();
+    const period = await db.billingPeriod.findFirstOrThrow({ where: { organizationId: c.orgId, year: 2026, month: 5 } });
+    await db.charge.create({
+      data: {
+        organizationId: c.orgId, accountId: sola.accountId, billingPeriodId: period.id, type: 'FEE', concept: 'Cuota Mayo',
+        amountCents: 7_000n, dueDate: date('2026-05-10'), createdByUserId: c.userId,
+      },
+    });
+    const libreta = await c.as((tx) => getAccountLibreta(tx, c.orgId, sola.accountId, { year: 2026, today: TODAY }));
+    expect(libreta.accountLine!.months[4]).toMatchObject({ state: 'DUE', remainingCents: 7_000n, overdue: true });
+    expect(libreta.totals.debtCents).toBe(7_000n);
+    expect(libreta.people[0]!.totals.debtCents).toBe(0n);
+    const page = await c.as((tx) => listDebtorFamilies(tx, c.orgId, { search: 'entera' }, { today: TODAY }));
+    expect(page).toMatchObject({ total: 1, totalOverdueCents: 7_000n });
+    expect(page.families[0]!.accountTira![4]).toBe('D');
   });
 
   it('el reparto de un pago parcial es siempre el mismo: cuota social, después disciplinas por nombre', T, async () => {
@@ -360,10 +379,33 @@ describe('deudores por familia', () => {
     expect(later.families[0]!.promise).toMatchObject({ status: 'OVERDUE', amountCents: 5_000n });
   });
 
+  it('los totales por meses respetan los filtros, salen enteros aunque la página sea chica y suman el total', T, async () => {
+    const page = (filter: Parameters<typeof listDebtorFamilies>[2], today = TODAY) =>
+      c.as((tx) => listDebtorFamilies(tx, c.orgId, filter, { today }));
+    const all = await page({ limit: 2 });
+    expect(all.tabs!.byMonths).toEqual([{ months: 3, families: 8, overdueCents: all.totalOverdueCents }]);
+    expect(all.tabs!.all).toEqual({ families: 8, overdueCents: all.totalOverdueCents });
+    // Elegir una pestaña cambia la lista, no los totales de las otras.
+    const empty = await page({ minMonthsOwed: 1, maxMonthsOwed: 1 });
+    expect(empty.total).toBe(0);
+    expect(empty.tabs).toEqual(all.tabs);
+    // Los otros filtros sí los cambian.
+    expect((await page({ search: 'mayor' })).tabs!.all).toEqual({ families: 1, overdueCents: 126_000n });
+    // Quien solo debe un cargo suelto no debe ningún mes: tiene su grupo, para que la suma cierre.
+    const loose = await fam(c, w, 'Suelta', [{ first: 'Solo', birth: '2014-06-01' }]);
+    await db.charge.create({ data: { organizationId: c.orgId, accountId: loose.accountId, type: 'REGISTRATION', concept: 'Matrícula', amountCents: 700n, dueDate: date('2026-05-02') } });
+    const withLoose = await page({});
+    expect(withLoose.tabs!.byMonths[0]).toEqual({ months: 0, families: 1, overdueCents: 700n });
+    expect(withLoose.tabs!.all.families).toBe(9);
+    expect((await page({ maxMonthsOwed: 0 })).families.map((f) => f.name)).toEqual(['Familia Suelta']);
+    // Con cursor no se recalculan.
+    expect((await page({ limit: 2, cursor: all.nextCursor! })).tabs).toBeNull();
+  });
+
   it('el teléfono solo viaja si quien consulta puede verlo', T, async () => {
     const hidden = await c.as((tx) => listDebtorFamilies(tx, c.orgId, {}, { today: TODAY, includePhone: false }));
     expect(hidden.families.every((f) => f.phone === null)).toBe(true);
-    expect(hidden.families.filter((f) => f.hasPhone)).toHaveLength(7);
+    expect(hidden.families.filter((f) => f.hasPhone)).toHaveLength(8);
   });
 });
 
@@ -401,6 +443,55 @@ describe('inicio del club', () => {
     expect(home.disciplines).toEqual([]);
   });
 
+  it('la cuota del mes da lo mismo en Inicio que en Cuotas: cuenta por período, y los cargos sueltos van aparte', T, async () => {
+    const c = await club('Inicio Cuotas');
+    const w = await world(c);
+    const [a, b, d] = [
+      await fam(c, w, 'Una', [{ first: 'Uno', birth: '2014-06-01' }]), await fam(c, w, 'Dos', [{ first: 'Dos', birth: '2014-06-01' }]),
+      await fam(c, w, 'Tres', [{ first: 'Tres', birth: '2014-06-01' }]),
+    ];
+    // Mayo vence en junio y junio vence en julio: por vencimiento, junio mostraría los números de mayo.
+    const dueIn = (month: number, due: string) => c.as(async (tx) => (await createBillingPeriod(tx, c.orgId, { year: 2026, month, dueDate: date(due) })).id);
+    const may = await dueIn(5, '2026-06-05');
+    const june = await dueIn(6, '2026-07-05');
+    await issue(c, may);
+    await issue(c, june);
+    const loose = (accountId: string, amountCents: bigint, dueDate: string) =>
+      c.as((tx) => createCharge(tx, c.orgId, { accountId, type: 'EXTRAORDINARY', concept: 'Rifa', amountCents, dueDate: date(dueDate) }, c.userId));
+    await loose(b.accountId, 700n, '2026-06-20');
+    await loose(d.accountId, 90n, '2026-05-20');
+    await pay(c, a.accountId, 1_400n, '2026-05-15T15:00:00.000Z'); // mayo entero y 400 de junio, por adelantado
+    const cancelled = await db.charge.findFirstOrThrow({ where: { organizationId: c.orgId, accountId: d.accountId, billingPeriodId: june } });
+    await c.as((tx) => adjustCharge(tx, c.orgId, cancelled.id, { type: 'VOID', reason: 'Baja' }, c.userId));
+
+    const home = await c.as((tx) => getClubHome(tx, c.orgId, { today: TODAY }));
+    const totals = await c.as((tx) => periodTotals(tx, c.orgId));
+    const shown = (id: string) => { const t = totals.get(id)!; return [t.issuedCents, t.collectedCents, t.outstandingCents]; };
+    expect([home.progress.chargedCents, home.collection.collectedCents, home.collection.missingThisMonthCents]).toEqual(shown(june));
+    expect(shown(june)).toEqual([2_000n, 400n, 1_600n]);
+    expect(home.progress.percent).toBe(20);
+    // El mes anterior también va por período.
+    expect([home.progress.previousChargedCents, home.progress.previousCollectedCents]).toEqual(shown(may).slice(0, 2));
+    expect(home.socialFee.monthPercent).toBe(20);
+    // Nada se pierde: la rifa de junio figura aparte, y lo de mayo (dos cuotas y una rifa) es deuda anterior.
+    expect(home.collection).toMatchObject({ otherMissingThisMonthCents: 700n, missingPreviousMonthsCents: 2_090n });
+  });
+
+  it('la plata que entró en el mes va por fecha de pago en Argentina, de la cuota que sea, y sin lo revertido', T, async () => {
+    const c = await club('Inicio Entró');
+    const w = await world(c);
+    const f = await fam(c, w, 'Entró', [{ first: 'Uno', birth: '2014-06-01' }]);
+    await issue(c, await period(c, 5));
+    await issue(c, await period(c, 6));
+    await pay(c, f.accountId, 300n, '2026-06-01T02:59:00.000Z'); // todavía 31 de mayo en Argentina
+    await pay(c, f.accountId, 500n, '2026-06-01T03:01:00.000Z'); // ya es 1 de junio, y paga mayo
+    await pay(c, f.accountId, 70n, '2026-06-10T15:00:00.000Z');
+    const wrong = await db.payment.findFirstOrThrow({ where: { organizationId: c.orgId, amountCents: 70n } });
+    await db.paymentReversal.create({ data: { organizationId: c.orgId, paymentId: wrong.id, userId: c.userId, reason: 'Era de otra familia' } });
+    const home = await c.as((tx) => getClubHome(tx, c.orgId, { today: TODAY }));
+    expect(home.collection).toMatchObject({ receivedThisMonthCents: 500n, collectedCents: 0n });
+  });
+
   it('las disciplinas de peor a mejor y las categorías fuera de lo normal, con la regla escrita', T, async () => {
     const c = await club('Inicio Disc');
     const w = await world(c);
@@ -418,6 +509,25 @@ describe('inicio del club', () => {
     expect(home.disciplines[1]).toMatchObject({ overdueRatioBp: 0, debtorPeople: 0 });
     expect(home.outliers.map((o) => `${o.disciplineName} ${o.category}`)).toEqual(['Fútbol Novena']);
     expect(home.outlierRule).toContain('al menos 5 inscriptos');
+  });
+
+  it('las disciplinas, la cuota social y lo cobrado a la familia entera suman la deuda vencida del club', T, async () => {
+    const c = await club('Inicio Suma');
+    const w = await world(c);
+    const f = await fam(c, w, 'Suma', [{ first: 'Ana', birth: '2014-06-01' }, { first: 'Bruno', birth: '2012-06-01' }]);
+    await enrollIn(c, f.people[0]!.id, w.futbol, w.liga, '2026-05-01');
+    await issue(c, await period(c, 5));
+    await db.charge.create({
+      data: { organizationId: c.orgId, accountId: f.accountId, type: 'REGISTRATION', concept: 'Matrícula', amountCents: 7_000n, dueDate: date('2026-05-10') },
+    });
+    const home = await c.as((tx) => getClubHome(tx, c.orgId, { today: TODAY }));
+    const debtors = await c.as((tx) => listDebtorFamilies(tx, c.orgId, {}, { today: TODAY }));
+    expect(home.accountCharges).toMatchObject({ overdueCents: 7_000n, debtors: 1, monthPercent: null });
+    expect(home.socialFee.debtors).toBe(2);
+    expect(home.socialFee.overdueCents).toBeGreaterThan(0n);
+    expect(home.disciplines[0]!.overdueCents).toBeGreaterThan(0n);
+    const sum = home.disciplines.reduce((total, d) => total + d.overdueCents, 0n) + home.socialFee.overdueCents + home.accountCharges.overdueCents;
+    expect(sum).toBe(debtors.totalOverdueCents);
   });
 });
 
@@ -711,7 +821,7 @@ describe('aislamiento: el socio ve solo su familia y cada club solo lo suyo', ()
     expect((await api.get('/debtors/families?cursor=basura')).status).toBe(400);
     const home = await api.get('/home');
     expect(home.status, JSON.stringify(home.body)).toBe(200);
-    expect(Object.keys(home.body).sort()).toEqual(['collection', 'disciplines', 'month', 'outlierRule', 'outliers', 'progress', 'socialFee', 'tasks', 'today']);
+    expect(Object.keys(home.body).sort()).toEqual(['accountCharges', 'collection', 'disciplines', 'month', 'outlierRule', 'outliers', 'progress', 'socialFee', 'tasks', 'today']);
     // Un club ajeno no encuentra la cuenta.
     const other = apiAs(app, owner, b.orgId);
     expect((await other.get(`/accounts/${propia.accountId}/collection`)).status).toBeGreaterThanOrEqual(403);

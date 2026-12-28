@@ -61,6 +61,7 @@ export const ROUTE_MATRIX: Record<string, Access> = {
   'POST /charges/:chargeId/adjustments': ['payments.void', 'discounts.manage'],
   // Emitir cuotas
   'POST /billing-periods': 'billing.issue',
+  'GET /billing-periods/incomplete': 'billing.issue',
   'GET /billing-periods/:periodId/preview': 'billing.issue',
   'POST /billing-periods/:periodId/issue': 'billing.issue',
   'POST /accounts/:accountId/charges': 'billing.issue',
@@ -110,6 +111,8 @@ export const ROUTE_MATRIX: Record<string, Access> = {
   // Cualquiera del equipo
   'GET /organization': 'staff',
   'GET /access': 'staff',
+  'GET /cards/:code': 'staff',
+  'GET /transfer-details': 'staff',
   'GET /payment-methods/active': 'staff',
   // Solo el dueño
   'GET /members': 'owner',
@@ -121,6 +124,7 @@ export const ROUTE_MATRIX: Record<string, Access> = {
   'GET /members/invitations': 'owner',
   'GET /members/invitations/:id/link': 'owner',
   'DELETE /members/invitations/:id': 'owner',
+  'PUT /transfer-details': 'owner',
   'POST /mercado-pago/connect': 'owner',
   'POST /mercado-pago/callback': 'owner',
   'DELETE /mercado-pago': 'owner',

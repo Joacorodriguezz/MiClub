@@ -146,7 +146,7 @@ function seasonDates(year: number, input: { startsOn?: Date | null; endsOn?: Dat
   const defaults = defaultSeasonDates(year);
   const startsOn = input.startsOn ?? parseDateOnly(defaults.startsOn, 'startsOn');
   const endsOn = input.endsOn ?? parseDateOnly(defaults.endsOn, 'endsOn');
-  if (endsOn <= startsOn) throw badRequest('endsOn tiene que ser posterior a startsOn');
+  if (endsOn <= startsOn) throw badRequest('La fecha de fin tiene que ser posterior a la de inicio');
   return { startsOn, endsOn };
 }
 
@@ -213,7 +213,7 @@ const serializeEquivalence = (e: {
 }) => ({ id: e.id, name: e.name, birthYearFrom: e.birthYearFrom, birthYearTo: e.birthYearTo, status: e.status });
 
 function assertYears(input: { birthYearFrom: number; birthYearTo: number }) {
-  if (input.birthYearTo < input.birthYearFrom) throw badRequest('birthYearTo no puede ser anterior a birthYearFrom');
+  if (input.birthYearTo < input.birthYearFrom) throw badRequest('El año de nacimiento «hasta» no puede ser anterior al «desde»');
 }
 
 function assertNoOverlap(rows: NewEquivalence[]) {

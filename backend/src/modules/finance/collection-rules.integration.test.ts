@@ -111,7 +111,7 @@ describe('recargo por mora', () => {
     await run(c, '2099-03-01');
     const [only, ...rest] = await fees(accountId);
     expect(rest).toEqual([]);
-    expect(only).toMatchObject({ sourceChargeId: feeId, amountCents: 600n, concept: 'Recargo por mora · Cuota 1/2099' });
+    expect(only).toMatchObject({ sourceChargeId: feeId, amountCents: 600n, concept: 'Recargo por mora: Cuota 1/2099' });
     expect(only!.dueDate).toEqual(date('2099-01-15'));
     expect((await db.charge.findUniqueOrThrow({ where: { id: feeId } })).amountCents).toBe(10_000n);
     expect((await statement(c, accountId, '2099-01-16')).totals.debtCents).toBe(6_600n);
@@ -141,7 +141,7 @@ describe('recargo por mora', () => {
     await rules(late, percent(1000, 1), '2099-01-11'); // ya estaba vencida
     await fee(late, accountId, 2); // vence 10/02
     await run(late, '2099-02-20');
-    expect((await fees(accountId)).map((f) => f.concept)).toEqual(['Recargo por mora · Cuota 2/2099']);
+    expect((await fees(accountId)).map((f) => f.concept)).toEqual(['Recargo por mora: Cuota 2/2099']);
     expect((await rules(late, percent(2000, 1), '2099-05-01')).lateFee.enabledOn).toBe('2099-01-11');
     await rules(late, { lateFee: { enabled: false } }, '2099-03-01');
     await fee(late, accountId, 3); // vence 10/03, con la regla apagada
@@ -292,7 +292,7 @@ describe('recargos: orden de pago, libreta, deudores, inicio y revisión', () =>
       collectedCents: 0n, missingThisMonthCents: 0n, missingPreviousMonthsCents: 1_000n, lateFeesMissingThisMonthCents: 0n,
     });
     expect((await own.as((tx) => getClubHome(tx, own.orgId, { today: '2099-01-25' }))).collection)
-      .toMatchObject({ collectedCents: 10_000n, lateFeesMissingThisMonthCents: 1_000n, missingThisMonthCents: 0n });
+      .toMatchObject({ collectedCents: 10_000n, lateFeesMissingThisMonthCents: 1_000n, missingThisMonthCents: 0n, otherMissingThisMonthCents: 0n });
 
     // Cuota por cuenta: el recargo va con su cuota en «De la cuenta», en su mes.
     const libreta = await own.as((tx) => getAccountLibreta(tx, own.orgId, accountId, { year: 2099, today: '2099-02-12' }));
@@ -304,6 +304,29 @@ describe('recargos: orden de pago, libreta, deudores, inicio y revisión', () =>
     expect(libreta.otherYears.debtCents).toBe(0n);
     expect(libreta.totals.debtCents).toBe(1_000n);
     expect((await own.as((tx) => getPersonLibreta(tx, own.orgId, personId, { year: 2099, today: '2099-02-12' }))).totals.debtCents).toBe(0n);
+  });
+
+  it('el recargo de la cuota de un integrante es del integrante, no de «la cuenta», y sigue el período aunque venza en otro mes', T, async () => {
+    const own = await club('Recargo por integrante');
+    await rules(own, percent(1000));
+    const { accountId, personId } = await member(own, 'Propio');
+    // La cuota de enero vence en febrero.
+    const period = await own.as((tx) => createBillingPeriod(tx, own.orgId, { year: 2099, month: 1, dueDate: date('2099-02-05') }));
+    await own.as((tx) => issueDisciplineFees(tx, own.orgId, period.id, null, own.userId));
+    await run(own, '2099-02-20');
+    expect(await fees(accountId)).toMatchObject([{ personId, amountCents: 3_100n }]);
+
+    const [family] = (await own.as((tx) => listDebtorFamilies(tx, own.orgId, {}, { today: '2099-02-20' }))).families;
+    expect(family).toMatchObject({ accountTira: null, monthsOwed: 1 });
+    const libreta = await own.as((tx) => getAccountLibreta(tx, own.orgId, accountId, { year: 2099, today: '2099-02-20' }));
+    expect(libreta.accountLine).toBeNull();
+    expect(libreta.people[0]!.lines[0]!.months[0]).toMatchObject({ remainingCents: 31_000n, lateFee: { remainingCents: 3_100n } });
+    // Los dos números de Inicio son del período de la cuota: en enero están los dos y en febrero ninguno.
+    const collection = async (today: string) => (await own.as((tx) => getClubHome(tx, own.orgId, { today }))).collection;
+    expect(await collection('2099-01-25')).toMatchObject({ missingThisMonthCents: 31_000n, lateFeesMissingThisMonthCents: 3_100n, otherMissingThisMonthCents: 0n });
+    expect(await collection('2099-02-20')).toMatchObject({
+      missingThisMonthCents: 0n, lateFeesMissingThisMonthCents: 0n, otherMissingThisMonthCents: 0n, missingPreviousMonthsCents: 34_100n,
+    });
   });
 
   it('transferencia identificada tarde: queda a revisar y, anulada ya pagada, la plata va a la próxima cuota', T, async () => {

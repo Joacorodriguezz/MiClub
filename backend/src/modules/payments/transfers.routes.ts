@@ -22,7 +22,10 @@ export function createTransfersRouter(services: Services | undefined, auth?: Ses
   const router = Router();
   router.get(
     '/transfers',
-    tenantRoute(auth, 'transfers.reconcile', async ({ organizationId, run }) => ({ transfers: await run((tx) => listTransfers(tx, organizationId)) })),
+    tenantRoute(auth, 'transfers.reconcile', async ({ organizationId, run, can }) => {
+      const contact = await can('members.view');
+      return { transfers: await run((tx) => listTransfers(tx, organizationId, { contact })) };
+    }),
   );
   router.post(
     '/transfers',

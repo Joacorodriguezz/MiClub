@@ -5,7 +5,7 @@ import { CloseIcon } from './icons';
  * Ventana sobre la pantalla. Usa <dialog>: el navegador encierra el foco, cierra con Escape y
  * devuelve el foco al botón que la abrió. Tocar afuera no la cierra, para no perder lo escrito.
  */
-export function Dialog({ title, small, onClose, children }: { title: string; small?: boolean; onClose: () => void; children: ReactNode }) {
+export function Dialog({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);
   const id = useId();
   useLayoutEffect(() => {
@@ -18,7 +18,7 @@ export function Dialog({ title, small, onClose, children }: { title: string; sma
     return () => dialog.close();
   }, []);
   return (
-    <dialog ref={ref} className={small ? 'small' : undefined} aria-labelledby={id}
+    <dialog ref={ref} aria-labelledby={id}
       onCancel={(event) => { event.preventDefault(); onClose(); }}
       onClose={(event) => { if (event.currentTarget.isConnected && !event.currentTarget.open) onClose(); }}>
       <header className="dialog-head">
@@ -39,7 +39,7 @@ export function Confirm({ label, title, question, disabled, onConfirm }: {
     <>
       <button type="button" className="link" disabled={disabled} onClick={() => setAsking(true)}>{label}</button>
       {asking && (
-        <Dialog small title={title} onClose={() => setAsking(false)}>
+        <Dialog title={title} onClose={() => setAsking(false)}>
           <p>{question}</p>
           <div className="dialog-actions">
             <button type="button" className="secondary" onClick={() => setAsking(false)}>Cancelar</button>

@@ -12,6 +12,8 @@ interface AccessValue {
   can: (needed: string | readonly string[]) => boolean;
   /** Nombre del permiso para decirlo en una frase. */
   label: (permission: string) => string;
+  /** Transferencias sin identificar, para el menú. */
+  pendingTransfers: number;
 }
 
 const AccessContext = createContext<AccessValue | null>(null);
@@ -34,6 +36,7 @@ export function AccessProvider({ children }: { children: ReactNode }) {
       permissions,
       can: (needed) => canDo(permissions, needed),
       label: (permission) => data.labels[permission] ?? permission,
+      pendingTransfers: data.pendingTransfers ?? 0,
     };
   }, [data]);
   if (!value) {

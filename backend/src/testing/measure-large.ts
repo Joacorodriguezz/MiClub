@@ -3,8 +3,10 @@ import { createPrismaClient } from '../infrastructure/database/prismaClient';
 import { withTenant } from '../infrastructure/database/tenant';
 import { createRuntimeClient } from '../infrastructure/database/runtimeClient';
 import { disciplineSummary, listDebtors } from '../modules/finance/debtors.service';
+import { planDisciplineFees } from '../modules/finance/discipline-billing.service';
 import { listDebtorFamilies } from '../modules/finance/families.service';
 import { getClubHome } from '../modules/finance/home.service';
+import { listIncompletePeriods } from '../modules/finance/incomplete-periods';
 import { getAccountLibreta, getPersonLibreta } from '../modules/finance/libreta.service';
 import { seedLargeClub } from '../seed/large';
 import { deleteOrganizations } from './helpers';
@@ -12,6 +14,7 @@ import { deleteOrganizations } from './helpers';
 /**
  * Mide la emisión y la consulta de deudores con volumen: `npm run measure:large -- 1800 5000`.
  * Crea un club descartable por cada tamaño, lo carga con el seed grande y lo borra al final.
+ * MEASURE_MONTHS cambia cuántos meses se emiten (4 si no se dice).
  * Necesita DATABASE_URL (dueño de las tablas, para crear y borrar) y RUNTIME_DATABASE_URL.
  */
 async function main(): Promise<void> {
@@ -26,7 +29,7 @@ async function main(): Promise<void> {
       await admin.organizationMembership.create({ data: { organizationId: org.id, userId: user.id, role: 'OWNER' } });
       try {
         const started = Date.now();
-        const seeded = await seedLargeClub(runtime, org.id, user.id, { members, today, analyze: process.env.NO_ANALYZE !== '1' });
+        const seeded = await seedLargeClub(runtime, org.id, user.id, { members, today, months: Number(process.env.MEASURE_MONTHS ?? 4), analyze: process.env.NO_ANALYZE !== '1' });
         console.log(`\n== ${members} socios (${seeded.accounts} cuentas, ${seeded.enrollments} inscripciones, ${seeded.charges} cargos) — seed ${Date.now() - started} ms`);
         console.log(`emisión por período (ms): ${seeded.issueMs.join(', ')}`);
         // Después de una carga masiva el planificador no tiene estadísticas hasta que corre el autovacuum
@@ -64,6 +67,19 @@ async function main(): Promise<void> {
         const first = fam.families[0]!;
         await time('libreta de una familia', () => run((tx) => getAccountLibreta(tx, org.id, first.accountId, { year: 2026, today })));
         await time('libreta de un socio', () => run((tx) => getPersonLibreta(tx, org.id, first.members[0]!.personId, { year: 2026, today })));
+        // Referencia: el resumen de emisión de cada mes, uno por uno (así se calculaba antes de juntar las lecturas).
+        const issued = await run((tx) => tx.billingPeriod.findMany({ where: { organizationId: org.id, status: 'ISSUED' }, orderBy: [{ year: 'desc' }, { month: 'desc' }], take: 12 }));
+        const oneByOne = await time('meses incompletos, mes por mes (referencia)', () => run(async (tx) => {
+          const list: { id: string; missingCount: number }[] = [];
+          for (const { id } of issued) {
+            const plan = await planDisciplineFees(tx, org.id, id);
+            if (plan.items.length > 0 || plan.categoriesWithoutPrice.length > 0) list.push({ id, missingCount: plan.items.length });
+          }
+          return list;
+        }));
+        const incomplete = await time(`meses incompletos (${issued.length} meses emitidos)`, () => run((tx) => listIncompletePeriods(tx, org.id)));
+        if (JSON.stringify(incomplete) !== JSON.stringify(oneByOne)) throw new Error('Los meses incompletos no coinciden con el resumen de cada mes');
+        console.log(`  meses con cuotas por emitir: ${incomplete.length}`);
         await time('inicio del club', () => run((tx) => getClubHome(tx, org.id, { today })));
       } finally {
         await deleteOrganizations(admin, [org.id]);

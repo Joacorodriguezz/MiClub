@@ -11,11 +11,12 @@ import { centsToNumber, parseAmountCents } from '../../shared/utils/money';
 import { advanceList } from '../../shared/validation/advance';
 import { parseWith, text } from '../../shared/validation/body';
 import { parseUuid } from '../../shared/validation/ids';
-import { listAdvances } from '../finance/advances';
 import { advanceOptions, listPaymentReviews, releaseAdvance, resolvePaymentReview } from '../finance/advances.service';
 import { requireAccount } from '../people/people.service';
+import { fieldError } from '../../shared/validation/labels';
 import { providerOf } from './entry';
-import { receiptCredit, receiptLines } from './receipt';
+import { receiptLines } from './receipt';
+import { freeCredit, priceFreezeBonuses, receiptExtras } from './receipt-extras';
 import { type NewManualPayment, recordManualPayment, reverseManualPayment } from './payments.service';
 
 const reasonBody = z.object({ reason: text(1000) });
@@ -27,7 +28,7 @@ const ISO_WITH_OFFSET = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\
 function optionalText(value: unknown, field: string, max: number): string | null {
   if (value === undefined || value === null || value === '') return null;
   if (typeof value !== 'string' || value.length > max) {
-    throw badRequest(`${field} tiene que ser un texto de hasta ${max} caracteres`);
+    throw badRequest(fieldError(field, `hasta ${max} caracteres`));
   }
   return value.trim() || null;
 }
@@ -35,17 +36,17 @@ function optionalText(value: unknown, field: string, max: number): string | null
 function parseManualPayment(accountId: string, raw: Record<string, unknown>): NewManualPayment {
   const method = raw.method;
   if (typeof method !== 'string' || !(MANUAL_METHODS as readonly string[]).includes(method)) {
-    throw badRequest(`method tiene que ser uno de: ${MANUAL_METHODS.join(', ')}`);
+    throw badRequest('Medio de pago: elegí una de las opciones');
   }
 
   let paidAt: Date | null = null;
   if (raw.paidAt !== undefined) {
     if (typeof raw.paidAt !== 'string' || !ISO_WITH_OFFSET.test(raw.paidAt)) {
-      throw badRequest('paidAt tiene que ser una fecha y hora ISO 8601 con zona horaria');
+      throw badRequest('Fecha del pago: no es una fecha válida');
     }
     paidAt = new Date(raw.paidAt);
     if (Number.isNaN(paidAt.getTime())) {
-      throw badRequest('paidAt no es una fecha válida');
+      throw badRequest('Fecha del pago: no es una fecha válida');
     }
   }
 
@@ -179,27 +180,15 @@ export function createPaymentsRouter(auth?: SessionAuth): Router {
         });
         if (!payment) throw notFound('Pago inexistente');
         const applied = receiptLines(payment.allocations);
-        // Lo reservado para cuotas adelantadas no está «a favor»: tiene mes.
-        const advances = await listAdvances(tx, organizationId, { paymentId: id });
-        const reserved = advances.map((a) => ({ amountCents: a.heldCents }));
-        const refundedCents = payment.refunds.reduce((acc, r) => acc + r.amountCents, 0n);
-        const credit = receiptCredit(payment, [...applied, ...reserved, { amountCents: payment.reversal ? 0n : refundedCents }]);
-        // Lo que este pago adelantado dejó sin cobrar por respetar el precio.
-        const freezes = await tx.chargeAdjustment.groupBy({
-          by: ['chargeId'], where: { organizationId, advance: { paymentId: id } }, _sum: { amountCents: true },
-        });
-        const concepts = new Map((await tx.charge.findMany({
-          where: { organizationId, id: { in: freezes.map((f) => f.chargeId) } }, select: { id: true, concept: true },
-        })).map((c) => [c.id, c.concept]));
-        const bonuses = freezes.filter((f) => (f._sum.amountCents ?? 0n) > 0n).map((f) => ({
-          chargeId: f.chargeId, concept: concepts.get(f.chargeId)!, reason: 'Precio congelado por pago adelantado',
-          amountCents: f._sum.amountCents!,
-        }));
+        const extras = await receiptExtras(tx, organizationId, id);
+        const { advances, refundedCents } = extras;
+        const creditCents = freeCredit(payment, applied, extras);
+        const bonuses = await priceFreezeBonuses(tx, organizationId, id);
         return {
           id, bonuses, organizationName: payment.organization.name, accountId: payment.accountId, accountName: payment.account.name,
           amountCents: payment.amountCents, method: payment.method, ...providerOf(payment), paidAt: payment.paidAt,
           externalReference: payment.externalReference, reversal: payment.reversal,
-          applied, advances, refundedCents, creditCents: credit > 0n ? credit : 0n,
+          applied, advances, refundedCents, creditCents,
         };
       });
     }),

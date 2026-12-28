@@ -118,7 +118,7 @@ describe('club y permisos', () => {
     expect((await ok(apiAs(app, owner).get('/me/organizations'))).organizations).toEqual([]);
     orgA = (await ok(apiAs(app, owner).post('/organizations', { name: 'Club Atlético Á', color: '#123f8c' }), 201)).id;
     orgB = (await ok(apiAs(app, other).post('/organizations', { name: 'Club B' }), 201)).id;
-    expect((await ok(apiAs(app, owner).get('/me/organizations'))).organizations).toEqual([{ id: orgA, name: 'Club Atlético Á', role: 'OWNER', color: '#123f8c' }]);
+    expect((await ok(apiAs(app, owner).get('/me/organizations'))).organizations).toEqual([{ id: orgA, name: 'Club Atlético Á', role: 'OWNER', color: '#123f8c', secondaryColor: null }]);
     club = apiAs(app, owner, orgA);
   });
 
@@ -144,6 +144,10 @@ describe('club y permisos', () => {
     await ok(asAdmin.patch('/organization', { color: '#c8102e' }), 403);
     await ok(club.patch('/organization', { color: 'red' }), 400);
     expect(await ok(club.patch('/organization', { color: '#C8102E' }))).toMatchObject({ color: '#c8102e', dueDay: 15 });
+    // El segundo color es opcional: se guarda, se valida y se puede quitar.
+    await ok(club.patch('/organization', { secondaryColor: 'azul' }), 400);
+    expect(await ok(club.patch('/organization', { secondaryColor: '#FFD200' }))).toMatchObject({ color: '#c8102e', secondaryColor: '#ffd200' });
+    expect(await ok(club.patch('/organization', { secondaryColor: null }))).toMatchObject({ secondaryColor: null });
     const mine = (await ok(club.get('/me/organizations'))).organizations;
     expect(mine.find((o: { id: string }) => o.id === orgA).color).toBe('#c8102e');
     expect((await db.organization.findUniqueOrThrow({ where: { id: orgB } })).color).toBeNull();
@@ -257,7 +261,10 @@ describe('importación, padrón y emisión', () => {
 
   it('busca sin acentos por socio, filtra morosos y exporta', async () => {
     const found = await ok(club.get('/accounts?search=gomez%20tomas'));
-    expect(found).toMatchObject({ total: 1, accounts: [{ name: 'Familia Pérez', debtCents: 1_600_000, peopleCount: 2 }] });
+    expect(found).toMatchObject({ total: 1, accounts: [{ name: 'Familia Pérez', debtCents: 1_600_000, peopleCount: 2, peopleNames: expect.stringMatching(/, /) }] });
+    // Cada socio con su DNI, o null si falta cargarlo.
+    expect(found.accounts[0].people).toHaveLength(2);
+    for (const p of found.accounts[0].people) expect(p).toEqual({ firstName: expect.any(String), dni: p.dni === null ? null : expect.stringMatching(/^\d+$/) });
     expect((await ok(club.get('/accounts?status=IN_ARREARS&limit=5'))).total).toBe(453);
     const csv = await club.get('/accounts/export.csv?search=perez%20marta');
     expect(csv.text).toContain('Familia Pérez;221 555-1234;;2;16000,00');
@@ -278,6 +285,18 @@ describe('importación, padrón y emisión', () => {
     expect(after.people[0]).toMatchObject({ status: 'INACTIVE', firstName: 'Rita' });
     const { entries } = await ok(club.get('/audit-logs'));
     expect(entries[0]).toMatchObject({ entity: 'person', action: 'update', by: owner.email, before: { status: 'ACTIVE' }, after: { status: 'INACTIVE' } });
+
+    // De a tramos: ninguna entrada se repite ni se pierde.
+    const seen: string[] = [];
+    let cursor: string | null = null;
+    do {
+      const page: { entries: { id: string }[]; nextCursor: string | null } = await ok(club.get(`/audit-logs?limit=2${cursor ? `&cursor=${cursor}` : ''}`));
+      expect(page.entries.length).toBeLessThanOrEqual(2);
+      seen.push(...page.entries.map((e) => e.id));
+      cursor = page.nextCursor;
+    } while (cursor && seen.length < entries.length);
+    expect(seen.slice(0, entries.length)).toEqual(entries.map((e: { id: string }) => e.id).slice(0, seen.length));
+    await ok(club.get('/audit-logs?cursor=basura'), 400);
   });
 });
 
@@ -374,6 +393,10 @@ describe('Mercado Pago', () => {
     await runJobs();
     // Se acreditó aunque quede deuda. Un pago ajeno a esta cuenta no se informa.
     expect(await status(intentId)).toBe('PAID');
+    // Con el recibo de ese pago, sin datos personales.
+    const { receipt } = await ok(request(app).get(`/api/v1/public/pay/${token}`).query({ pago: intentId }));
+    expect(receipt).toMatchObject({ amountCents: 1_000_000, method: 'MERCADO_PAGO', externalReference: 'mp:1001', reversal: null });
+    expect(receipt.applied.length).toBeGreaterThan(0);
     const stranger = await db.account.findFirstOrThrow({ where: { organizationId: orgA, id: { not: accountId } } });
     const foreign = await db.paymentIntent.create({
       data: { organizationId: orgA, accountId: stranger.id, chargeIds: [], amountCents: 100n, expiresAt: new Date(Date.now() + 3600_000) },
@@ -429,6 +452,8 @@ describe('conciliación de transferencias', () => {
     const transfer = await add('TRANSF DE RUIZ', 'T1');
     expect(transfer.suggestion).toMatchObject({ source: 'ai', confidence: 'high' });
     const { accountId } = transfer.suggestion;
+    // Con los nombres de pila, para distinguir dos familias con el mismo apellido.
+    expect(transfer.suggestion.candidates[0].members.length).toBeGreaterThan(0);
     // Sugerir no mueve plata.
     expect(await db.payment.count({ where: { organizationId: orgA, method: 'TRANSFER' } })).toBe(0);
     await ok(club.post(`/transfers/${transfer.id}/confirm`, { accountId }));
@@ -546,6 +571,7 @@ describe('aislamiento de todas las tablas', () => {
       data: { organizationId: orgA, personId: person.id, valueType: 'PERCENT', percentBp: 5000, validFrom: new Date('2026-01-01'), reason: 'Beca de prueba', createdByUserId: owner.id },
     });
     await db.billingSettings.create({ data: { organizationId: orgA, stackDiscounts: false, updatedByUserId: owner.id } });
+    await db.transferDetails.create({ data: { organizationId: orgA, alias: 'aislamiento.club', holder: 'Club A', updatedByUserId: owner.id } });
     await db.collectionRules.create({ data: { organizationId: orgA, updatedByUserId: owner.id } });
     // Adelantos de cuotas y revisiones de pagos: un caso por tabla nueva.
     const paid = await db.payment.findFirstOrThrow({ where: { organizationId: orgA } });

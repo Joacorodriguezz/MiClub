@@ -8,6 +8,7 @@ import { recordManualPayment, reverseManualPayment } from '../payments/payments.
 import { disciplineSummary } from './debtors.service';
 import { listDebtorFamilies } from './families.service';
 import { adjustCharge, createCharge } from './fees.service';
+import { periodTotals } from './billing-periods.service';
 import { getClubHome } from './home.service';
 import { getAccountStatement } from './ledger.service';
 import { getAccountLibreta } from './libreta.service';
@@ -165,8 +166,11 @@ describe('los números cierran sobre todo el seed', () => {
 
     // Inicio del club: lo que falta de este mes y de los anteriores es toda la deuda (nada vence después de diciembre).
     const home = await as((tx) => getClubHome(tx, org.id, { today: TODAY }));
-    expect(home.collection.missingThisMonthCents + home.collection.missingPreviousMonthsCents).toBe(total((t) => t.debt));
+    expect(home.collection.missingThisMonthCents + home.collection.otherMissingThisMonthCents + home.collection.missingPreviousMonthsCents).toBe(total((t) => t.debt));
     expect(home.collection.missingPreviousMonthsCents).toBe(total((t) => t.overdue) - (await overdueDecember(org.id)));
+    const december = await db.billingPeriod.findFirstOrThrow({ where: { organizationId: org.id, year: 2026, month: 12 } });
+    const shown = (await as((tx) => periodTotals(tx, org.id))).get(december.id)!;
+    expect([home.collection.collectedCents, home.collection.missingThisMonthCents]).toEqual([shown.collectedCents, shown.outstandingCents]);
     expect(home.tasks.debtorFamilies).toBe(families.length);
     expect(home.disciplines.reduce((acc, d) => acc + d.overdueCents, 0n) + home.socialFee.overdueCents).toBe(total((t) => t.person_overdue));
   });

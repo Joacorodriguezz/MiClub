@@ -10,11 +10,13 @@ import { accountsWithCredit } from './balances.service';
 import {
   applyPriceFreeze, cutoffOf, freezeCents, frozenAdvances, frozenSlot, type PriceCutoffs, priceAsOf, type PriceRow,
 } from './price-freeze';
-import { billsInMonth, isEnrolledIn, monthBounds } from './billing-months';
+import { monthBounds } from './billing-months';
 import { type AppliedDiscount, type BillLine, computeDiscounts, type DiscountValue } from './discounts';
 import { getJoinProration } from './collection-rules.service';
+import { feeEnrollments, feePeople, feePrices } from './fee-sources';
+import { feeKey, freshDisciplineFees, type PriceFor } from './fresh-fees';
 import { allocateOpenBalances } from './ledger.service';
-import { chargeForJoin, type ProrationDetail, prorationLabel } from './proration';
+import { type ProrationDetail, prorationLabel } from './proration';
 
 /**
  * Emisión de un período con disciplinas (doc 02). Por cada socio activo:
@@ -129,37 +131,17 @@ export async function planDisciplineFees(
     : target;
   if (!period) throw notFound('Período inexistente');
   const periodId = period.id ?? '00000000-0000-0000-0000-000000000000';
-  const onlyAccount = typeof target === 'string' ? {} : { accountId: target.accountId };
+  const accountId = typeof target === 'string' ? undefined : target.accountId;
+  const onlyAccount = accountId ? { accountId } : {};
   const dueDate = formatDateOnly(period.dueDate);
   const { first, last } = monthBounds(period.year, period.month);
   const firstDate = new Date(`${first}T00:00:00.000Z`);
   const lastDate = new Date(`${last}T00:00:00.000Z`);
 
-  const [people, joinedLaterCount, enrollments, prices, existing, scholarships, rules, settings] = await Promise.all([
-    tx.person.findMany({
-      where: { organizationId, ...onlyAccount, status: 'ACTIVE', joinedOn: { lte: lastDate }, account: { deletedAt: null } },
-      select: {
-        id: true, accountId: true, firstName: true, lastName: true, categoryId: true, birthDate: true, joinedOn: true,
-        account: { select: { name: true } }, category: { select: { name: true } },
-      },
-    }),
-    tx.person.count({
-      where: { organizationId, status: 'ACTIVE', joinedOn: { gt: lastDate }, account: { deletedAt: null } },
-    }),
-    tx.enrollment.findMany({
-      where: {
-        organizationId, startedOn: { lte: lastDate }, OR: [{ endedOn: null }, { endedOn: { gte: firstDate } }],
-        ...(typeof target === 'string' ? {} : { person: { accountId: target.accountId } }),
-      },
-      select: { id: true, personId: true, disciplineId: true, startedOn: true, endedOn: true, discipline: { select: { name: true } } },
-    }),
-    // El precio vigente al vencimiento; si todavía no regía, el primero cargado (igual que la emisión por cuenta).
-    tx.$queryRaw<{ discipline_id: string | null; category_id: string; amount_cents: bigint; billing_months: number[] | null }[]>`
-      SELECT DISTINCT ON (discipline_id, category_id) discipline_id, category_id, amount_cents, billing_months
-      FROM category_prices WHERE organization_id = ${organizationId}::uuid
-      ORDER BY discipline_id, category_id, (valid_from <= ${dueDate}::date) DESC,
-               CASE WHEN valid_from <= ${dueDate}::date THEN valid_from END DESC,
-               valid_from ASC, created_at DESC`,
+  const [people, enrollments, prices, existing, scholarships, rules, settings] = await Promise.all([
+    feePeople(tx, organizationId, accountId),
+    feeEnrollments(tx, organizationId, first, last, accountId),
+    feePrices(tx, organizationId, dueDate),
     tx.charge.findMany({
       where: { organizationId, ...onlyAccount, billingPeriodId: periodId, type: 'FEE' },
       select: {
@@ -173,118 +155,44 @@ export async function planDisciplineFees(
     tx.discountRule.findMany({ where: { organizationId, active: true } }),
     tx.billingSettings.findUnique({ where: { organizationId } }),
   ]);
-
   const rule = await getJoinProration(tx, organizationId);
 
-  // Una cuenta que ya tiene su cuota emitida por cuenta (antes de cargar disciplinas) está cobrada: no se le suma otra.
-  const billedByAccount = new Set(existing.filter((c) => c.personId === null).map((c) => c.accountId));
-
-  const priceOf = new Map(
-    prices.map((p) => [`${p.discipline_id ?? ''}|${p.category_id}`, { cents: p.amount_cents, months: p.billing_months }]),
-  );
-  const personById = new Map(people.map((p) => [p.id, p]));
+  const birthOf = new Map(people.filter((p) => p.joinedOn <= last).map((p) => [p.id, p.birthDate]));
+  const startOf = new Map(enrollments.map((e) => [e.id, e.startedOn]));
   const history = cutoffs.size === 0 ? [] : await priceHistory(tx, organizationId);
-  /** El precio de la lista de hoy, o el que regía cuando se adelantó esa cuota. */
-  const listPrice = (personId: string, categoryId: string, disciplineId: string | null) => {
-    const current = priceOf.get(`${disciplineId ?? ''}|${categoryId}`);
-    const cutoff = cutoffs.get(slotKey({ year: period.year, month: period.month, personId, disciplineId }));
+  /** Si esa cuota se adelantó con precio congelado, la lista que regía entonces. */
+  const priceFor: PriceFor = (person, disciplineId, current) => {
+    const cutoff = cutoffs.get(slotKey({ year: period.year, month: period.month, personId: person.id, disciplineId }));
     if (!cutoff) return current;
-    const rows = history.filter((r) => r.category_id === categoryId && r.discipline_id === disciplineId);
+    const rows = history.filter((r) => r.category_id === person.categoryId && r.discipline_id === disciplineId);
     const old = priceAsOf(rows, cutoff.at, cutoff.dueDate ?? dueDate);
-    return old ? { cents: old.amount_cents, months: old.billing_months } : current;
+    return old ? { disciplineId, categoryId: person.categoryId, cents: old.amount_cents, months: old.billing_months } : current;
   };
-  const startOf = new Map(enrollments.map((e) => [e.id, formatDateOnly(e.startedOn)]));
-  const birthOf = (personId: string) => { const b = personById.get(personId)?.birthDate; return b ? formatDateOnly(b) : null; };
 
   // Lo que ya está emitido cuenta para decidir quién es "segunda disciplina" o "hermano", con su monto real.
-  const issuedKeys = new Set<string>();
   const lines: BillLine[] = [];
   for (const c of existing) {
-    if (c.personId === null) continue;
-    const key = c.enrollmentId ? `e:${c.enrollmentId}` : `s:${c.personId}`;
-    issuedKeys.add(key);
     // Una cuota anulada no cuenta para el descuento por hermano ni por dos disciplinas: no es una cuota que se cobre.
-    if (c.adjustments.length > 0) continue;
+    if (c.personId === null || c.adjustments.length > 0) continue;
     lines.push({
-      key, accountId: c.accountId, personId: c.personId!, disciplineId: c.disciplineId, enrollmentId: c.enrollmentId,
-      baseCents: c.amountCents, birthDate: birthOf(c.personId!), startedOn: c.enrollmentId ? (startOf.get(c.enrollmentId) ?? null) : null,
+      key: feeKey(c), accountId: c.accountId, personId: c.personId, disciplineId: c.disciplineId, enrollmentId: c.enrollmentId,
+      baseCents: c.amountCents, birthDate: birthOf.get(c.personId) ?? null, startedOn: c.enrollmentId ? (startOf.get(c.enrollmentId) ?? null) : null,
     });
   }
 
-  const missing = new Set<string>();
-  let exemptCount = 0;
-  let deferredCount = 0;
-  const fresh: DisciplineFeeItem[] = [];
   const label = monthLabel(period);
-  const consider = (
-    person: NonNullable<ReturnType<typeof personById.get>>,
-    key: string,
-    price: { cents: bigint; months: number[] | null } | undefined,
-    missingLabel: string,
-    describe: { disciplineId: string | null; disciplineName: string | null; enrollmentId: string | null },
-    startedOn: string,
-  ) => {
-    if (issuedKeys.has(key) || billedByAccount.has(person.accountId)) return;
-    if (!price) {
-      missing.add(missingLabel);
-      return;
-    }
-    if (!billsInMonth(price.months, period.month)) return;
-    const join = chargeForJoin(rule, price.cents, startedOn, period.year, period.month);
-    if (join.deferred) {
-      // Una disciplina o un tipo de socio gratuito sigue siendo exento, no «desde el mes siguiente».
-      if (price.cents === 0n) exemptCount += 1;
-      else deferredCount += 1;
-      return;
-    }
-    if (join.cents === 0n) {
-      exemptCount += 1;
-      return;
-    }
-    fresh.push({
-      key, accountId: person.accountId, accountName: person.account.name, personId: person.id,
-      personName: `${person.lastName}, ${person.firstName}`, ...describe,
-      concept: `${describe.disciplineName ?? 'Cuota social'} ${label} (${person.firstName}${join.proration ? `, ${prorationLabel(join.proration)}` : ''})`,
-      amountCents: join.cents, discounts: [], discountCents: 0n, netCents: join.cents, proration: join.proration,
-    });
-  };
-
-  for (const person of people) {
-    consider(person, `s:${person.id}`, listPrice(person.id, person.categoryId, null), person.category.name, {
-      disciplineId: null, disciplineName: null, enrollmentId: null,
-    }, formatDateOnly(person.joinedOn));
-  }
-  // Una persona paga UNA cuota por disciplina y mes. Si se dio de baja y volvió a inscribirse en la misma
-  // disciplina dentro del mes, hay dos inscripciones vigentes ese mes (el índice único es por inscripción):
-  // se cobra una sola, la más reciente, y ninguna si el mes ya se emitió con la anterior.
-  const billedPersonDiscipline = new Set(
-    existing.filter((c) => c.enrollmentId && c.disciplineId).map((c) => `${c.personId}|${c.disciplineId}`),
-  );
-  // Quien se dio de baja y volvió en el mismo mes no es un alta nueva: cuenta el inicio más viejo de ese mes.
-  const firstStartOf = new Map<string, string>();
-  for (const e of enrollments) {
-    const slot = `${e.personId}|${e.disciplineId}`;
-    const startedOn = formatDateOnly(e.startedOn);
-    const current = firstStartOf.get(slot);
-    if (!current || startedOn < current) firstStartOf.set(slot, startedOn);
-  }
-  const latestFirst = [...enrollments].sort((x, y) => y.startedOn.getTime() - x.startedOn.getTime() || x.id.localeCompare(y.id));
-  for (const e of latestFirst) {
-    const person = personById.get(e.personId);
-    if (!person || !isEnrolledIn({ startedOn: formatDateOnly(e.startedOn), endedOn: e.endedOn && formatDateOnly(e.endedOn) }, period.year, period.month)) {
-      continue;
-    }
-    const slot = `${e.personId}|${e.disciplineId}`;
-    if (billedPersonDiscipline.has(slot) && !issuedKeys.has(`e:${e.id}`)) continue;
-    billedPersonDiscipline.add(slot);
-    consider(person, `e:${e.id}`, listPrice(person.id, person.categoryId, e.disciplineId), `${e.discipline.name} · ${person.category.name}`, {
-      disciplineId: e.disciplineId, disciplineName: e.discipline.name, enrollmentId: e.id,
-    }, firstStartOf.get(slot)!);
-  }
+  const { fees, exemptCount, deferredCount, categoriesWithoutPrice, alreadyIssuedCount } =
+    freshDisciplineFees({ period, people, enrollments, prices, issued: existing, rule, priceFor });
+  const fresh: DisciplineFeeItem[] = fees.map(({ person, cents, proration, ...fee }) => ({
+    ...fee, accountId: person.accountId, accountName: person.accountName, personId: person.id,
+    personName: `${person.lastName}, ${person.firstName}`,
+    concept: `${fee.disciplineName ?? 'Cuota social'} ${label} (${person.firstName}${proration ? `, ${prorationLabel(proration)}` : ''})`,
+    amountCents: cents, discounts: [], discountCents: 0n, netCents: cents, proration,
+  }));
   for (const item of fresh) {
     lines.push({
       key: item.key, accountId: item.accountId, personId: item.personId, disciplineId: item.disciplineId,
-      enrollmentId: item.enrollmentId, baseCents: item.amountCents, birthDate: birthOf(item.personId),
+      enrollmentId: item.enrollmentId, baseCents: item.amountCents, birthDate: birthOf.get(item.personId) ?? null,
       startedOn: item.enrollmentId ? (startOf.get(item.enrollmentId) ?? null) : null,
     });
   }
@@ -317,11 +225,11 @@ export async function planDisciplineFees(
     totalCents,
     discountCents,
     netCents: totalCents - discountCents,
-    alreadyIssuedCount: issuedKeys.size + billedByAccount.size,
+    alreadyIssuedCount,
     exemptCount,
-    joinedLaterCount,
+    joinedLaterCount: people.filter((p) => p.joinedOn > last).length,
     deferredCount,
-    categoriesWithoutPrice: [...missing].sort(),
+    categoriesWithoutPrice,
   };
 }
 

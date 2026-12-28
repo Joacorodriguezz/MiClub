@@ -19,7 +19,8 @@ const families = z.object({
   birthYear: z.coerce.number().int().min(1900).max(2100).optional(),
   seasonId: uuid.optional(),
   minMonthsOwed: z.coerce.number().int().min(1).max(120).optional(),
-  maxMonthsOwed: z.coerce.number().int().min(1).max(120).optional(),
+  /** 0: solo debe cargos sin mes. */
+  maxMonthsOwed: z.coerce.number().int().min(0).max(120).optional(),
   notice: z.enum(['noticed', 'unnoticed', 'no-phone', 'promise-overdue']).optional(),
   search: z.string().max(100).optional(),
   sort: z.enum(['debt', 'months', 'name', 'oldest']).optional(),

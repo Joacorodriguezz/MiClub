@@ -49,7 +49,8 @@ export interface Libreta {
   year: number;
   today: string;
   accountId: string | null;
-  people: PersonLibreta[];
+  /** `totals`: todo lo que debe cada persona en la cuenta, de cualquier año. */
+  people: (PersonLibreta & { totals: Owed })[];
   /**
    * Lo del año que no es cuota de un integrante: cuotas por cuenta, cargos sueltos y cargos de quien ya no está en
    * la cuenta. Null si no hay ninguno y en la libreta de un socio.
@@ -64,6 +65,7 @@ export interface Libreta {
 }
 
 interface CellRow {
+  account_id: string;
   person_id: string | null;
   discipline_id: string | null;
   /** Cuota emitida en un período, o su recargo (no un cargo suelto). */
@@ -88,7 +90,7 @@ interface CellRow {
 async function loadCharges(tx: TenantTransaction, organizationId: string, where: Prisma.Sql) {
   return tx.$queryRaw<CellRow[]>`
     WITH chs AS MATERIALIZED (
-      SELECT c.id, c.person_id, c.discipline_id, c.due_date, c.amount_cents,
+      SELECT c.id, c.account_id, c.person_id, c.discipline_id, c.due_date, c.amount_cents,
              (c.type IN ('FEE', 'LATE_FEE') AND bp.id IS NOT NULL) AS is_fee,
              (c.type = 'LATE_FEE') AS is_late,
              COALESCE(bp.year, EXTRACT(YEAR FROM c.due_date)::int) AS year,
@@ -96,7 +98,7 @@ async function loadCharges(tx: TenantTransaction, organizationId: string, where:
       FROM charges c
       LEFT JOIN billing_periods bp ON bp.organization_id = c.organization_id AND bp.id = c.billing_period_id
       WHERE c.organization_id = ${organizationId}::uuid AND ${where})
-    SELECT chs.person_id, chs.discipline_id, chs.is_fee, chs.is_late, chs.year, chs.month, chs.due_date, chs.amount_cents,
+    SELECT chs.account_id, chs.person_id, chs.discipline_id, chs.is_fee, chs.is_late, chs.year, chs.month, chs.due_date, chs.amount_cents,
            COALESCE(adj.total, 0)::bigint AS adjusted, COALESCE(adj.has_void, false) AS has_void,
            COALESCE(adj.has_scholarship, false) AS has_scholarship,
            COALESCE(al.total, 0)::bigint AS paid, to_char(al.last_paid, 'YYYY-MM-DD') AS paid_on
@@ -110,6 +112,25 @@ async function loadCharges(tx: TenantTransaction, organizationId: string, where:
                WHERE pa.organization_id = ${organizationId}::uuid AND pa.charge_id IN (SELECT id FROM chs)
                  AND NOT EXISTS (SELECT 1 FROM payment_reversals r WHERE r.payment_id = pa.payment_id)
                GROUP BY pa.charge_id) al ON al.charge_id = chs.id`;
+}
+
+/**
+ * Miniatura del renglón «De la cuenta» de varias cuentas a la vez (la lista de deudores). Mismo criterio que
+ * `accountLibreta`: lo del año que no es cuota de un integrante actual. Solo trae las cuentas que tienen algo.
+ */
+export async function accountTiras(
+  tx: TenantTransaction, organizationId: string, accountIds: string[], year: number, today: string,
+): Promise<Map<string, string>> {
+  const rows = accountIds.length === 0 ? [] : await loadCharges(tx, organizationId, Prisma.sql`
+    c.account_id = ANY(${accountIds}::uuid[]) AND COALESCE(bp.year, EXTRACT(YEAR FROM c.due_date)::int) = ${year}
+    AND NOT (c.type IN ('FEE', 'LATE_FEE') AND bp.id IS NOT NULL AND EXISTS (
+      SELECT 1 FROM people p WHERE p.organization_id = c.organization_id AND p.id = c.person_id AND p.account_id = c.account_id))`);
+  if (rows.length === 0) return new Map();
+  const issued = await issuedMonths(tx, organizationId, year);
+  return new Map([...new Set(rows.map((r) => r.account_id))].map((accountId) => [
+    accountId,
+    worstPerMonth([toLine(null, '', rows.filter((r) => r.account_id === accountId), issued, today).months]),
+  ]));
 }
 
 /** Meses del año ya emitidos (período distinto de abierto). */
@@ -242,7 +263,7 @@ async function personLibreta(
   const totals = addOwed([...people.flatMap((p) => p.lines.map((l) => l.totals)), otherYears]);
   const advances = (await listAdvances(tx, organizationId, { accountId: person.accountId, year }))
     .filter((a) => a.personId === null || a.personId === person.id);
-  return { year, today, accountId: person.accountId, people, accountLine: null, otherYears, totals, advances };
+  return { year, today, accountId: person.accountId, people: people.map((p) => ({ ...p, totals })), accountLine: null, otherYears, totals, advances };
 }
 
 /** Libreta de toda la familia (la cuenta). */
@@ -271,8 +292,9 @@ async function accountLibreta(
     : toLine(null, 'De la cuenta', loose, await issuedMonths(tx, organizationId, year), today);
   const otherYears = owed(rows.filter((r) => r.year !== year), today);
   const totals = addOwed([...people.flatMap((p) => p.lines.map((l) => l.totals)), ...(accountLine ? [accountLine.totals] : []), otherYears]);
+  const withTotals = people.map((p) => ({ ...p, totals: owed(rows.filter((r) => r.person_id === p.personId), today) }));
   const advances = await listAdvances(tx, organizationId, { accountId, year });
-  return { year, today, accountId, people, accountLine, otherYears, totals, advances };
+  return { year, today, accountId, people: withTotals, accountLine, otherYears, totals, advances };
 }
 
 type LibretaOptions = { year?: number; today?: string };

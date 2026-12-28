@@ -1,4 +1,4 @@
-import type { BillingPeriod } from '@prisma/client';
+import { type BillingPeriod, Prisma } from '@prisma/client';
 import { previewFees } from './fees.service';
 import { applyPriceFreeze, cutoffOf, freezeCents, frozenAdvances } from './price-freeze';
 import { analyzeAfterBulk } from '../../infrastructure/database/stats';
@@ -6,6 +6,7 @@ import type { TenantTransaction } from '../../infrastructure/database/tenant';
 import { conflict, isUniqueViolation, notFound } from '../../shared/errors/http-error';
 import { accountsWithCredit } from './balances.service';
 import { allocateOpenBalances } from './ledger.service';
+import { chargeLedger, withHashJoins } from './ledger-sql';
 
 /**
  * Rango de años de un período. Tiene que coincidir con el CHECK
@@ -60,6 +61,25 @@ export function listBillingPeriods(
     where: { organizationId },
     orderBy: [{ year: 'desc' }, { month: 'desc' }],
   });
+}
+
+export interface PeriodTotals {
+  /** Cuotas emitidas que hay que cobrar: las anuladas o bonificadas por completo no cuentan. */
+  feeCount: number;
+  /** Lo emitido ya con descuentos. Siempre es cobrado + falta. */
+  issuedCents: bigint;
+  collectedCents: bigint;
+  outstandingCents: bigint;
+}
+
+/** Cuánto se emitió, se cobró y falta de cada mes. Derivado del ledger (regla 1). */
+export async function periodTotals(tx: TenantTransaction, organizationId: string): Promise<Map<string, PeriodTotals>> {
+  const rows = await withHashJoins(tx, () => tx.$queryRaw<{ id: string; fees: number; net: bigint; paid: bigint; outstanding: bigint }[]>`
+    SELECT l.billing_period_id AS id, count(*) FILTER (WHERE l.net > 0)::int AS fees,
+           SUM(l.net)::bigint AS net, SUM(l.paid)::bigint AS paid, SUM(l.outstanding)::bigint AS outstanding
+    FROM (${chargeLedger(organizationId, Prisma.sql`AND c.billing_period_id IS NOT NULL AND c.type = 'FEE'`)}) l
+    GROUP BY l.billing_period_id`);
+  return new Map(rows.map((r) => [r.id, { feeCount: r.fees, issuedCents: r.net, collectedCents: r.paid, outstandingCents: r.outstanding }]));
 }
 
 /** Cargo de cuota a emitir para una cuenta. */

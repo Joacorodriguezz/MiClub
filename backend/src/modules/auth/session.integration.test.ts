@@ -155,7 +155,7 @@ describe('GET /api/v1/me/organizations (integración)', () => {
       .set('Authorization', `Bearer ${await sign(authA, `a-${suffix}@test.local`)}`);
 
     expect(response.status).toBe(200);
-    expect(response.body).toEqual({ organizations: [{ id: orgA, name: 'Club A', role: 'OWNER', color: null }] });
+    expect(response.body).toEqual({ organizations: [{ id: orgA, name: 'Club A', role: 'OWNER', color: null, secondaryColor: null }] });
     expect(JSON.stringify(response.body)).not.toContain('@');
     expect(JSON.stringify(response.body)).not.toContain(orgB);
   });

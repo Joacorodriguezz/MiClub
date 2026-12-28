@@ -1,7 +1,8 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link, Navigate } from 'react-router-dom';
 import { resetPassword } from '../features/auth/identity';
-import { Field, Notice } from '../shared/components/ui';
+import { PasswordField } from '../features/auth/PasswordField';
+import { Notice } from '../shared/components/ui';
 import { useAction } from '../shared/hooks/useQuery';
 import { Gate } from './LoginPage';
 
@@ -33,9 +34,7 @@ export function ResetPage() {
           event.preventDefault();
           void run(async () => { await resetPassword(token, password); setDone(true); });
         }}>
-          <Field label="Contraseña nueva" hint="Al menos 10 caracteres. Al cambiarla se cierran las demás sesiones.">
-            <input type="password" name="password" required minLength={10} maxLength={128} autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} />
-          </Field>
+          <PasswordField isNew label="Contraseña nueva" hint="Al menos 10 caracteres. Al cambiarla se cierran las demás sesiones." value={password} onChange={setPassword} />
           <Notice>{error}</Notice>
           <button className="wide" disabled={busy}>{busy ? 'Un momento…' : 'Guardar contraseña'}</button>
         </form>

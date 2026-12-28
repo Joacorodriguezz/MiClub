@@ -4,11 +4,13 @@ import { conflict, HttpError, notFound } from '../../shared/errors/http-error';
 import type { AdvanceSlot, AdvanceView } from '../finance/advances';
 import { advanceOptions, resolveAdvances, totalOf } from '../finance/advances.service';
 import { getAccountStatement } from '../finance/ledger.service';
+import { getTransferDetails } from '../organizations/transfer-details';
 import { withAccessToken } from './access-token';
 import { activeMethod, lockPaymentMethod } from './connection.service';
 import { UUID, selectCharges } from './decisions';
 import { advancesSignature, storedAdvances } from './intent-advances';
 import { optionRef, publicAccountName, publicAdvance, publicOption } from './public-view';
+import { getIntentResult } from './intent-result';
 import { requireOnline, providerById, legacyProvider } from './providers';
 
 // Iniciar un cobro: el link de la cuenta, lo que ve quien lo abre y el checkout en el proveedor.
@@ -72,19 +74,27 @@ export async function publicStatement(services: Services, token: string, intentI
   const { organizationId, accountId } = await resolveLink(services, token);
   return withTenant(organizationId, async (tx) => {
     const [organization, account, paymentMethod, statement] = [
-      await tx.organization.findFirstOrThrow({ where: { id: organizationId }, select: { name: true, color: true } }),
+      await tx.organization.findFirstOrThrow({ where: { id: organizationId }, select: { name: true, color: true, secondaryColor: true } }),
       await tx.account.findFirstOrThrow({ where: { organizationId, id: accountId }, select: { name: true } }),
       await activeMethod(tx, services, organizationId),
       await getAccountStatement(tx, organizationId, accountId),
     ];
     // Solo pagos de la cuenta de este link.
-    const intent = intentId && UUID.test(intentId)
-      ? await tx.paymentIntent.findFirst({ where: { organizationId, accountId, id: intentId }, select: { status: true } })
-      : null;
+    const result = intentId && UUID.test(intentId) ? await getIntentResult(tx, organizationId, accountId, intentId) : null;
+    const people = await tx.person.findMany({ where: { organizationId, accountId }, select: { id: true, firstName: true } });
+    const nameOf = new Map(people.map((p) => [p.id, p.firstName]));
     return {
-      paymentStatus: intent ? (intent.status === 'PAID' ? 'PAID' as const : 'PENDING' as const) : null,
+      paymentStatus: result?.status ?? null,
+      // Sin sesión: de lo adelantado y lo bonificado no salen ids.
+      receipt: result?.receipt ? {
+        ...result.receipt,
+        advances: statement.advances.filter((a) => a.paymentId === result.receipt!.id).map((a) => publicAdvance(a, nameOf)),
+        bonuses: result.receipt.bonuses.map(({ concept, reason, amountCents }) => ({ concept, reason, amountCents })),
+      } : null,
+      transfer: await getTransferDetails(tx, organizationId),
       organizationName: organization.name,
       organizationColor: organization.color,
+      organizationSecondaryColor: organization.secondaryColor,
       accountName: await publicAccountName(tx, organizationId, accountId, account.name),
       // Plata a favor de la cuenta y, de ella, la reservada para cuotas adelantadas.
       creditCents: statement.totals.creditCents,
@@ -95,7 +105,8 @@ export async function publicStatement(services: Services, token: string, intentI
       charges: statement.charges
         .filter((c) => c.outstandingCents > 0n)
         .map((c) => ({
-          id: c.id, concept: c.concept, dueDate: c.dueDate, overdue: c.overdue, outstandingCents: c.outstandingCents,
+          id: c.id, concept: c.concept, dueDate: c.dueDate, period: c.period, overdue: c.overdue, outstandingCents: c.outstandingCents,
+          status: c.status, personId: c.personId, personName: (c.personId && nameOf.get(c.personId)) || null,
         })),
       ...await publicAdvances(tx, organizationId, accountId, statement.advances),
     };

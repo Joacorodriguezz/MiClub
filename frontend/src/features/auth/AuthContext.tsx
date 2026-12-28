@@ -13,6 +13,7 @@ interface Auth {
   /** undefined mientras se lee la sesión guardada. */
   session: { user: SessionUser } | null | undefined;
   signIn: (email: string, password: string) => Promise<void>;
+  /** Termina cuando el servidor cerró la sesión. Si no pudo, falla y la sesión sigue abierta. */
   signOut: () => Promise<void>;
   /** JWT vigente: lo renueva si le quedan menos de 30 segundos. */
   getToken: () => Promise<string>;
@@ -69,8 +70,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [getToken]);
 
   const signOut = useCallback(async () => {
-    drop();
+    // Primero el servidor: si la pantalla dijera «saliste» antes, una navegación enseguida cortaría el pedido
+    // y la cookie quedaría viva.
     await signOutRequest();
+    // Un JWT pedido antes de salir puede estar por llegar: se espera para que no vuelva a abrir la sesión.
+    await renewing.current?.catch(() => undefined);
+    drop();
   }, [drop]);
 
   const value = useMemo(() => ({ session, signIn, signOut, getToken, forgetToken }), [session, signIn, signOut, getToken, forgetToken]);
@@ -85,11 +90,17 @@ export function useAuth(): Auth {
 
 /** Llamadas autenticadas. El JWT se pide en cada una: se renueva solo antes de vencer. */
 export function useRequest(clubId: string | null) {
+  const inClub = useClubRequest();
+  return useCallback((path: string, options?: RequestOptions) => inClub(clubId, path, options), [inClub, clubId]);
+}
+
+/** Igual, eligiendo el club en cada llamada. */
+export function useClubRequest() {
   const { getToken, forgetToken } = useAuth();
   return useCallback(
-    (path: string, options?: RequestOptions) =>
+    (clubId: string | null, path: string, options?: RequestOptions) =>
       callWithSession((token) => request(path, options, { token, clubId }), { get: getToken, forget: forgetToken }),
-    [getToken, forgetToken, clubId],
+    [getToken, forgetToken],
   );
 }
 

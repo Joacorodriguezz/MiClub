@@ -404,6 +404,7 @@ describe('pasaje de modo por la API', () => {
     expect(pv2.status, JSON.stringify(pv2.body)).toBe(200);
     expect(pv2.body.mode).toBeUndefined();
     expect(pv2.body.items.map((i: { accountId: string }) => i.accountId)).toEqual([beto.accountId]);
+    expect((await ok(api.get('/billing-periods/incomplete'))).incomplete).toEqual([{ id: sep, missingCount: 1 }]);
     const issueAgain = await api.post(`/billing-periods/${sep}/issue`, { expectedTotalCents: 0 });
     expect(issueAgain.status).toBe(409);
     expect(await db.charge.count({ where: { organizationId: orgId } })).toBe(before);

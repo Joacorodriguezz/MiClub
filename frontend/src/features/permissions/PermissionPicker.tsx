@@ -28,7 +28,7 @@ export function PermissionPicker({ catalog, value, onChange, disabled, name }: {
       <ul className="plain checks-list">
         {catalog.permissions.map((p) => (
           <li key={p.key}>
-            <label className="check">
+            <label>
               <input type="checkbox" name={name} value={p.key} checked={value.includes(p.key)}
                 onChange={(event) => onChange(toggle(value, p.key, event.currentTarget.checked, catalog.permissions))} />
               <span><strong>{p.label}</strong><small>{p.description}</small></span>

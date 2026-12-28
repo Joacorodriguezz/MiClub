@@ -20,6 +20,8 @@ import { enroll } from '../sports/enrollments.service';
 import { addEquivalence, confirmEquivalences, createDiscipline, createLeague, createSeason } from '../sports/sports.service';
 import { createBillingPeriod, issueBillingPeriod } from './billing-periods.service';
 import { issueDisciplineFees } from './discipline-billing.service';
+import { getIntentResult } from '../payments/intent-result';
+import { getAccountLibreta, getPersonLibreta } from './libreta.service';
 import { grantScholarship, revokeScholarship, setDisciplinePrice } from './pricing.service';
 import { accountsWithCredit } from './balances.service';
 import { updateCollectionRules } from './collection-rules.service';
@@ -345,7 +347,7 @@ describe('adelanto pagando desde la app', () => {
     // Sin sesión: ni ids de pago, cuenta o persona, ni nombre completo, ni estado interno.
     expect(Object.keys(open.body).sort()).toEqual([
       'accountName', 'advanceCents', 'advanceOptions', 'advancePriceFrozen', 'advances', 'canPayOnline', 'charges', 'creditCents', 'debtCents',
-      'organizationColor', 'organizationName', 'paymentMethod', 'paymentStatus',
+      'organizationColor', 'organizationName', 'organizationSecondaryColor', 'paymentMethod', 'paymentStatus', 'receipt', 'transfer',
     ]);
     // Cuenta de una sola persona: nombre de pila e inicial, no «Apellido, Nombre».
     expect(open.body).toMatchObject({ accountName: 'Ana A.', creditCents: 0, advanceCents: 0 });
@@ -931,5 +933,30 @@ describe('precio congelado por pago adelantado', () => {
     const s = await statement(c, accountId);
     const charge = s.charges.find((x) => x.disciplineId === discipline)!;
     expect(charge).toMatchObject({ amountCents: 30_000n, paidCents: 10_000n, outstandingCents: 10_000n });
+  });
+
+  it('pantallas: la cuota congelada figura pagada en la libreta, los períodos cierran y el recibo del intento la cuenta', T, async () => {
+    const c = await club();
+    const { accountId, personId } = await member(c);
+    const intent = await checkout(c, accountId, [slot(currentMonth)]);
+    await online(c, intent.id, PRICE);
+    const result = () => c.as((tx) => getIntentResult(tx, c.orgId, accountId, intent.id));
+    // Antes de emitir lo reservado no está «a favor».
+    expect((await result())!.receipt).toMatchObject({ creditCents: 0n, bonuses: [], advances: [{ heldCents: PRICE }] });
+    await raise(c, 12_000n);
+    await issue(c, currentMonth);
+    expect((await result())!.receipt).toMatchObject({
+      creditCents: 0n, refundedCents: 0n, bonuses: [{ amountCents: 2_000n }], advances: [{ status: 'APPLIED' }],
+    });
+    const libreta = await c.as((tx) => getAccountLibreta(tx, c.orgId, accountId, { year }));
+    expect(libreta.totals).toMatchObject({ debtCents: 0n, overdueCents: 0n });
+    const person = await c.as((tx) => getPersonLibreta(tx, c.orgId, personId, { year }));
+    expect(person.totals).toMatchObject({ debtCents: 0n, overdueCents: 0n });
+    const fee = [...(libreta.accountLine?.months ?? []), ...libreta.people.flatMap((x) => x.lines.flatMap((l) => l.months))]
+      .find((m) => m.month === currentMonth);
+    expect(fee).toMatchObject({ state: 'PAID' });
+    const periods = await c.api.get('/billing-periods').expect(200);
+    expect(periods.body.billingPeriods[0]).toMatchObject({ issuedCents: 10_000, collectedCents: 10_000, outstandingCents: 0 });
+    expect((await c.api.get('/billing-periods/incomplete').expect(200)).body.incomplete).toEqual([]);
   });
 });

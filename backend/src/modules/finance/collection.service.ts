@@ -90,8 +90,8 @@ export async function recordPromise(
   }
   const promised = formatDateOnly(input.promisedOn);
   const limit = formatDateOnly(new Date(new Date(`${today}T00:00:00.000Z`).getTime() + MAX_PROMISE_DAYS * 86_400_000));
-  if (promised < today) throw badRequest('promisedOn no puede ser una fecha pasada');
-  if (promised > limit) throw badRequest(`promisedOn: como máximo ${MAX_PROMISE_DAYS} días adelante`);
+  if (promised < today) throw badRequest('La fecha prometida no puede ser una fecha pasada');
+  if (promised > limit) throw badRequest(`Fecha prometida: como máximo ${MAX_PROMISE_DAYS} días adelante`);
   const amountCents = input.amountCents ?? (await overdueOf(tx, organizationId, accountId, today));
   if (amountCents <= 0n) throw conflict('La cuenta no tiene deuda vencida: indicá el monto prometido');
   try {
