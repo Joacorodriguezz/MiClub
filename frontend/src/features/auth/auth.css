@@ -1,0 +1,5 @@
+/* Reciben el foco por código, para que el lector de pantalla diga qué cambió: no son controles. */
+#contenido:focus, .result:focus { outline: none; }
+/* La clave ocupa dos renglones en el celular: «Copiar» va debajo, no al costado. */
+.two-factor .offline dd, .two-factor .offline dd span { display: block; }
+.two-factor .offline dd button { margin-top: var(--e2); }

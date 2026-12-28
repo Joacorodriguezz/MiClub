@@ -1,3 +1,4 @@
+import { focusOnEntry } from '../../features/auth/entry';
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link, Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { ClubProvider, useAuth, useClub, useRequest } from '../../features/auth/AuthContext';
@@ -64,7 +65,7 @@ function Shell() {
         <SignOut className="leave" />
       </nav>
       {/* Cambiar de club reinicia la pantalla: ningún dato queda del anterior. */}
-      <main id="contenido" tabIndex={-1} key={club.id}><Outlet /></main>
+      <main ref={focusOnEntry} id="contenido" tabIndex={-1} key={club.id}><Outlet /></main>
     </div>
   );
 }
