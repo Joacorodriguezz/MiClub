@@ -354,6 +354,11 @@ describe('medio de cobro activo', () => {
 
   it('si el proveedor rechaza el acceso, el aviso se guarda y se acredita al reconectar', async () => {
     const before = (await appPayments()).length;
+    // Lo pendiente de pruebas anteriores (repetidos de la misma intención, avisos sin pago) se da por revisado.
+    const reviewPending = () => db.webhookEvent.updateMany({
+      where: { organizationId: orgA, processedAt: null }, data: { processedAt: new Date() },
+    });
+    await reviewPending();
     walletRemote('9', walletIntent, 10_000n);
     revokedAccounts.add(walletUserA);
     await ok(notifyWallet('9', walletUserA));
@@ -371,6 +376,7 @@ describe('medio de cobro activo', () => {
     await connect(clubA, 'test_wallet', walletAccounts, walletUserA);
     await runJobs();
     expect(await appPayments()).toHaveLength(before + 2);
+    await reviewPending();
     expect((await ok(clubA.get('/payment-methods'))).methods[1])
       .toMatchObject({ status: 'CONNECTED', reconnectRequired: false, pendingNotices: 0 });
   });

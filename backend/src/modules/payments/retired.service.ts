@@ -64,6 +64,14 @@ export const reinstateAccount = (tx: TenantTransaction, organizationId: string, 
     where: { organizationId, provider, providerUserId }, data: { ...NO_CREDENTIALS, closedAt: null },
   });
 
+/** Quita las credenciales retenidas de una cuenta porque el dueño lo pide. False si no había. */
+export async function dropRetainedCredentials(tx: TenantTransaction, organizationId: string, provider: string, providerUserId: string) {
+  const { count } = await tx.paymentRetiredAccount.updateMany({
+    where: { organizationId, provider, providerUserId, accessTokenEnc: { not: null } }, data: NO_CREDENTIALS,
+  });
+  return count > 0;
+}
+
 /** Borra las credenciales retenidas que ya no tienen cobros abiertos. */
 export async function purgeRetiredAccounts(tx: TenantTransaction, organizationId: string) {
   const rows = await tx.paymentRetiredAccount.findMany({
@@ -135,7 +143,7 @@ export async function withRetiredToken<T>(
       return await call(crypto.decrypt(row.accessTokenEnc, organizationId), context);
     } catch (error) {
       if (!(error instanceof ProviderAuthError)) throw error;
-      const renewed = await refreshCredentials(services, organizationId, provider, providerUserId, row.accessTokenEnc);
+      const renewed = await refreshCredentials(services, organizationId, provider, providerUserId, row.accessTokenEnc, true);
       return renewed ? await call(renewed, context) : null;
     }
   } catch (error) {

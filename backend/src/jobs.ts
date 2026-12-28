@@ -5,7 +5,7 @@ import { createServices } from './config/services';
 import { assertDemoDatabaseFromEnv } from './infrastructure/database/demoGuard';
 import { createJobsClient } from './infrastructure/database/runtimeClient';
 import { assertDatabaseUtc } from './infrastructure/database/timezone';
-import { drainJobs, enqueueLateFees, enqueueReconciliations, type JobHandler } from './infrastructure/jobs/queue';
+import { drainJobs, enqueueLateFees, enqueueReconciliations, type JobHandler, MAX_ATTEMPTS } from './infrastructure/jobs/queue';
 import { log } from './infrastructure/logging/logger';
 import { initSentry } from './infrastructure/observability/sentry';
 import { applyLateFees } from './modules/finance/late-fees.service';
@@ -25,7 +25,9 @@ export function createJobHandlers(services: Services): Record<string, JobHandler
     'payments.sync': async (job) => {
       // Los trabajos encolados antes de ADR 0003 no dicen el proveedor.
       const { provider, account } = (job.payload ?? {}) as { provider?: string; account?: string };
-      const outcome = await syncPayment(services, job.organizationId, field(job.payload, 'resourceId'), provider, account);
+      const outcome = await syncPayment(
+        services, job.organizationId, field(job.payload, 'resourceId'), provider, account, job.attempts >= MAX_ATTEMPTS,
+      );
       // El aviso puede llegar antes de que la API muestre el pago: se reintenta.
       if (outcome === 'not-found') throw new Error('El pago todavía no está disponible');
     },

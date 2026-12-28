@@ -65,6 +65,11 @@ export async function applyProviderPayment(
       },
     });
     await allocateOpenBalance(tx, organizationId, intent.accountId);
+    // Si estaba para revisar como pago repetido, ya se devolvió.
+    await tx.webhookEvent.updateMany({
+      where: { organizationId, provider: provider.id, resourceId: payment.id, outcome: 'duplicate', processedAt: null },
+      data: { processedAt: new Date(), outcome: 'reversed' },
+    });
     await audit(tx, organizationId, { userId: null, entity: 'payment', entityId: existing.id, action: 'provider-reversal' });
     return 'reversed';
   }
@@ -76,6 +81,10 @@ export async function applyProviderPayment(
   if (reversedReferences.includes(externalReference)) return 'reversed-but-approved';
   if (payment.currency !== CURRENCY || payment.amountCents <= 0n) return 'wrong-currency';
 
+  // Repetido si lo ya cobrado de esta intención cubría su monto (dos partes de un cobro no lo son).
+  const { _sum: before } = await tx.payment.aggregate({
+    where: { organizationId, intentId: intent.id, reversal: null }, _sum: { amountCents: true },
+  });
   const created = await tx.payment.create({
     data: {
       organizationId, accountId: intent.accountId, intentId: intent.id, amountCents: payment.amountCents,
@@ -84,6 +93,17 @@ export async function applyProviderPayment(
   });
   await allocateToCharges(tx, organizationId, intent.accountId, created.id, intent.chargeIds);
   await tx.paymentIntent.update({ where: { id: intent.id, organizationId }, data: { status: 'PAID' } });
+  // El mismo link pagado dos veces: se registra (la plata entró) y queda para que el dueño lo revise.
+  if ((before.amountCents ?? 0n) >= intent.amountCents) {
+    await tx.webhookEvent.createMany({
+      data: [{
+        organizationId, provider: provider.id, eventKey: `duplicate:${payment.id}`, topic: 'payment', resourceId: payment.id,
+        providerUserId: intent.providerUserId, intentId: intent.id, amountCents: payment.amountCents,
+        paymentStatus: 'APPROVED', outcome: 'duplicate',
+      }],
+      skipDuplicates: true,
+    });
+  }
   await audit(tx, organizationId, {
     userId: null, entity: 'payment', entityId: created.id, action: 'provider-payment',
     after: { amountCents: created.amountCents, provider: provider.id },
@@ -137,6 +157,7 @@ export async function receiveNotification(services: Services, slug: string, requ
  */
 export async function syncPayment(
   services: Services, organizationId: string, resourceId: string, providerId = legacyProviderId(services), account?: string,
+  lastAttempt = false,
 ): Promise<string> {
   const online = requireOnline(services);
   const provider = providerById(services, providerId);
@@ -159,14 +180,19 @@ export async function syncPayment(
   if (payment && outcome === 'unknown-reference') {
     await routeToOwnerClub(services, organizationId, provider, consulted, payment);
   }
+  // «No existe» nunca cierra: puede aparecer en un reintento. Agotados, queda marcado para el dueño.
+  if (!payment && !lastAttempt) return outcome;
   await withTenant(organizationId, (tx) =>
     tx.webhookEvent.updateMany({
+      // Solo con la cuenta que se consultó. El de un pago repetido lo resuelve una persona.
       where: {
         organizationId, provider: provider.id, resourceId, processedAt: null,
-        // Solo se cierra con la cuenta que se consultó. «No existe» no cierra uno sin cuenta anotada.
-        OR: [{ providerUserId: consulted }, ...(payment ? [{ providerUserId: null }] : [])],
+        AND: [
+          { OR: [{ providerUserId: consulted }, { providerUserId: null }] },
+          { OR: [{ outcome: null }, { outcome: { not: 'duplicate' } }] },
+        ],
       },
-      data: { processedAt: new Date(), outcome },
+      data: payment ? { processedAt: new Date(), outcome } : { outcome },
     }), services.client);
   return outcome;
 }

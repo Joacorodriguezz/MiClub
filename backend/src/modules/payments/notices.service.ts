@@ -8,9 +8,9 @@ import { audit } from '../audit/audit.service';
 import { closeAccount } from './retired.service';
 
 /**
- * Avisos guardados que hoy no se pueden consultar (ADR 0003): son de una cuenta sin credenciales
- * usables. Se procesan cuando esa cuenta se vuelve a conectar, o el dueño los cierra. Los que están
- * en la cola no cuentan.
+ * Avisos para que el dueño revise (ADR 0003): los de una cuenta sin credenciales usables (se procesan
+ * cuando se vuelve a conectar), los de un pago que el proveedor siguió sin mostrar y los cobros
+ * repetidos. El dueño puede cerrarlos. Los que están en la cola no cuentan.
  */
 export async function stuckNotices(tx: TenantTransaction, organizationId: string, provider?: string) {
   const [events, connected, retired] = [
@@ -25,6 +25,8 @@ export async function stuckNotices(tx: TenantTransaction, organizationId: string
     }),
   ];
   return events.filter((event) => {
+    // Se puede consultar, pero hay algo que solo puede resolver una persona.
+    if (event.outcome === 'not-found' || event.outcome === 'duplicate') return true;
     // Sin cuenta anotada (anterior a guardarla): se consulta con la conectada.
     if (event.providerUserId === null) return !connected.some((c) => c.provider === event.provider);
     return ![...connected, ...retired].some((c) => c.provider === event.provider && c.providerUserId === event.providerUserId);
@@ -75,6 +77,7 @@ export async function listNotices(tx: TenantTransaction, organizationId: string,
       ?? { provider: n.provider, providerName: providerName(n.provider), providerAccountId: n.providerUserId, notices: [] };
     group.notices.push({
       id: n.id, resourceId: n.resourceId, topic: n.topic, receivedAt: n.receivedAt,
+      reason: n.outcome === 'not-found' || n.outcome === 'duplicate' ? n.outcome : 'account-unavailable',
       paymentStatus: n.paymentStatus, refundedCents: n.paymentStatus === 'PARTIAL_REFUND' ? n.amountCents : null,
       match: matches.get(n.id) ?? null,
     });

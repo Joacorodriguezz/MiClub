@@ -115,7 +115,7 @@ export async function startAccountCheckout(
   const online = requireOnline(services);
   const { client } = online;
 
-  const { intent, provider, account } = await withTenant(organizationId, async (tx) => {
+  const { intent, provider, account, previous } = await withTenant(organizationId, async (tx) => {
     // El mismo lock que cambiar de cuenta: un cobro nuevo no se cruza con el cambio.
     await lockPaymentMethod(tx, organizationId);
     const { charges } = await getAccountStatement(tx, organizationId, accountId);
@@ -138,8 +138,10 @@ export async function startAccountCheckout(
       },
       orderBy: { createdAt: 'desc' },
     });
-    if (reusable?.checkoutUrl) return { intent: { ...reusable, title }, provider, account: providerUserId };
-    const preparingUntil = new Date(Date.now() + PREPARING_MS);
+    if (reusable?.checkoutUrl) return { intent: { ...reusable, title }, provider, account: providerUserId, previous: null };
+    // La marca de cada inicio es distinta: al fallar, repone la que había y no toca la de otro.
+    const previous = reusable?.preparingUntil ?? null;
+    const preparingUntil = new Date(Math.max(Date.now() + PREPARING_MS, (previous?.getTime() ?? 0) + 1));
     const intent = reusable
       ? await tx.paymentIntent.update({ where: { id: reusable.id, organizationId }, data: { preparingUntil } })
       : await tx.paymentIntent.create({
@@ -148,13 +150,15 @@ export async function startAccountCheckout(
           expiresAt: new Date(Date.now() + CHECKOUT_HOURS * 3600_000),
         },
       });
-    return { intent: { ...intent, title }, provider, account: providerUserId };
+    return { intent: { ...intent, title }, provider, account: providerUserId, previous };
   }, client);
   if (intent.checkoutUrl) return { url: intent.checkoutUrl };
 
   const where = { id: intent.id, organizationId };
-  const abandon = () => withTenant(organizationId, (tx) =>
-    tx.paymentIntent.update({ where, data: { preparingUntil: null } }), client);
+  const abandon = () => withTenant(organizationId, (tx) => tx.paymentIntent.updateMany({
+    where: { ...where, preparingUntil: intent.preparingUntil },
+    data: { preparingUntil: previous && previous.getTime() > Date.now() ? previous : null },
+  }), client);
   // Sin transacción abierta mientras responde el proveedor.
   const checkout = await withAccessToken(online, organizationId, provider, (accessToken, context) =>
     provider.createCheckout(accessToken, {

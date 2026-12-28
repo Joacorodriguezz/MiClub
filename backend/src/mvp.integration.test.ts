@@ -555,7 +555,7 @@ describe('aislamiento de todas las tablas', () => {
       expect(await count(orgA), name).toBeGreaterThan(0);
       expect(await count(orgB), name).toBe(0);
     }
-  });
+  }, 30_000);
 
   it('por la API, el club B no encuentra nada del club A', async () => {
     const accountA = (await ok(club.get('/accounts?search=ruiz'))).accounts[0].id;

@@ -27,7 +27,8 @@ export async function withAccessToken<T>(
   if (!integration) return null;
   const consulted = integration.providerUserId;
   const open = () => crypto.decrypt(integration.accessTokenEnc, organizationId);
-  const refresh = () => refreshCredentials(services, organizationId, provider, consulted, integration.accessTokenEnc);
+  const refresh = (rejected = false) =>
+    refreshCredentials(services, organizationId, provider, consulted, integration.accessTokenEnc, rejected);
   const context = { organizationId, accountId: consulted };
   try {
     let token: string | null = open();
@@ -43,7 +44,7 @@ export async function withAccessToken<T>(
       return await call(token, context);
     } catch (error) {
       if (!(error instanceof ProviderAuthError)) throw error;
-      const renewed = await refresh();
+      const renewed = await refresh(true);
       return renewed ? await call(renewed, context) : null;
     }
   } catch (error) {

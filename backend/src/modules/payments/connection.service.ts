@@ -4,11 +4,11 @@ import type { Crypto } from '../../infrastructure/crypto/crypto';
 import { type TenantTransaction, withTenant } from '../../infrastructure/database/tenant';
 import { enqueue } from '../../infrastructure/jobs/queue';
 import { ProviderAuthError, type ProviderTokens } from '../../infrastructure/payments/provider';
-import { conflict, HttpError, isUniqueViolation } from '../../shared/errors/http-error';
+import { conflict, HttpError, isUniqueViolation, notFound } from '../../shared/errors/http-error';
 import { audit } from '../audit/audit.service';
 import { stuckNotices } from './notices.service';
 import { requireOnline, providersOf, providerById, requireProvider, legacyProviderId } from './providers';
-import { purgeRetiredAccounts, reinstateAccount, retireAccount } from './retired.service';
+import { dropRetainedCredentials, purgeRetiredAccounts, reinstateAccount, retireAccount } from './retired.service';
 
 // Conectar, elegir y desconectar el medio de cobro del club.
 
@@ -32,8 +32,19 @@ export async function listPaymentMethods(tx: TenantTransaction, services: Servic
     where: { organizationId },
     select: { provider: true, status: true, isActive: true, connectedAt: true, authFailedAt: true, providerUserId: true },
   });
+  const retained = await tx.paymentRetiredAccount.findMany({
+    where: { organizationId, accessTokenEnc: { not: null } },
+    select: { provider: true, providerUserId: true, retiredAt: true, keepUntil: true }, orderBy: { retiredAt: 'asc' },
+  });
   const methods = [];
   for (const provider of providersOf(services)) {
+    const retainedAccounts = [];
+    for (const r of retained.filter((a) => a.provider === provider.id)) {
+      retainedAccounts.push({
+        providerAccountId: r.providerUserId, retiredAt: r.retiredAt, keepUntil: r.keepUntil,
+        openCheckouts: await openCheckouts(tx, organizationId, provider.id, r.providerUserId),
+      });
+    }
     const row = rows.find((r) => r.provider === provider.id);
     methods.push({
       id: provider.id,
@@ -43,6 +54,7 @@ export async function listPaymentMethods(tx: TenantTransaction, services: Servic
       ready: Boolean(row?.isActive && row.status === 'CONNECTED'),
       connectedAt: row?.connectedAt ?? null,
       ...(await connectionAlerts(tx, organizationId, provider.id, row)),
+      retainedAccounts,
       capabilities: provider.capabilities,
       lastReconciliation: await lastReconciliation(tx, organizationId, provider.id),
     });
@@ -284,5 +296,28 @@ export async function disconnectAccount(
   await audit(tx, organizationId, {
     userId, entity: 'payment_integration', entityId: organizationId, action: userId ? 'disconnect' : 'revoked',
     before, after: { ...before, status: 'REVOKED', openCheckouts: open },
+  });
+}
+
+/** Dejar de usar una cuenta anterior que todavía se consulta. Con cobros abiertos hay que confirmarlo. */
+export async function removeRetainedAccount(
+  tx: TenantTransaction, organizationId: string, provider: string, providerUserId: string, userId: string, confirmed: boolean,
+) {
+  await lockPaymentMethod(tx, organizationId);
+  const open = await openCheckouts(tx, organizationId, provider, providerUserId);
+  if (!await dropRetainedCredentials(tx, organizationId, provider, providerUserId)) {
+    throw notFound('No se conservan credenciales de esa cuenta');
+  }
+  // La transacción deshace el borrado si falta la confirmación.
+  if (open > 0 && !confirmed) {
+    throw new HttpError(
+      409,
+      `Hay ${open === 1 ? 'un cobro abierto' : `${open} cobros abiertos`} de esa cuenta que quedarían sin seguimiento: esos pagos no se van a acreditar solos (vas a ver el aviso). Confirmá para quitarla igual.`,
+      { openCheckouts: open },
+    );
+  }
+  await audit(tx, organizationId, {
+    userId, entity: 'payment_integration', entityId: organizationId, action: 'remove-retained',
+    after: { provider, providerUserId, openCheckouts: open },
   });
 }

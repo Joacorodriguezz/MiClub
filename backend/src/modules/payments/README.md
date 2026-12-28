@@ -49,6 +49,7 @@ y `decisions.ts` (reglas puras).
 | `POST /accounts/:accountId/payments/:paymentId/refund` | dueño | `{reason}`: registra la devolución de un cobro de la app |
 | `POST /payment-methods/callback` | dueño | `{ code, state }` |
 | `PUT /payment-methods/active` | dueño | `{ provider }`: volver a uno ya conectado |
+| `DELETE /payment-methods/:provider/retained-accounts/:providerAccountId` | dueño | Quita las credenciales de una cuenta anterior. Con cobros abiertos, 409 `{error, openCheckouts}` hasta `?confirm=true` |
 | `DELETE /payment-methods/:provider` | dueño | Desconecta. Con cobros abiertos, 409 `{error, openCheckouts}` hasta `?confirm=true` |
 | `POST /payment-methods/:provider/connect` | dueño | Con cobros abiertos, 409 `{error, openCheckouts}` hasta `?confirm=true`; igual en `/mercado-pago/connect` |
 | `POST /payment-methods/callback` | dueño | 409 solo si se abrió un cobro desde el `connect`; se repite con `?confirm=true` y el mismo `code` y `state` |

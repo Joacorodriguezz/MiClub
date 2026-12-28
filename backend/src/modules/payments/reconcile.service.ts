@@ -60,12 +60,19 @@ async function reconcileProvider(
   const failures: unknown[] = [];
   const found = new Map<string, { payment: ProviderPayment; account: string; retired: boolean }>();
   let listed = 0;
+  // La cuenta conectada cambió o dejó de responder: no se puede afirmar que falte nada.
+  let incomplete = false;
   for (const source of sources) {
     try {
       const page = source.retired
         ? await withRetiredToken(services, organizationId, provider, source.account, list)
-        : await withAccessToken(services, organizationId, provider, list);
-      if (!page) continue;
+        // Siempre la cuenta leída arriba: si cambió en el medio, lo de la nueva no es de esta.
+        : await withAccessToken(services, organizationId, provider, list, source.account)
+          ?? await withRetiredToken(services, organizationId, provider, source.account, list);
+      if (!page) {
+        incomplete ||= !source.retired;
+        continue;
+      }
       listed += 1;
       for (const payment of page) if (!found.has(payment.id)) found.set(payment.id, { payment, ...source });
     } catch (error) {
@@ -89,6 +96,16 @@ async function reconcileProvider(
       const foreign = await routeToOwnerClub(services, organizationId, provider, account, payment);
       if (foreign || fromRetired) continue;
     }
+    // Un aviso que se había quedado sin encontrar este pago ya está resuelto.
+    if (outcome !== 'unknown-reference') {
+      await withTenant(organizationId, (tx) => tx.webhookEvent.updateMany({
+        where: {
+          organizationId, provider: provider.id, resourceId: payment.id, processedAt: null, outcome: 'not-found',
+          OR: [{ providerUserId: account }, { providerUserId: null }],
+        },
+        data: { processedAt: new Date(), outcome },
+      }), services.client);
+    }
     checkedCount += 1;
     if (outcome === 'recorded') createdCount += 1;
     const detail = discrepancyOf(provider, outcome);
@@ -109,7 +126,7 @@ async function reconcileProvider(
     });
     const unlistedUntil = unlistedCutoff(change._max.retiredAt);
     // Con una cuenta sin responder tampoco se puede afirmar que falte.
-    const recorded = failures.length > 0 ? [] : await tx.payment.findMany({
+    const recorded = failures.length > 0 || incomplete ? [] : await tx.payment.findMany({
       where: {
         organizationId, method: appMethodFor(provider.id), externalReference: { startsWith: prefix },
         reversal: null, paidAt: { gte: since },

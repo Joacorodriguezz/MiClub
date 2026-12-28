@@ -11,7 +11,7 @@ import { parseUuid } from '../../shared/validation/ids';
 import { parseWith, text, uuid } from '../../shared/validation/body';
 import type { SessionAuth } from '../../shared/types/session-auth';
 import { listBalances } from '../finance/balances.service';
-import { activateMethod, activeMethod, connectAccount, connectionAlerts, connectUrl, disconnectAccount, lastReconciliation, listPaymentMethods, requireConfirmationToReconnect } from './connection.service';
+import { activateMethod, activeMethod, connectAccount, connectionAlerts, connectUrl, disconnectAccount, lastReconciliation, listPaymentMethods, removeRetainedAccount, requireConfirmationToReconnect } from './connection.service';
 import { legacyProviderId, providersOf, requireOnline } from './providers';
 import { paymentLinks, publicStatement, startCheckout } from './checkout.service';
 import { receiveNotification } from './sync.service';
@@ -115,6 +115,13 @@ export function createCollectionRouter(services: Services | undefined, auth?: Se
       await run((tx) => requireConfirmationToReconnect(tx, organizationId, id, confirmed(req)));
       return { url };
     }),
+  );
+  router.delete(
+    '/payment-methods/:provider/retained-accounts/:providerAccountId',
+    tenantRoute(auth, 'owner', ({ req, organizationId, run, userId }) =>
+      run(async (tx) => removeRetainedAccount(
+        tx, organizationId, req.params.provider ?? '', req.params.providerAccountId ?? '', await userId(tx), confirmed(req),
+      ))),
   );
   router.delete(
     '/payment-methods/:provider',

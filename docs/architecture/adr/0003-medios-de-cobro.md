@@ -51,6 +51,9 @@ Reglas:
   corta también eso. Para cambiar de medio **no hay que desconectar primero**.
 - **La cuenta de una operación no cambia en el medio.** Un aviso se consulta, y se cierra, solo con
   su cuenta (conectada o retenida); sin credenciales queda pendiente.
+- Un aviso cuyo pago «no existe» sigue pendiente; agotados los reintentos se le muestra al dueño.
+  También un **segundo pago del mismo link**, que se registra y puede devolverse. El dueño puede quitar
+  las credenciales de una cuenta anterior confirmando los cobros que quedarían sin seguimiento.
 - **Preparar un checkout** se registra (`preparing_until`, 2 minutos) y cuenta como cobro abierto. La
   llamada al proveedor va sin transacción abierta; antes de entregar el link se revalida que la cuenta
   siga siendo la activa, y si no, se responde 409.

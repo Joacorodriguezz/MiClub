@@ -15,6 +15,8 @@ import { reconcile } from './reconcile.service';
 import { startCheckout } from './checkout.service';
 import { syncPayment } from './sync.service';
 import { withRetiredToken } from './retired.service';
+import { withAccessToken } from './access-token';
+import { createPrismaClient } from '../../infrastructure/database/prismaClient';
 
 /**
  * Cuentas reemplazadas y avisos pendientes (ADR 0003). Cada caso usa clubes nuevos y una billetera
@@ -33,6 +35,8 @@ const hooks: {
   createCheckout?: () => Promise<void>;
   refresh?: (refreshToken: string) => Promise<{ accessToken: string; refreshToken: string }>;
 } = {};
+/** Cuentas cuyos cobros listó la conciliación. */
+const listedBy: string[] = [];
 /** Cuentas con las que se consultó cada pago. */
 const consultedBy: [string, string][] = [];
 /** Cuentas cuyo acceso está por vencer al conectarse. */
@@ -63,6 +67,7 @@ const wallet: PaymentProvider = {
     return of(accountId).get(id) ?? null;
   },
   listPayments: async (_token, _since, { accountId }) => {
+    listedBy.push(accountId);
     if (broken.has(accountId)) throw new ProviderError('caída');
     return [...of(accountId).values()];
   },
@@ -267,8 +272,14 @@ describe('cambiar de cuenta y desconectar a la vez', () => {
       if (token === 'VIEJO') throw new ProviderAuthError('vencido');
       return token;
     };
-    const results = await Promise.all([1, 2].map(() => withRetiredToken({ ...services, crypto }, c.id, provider, account, call)));
-    expect(results).toEqual(['NUEVO', 'NUEVO']);
+    const use = () => withRetiredToken({ ...services, crypto }, c.id, provider, account, call);
+    // Quien no consigue el lock no espera: falla para reintentar, o ya encuentra lo renovado.
+    const results = await Promise.allSettled([use(), use()]);
+    for (const result of results) {
+      if (result.status === 'fulfilled') expect(result.value).toBe('NUEVO');
+      else expect(result.reason).toBeInstanceOf(ProviderError);
+    }
+    expect(await use()).toBe('NUEVO');
     expect(refreshes).toBe(1);
   });
 });
@@ -421,18 +432,15 @@ function gate(n = 1) {
   return { release, reached, wait: async () => { if (++count === n) arrive(); await released; } };
 }
 
-/** El cliente de la base, que ejecuta `then` justo después de la primera transacción. */
-function afterFirstTransaction(then: () => Promise<unknown>): Services {
-  let done = false;
+/** El cliente de la base, que ejecuta `then` justo después de la transacción número `nth`. */
+function afterTransaction(nth: number, then: () => Promise<unknown>): Services {
+  let count = 0;
   const proxy = new Proxy(client, {
     get(target, key) {
       if (key !== '$transaction') return Reflect.get(target, key);
       return async (...args: Parameters<typeof client.$transaction>) => {
         const result = await target.$transaction(...args);
-        if (!done) {
-          done = true;
-          await then();
-        }
+        if (++count === nth) await then();
         return result;
       };
     },
@@ -458,7 +466,7 @@ describe('H1: un aviso solo se cierra con la cuenta que se consultó', () => {
       // Con la cuenta en el aviso, el cambio ya ocurrió al buscar el token. Sin ella, ocurre justo
       // después de leer cuál es la conectada, que es la primera transacción.
       if (annotated) await c.connect(b);
-      const running = annotated ? services : afterFirstTransaction(() => c.connect(b));
+      const running = annotated ? services : afterTransaction(1, () => c.connect(b));
       await syncPayment(running, c.id, id, 'test_wallet', annotated ? a : undefined);
       const asked = consultedBy.filter(([p]) => p === id).map(([, account]) => account);
       // Un aviso sin cuenta anotada también se prueba con la nueva al conectarla, sin cerrarlo.
@@ -663,5 +671,193 @@ describe('cada cobro en línea recuerda su intención', () => {
         provider: 'test_wallet', paidAt: new Date(), externalReference: unique('tw'),
       },
     }), client)).rejects.toThrow(/Foreign key|intent_id/i);
+  });
+});
+
+/** Adelanta los reintentos pendientes y los corre. */
+const retry = async (organizationId: string) => {
+  await db.job.updateMany({ where: { organizationId, status: 'PENDING' }, data: { runAt: new Date(0) } });
+  await runJobs();
+};
+const eventsOf = (organizationId: string) => db.webhookEvent.findMany({ where: { organizationId } });
+const reasons = async (c: Awaited<ReturnType<typeof club>>) =>
+  (await c.notices() as { notices: { reason: string; resourceId: string }[] }[]).flatMap((g) => g.notices);
+
+describe('un «no existe» no cierra el aviso', () => {
+  it('si desconectan antes del reintento, el aviso queda a la vista', async () => {
+    const a = unique('a');
+    const c = await club(a);
+    await c.checkout();
+    const id = unique('p');
+    await notify(a, id);
+    expect(await eventsOf(c.id)).toMatchObject([{ processedAt: null, outcome: null }]);
+    await c.disconnect();
+    await retry(c.id);
+    expect(await reasons(c)).toMatchObject([{ resourceId: id, reason: 'account-unavailable' }]);
+  });
+
+  it('agotados los reintentos queda para el dueño, y se cierra si la conciliación lo encuentra', async () => {
+    const a = unique('a');
+    const c = await club(a);
+    const intent = await c.checkout();
+    const id = unique('p');
+    await notify(a, id);
+    for (let i = 0; i < 3; i += 1) await retry(c.id);
+    expect(await reasons(c)).toEqual([]);
+    await retry(c.id);
+    expect(await reasons(c)).toMatchObject([{ resourceId: id, reason: 'not-found' }]);
+    expect((await c.method()).pendingNotices).toBe(1);
+    pay(a, id, intent);
+    await reconcile(services, c.id);
+    expect(await reasons(c)).toEqual([]);
+    expect(await c.debt()).toBe(0);
+  });
+
+  it('un aviso anterior, sin cuenta anotada, tampoco queda escondido', async () => {
+    const c = await club(unique('a'));
+    const id = unique('p');
+    await db.webhookEvent.create({
+      data: { organizationId: c.id, provider: 'test_wallet', eventKey: id, topic: 'order', resourceId: id },
+    });
+    await syncPayment(services, c.id, id, 'test_wallet');
+    expect(await reasons(c)).toEqual([]);
+    await syncPayment(services, c.id, id, 'test_wallet', undefined, true);
+    expect(await reasons(c)).toMatchObject([{ resourceId: id, reason: 'not-found' }]);
+  });
+});
+
+describe('conciliación con un cambio de cuenta en el medio', () => {
+  it('lo de la cuenta nueva no se atribuye a la anterior', async () => {
+    const [a, b] = [unique('a'), unique('b')];
+    const c = await club(a);
+    await c.checkout();
+    listedBy.length = 0;
+    // La segunda transacción es la que lee cuál es la cuenta conectada.
+    await reconcile(afterTransaction(2, () => c.connect(b)), c.id);
+    expect(listedBy).toEqual([a]);
+  });
+});
+
+describe('dos inicios a la vez y uno falla', () => {
+  for (const failing of [0, 1]) {
+    it(`falla el ${failing === 0 ? 'primero' : 'segundo'}: el otro sigue contando como abierto`, async () => {
+      const c = await club(unique('a'));
+      const gates = [gate(), gate()];
+      let calls = 0;
+      hooks.createCheckout = async () => {
+        const call = calls++;
+        await gates[call]!.wait();
+        if (call === failing) throw new ProviderError('caído');
+      };
+      const starts = [startCheckout(services, c.token, undefined)];
+      const results = [starts[0]!.then(() => 'ok', () => 'error')];
+      await gates[0]!.reached;
+      starts.push(startCheckout(services, c.token, undefined));
+      results.push(starts[1]!.then(() => 'ok', () => 'error'));
+      await gates[1]!.reached;
+      gates[failing]!.release();
+      expect(await results[failing]).toBe('error');
+      expect((await c.method()).openCheckouts).toBe(1);
+      gates[1 - failing]!.release();
+      expect(await results[1 - failing]).toBe('ok');
+      delete hooks.createCheckout;
+    });
+  }
+});
+
+describe('renovación colgada', () => {
+  it('no agota el pool: con el token vigente se sigue, vencido falla rápido y otro club no se entera', async () => {
+    const a = unique('a');
+    expiring.add(a);
+    const c = await club(a);
+    const other = await club(unique('b'));
+    const pooled = createPrismaClient(process.env.RUNTIME_DATABASE_URL, { maxConnections: 8 });
+    const online = { ...services, client: pooled, crypto, payments: wallet };
+    const use = () => withAccessToken(online, c.id, wallet, async (token) => token);
+    const otherClub = () => withTenant(other.id, (tx) => tx.account.count(), pooled);
+    for (const expired of [false, true]) {
+      await db.paymentIntegration.updateMany({
+        where: { organizationId: c.id }, data: { tokenExpiresAt: new Date(Date.now() + (expired ? -1000 : 30_000)) },
+      });
+      const pause = gate();
+      hooks.refresh = async () => {
+        await pause.wait();
+        return { accessToken: 'NUEVO', refreshToken: 'R2' };
+      };
+      const holder = use();
+      await pause.reached;
+      const rest = await Promise.allSettled(Array.from({ length: 9 }, use));
+      expect(await otherClub()).toBe(1);
+      for (const result of rest) {
+        if (expired) expect(result).toMatchObject({ status: 'rejected', reason: expect.any(ProviderError) });
+        else expect(result).toEqual({ status: 'fulfilled', value: 'ACCESS' });
+      }
+      pause.release();
+      expect(await holder).toBe('NUEVO');
+      // Se vuelve al token de antes para la segunda vuelta.
+      await db.paymentIntegration.updateMany({
+        where: { organizationId: c.id },
+        data: { accessTokenEnc: crypto.encrypt('ACCESS', c.id), refreshTokenEnc: crypto.encrypt('R1', c.id) },
+      });
+    }
+    delete hooks.refresh;
+    await pooled.$disconnect();
+  }, 30_000);
+});
+
+describe('el mismo link pagado dos veces', () => {
+  it('se registran los dos, el repetido queda para revisar y se puede devolver', async () => {
+    const a = unique('a');
+    const c = await club(a);
+    const intent = await c.checkout();
+    const [one, two] = [unique('1'), unique('2')];
+    pay(a, one, intent);
+    await notify(a, one);
+    expect(await reasons(c)).toEqual([]);
+    pay(a, two, intent);
+    await notify(a, two);
+    await notify(a, two, 'AGAIN');
+    expect(await c.payments()).toHaveLength(2);
+    const [group] = await c.notices();
+    expect(group).toMatchObject({ count: 1, notices: [{ resourceId: two, reason: 'duplicate' }] });
+    const { match } = group.notices[0];
+    await ok(c.api.post(`/accounts/${match.family.id}/payments/${match.paymentId}/refund`, { reason: 'Pagó dos veces' }), 200);
+    expect(await reasons(c)).toEqual([]);
+    expect(await c.debt()).toBe(0);
+  });
+
+  it('si el proveedor informa la devolución, deja de estar pendiente', async () => {
+    const a = unique('a');
+    const c = await club(a);
+    const intent = await c.checkout();
+    const [one, two] = [unique('1'), unique('2')];
+    for (const id of [one, two]) {
+      pay(a, id, intent);
+      await notify(a, id);
+    }
+    pay(a, two, intent, 'REVERSED');
+    await notify(a, two, 'REFUNDED');
+    expect(await reasons(c)).toEqual([]);
+  });
+});
+
+describe('quitar las credenciales de una cuenta anterior', () => {
+  it('pide confirmar los cobros sin seguimiento, y después los avisos quedan a la vista', async () => {
+    const [a, b] = [unique('a'), unique('b')];
+    const c = await club(a);
+    const intent = await c.checkout();
+    await c.connect(b);
+    expect((await c.method()).retainedAccounts).toMatchObject([{ providerAccountId: a, openCheckouts: 1 }]);
+    const url = `/payment-methods/test_wallet/retained-accounts/${a}`;
+    expect(await ok(c.api.delete(url), 409)).toMatchObject({ openCheckouts: 1 });
+    expect((await c.method()).retainedAccounts).toHaveLength(1);
+    await ok(c.api.delete(`${url}?confirm=true`));
+    expect((await c.method()).retainedAccounts).toEqual([]);
+    await ok(c.api.delete(url), 404);
+    const id = unique('p');
+    pay(a, id, intent);
+    await notify(a, id);
+    expect(await c.debt()).toBeGreaterThan(0);
+    expect(await reasons(c)).toMatchObject([{ resourceId: id, reason: 'account-unavailable' }]);
   });
 });
