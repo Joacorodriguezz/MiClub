@@ -68,6 +68,9 @@ Para reintentar un pago manual sin referencia externa, el cliente genera un UUID
 
 ## Cambiar de cuenta
 
+Hay una línea de aviso por cuenta y pago; los motivos de revisión son `account-unavailable`, `not-found`,
+`provider-error` y `duplicate`. Cada entrega sube la versión de la línea y una consulta solo
+cierra las versiones que existían al empezar.
 `intent-payments.ts` (`getIntentPayments`) devuelve los cobros de una intención y su estado.
 `retired.service.ts` guarda las credenciales de la cuenta reemplazada mientras tenga cobros abiertos.
 `pendingNotices` son los avisos guardados que hoy no se pueden consultar; se procesan al volver a

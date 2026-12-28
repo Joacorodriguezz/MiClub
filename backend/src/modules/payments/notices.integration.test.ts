@@ -33,6 +33,9 @@ let nextAccount = '';
 /** Puntos donde una prueba frena o cambia al proveedor. */
 const hooks: {
   createCheckout?: () => Promise<void>;
+  /** Después de leer el pago: frena la consulta con lo leído ya en la mano. */
+  getPayment?: () => Promise<void>;
+  listPayments?: () => Promise<void>;
   refresh?: (refreshToken: string) => Promise<{ accessToken: string; refreshToken: string }>;
 } = {};
 /** Cuentas cuyos cobros listó la conciliación. */
@@ -63,11 +66,16 @@ const wallet: PaymentProvider = {
   },
   getPayment: async (_token, id, { accountId }) => {
     consultedBy.push([id, accountId]);
+    if (broken.has(accountId)) throw new ProviderError('caída');
     if (revoked.has(accountId)) throw new ProviderAuthError('revocado');
-    return of(accountId).get(id) ?? null;
+    const found = of(accountId).get(id);
+    const read = found ? { ...found } : null;
+    await hooks.getPayment?.();
+    return read;
   },
   listPayments: async (_token, _since, { accountId }) => {
     listedBy.push(accountId);
+    await hooks.listPayments?.();
     if (broken.has(accountId)) throw new ProviderError('caída');
     return [...of(accountId).values()];
   },
@@ -861,3 +869,136 @@ describe('quitar las credenciales de una cuenta anterior', () => {
     expect(await reasons(c)).toMatchObject([{ resourceId: id, reason: 'account-unavailable' }]);
   });
 });
+
+describe('el proveedor falla hasta el último intento', () => {
+  it('el aviso queda a la vista con la cuenta conectada y la conciliación lo cierra', async () => {
+    const a = unique('a');
+    const c = await club(a);
+    const intent = await c.checkout();
+    const id = unique('p');
+    pay(a, id, intent);
+    broken.add(a);
+    await notify(a, id);
+    for (let i = 0; i < 3; i += 1) await retry(c.id);
+    expect(await reasons(c)).toEqual([]);
+    await retry(c.id);
+    expect(await db.job.count({ where: { organizationId: c.id, type: 'payments.sync', status: 'FAILED' } })).toBe(1);
+    expect(await reasons(c)).toMatchObject([{ resourceId: id, reason: 'provider-error' }]);
+    broken.delete(a);
+    await reconcile(services, c.id);
+    expect(await reasons(c)).toEqual([]);
+    expect(await c.debt()).toBe(0);
+  });
+});
+
+describe('cerrar solo algunos avisos', () => {
+  it('uno puntual o los de un motivo; sin filtro, todos como antes', async () => {
+    const [a, b] = [unique('a'), unique('b')];
+    const c = await club(a);
+    await c.connect(b);
+    await db.webhookEvent.createMany({
+      data: [null, null, 'not-found', 'not-found'].map((outcome) => {
+        const id = unique('n');
+        return { organizationId: c.id, provider: 'test_wallet', eventKey: id, topic: 'order', resourceId: id, providerUserId: a, outcome };
+      }),
+    });
+    const dismiss = (extra: object, status = 200) => ok(c.api.post('/payment-methods/notices/dismiss', {
+      provider: 'test_wallet', providerAccountId: a, reason: 'Revisado', ...extra,
+    }), status);
+    const [first] = (await reasons(c) as unknown as { id: string; reason: string }[]).filter((n) => n.reason === 'account-unavailable');
+    await dismiss({ noticeId: first!.id, stopNotices: true }, 400);
+    expect(await dismiss({ noticeId: first!.id })).toEqual({ dismissed: 1 });
+    expect(await dismiss({ onlyReason: 'not-found' })).toEqual({ dismissed: 2 });
+    expect(await reasons(c)).toMatchObject([{ reason: 'account-unavailable' }]);
+    expect(await dismiss({})).toEqual({ dismissed: 1 });
+  });
+});
+
+describe('una línea por pago', () => {
+  it('repetir la entrega no hace nada y una nueva reabre la misma línea', async () => {
+    const a = unique('a');
+    const c = await club(a);
+    const id = unique('p');
+    pay(a, id, await c.checkout());
+    await notify(a, id);
+    await notify(a, id);
+    expect(await eventsOf(c.id)).toMatchObject([{ outcome: 'recorded' }]);
+    of(a).get(id)!.status = 'REVERSED';
+    await notify(a, id, 'REFUNDED');
+    expect(await eventsOf(c.id)).toMatchObject([{ outcome: 'reversed' }]);
+    expect(await c.debt()).toBeGreaterThan(0);
+  });
+});
+
+/** El aviso entra y queda encolado, sin correr los trabajos. */
+const deliver = (account: string, id: string, status = 'APPROVED') =>
+  ok(request(app).post('/api/v1/webhooks/test-wallet').send({ account, id, status }));
+
+describe('un aviso que llega mientras se consulta el anterior', () => {
+  /** Deja el trabajo del «aprobado» en curso, entra la devolución y sigue con `before`. */
+  async function refundDuringSync(before: (c: Awaited<ReturnType<typeof club>>, account: string) => Promise<void>) {
+    const a = unique('a');
+    const c = await club(a);
+    const id = unique('p');
+    pay(a, id, await c.checkout());
+    const pause = gate();
+    let first = true;
+    hooks.getPayment = async () => {
+      if (!first) return;
+      first = false;
+      await pause.wait();
+    };
+    await deliver(a, id);
+    const running = runJobs();
+    await pause.reached;
+    of(a).get(id)!.status = 'REVERSED';
+    await deliver(a, id, 'REFUNDED');
+    await before(c, a);
+    pause.release();
+    await running;
+    delete hooks.getPayment;
+    return { c, a, id };
+  }
+
+  it('la devolución que falla los cinco intentos queda a la vista', async () => {
+    const { c, a, id } = await refundDuringSync(async (_c, account) => { broken.add(account); });
+    for (let i = 0; i < 4; i += 1) await retry(c.id);
+    broken.delete(a);
+    expect(await reasons(c)).toMatchObject([{ resourceId: id, reason: 'provider-error' }]);
+  });
+
+  it('si desconectan antes de consultarla, queda a la vista', async () => {
+    const { c, id } = await refundDuringSync((club) => club.disconnect());
+    expect(await reasons(c)).toMatchObject([{ resourceId: id, reason: 'account-unavailable' }]);
+  });
+
+  it('dos entregas casi simultáneas: una línea, dos versiones, y se cierra al consultarlas', async () => {
+    const a = unique('a');
+    const c = await club(a);
+    const id = unique('p');
+    pay(a, id, await c.checkout());
+    await Promise.all([deliver(a, id), deliver(a, id, 'UPDATED')]);
+    expect(await eventsOf(c.id)).toMatchObject([{ processedAt: null, version: 2 }]);
+    await runJobs();
+    expect(await eventsOf(c.id)).toMatchObject([{ outcome: expect.stringMatching(/recorded|unchanged/) }]);
+    expect(await c.payments()).toHaveLength(1);
+  });
+
+  it('la conciliación tampoco cierra lo que llegó mientras preguntaba', async () => {
+    const a = unique('a');
+    const c = await club(a);
+    const id = unique('p');
+    pay(a, id, await c.checkout());
+    await db.webhookEvent.create({
+      data: {
+        organizationId: c.id, provider: 'test_wallet', eventKey: `${a}:${id}`, topic: 'order', resourceId: id,
+        providerUserId: a, outcome: 'not-found',
+      },
+    });
+    hooks.listPayments = async () => { await deliver(a, id, 'UPDATED'); };
+    await reconcile(services, c.id);
+    delete hooks.listPayments;
+    expect(await eventsOf(c.id)).toMatchObject([{ processedAt: null, version: 1 }]);
+  });
+});
+

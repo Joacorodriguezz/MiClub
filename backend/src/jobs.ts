@@ -11,7 +11,7 @@ import { initSentry } from './infrastructure/observability/sentry';
 import { applyLateFees } from './modules/finance/late-fees.service';
 import { analyzeBatch } from './modules/imports/imports.service';
 import { reconcile } from './modules/payments/reconcile.service';
-import { syncPayment } from './modules/payments/sync.service';
+import { flagUnsynced, syncPayment } from './modules/payments/sync.service';
 import { suggestTransfer } from './modules/payments/transfers.service';
 
 const field = (payload: unknown, name: string): string => {
@@ -25,9 +25,13 @@ export function createJobHandlers(services: Services): Record<string, JobHandler
     'payments.sync': async (job) => {
       // Los trabajos encolados antes de ADR 0003 no dicen el proveedor.
       const { provider, account } = (job.payload ?? {}) as { provider?: string; account?: string };
-      const outcome = await syncPayment(
-        services, job.organizationId, field(job.payload, 'resourceId'), provider, account, job.attempts >= MAX_ATTEMPTS,
-      );
+      const resourceId = field(job.payload, 'resourceId');
+      const lastAttempt = job.attempts >= MAX_ATTEMPTS;
+      const outcome = await syncPayment(services, job.organizationId, resourceId, provider, account, lastAttempt)
+        .catch(async (error: unknown) => {
+          if (lastAttempt) await flagUnsynced(services, job.organizationId, resourceId, provider, account);
+          throw error;
+        });
       // El aviso puede llegar antes de que la API muestre el pago: se reintenta.
       if (outcome === 'not-found') throw new Error('El pago todavía no está disponible');
     },

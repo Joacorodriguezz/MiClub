@@ -17,13 +17,13 @@ export interface ClaimedJob {
 
 export type JobHandler = (job: ClaimedJob) => Promise<void>;
 
-/** Encola en la misma transacción que el cambio. Con la misma clave no se duplica. */
+/** Encola en la misma transacción que el cambio. Con la misma clave no se duplica y devuelve false. */
 export async function enqueue(
   tx: TenantTransaction,
   organizationId: string,
   job: { type: string; payload: Prisma.InputJsonValue; dedupeKey: string },
-): Promise<void> {
-  await tx.job.createMany({ data: [{ organizationId, ...job }], skipDuplicates: true });
+): Promise<boolean> {
+  return (await tx.job.createMany({ data: [{ organizationId, ...job }], skipDuplicates: true })).count > 0;
 }
 
 /** Procesa un trabajo. Devuelve false si no había ninguno. */
