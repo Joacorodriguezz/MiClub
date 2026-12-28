@@ -2,7 +2,7 @@ import type { TenantTransaction } from '../../infrastructure/database/tenant';
 import { badRequest, conflict, notFound, HttpError } from '../../shared/errors/http-error';
 import { todayInArgentina } from '../../shared/utils/dates';
 import { audit } from '../audit/audit.service';
-import { type AdvanceSlot, type AdvanceView, listAdvances, slotKey, heldByPayment } from './advances';
+import { type AdvanceSlot, type AdvanceView, listAdvances, slotKey, heldByPayment, refundedByPayment } from './advances';
 import { planDisciplineFees, usesDisciplines } from './discipline-billing.service';
 import { formatPesos } from './discounts';
 import { previewFees } from './fees.service';
@@ -179,8 +179,38 @@ export async function releaseAdvance(
   return { id: advanceId, releasedCents: advance.heldCents };
 }
 
+/**
+ * Los adelantos que esperan una decisión (SURPLUS o NO_CHARGE). El filtro va en SQL: traer todos los del club para
+ * mirar su estado pasaba el límite de parámetros de una consulta.
+ */
+async function pendingAdvances(tx: TenantTransaction, organizationId: string, today: string): Promise<AdvanceView[]> {
+  const month = Number(today.slice(0, 4)) * 12 + Number(today.slice(5, 7));
+  const rows = await tx.$queryRaw<{ id: string }[]>`
+    SELECT v.id FROM payment_advances v
+    LEFT JOIN payment_advance_settlements s ON s.advance_id = v.id
+    LEFT JOIN people p ON p.organization_id = v.organization_id AND p.id = v.person_id
+    WHERE v.organization_id = ${organizationId}::uuid
+      AND NOT EXISTS (SELECT 1 FROM payment_advance_releases x WHERE x.advance_id = v.id)
+      AND NOT EXISTS (SELECT 1 FROM payment_reversals r WHERE r.payment_id = v.payment_id)
+      AND CASE WHEN s.advance_id IS NOT NULL THEN s.applied_cents < v.amount_cents
+          ELSE v.year * 12 + v.month < ${month}
+            OR p.status = 'INACTIVE'
+            OR (v.person_id IS NULL AND NOT EXISTS (SELECT 1 FROM people q WHERE q.organization_id = v.organization_id
+                  AND q.account_id = v.account_id AND q.status <> 'INACTIVE'))
+            OR EXISTS (SELECT 1 FROM billing_periods bp WHERE bp.organization_id = v.organization_id
+                  AND bp.year = v.year AND bp.month = v.month AND bp.status <> 'OPEN')
+          END
+    ORDER BY v.year, v.month, v.created_at, v.id`;
+  const found: AdvanceView[] = [];
+  for (let start = 0; start < rows.length; start += 5_000) {
+    const ids = rows.slice(start, start + 5_000).map((r) => r.id);
+    found.push(...await listAdvances(tx, organizationId, { id: { in: ids } }));
+  }
+  return found.filter((a) => a.status === 'SURPLUS' || a.status === 'NO_CHARGE');
+}
+
 /** Todo lo que espera una decisión: dinero de más y adelantos con sobrante o sin cuota. */
-export async function listPaymentReviews(tx: TenantTransaction, organizationId: string) {
+export async function listPaymentReviews(tx: TenantTransaction, organizationId: string, today: string = todayInArgentina()) {
   const [reviews, advances] = await Promise.all([
     tx.paymentReview.findMany({
       where: { organizationId, resolvedAt: null, payment: { reversal: null } },
@@ -194,27 +224,32 @@ export async function listPaymentReviews(tx: TenantTransaction, organizationId: 
         },
       },
     }),
-    listAdvances(tx, organizationId),
+    pendingAdvances(tx, organizationId, today),
   ]);
-  const pending: AdvanceView[] = advances.filter((a) => a.status === 'SURPLUS' || a.status === 'NO_CHARGE');
+  const pending: AdvanceView[] = advances;
   const names = new Map(
     (await tx.account.findMany({
       where: { organizationId, id: { in: [...new Set(pending.map((a) => a.accountId))] } }, select: { id: true, name: true },
     })).map((a) => [a.id, a.name]),
   );
-  // El sobrante se mira hoy: una emisión posterior pudo haberlo consumido. El faltante de un adelanto no cambia.
-  const held = await heldByPayment(tx, organizationId, reviews.map((r) => r.paymentId));
+  // Lo libre se mira hoy: una emisión posterior pudo haberlo consumido. El faltante de un adelanto no cambia.
+  const ids = reviews.map((r) => r.paymentId);
+  const [held, refunded] = [await heldByPayment(tx, organizationId, ids), await refundedByPayment(tx, organizationId, ids)];
   const excess = reviews.map((r) => {
     const free = r.payment.amountCents - r.payment.allocations.reduce((acc, a) => acc + a.amountCents, 0n)
       - (held.get(r.paymentId) ?? 0n);
     return {
       paymentId: r.paymentId, accountId: r.payment.accountId, accountName: r.payment.account.name, reason: r.reason,
-      excessCents: r.reason === 'ADVANCE_SHORT' || free > r.excessCents ? r.excessCents : free,
+      /** Plata del pago libre hoy. */
+      excessCents: free > 0n ? free : 0n,
+      /** Cotizado en el cobro en línea que no alcanzó a reservarse. */
+      shortCents: r.reason === 'ADVANCE_SHORT' ? r.excessCents : 0n,
+      refundedCents: refunded.get(r.paymentId) ?? 0n,
       amountCents: r.payment.amountCents, method: r.payment.method, paidAt: r.payment.paidAt,
     };
   });
   return {
-    excess: excess.filter((r) => r.excessCents > 0n),
+    excess: excess.filter((r) => r.excessCents > 0n || r.shortCents > 0n || r.refundedCents > 0n),
     advances: pending.map((a) => ({ ...a, accountName: names.get(a.accountId) ?? '' })),
   };
 }

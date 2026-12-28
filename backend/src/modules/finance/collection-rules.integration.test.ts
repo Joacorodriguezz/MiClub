@@ -332,11 +332,11 @@ describe('recargos: orden de pago, libreta, deudores, inicio y revisión', () =>
     expect(view.totals).toMatchObject({ debtCents: 9_000n, creditCents: 0n });
     await expect(own.as((tx) => adjustCharge(tx, own.orgId, lateFee!.id, { type: 'VOID', reason: 'Otra vez' }, own.userId)))
       .rejects.toThrow(/no tiene saldo/);
-    // La base no deja desaplicar una cuota.
+    // La base no deja desaplicar una cuota que no pagó un adelanto.
     const applied = await db.paymentAllocation.findFirstOrThrow({ where: { chargeId: feeId } });
     await expect(own.as((tx) => tx.paymentAllocation.create({
       data: { organizationId: own.orgId, paymentId: applied.paymentId, chargeId: feeId, amountCents: -1n },
-    }))).rejects.toThrow(/recargo/);
+    }))).rejects.toThrow(/adelanto/);
   });
 
   it('pagos cargados en otro orden y corrección de un pago también quedan a revisar', T, async () => {

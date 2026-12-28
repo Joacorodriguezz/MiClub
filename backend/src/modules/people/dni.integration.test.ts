@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { Client } from 'pg';
 import path from 'node:path';
 import type { Express } from 'express';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -86,3 +87,46 @@ describe('DNI guardados antes con ceros o puntos', () => {
     expect(listed.body).toMatchObject({ total: 1, groups: [{ dni: '7123456', people: [{ id: a.id }, { id: b.id }] }] });
   });
 });
+
+describe('choque entre DNI guardados con distintos ceros', () => {
+  it('no se puede crear ni editar para que haya un tercero', async () => {
+    const c = await club();
+    const account = await db.account.create({ data: { organizationId: c.orgId, name: 'Choque' } });
+    const add = (firstName: string, dni: string) => db.person.create({
+      data: { organizationId: c.orgId, accountId: account.id, categoryId: c.category, firstName, lastName: 'Cero', dni, joinedOn: new Date('2020-01-01') },
+    });
+    const first = await add('A', '08000001');
+    await add('B', '008000001');
+    const third = await c.api.post(`/accounts/${account.id}/people`, {
+      firstName: 'C', lastName: 'Cero', categoryId: c.category, dni: '8000001',
+    });
+    expect(third.status, JSON.stringify(third.body)).toBe(409);
+    const other = await add('D', '8333444');
+    await c.api.patch(`/people/${other.id}`, { dni: '8.000.001' }).expect(409);
+    // La ficha que ya chocaba se sigue pudiendo editar (el choque sigue listado, no se agranda).
+    await c.api.patch(`/people/${first.id}`, { firstName: 'Ana', dni: '8000001' }).expect(200);
+    expect(await db.person.count({ where: { organizationId: c.orgId } })).toBe(3);
+  });
+});
+
+describe('la migración de DNI es atómica', () => {
+  it('si falla antes de quitar la política temporal, no queda abierta', async () => {
+    const sql = readFileSync(path.resolve(__dirname, '../../../prisma/migrations/20261230300400_dni_zeros_and_advance_release/migration.sql'), 'utf8');
+    const statements = sql.replace(/--.*$/gm, '').trim();
+    expect(statements.startsWith('BEGIN;')).toBe(true);
+    expect(statements.endsWith('COMMIT;')).toBe(true);
+    // El tramo hasta quitar la política, con un error antes del DROP: nada queda hecho.
+    const head = statements.slice(0, statements.indexOf('DROP POLICY'));
+    const client = new Client({ connectionString: process.env.DATABASE_URL });
+    await client.connect();
+    try {
+      await expect(client.query(`${head} SELECT 1/0; COMMIT;`)).rejects.toThrow(/division/);
+      await client.query('ROLLBACK');
+      const { rows } = await client.query("SELECT 1 FROM pg_policies WHERE policyname = 'people_dni_fix'");
+      expect(rows).toHaveLength(0);
+    } finally {
+      await client.end();
+    }
+  });
+});
+

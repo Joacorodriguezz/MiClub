@@ -173,6 +173,7 @@ export function createPaymentsRouter(auth?: SessionAuth): Router {
             organization: { select: { name: true } },
             account: { select: { name: true } },
             reversal: { select: { reason: true, createdAt: true } },
+            refunds: { select: { amountCents: true } },
             allocations: { orderBy: { createdAt: 'asc' }, select: { chargeId: true, amountCents: true, charge: { select: { concept: true } } } },
           },
         });
@@ -181,11 +182,13 @@ export function createPaymentsRouter(auth?: SessionAuth): Router {
         // Lo reservado para cuotas adelantadas no está «a favor»: tiene mes.
         const advances = await listAdvances(tx, organizationId, { paymentId: id });
         const reserved = advances.map((a) => ({ amountCents: a.heldCents }));
+        const refundedCents = payment.refunds.reduce((acc, r) => acc + r.amountCents, 0n);
+        const credit = receiptCredit(payment, [...applied, ...reserved, { amountCents: payment.reversal ? 0n : refundedCents }]);
         return {
           id, organizationName: payment.organization.name, accountId: payment.accountId, accountName: payment.account.name,
           amountCents: payment.amountCents, method: payment.method, ...providerOf(payment), paidAt: payment.paidAt,
           externalReference: payment.externalReference, reversal: payment.reversal,
-          applied, advances, creditCents: receiptCredit(payment, [...applied, ...reserved]),
+          applied, advances, refundedCents, creditCents: credit > 0n ? credit : 0n,
         };
       });
     }),

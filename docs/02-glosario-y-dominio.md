@@ -407,6 +407,8 @@ cargados por el club, son el segundo camino. La regla es una sola para los dos.
   de lo debido): no se rechaza porque la plata ya entró; queda como saldo a favor y marcado para revisar.
 - **Entra menos de lo cotizado** en un cobro en línea: primero se cubre la deuda; lo que no alcance para una cuota
   adelantada no se reserva y queda para revisar.
+- **Devolución parcial** de un pago en línea: lo devuelto deja de estar disponible, se liberan los adelantos que ya no
+  quedan cubiertos (del último mes al primero) y queda para revisar. Lo que ya se había aplicado se ajusta a mano.
 - Los saldos a favor anteriores no se tocan: se siguen aplicando a los cargos que se emitan, del más viejo al más nuevo.
 
 ## Reglas de negocio a confirmar con clubes reales

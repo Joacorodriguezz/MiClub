@@ -293,6 +293,7 @@ model Payment {
   recordedBy   User?               @relation(fields: [recordedByUserId], references: [id])
   allocations  PaymentAllocation[]
   transfer     Transfer?
+  refunds      PaymentRefund[]
   advances     PaymentAdvance[]
   review       PaymentReview?
   originalRequest PaymentRequest?
@@ -1291,7 +1292,7 @@ model PaymentAdvanceSettlement {
 model PaymentAdvanceRelease {
   advanceId      String   @id @map("advance_id") @db.Uuid
   organizationId String   @map("organization_id") @db.Uuid
-  userId         String   @map("user_id") @db.Uuid
+  userId         String?  @map("user_id") @db.Uuid
   reason         String
   createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
 
@@ -1316,6 +1317,20 @@ model PaymentReview {
 
   @@unique([organizationId, paymentId])
   @@map("payment_reviews")
+}
+
+/// Devolución parcial informada por el medio de cobro (cada fila, lo nuevo que se devolvió).
+model PaymentRefund {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  paymentId      String   @map("payment_id") @db.Uuid
+  amountCents    BigInt   @map("amount_cents")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  payment Payment @relation(fields: [organizationId, paymentId], references: [organizationId, id], onDelete: Restrict, map: "payment_refunds_payment_fkey")
+
+  @@index([organizationId, paymentId])
+  @@map("payment_refunds")
 }
 
 /// El pedido original de un pago cargado con Idempotency-Key, para comparar reintentos.

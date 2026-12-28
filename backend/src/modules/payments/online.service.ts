@@ -12,9 +12,10 @@ import { badRequest, conflict, HttpError, isUniqueViolation, notFound } from '..
 import { CURRENCY } from '../../shared/utils/money';
 import { audit, toJson } from '../audit/audit.service';
 import { type AdvanceSlot, type AdvanceView, flagExcess, listAdvances, planIntentAdvances, slotKey } from '../finance/advances';
-import { optionRef, publicAdvance, publicOption } from './public-view';
+import { optionRef, publicAccountName, publicAdvance, publicOption } from './public-view';
 import { advanceOptions, attachAdvances, resolveAdvances, totalOf } from '../finance/advances.service';
 import { getAccountStatement, lockAccount, allocateOpenBalance, allocateToCharges } from '../finance/ledger.service';
+import { registerRefund } from '../finance/refunds';
 import { appMethodFor, isAppPayment } from './entry';
 
 const LINK_DAYS = 90;
@@ -405,7 +406,10 @@ export async function publicStatement(services: Services, token: string, intentI
       paymentStatus: intent ? (intent.status === 'PAID' ? 'PAID' as const : 'PENDING' as const) : null,
       organizationName: organization.name,
       organizationColor: organization.color,
-      accountName: account.name,
+      accountName: await publicAccountName(tx, organizationId, accountId, account.name),
+      // Plata a favor de la cuenta y, de ella, la reservada para cuotas adelantadas.
+      creditCents: statement.totals.creditCents,
+      advanceCents: statement.totals.advanceCents,
       canPayOnline: paymentMethod?.ready ?? false,
       paymentMethod,
       debtCents: statement.totals.debtCents,
@@ -631,6 +635,9 @@ export async function applyProviderPayment(
 
   if (existing) {
     if (existing.reversal) return 'reversed-but-approved';
+    if (await registerRefund(tx, organizationId, existing.id, payment.refundedCents)) {
+      await allocateOpenBalance(tx, organizationId, intent.accountId);
+    }
     return payment.refundedCents > 0n ? 'partial-refund' : 'unchanged';
   }
   if (reversedReferences.includes(externalReference)) return 'reversed-but-approved';
@@ -642,7 +649,8 @@ export async function applyProviderPayment(
       method: appMethodFor(provider.id), provider: provider.id, paidAt: payment.paidAt, externalReference,
     },
   });
-  await attachIntentAdvances(tx, organizationId, intent, created.id, created.amountCents);
+  await attachIntentAdvances(tx, organizationId, intent, created.id, created.amountCents - payment.refundedCents);
+  await registerRefund(tx, organizationId, created.id, payment.refundedCents);
   await allocateToCharges(tx, organizationId, intent.accountId, created.id, intent.chargeIds);
   // Pago duplicado o deuda que cambió: la plata ya entró y queda identificada.
   await flagExcess(tx, organizationId, created.id, 'ONLINE_EXCESS');

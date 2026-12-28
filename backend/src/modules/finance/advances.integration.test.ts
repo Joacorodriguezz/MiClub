@@ -107,9 +107,11 @@ const statement = (c: Club, accountId: string) => c.as((tx) => getAccountStateme
 const newPrice = (c: Club, amountCents: bigint) =>
   c.as((tx) => setPrice(tx, c.orgId, c.category, amountCents, date(`${year}-01-01`), c.userId));
 
-const online = (c: Club, intentId: string, amountCents: bigint, id = randomUUID(), status: ProviderPayment['status'] = 'APPROVED') => {
+const online = (
+  c: Club, intentId: string, amountCents: bigint, id = randomUUID(), status: ProviderPayment['status'] = 'APPROVED', refundedCents = 0n,
+) => {
   const payment: ProviderPayment = {
-    id, status, amountCents, refundedCents: 0n, currency: 'ARS', paidAt: new Date(), externalReference: intentId,
+    id, status, amountCents, refundedCents, currency: 'ARS', paidAt: new Date(), externalReference: intentId,
   };
   return c.as((tx) => applyProviderPayment(tx, c.orgId, payments, payment));
 };
@@ -340,9 +342,11 @@ describe('adelanto pagando desde la app', () => {
     expect(open.body.advanceOptions[0]).toMatchObject({ month: currentMonth, amountCents: Number(PRICE), available: true });
     // Sin sesión: ni ids de pago, cuenta o persona, ni nombre completo, ni estado interno.
     expect(Object.keys(open.body).sort()).toEqual([
-      'accountName', 'advanceOptions', 'advances', 'canPayOnline', 'charges', 'debtCents', 'organizationColor',
-      'organizationName', 'paymentMethod', 'paymentStatus',
+      'accountName', 'advanceCents', 'advanceOptions', 'advances', 'canPayOnline', 'charges', 'creditCents', 'debtCents',
+      'organizationColor', 'organizationName', 'paymentMethod', 'paymentStatus',
     ]);
+    // Cuenta de una sola persona: nombre de pila e inicial, no «Apellido, Nombre».
+    expect(open.body).toMatchObject({ accountName: 'Ana A.', creditCents: 0, advanceCents: 0 });
     expect(Object.keys(open.body.advanceOptions[0]).sort()).toEqual(
       ['amountCents', 'available', 'disciplineName', 'firstName', 'month', 'ref', 'year'],
     );
@@ -359,6 +363,7 @@ describe('adelanto pagando desde la app', () => {
     expect(libreta.body.advances).toMatchObject([{ month: currentMonth, status: 'PENDING' }]);
     const paid = await request(app).get(`/api/v1/public/pay/${token}`).expect(200);
     expect(Object.keys(paid.body.advances[0]).sort()).toEqual(['amountCents', 'disciplineName', 'firstName', 'month', 'year']);
+    expect(paid.body).toMatchObject({ creditCents: Number(PRICE), advanceCents: Number(PRICE) });
     const treasury = await c.api.get(`/accounts/${accountId}/statement`).expect(200);
     expect(Object.keys(treasury.body.advances[0]).sort()).toEqual([
       'accountId', 'amountCents', 'appliedCents', 'disciplineId', 'disciplineName', 'heldCents', 'id', 'month',
@@ -467,7 +472,7 @@ describe('pago en línea por menos de lo cotizado', () => {
     expect(s.totals).toMatchObject({ debtCents: 0n, creditCents: credit });
     expect(s.advances).toEqual([]);
     expect((await c.as((tx) => listPaymentReviews(tx, c.orgId))).excess)
-      .toMatchObject([{ reason: 'ADVANCE_SHORT', excessCents: PRICE, amountCents: received }]);
+      .toMatchObject([{ reason: 'ADVANCE_SHORT', excessCents: credit, shortCents: PRICE, amountCents: received }]);
   });
 
   it('ni para la deuda: se toma igual', T, async () => {
@@ -620,3 +625,146 @@ describe('adelanto de un mes que el club nunca emite', () => {
       .resolves.toMatchObject({ releasedCents: PRICE });
   });
 });
+
+describe('plata a favor o reservada en el link público', () => {
+  it('una familia se muestra con el nombre de la cuenta', T, async () => {
+    const c = await club();
+    const accountId = await c.as(async (tx) => (await createAccount(tx, c.orgId, {
+      people: ['Uno', 'Dos'].map((firstName) => ({
+        firstName, lastName: 'Ibarra', categoryId: c.category, dni: String(dni += 1), joinedOn: date('2000-01-01'),
+      })),
+    }, c.userId)).id);
+    const link = (await c.as((tx) => paymentLinks(tx, services, c.orgId, [accountId]))).get(accountId)!;
+    const res = await request(app).get(`/api/v1/public/pay/${link.split('/').pop()!}`).expect(200);
+    expect(res.body.accountName).toBe('Familia Ibarra');
+  });
+});
+
+describe('faltante y sobrante en el mismo pago', () => {
+  it('la revisión dice cuánto quedó libre y cuánto no se reservó', T, async () => {
+    const c = await club();
+    const { accountId } = await member(c);
+    const intent = await checkout(c, accountId, [slot(currentMonth)]);
+    expect(await online(c, intent.id, 4_000n)).toBe('recorded');
+    const { excess } = await c.as((tx) => listPaymentReviews(tx, c.orgId));
+    expect(excess).toMatchObject([{ reason: 'ADVANCE_SHORT', excessCents: 4_000n, shortCents: PRICE, refundedCents: 0n }]);
+  });
+});
+
+describe('devolución parcial en línea con adelantos', () => {
+  it('libera del último mes al primero, no deja disponible lo devuelto y queda para revisar', T, async () => {
+    const c = await club();
+    const { accountId } = await member(c);
+    const intent = await checkout(c, accountId, [slot(currentMonth)]);
+    const id = randomUUID();
+    await online(c, intent.id, 3n * PRICE, id);
+    const payment = await db.payment.findFirstOrThrow({ where: { accountId } });
+    for (const month of [1, 2]) {
+      await db.paymentAdvance.create({
+        data: { organizationId: c.orgId, paymentId: payment.id, accountId, year: year + 1, month, amountCents: PRICE },
+      });
+    }
+    const refund = () => online(c, intent.id, 3n * PRICE, id, 'APPROVED', 15_000n);
+    expect(await refund()).toBe('partial-refund');
+    expect(await refund()).toBe('partial-refund');
+    expect(await db.paymentRefund.count({ where: { paymentId: payment.id } })).toBe(1);
+    let s = await statement(c, accountId);
+    expect(s.advances.map((a) => [a.year, a.month, a.status])).toEqual([
+      [year, currentMonth, 'PENDING'], [year + 1, 1, 'RELEASED'], [year + 1, 2, 'RELEASED'],
+    ]);
+    expect(s.totals).toMatchObject({ paidCents: 30_000n, creditCents: 15_000n, advanceCents: PRICE });
+    expect(s.payments).toMatchObject([{ refundedCents: 15_000n }]);
+    expect((await c.as((tx) => listPaymentReviews(tx, c.orgId))).excess)
+      .toMatchObject([{ refundedCents: 15_000n, excessCents: 5_000n }]);
+    const receipt = await c.api.get(`/payments/${payment.id}/receipt`).expect(200);
+    expect(receipt.body).toMatchObject({ refundedCents: 15_000, creditCents: 5_000 });
+
+    await issue(c, currentMonth);
+    s = await statement(c, accountId);
+    expect(s.totals).toMatchObject({ debtCents: 0n, creditCents: 5_000n, advanceCents: 0n });
+  });
+
+  it('informada junto con el pago: el mes que ya no está cubierto no se reserva', T, async () => {
+    const c = await club();
+    const { accountId } = await member(c);
+    const intent = await checkout(c, accountId, [slot(currentMonth)]);
+    expect(await online(c, intent.id, PRICE, randomUUID(), 'APPROVED', 1n)).toBe('partial-refund');
+    const s = await statement(c, accountId);
+    expect(s.advances).toEqual([]);
+    expect(s.totals).toMatchObject({ creditCents: PRICE - 1n, advanceCents: 0n });
+    expect((await c.as((tx) => listPaymentReviews(tx, c.orgId))).excess)
+      .toMatchObject([{ reason: 'ADVANCE_SHORT', shortCents: PRICE, excessCents: PRICE - 1n, refundedCents: 1n }]);
+  });
+});
+
+describe('la base no deja mover plata fuera de las reglas (SQL directo como miclub_app)', () => {
+  it('rechaza desaplicaciones, adelantos y cruces que no corresponden', T, async () => {
+    const c = await club();
+    const { accountId } = await member(c);
+    const other = await member(c);
+    await issue(c, currentMonth);
+    await pay(c, accountId, PRICE);
+    const payment = await db.payment.findFirstOrThrow({ where: { accountId } });
+    const fee = await db.charge.findFirstOrThrow({ where: { accountId, type: 'FEE' } });
+    const otherFee = await db.charge.findFirstOrThrow({ where: { accountId: other.accountId, type: 'FEE' } });
+    const release = (chargeId: string, cents: bigint) => c.as((tx) => tx.$executeRaw`
+      INSERT INTO payment_allocations (organization_id, payment_id, charge_id, amount_cents)
+      VALUES (${c.orgId}::uuid, ${payment.id}::uuid, ${chargeId}::uuid, ${-cents})`);
+    // Cuota pagada sin adelanto, y cuota de otra cuenta.
+    await expect(release(fee.id, 1n)).rejects.toThrow(/adelanto/);
+    await expect(release(otherFee.id, 1n)).rejects.toThrow();
+    // Un adelanto sobre plata ya aplicada, que sería la puerta para «liberarla» después.
+    await expect(c.as((tx) => tx.$executeRaw`
+      INSERT INTO payment_advances (organization_id, payment_id, account_id, year, month, amount_cents)
+      VALUES (${c.orgId}::uuid, ${payment.id}::uuid, ${accountId}::uuid, ${year}::int, ${currentMonth}::int, ${PRICE})`))
+      .rejects.toThrow(/plata libre/);
+    // Un cruce de un adelanto contra una cuota de otro mes.
+    const free = await db.payment.create({
+      data: { organizationId: c.orgId, accountId, amountCents: PRICE, method: 'CASH', paidAt: new Date() },
+    });
+    const advance = await db.paymentAdvance.create({
+      data: { organizationId: c.orgId, paymentId: free.id, accountId, year: year + 1, month: 1, amountCents: PRICE },
+    });
+    const settle = (applied: bigint) => c.as((tx) => tx.$executeRaw`
+      INSERT INTO payment_advance_settlements (advance_id, organization_id, charge_id, applied_cents)
+      VALUES (${advance.id}::uuid, ${c.orgId}::uuid, ${fee.id}::uuid, ${applied})`);
+    await expect(settle(0n)).rejects.toThrow(/no corresponde/);
+    expect((await statement(c, accountId)).totals.debtCents).toBe(0n);
+  });
+
+  it('lo desaplicado no supera lo que aplicó el adelanto', T, async () => {
+    const c = await club();
+    const { accountId } = await member(c);
+    await pay(c, accountId, PRICE, [slot(currentMonth)]);
+    await issue(c, currentMonth);
+    const payment = await db.payment.findFirstOrThrow({ where: { accountId } });
+    const fee = await db.charge.findFirstOrThrow({ where: { accountId, type: 'FEE' } });
+    const release = (cents: bigint) => c.as((tx) => tx.paymentAllocation.create({
+      data: { organizationId: c.orgId, paymentId: payment.id, chargeId: fee.id, amountCents: -cents },
+    }));
+    await release(PRICE);
+    await expect(release(1n)).rejects.toThrow();
+  });
+});
+
+describe('muchos adelantos en un club', () => {
+  it('las revisiones filtran en la base y no pasan el límite de parámetros', T, async () => {
+    const c = await club();
+    const { accountId } = await member(c);
+    const payment = await db.payment.create({
+      data: { organizationId: c.orgId, accountId, amountCents: 340_000_000n, method: 'CASH', paidAt: new Date() },
+    });
+    await db.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe('SET LOCAL session_replication_role = replica');
+      await tx.$executeRaw`
+        INSERT INTO payment_advances (organization_id, payment_id, account_id, year, month, amount_cents)
+        SELECT ${c.orgId}::uuid, ${payment.id}::uuid, ${accountId}::uuid,
+               CASE WHEN g = 1 THEN ${year - 1}::int ELSE ${year + 1}::int END, 1 + g % 12, ${PRICE}
+        FROM generate_series(1, 34000) g`;
+    });
+    const review = await c.as((tx) => listPaymentReviews(tx, c.orgId));
+    expect(review.advances).toMatchObject([{ status: 'NO_CHARGE', year: year - 1 }]);
+    expect(review.advances).toHaveLength(1);
+  });
+});
+

@@ -34,8 +34,10 @@ const outstandingCharges = (organizationId: string) => Prisma.sql`
 
 const effectivePayments = (organizationId: string) => Prisma.sql`
   SELECT p.id, p.account_id, p.amount_cents, p.paid_at,
-         p.amount_cents - COALESCE(a.total, 0) AS available_cents
+         GREATEST(p.amount_cents - COALESCE(a.total, 0) - COALESCE(rf.total, 0), 0) AS available_cents
   FROM payments p
+  LEFT JOIN (SELECT payment_id, SUM(amount_cents) AS total FROM payment_refunds
+             WHERE organization_id = ${organizationId}::uuid GROUP BY payment_id) rf ON rf.payment_id = p.id
   LEFT JOIN (SELECT payment_id, SUM(amount_cents) AS total FROM payment_allocations
              WHERE organization_id = ${organizationId}::uuid GROUP BY payment_id) a ON a.payment_id = p.id
   WHERE p.organization_id = ${organizationId}::uuid

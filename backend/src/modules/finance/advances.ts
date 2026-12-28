@@ -43,7 +43,7 @@ export interface AdvanceView extends AdvanceSlot {
 export async function listAdvances(
   tx: TenantTransaction,
   organizationId: string,
-  where: { accountId?: string; year?: number; paymentId?: string } = {},
+  where: { accountId?: string; year?: number; paymentId?: string; id?: { in: string[] } } = {},
 ): Promise<AdvanceView[]> {
   const rows = await tx.paymentAdvance.findMany({
     where: { organizationId, ...where, payment: { reversal: null } },
@@ -113,7 +113,19 @@ export function planIntentAdvances<T extends AdvanceSlot & { amountCents: bigint
   return { reserve, shortCents };
 }
 
-/** Lo reservado por los adelantos vigentes de cada pago: el reparto FIFO no lo puede usar. */
+/** Lo devuelto por el medio de cobro, por pago. */
+export async function refundedByPayment(
+  tx: TenantTransaction,
+  organizationId: string,
+  paymentIds: string[],
+): Promise<Map<string, bigint>> {
+  const rows = await tx.paymentRefund.groupBy({
+    by: ['paymentId'], where: { organizationId, paymentId: { in: paymentIds } }, _sum: { amountCents: true },
+  });
+  return new Map(rows.map((r) => [r.paymentId, r._sum.amountCents ?? 0n]));
+}
+
+/** Lo que el reparto FIFO no puede usar de cada pago: lo reservado por adelantos vigentes y lo devuelto. */
 export async function heldByPayment(
   tx: TenantTransaction,
   organizationId: string,
@@ -123,7 +135,7 @@ export async function heldByPayment(
     where: { organizationId, paymentId: { in: paymentIds }, release: { is: null } },
     select: { paymentId: true, amountCents: true, settlement: { select: { appliedCents: true } } },
   });
-  const held = new Map<string, bigint>();
+  const held = await refundedByPayment(tx, organizationId, paymentIds);
   for (const r of rows) {
     held.set(r.paymentId, (held.get(r.paymentId) ?? 0n) + r.amountCents - (r.settlement?.appliedCents ?? 0n));
   }

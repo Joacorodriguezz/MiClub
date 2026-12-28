@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import type { TenantTransaction } from '../../infrastructure/database/tenant';
 import { type AdvanceSlot, type AdvanceView, slotKey } from '../finance/advances';
 import type { AdvanceOption } from '../finance/advances.service';
 
@@ -34,3 +35,16 @@ export const memberAdvance = (a: AdvanceView) => ({
   personName: a.personName, disciplineName: a.disciplineName, amountCents: a.amountCents,
   appliedCents: a.appliedCents, heldCents: a.heldCents, status: a.status,
 });
+
+/** Una cuenta de una sola persona se muestra como «Nombre I.»; una familia, con el nombre de la cuenta. */
+export async function publicAccountName(tx: TenantTransaction, organizationId: string, accountId: string, name: string) {
+  const people = await tx.person.findMany({
+    where: { organizationId, accountId, status: { not: 'INACTIVE' } }, select: { firstName: true, lastName: true }, take: 2,
+  });
+  // Sin nadie vigente se mira igual a quién era: «Apellido, Nombre» no sale.
+  const list = people.length > 0 ? people : await tx.person.findMany({
+    where: { organizationId, accountId }, select: { firstName: true, lastName: true }, take: 2,
+  });
+  const [only] = list;
+  return list.length === 1 && only ? `${only.firstName} ${only.lastName.charAt(0).toUpperCase()}.` : name;
+}

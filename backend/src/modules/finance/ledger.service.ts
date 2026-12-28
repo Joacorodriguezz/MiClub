@@ -272,6 +272,8 @@ export interface StatementPayment {
   id: string;
   amountCents: bigint;
   appliedCents: bigint;
+  /** Lo que el medio de cobro devolvió de este pago (devolución parcial). */
+  refundedCents: bigint;
   method: PaymentMethod;
   /** Null en efectivo, transferencia y otros. */
   provider: string | null;
@@ -344,6 +346,7 @@ export async function getAccountStatement(
       select: {
         id: true, amountCents: true, method: true, provider: true, paidAt: true, externalReference: true,
         allocations: effectiveAllocations,
+        refunds: { select: { amountCents: true } },
         reversal: { select: view === 'member' ? { reason: true, createdAt: true } : { userId: true, reason: true, createdAt: true } },
       },
     }),
@@ -384,6 +387,7 @@ export async function getAccountStatement(
     id: p.id,
     amountCents: p.amountCents,
     appliedCents: sum(p.allocations.map((a) => a.amountCents)),
+    refundedCents: sum(p.refunds.map((r) => r.amountCents)),
     method: p.method,
     ...providerOf(p),
     paidAt: p.paidAt,
@@ -396,7 +400,12 @@ export async function getAccountStatement(
   const paidCents = sum(statementPayments.filter((p) => !p.reversal).map((p) => p.amountCents));
   const adjustedCents = sum(statementCharges.map((c) => c.adjustedCents));
   const debtCents = chargedCents - adjustedCents - appliedCents;
-  const creditCents = paidCents - appliedCents;
+  // Lo devuelto no queda a favor (lo que ya estaba aplicado se ajusta a mano).
+  const refundedUnapplied = sum(statementPayments.filter((p) => !p.reversal).map((p) => {
+    const unapplied = p.amountCents - p.appliedCents;
+    return p.refundedCents < unapplied ? p.refundedCents : unapplied;
+  }));
+  const creditCents = paidCents - appliedCents - refundedUnapplied;
   const overdueCents = sum(
     statementCharges.filter((c) => c.overdue).map((c) => c.outstandingCents),
   );

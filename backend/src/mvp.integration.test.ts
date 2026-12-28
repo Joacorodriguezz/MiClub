@@ -546,13 +546,19 @@ describe('aislamiento de todas las tablas', () => {
     await db.collectionRules.create({ data: { organizationId: orgA, updatedByUserId: owner.id } });
     // Adelantos de cuotas y revisiones de pagos: un caso por tabla nueva.
     const paid = await db.payment.findFirstOrThrow({ where: { organizationId: orgA } });
-    const advance = await db.paymentAdvance.create({
-      data: { organizationId: orgA, paymentId: paid.id, accountId: paid.accountId, year: 2027, month: 1, amountCents: 1n },
-    });
     const anyCharge = await db.charge.findFirstOrThrow({ where: { organizationId: orgA } });
-    await db.paymentAdvanceSettlement.create({ data: { organizationId: orgA, advanceId: advance.id, chargeId: anyCharge.id, appliedCents: 0n } });
+    // Sin los controles de negocio: acá solo interesa que haya filas para probar el aislamiento.
+    const advance = await db.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe('SET LOCAL session_replication_role = replica');
+      const row = await tx.paymentAdvance.create({
+        data: { organizationId: orgA, paymentId: paid.id, accountId: paid.accountId, year: 2027, month: 1, amountCents: 1n },
+      });
+      await tx.paymentAdvanceSettlement.create({ data: { organizationId: orgA, advanceId: row.id, chargeId: anyCharge.id, appliedCents: 0n } });
+      return row;
+    });
     await db.paymentAdvanceRelease.create({ data: { organizationId: orgA, advanceId: advance.id, userId: owner.id, reason: 'Aislamiento' } });
     await db.paymentReview.create({ data: { organizationId: orgA, paymentId: paid.id, reason: 'ONLINE_EXCESS', excessCents: 1n } });
+    await db.paymentRefund.create({ data: { organizationId: orgA, paymentId: paid.id, amountCents: 1n } });
     await db.paymentRequest.upsert({ where: { paymentId: paid.id }, update: {}, create: { organizationId: orgA, paymentId: paid.id, request: {} } });
     await db.lateFeeDismissal.create({ data: { organizationId: orgA, chargeId: anyCharge.id, userId: owner.id } });
     // Avisos de cobranza y promesas de pago: un caso por tabla nueva.

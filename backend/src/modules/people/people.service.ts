@@ -20,6 +20,15 @@ const missingDni = (name: string) =>
 
 const duplicatedDni = () => conflict('Ya hay un socio con ese DNI en el club');
 
+/** Compara normalizado contra lo guardado: quedan valores viejos con ceros o puntos que el índice único no ve. */
+async function assertDniFree(tx: TenantTransaction, organizationId: string, dni: string, exceptPersonId?: string) {
+  const rows = await tx.$queryRaw<{ id: string }[]>`
+    SELECT id FROM people
+    WHERE organization_id = ${organizationId}::uuid AND dni IS NOT NULL AND status <> 'INACTIVE'
+      AND ltrim(regexp_replace(upper(regexp_replace(dni, '[.[:space:]-]', '', 'g')), '^DNI:?', ''), '0') = ${dni}`;
+  if (rows.some((r) => r.id !== exceptPersonId)) throw duplicatedDni();
+}
+
 async function requireCategory(tx: TenantTransaction, organizationId: string, id: string) {
   const category = await tx.category.findFirst({ where: { organizationId, id, deletedAt: null } });
   if (!category) throw badRequest('La categoría no existe en este club');
@@ -49,6 +58,7 @@ export async function addPerson(
   await requireCategory(tx, organizationId, input.categoryId);
   const dni = normalizeDni(input.dni);
   if (!dni) throw missingDni(`${input.firstName} ${input.lastName}`);
+  await assertDniFree(tx, organizationId, dni);
   try {
     const person = await tx.person.create({
       data: {
@@ -131,6 +141,9 @@ export async function updatePerson(
   }
   if (changes.accountId) await requireAccount(tx, organizationId, changes.accountId);
   const { joinedOn, dni, ...rest } = changes;
+  // Solo si cambia: una ficha que ya chocaba de antes se puede seguir editando.
+  const next = dni ? normalizeDni(dni)! : null;
+  if (next && next !== (normalizeDni(before.dni) ?? before.dni)) await assertDniFree(tx, organizationId, next, id);
   try {
     const after = await tx.person.update({
       where: { id, organizationId },

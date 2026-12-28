@@ -113,8 +113,13 @@ Las reglas están en el doc 02. `advance` es `[{ year, month, personId?, discipl
 
 Una transferencia cargada a mano por más de la deuda responde 409 con `{ error, excessCents, options }`; `options`
 trae `advance` (elegir meses) y `reviewExcess` (mandar `reviewExcess: true`: la plata queda marcada para revisar). En
-efectivo se rechaza sin opciones. En `excess`, `excessCents` es el sobrante de hoy: si una emisión lo consumió, baja o
-sale de la lista (salvo `ADVANCE_SHORT`). Un adelanto de un mes que terminó sin emitirse aparece como `NO_CHARGE`.
+efectivo se rechaza sin opciones.
+
+Cada elemento de `excess` trae `excessCents` (plata del pago libre hoy), `shortCents` (cotizado que no alcanzó a
+reservarse, en `ADVANCE_SHORT`) y `refundedCents` (devuelto por el medio de cobro). Sale de la lista cuando los tres son
+cero o alguien lo resuelve. Una devolución parcial deja de estar disponible, libera los adelantos que ya no cubre (del
+último mes al primero) y vuelve a dejar el pago para revisar (`PARTIAL_REFUND` si no tenía otra revisión). Un adelanto de
+un mes que terminó sin emitirse aparece como `NO_CHARGE`.
 
 Bonificar o anular una cuota pagada con adelanto (`POST /charges/:chargeId/adjustments`) devuelve el sobrante con un
 contraasiento; la respuesta lo informa en `releasedCents`.
@@ -126,7 +131,7 @@ resto del Inicio sale igual.
 una vez normalizado. La confirmación de una importación informa `pendingCount`: filas que no entraron.
 
 Por el link público `advance` es una lista de `ref` (no de meses): `advanceOptions: [{ ref, year, month, firstName,
-disciplineName, amountCents, available }]` y `advances: [{ year, month, firstName, disciplineName, amountCents }]`, sin
+disciplineName, amountCents, available }]`, `creditCents` (a favor de la cuenta), `advanceCents` (la parte reservada) y `advances: [{ year, month, firstName, disciplineName, amountCents }]`, sin
 ids ni estado interno. El socio recibe los adelantos sin `accountId`.
 
 Un cobro en línea menor a lo cotizado cubre primero la deuda; la cuota que no alcanza no se reserva y el pago queda en
