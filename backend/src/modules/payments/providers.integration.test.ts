@@ -11,7 +11,8 @@ import { createMercadoPago } from '../../infrastructure/payments/mercadopago';
 import { type PaymentProvider, ProviderAuthError, type ProviderPayment } from '../../infrastructure/payments/provider';
 import { createJobHandlers } from '../../jobs';
 import { adminClient, apiAs, createTokens, createUser, deleteOrganizations, runtimeClient, type TestUser } from '../../testing/helpers';
-import { reconcile } from './online.service';
+import { reconcile } from './reconcile.service';
+import { startCheckout } from './checkout.service';
 
 /**
  * Cambio de medio de cobro (ADR 0003) con dos proveedores: Mercado Pago (adaptador real, sin red)
@@ -48,6 +49,7 @@ const mercadoPago = createMercadoPago(
 const remoteWallet = new Map<string, ProviderPayment>();
 const walletAccounts: Record<string, string> = {};
 const revokedAccounts = new Set<string>();
+const usedCodes = new Set<string>();
 const walletTokens = () => ({
   providerUserId: walletAccounts.next!, accessToken: 'WALLET-ACCESS', refreshToken: null, expiresAt: new Date(Date.now() + 86400_000),
 });
@@ -56,7 +58,12 @@ const wallet: PaymentProvider = {
   capabilities: { notifications: true, reconciliation: true },
   refreshBeforeMs: 60_000,
   authorizationUrl: (state) => `https://wallet.test/auth?state=${encodeURIComponent(state)}`,
-  exchangeCode: async () => walletTokens(),
+  // Como en OAuth, un código `once-…` sirve una sola vez.
+  exchangeCode: async (code) => {
+    if (usedCodes.has(code)) throw new ProviderAuthError('código usado');
+    if (code.startsWith('once-')) usedCodes.add(code);
+    return walletTokens();
+  },
   refresh: async () => {
     throw new ProviderAuthError('revocado');
   },
@@ -117,7 +124,7 @@ const walletRemote = (id: string, intent: string, amountCents: bigint, status: P
 
 async function connect(club: ReturnType<typeof apiAs>, provider: 'mercado_pago' | 'test_wallet', accounts: Record<string, string>, user: string) {
   accounts.next = user;
-  const { url } = await ok(club.post(`/payment-methods/${provider}/connect`));
+  const { url } = await ok(club.post(`/payment-methods/${provider}/connect?confirm=true`));
   const state = new URL(url).searchParams.get('state')!;
   await ok(club.post('/payment-methods/callback', { code: 'c', state }));
 }
@@ -347,6 +354,11 @@ describe('medio de cobro activo', () => {
 
   it('si el proveedor rechaza el acceso, el aviso se guarda y se acredita al reconectar', async () => {
     const before = (await appPayments()).length;
+    // Lo pendiente de pruebas anteriores (repetidos de la misma intención, avisos sin pago) se da por revisado.
+    const reviewPending = () => db.webhookEvent.updateMany({
+      where: { organizationId: orgA, processedAt: null }, data: { processedAt: new Date() },
+    });
+    await reviewPending();
     walletRemote('9', walletIntent, 10_000n);
     revokedAccounts.add(walletUserA);
     await ok(notifyWallet('9', walletUserA));
@@ -364,6 +376,7 @@ describe('medio de cobro activo', () => {
     await connect(clubA, 'test_wallet', walletAccounts, walletUserA);
     await runJobs();
     expect(await appPayments()).toHaveLength(before + 2);
+    await reviewPending();
     expect((await ok(clubA.get('/payment-methods'))).methods[1])
       .toMatchObject({ status: 'CONNECTED', reconnectRequired: false, pendingNotices: 0 });
   });
@@ -386,13 +399,13 @@ describe('medio de cobro activo', () => {
     expect((await ok(clubA.get('/payment-methods'))).methods[1])
       .toMatchObject({ status: 'REVOKED', active: false, reconnectRequired: false });
     expect(await appPayments()).toHaveLength(count);
-    // Desconectado a propósito: sus avisos se aceptan y no se guardan.
-    const events = await db.webhookEvent.count({ where: { organizationId: orgA } });
+    // Desconectado a propósito con cobros abiertos: el aviso se guarda y se ve, pero no se usa la cuenta.
     walletRemote('7', walletIntent, 10_000n);
     await ok(notifyWallet('7', walletUserA));
     await runJobs();
-    expect(await db.webhookEvent.count({ where: { organizationId: orgA } })).toBe(events);
     expect(await appPayments()).toHaveLength(count);
+    expect((await ok(clubA.get('/payment-methods'))).methods[1]).toMatchObject({ pendingNotices: 1, reconnectRequired: false });
+    remoteWallet.delete('7');
     // La ruta anterior pide lo mismo.
     await db.paymentIntent.create({
       data: {
@@ -401,6 +414,7 @@ describe('medio de cobro activo', () => {
       },
     });
     expect((await ok(clubA.get('/mercado-pago'))).openCheckouts).toBeGreaterThan(0);
+    await ok(clubA.post('/mercado-pago/connect'), 409);
     await ok(clubA.delete('/mercado-pago'), 409);
     await ok(clubA.delete('/mercado-pago?confirm=true'));
     expect((await ok(request(app).get(`/api/v1/public/pay/${token}`)))).toMatchObject({
@@ -429,5 +443,160 @@ describe('medio de cobro activo', () => {
     });
     expect(last('revoked')).toMatchObject({ userId: null, after: { provider: 'test_wallet', status: 'REVOKED' } });
     expect(JSON.stringify(logs)).not.toMatch(/ACCESS|REFRESH|accessToken|Enc/);
+  });
+});
+
+describe('cambiar de cuenta con un link ya entregado', () => {
+  let linkB: string;
+  let clubAccounts: { a: string; b: string; c: string };
+
+  const paymentsB = () => db.payment.findMany({ where: { organizationId: orgB, method: 'ONLINE' } });
+  const startB = async () => {
+    // Sin pasar por la ruta: su límite de 10 por minuto ya lo gasta el resto del archivo.
+    const { url } = await startCheckout(services, linkB, undefined);
+    return db.paymentIntent.findFirstOrThrow({ where: { id: url.split('/').at(-1) } });
+  };
+  const walletB = async () => (await ok(clubB.get('/payment-methods'))).methods[1];
+  const retired = (account: string) => db.paymentRetiredAccount.findFirst({ where: { organizationId: orgB, providerUserId: account } });
+  const charge = async (concept: string, amountCents: number) => {
+    const { id } = (await db.account.findFirstOrThrow({ where: { organizationId: orgB } }));
+    await ok(clubB.post(`/accounts/${id}/charges`, { type: 'REGISTRATION', concept, amountCents, dueDate: '2026-08-20' }), 201);
+  };
+  const reconnect = (user: string) => connect(clubB, 'test_wallet', walletAccounts, user);
+
+  beforeAll(async () => {
+    clubAccounts = { a: `A-${randomUUID()}`, b: `B-${randomUUID()}`, c: `C-${randomUUID()}` };
+    remoteWallet.clear();
+    await db.paymentIntent.updateMany({ where: { organizationId: orgB }, data: { expiresAt: new Date(Date.now() - 90 * 24 * 3600_000) } });
+    await reconnect(clubAccounts.a);
+    const { messages } = await ok(clubB.post('/collection-messages', {}));
+    linkB = messages[0].link.split('/').at(-1);
+  });
+
+  it('pide confirmación antes de mandar al proveedor', async () => {
+    await startB();
+    expect(await ok(clubB.post('/payment-methods/test_wallet/connect'), 409))
+      .toMatchObject({ openCheckouts: 1, error: expect.stringContaining('cobro abierto') });
+    const { url } = await ok(clubB.post('/payment-methods/test_wallet/connect?confirm=true'));
+    expect(url).toContain('https://wallet.test/auth');
+  });
+
+  it('un cobro abierto entre la confirmación y la vuelta: 409 sin gastar el código, y la repetición funciona', async () => {
+    walletAccounts.next = clubAccounts.a;
+    const { url } = await ok(clubB.post('/payment-methods/test_wallet/connect?confirm=true'));
+    const body = { code: `once-${randomUUID()}`, state: new URL(url).searchParams.get('state')! };
+    // Sin cobros nuevos no se vuelve a preguntar; con uno, sí.
+    await charge('Entre medio', 700);
+    await startB();
+    expect(await ok(clubB.post('/payment-methods/callback', body), 409)).toMatchObject({ openCheckouts: 2 });
+    expect(usedCodes.has(body.code)).toBe(false);
+    await ok(clubB.post('/payment-methods/callback?confirm=true', body));
+    expect(usedCodes.has(body.code)).toBe(true);
+    expect(await walletB()).toMatchObject({ status: 'CONNECTED' });
+
+    const again = await ok(clubB.post('/payment-methods/test_wallet/connect?confirm=true'));
+    await ok(clubB.post('/payment-methods/callback', {
+      code: `once-${randomUUID()}`, state: new URL(again.url).searchParams.get('state'),
+    }));
+  });
+
+  it('A, link entregado, cambio a B, pago con el link de A y vuelta a A: un solo pago acreditado', async () => {
+    const intent = await startB();
+    await reconnect(clubAccounts.b);
+    expect((await retired(clubAccounts.a))?.accessTokenEnc).toEqual(expect.any(String));
+    // La cuenta nueva genera su propio checkout.
+    const fromB = await startB();
+    expect(fromB.id).not.toBe(intent.id);
+
+    walletRemote('a-1', intent.id, intent.amountCents);
+    const repeated = await Promise.all(Array.from({ length: 6 }, (_, i) => notifyWallet('a-1', clubAccounts.a, i % 2 ? 'APPROVED' : 'UPDATED')));
+    for (const res of repeated) expect(res.status, JSON.stringify(res.body)).toBe(200);
+    await Promise.all([runJobs(), runJobs(), reconcile(services, orgB)]);
+    await runJobs();
+    expect(await paymentsB()).toHaveLength(1);
+
+    await reconnect(clubAccounts.a);
+    await Promise.all([notifyWallet('a-1', clubAccounts.a), notifyWallet('a-1', clubAccounts.a, 'AGAIN')]);
+    await Promise.all([runJobs(), reconcile(services, orgB), reconcile(services, orgB)]);
+    await runJobs();
+    expect(await paymentsB()).toHaveLength(1);
+    expect(await walletB()).toMatchObject({ status: 'CONNECTED', pendingNotices: 0 });
+    // La copia retenida de A sobra: A volvió a ser la conectada.
+    expect((await retired(clubAccounts.a))?.accessTokenEnc).toBeNull();
+    const run = (await walletB()).lastReconciliation;
+    expect(run.discrepancies).toEqual([]);
+  });
+
+  it('las credenciales de la cuenta reemplazada se borran cuando no le quedan cobros abiertos', async () => {
+    await charge('Segunda', 3_000);
+    await startB();
+    await reconnect(clubAccounts.b);
+    await reconcile(services, orgB);
+    expect((await retired(clubAccounts.a))?.accessTokenEnc).toEqual(expect.any(String));
+    await db.paymentIntent.updateMany({
+      where: { organizationId: orgB, providerUserId: clubAccounts.a },
+      data: { expiresAt: new Date(Date.now() - 90 * 24 * 3600_000) },
+    });
+    remoteWallet.clear();
+    await reconcile(services, orgB);
+    expect(await retired(clubAccounts.a)).toMatchObject({ accessTokenEnc: null, refreshTokenEnc: null });
+  });
+
+  it('un aviso recibido antes de confirmar la desconexión queda visible y se acredita al reconectar', async () => {
+    await charge('Tercera', 4_000);
+    const intent = await startB();
+    const before = (await paymentsB()).length;
+    walletRemote('b-2', intent.id, intent.amountCents);
+    await ok(notifyWallet('b-2', clubAccounts.b));
+    // Se desconecta antes de que corra la cola.
+    await ok(clubB.delete('/payment-methods/test_wallet?confirm=true'));
+    await runJobs();
+    expect(await paymentsB()).toHaveLength(before);
+    expect(await walletB()).toMatchObject({ status: 'REVOKED', pendingNotices: 1 });
+
+    // Reconectar OTRA cuenta no consulta ni cierra los avisos de B.
+    await reconnect(clubAccounts.c);
+    await runJobs();
+    expect(await paymentsB()).toHaveLength(before);
+    expect(await walletB()).toMatchObject({ status: 'CONNECTED', pendingNotices: 1 });
+    expect(await db.webhookEvent.findFirstOrThrow({ where: { organizationId: orgB, resourceId: 'b-2' } }))
+      .toMatchObject({ providerUserId: clubAccounts.b, processedAt: null });
+
+    await reconnect(clubAccounts.b);
+    await runJobs();
+    expect(await paymentsB()).toHaveLength(before + 1);
+    expect(await walletB()).toMatchObject({ pendingNotices: 0 });
+  });
+
+  it('revocada y reconectada con otra cuenta: los avisos de la anterior siguen pendientes', async () => {
+    await charge('Cuarta', 5_000);
+    const intent = await startB();
+    const before = (await paymentsB()).length;
+    walletRemote('b-3', intent.id, intent.amountCents);
+    revokedAccounts.add(clubAccounts.b);
+    await ok(notifyWallet('b-3', clubAccounts.b));
+    await runJobs();
+    await reconnect(clubAccounts.c);
+    await runJobs();
+    expect(await walletB()).toMatchObject({ pendingNotices: 1, reconnectRequired: false });
+    expect(await paymentsB()).toHaveLength(before);
+    revokedAccounts.delete(clubAccounts.b);
+    await reconnect(clubAccounts.b);
+    await runJobs();
+    expect(await paymentsB()).toHaveLength(before + 1);
+    expect(await walletB()).toMatchObject({ pendingNotices: 0 });
+  });
+
+  it('si la cuenta reemplazada deja de aceptar sus credenciales, el aviso queda guardado y visible', async () => {
+    await charge('Quinta', 6_000);
+    const intent = await startB();
+    await reconnect(clubAccounts.c);
+    walletRemote('b-4', intent.id, intent.amountCents);
+    revokedAccounts.add(clubAccounts.b);
+    await ok(notifyWallet('b-4', clubAccounts.b));
+    await runJobs();
+    expect(await walletB()).toMatchObject({ status: 'CONNECTED', pendingNotices: 1 });
+    expect((await retired(clubAccounts.b))?.accessTokenEnc).toBeNull();
+    revokedAccounts.delete(clubAccounts.b);
   });
 });

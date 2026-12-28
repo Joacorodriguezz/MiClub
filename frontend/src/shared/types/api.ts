@@ -158,7 +158,7 @@ export interface PublicStatement {
   organizationName: string; organizationColor: string | null; organizationSecondaryColor: string | null; accountName: string; paymentMethod: ActiveMethod; debtCents: number;
   transfer: TransferDetails | null;
   /** Estado del pago con el que se vuelve del medio online, y su recibo si se acreditó. Null si no se preguntó por uno. */
-  paymentStatus: 'PAID' | 'PENDING' | null;
+  paymentStatus: PaymentResult['status'] | null;
   receipt: PaymentResult['receipt'];
   charges: { id: string; concept: string; personId: string | null; personName: string | null; dueDate: string; overdue: boolean; outstandingCents: number; status: string }[];
 }
@@ -171,7 +171,7 @@ export interface Payable {
   id: string; person: { id: string; name: string } | null; concept: string; dueDate: string; overdue: boolean; outstandingCents: number; status?: string;
 }
 /** Cómo terminó un pago online: el recibo aparece cuando el pago entró a la cuenta. */
-export interface PaymentResult { status: 'PAID' | 'PENDING'; receipt: Omit<Receipt, 'organizationName' | 'accountId' | 'accountName'> | null }
+export interface PaymentResult { status: 'PAID' | 'PENDING' | 'REVERSED'; receipt: Omit<Receipt, 'organizationName' | 'accountId' | 'accountName'> | null }
 export interface Receipt {
   id: string; organizationName: string; accountId: string; accountName: string; amountCents: number;
   method: PaymentMethod; provider: string | null; providerName: string | null; paidAt: string; externalReference: string | null;
