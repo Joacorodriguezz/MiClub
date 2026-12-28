@@ -194,6 +194,7 @@ function RecoveryCodes({ codes, email, action, next, children }: { codes: string
         <button type="button" className="secondary" onClick={() => saveFile(new Blob([`Códigos de recuperación de MiClub para ${email}\nCada uno sirve una sola vez.\n\n${text}\n`], { type: 'text/plain;charset=utf-8' }), 'miclub-codigos.txt')}>Descargar</button>
       </div>
       <p>Cada uno sirve una sola vez. No los vamos a volver a mostrar.</p>
+      <p><b>Si perdés el teléfono y también estos códigos, no vas a poder ingresar</b> hasta que el equipo de MiClub confirme que la cuenta es tuya.</p>
       <label className="choice"><input type="checkbox" required checked={saved} onChange={(e) => setSaved(e.target.checked)} /><span>Ya los guardé</span></label>
       <button disabled={!saved}>{action}</button>
       {children}

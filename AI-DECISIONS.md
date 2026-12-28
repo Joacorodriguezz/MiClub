@@ -1705,7 +1705,8 @@ códigos TOTP calculados en la prueba. Contador por sesión, aparte del de ingre
 - **Corregido:** el texto sugería guardar los códigos en el correo. Quien entra al correo puede además cambiar la contraseña,
   así que se saltearía los dos pasos: ahora dice fuera del teléfono, por ejemplo impresos.
 - **Límite aceptado:** la API no distingue un código vencido de uno repetido, y el mensaje cubre los dos casos.
-- **Falta decidir:** cómo recupera el acceso quien pierde el teléfono y los códigos. La pantalla dice a quién avisar y no ofrece un atajo.
+- **Decidido:** quien pierde el teléfono y los códigos lo recupera con un comando auditado del equipo de MiClub, que va en otro
+  PR. La pantalla lo avisa al dar los códigos y dice a quién escribir; falta el contacto del equipo, que todavía no está definido.
 
 ---
 
