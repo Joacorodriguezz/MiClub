@@ -16,6 +16,12 @@
 > una sola dirección para las cookies y `/api/auth`, y enlazar una API a Static Web Apps exige el plan Standard, pago
 > ([planes](https://learn.microsoft.com/azure/static-web-apps/plans)). Detalle en [infra/azure](../../../infra/azure/README.md).
 
+> **Agregado el 2026-12-28 (PR #33): sin balanceador, la base de la demo tiene dirección pública.** El dueño pidió no
+> tener balanceador; el entorno va sin red propia y PostgreSQL con acceso público, TLS obligatorio con verificación
+> del certificado, claves generadas, límite de conexiones por rol y una sola regla de firewall, «servicios de Azure».
+> **Riesgo:** esa regla admite conexiones desde recursos de Azure de **otros clientes**; los frena solo la clave. Vale
+> **únicamente para la demo con datos inventados**; con clubes reales, red privada.
+
 ## Contexto
 
 D6 se decidió como Next.js + Vercel + Supabase y luego se revisó (AID-006): el stack

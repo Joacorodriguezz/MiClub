@@ -1546,7 +1546,7 @@ informe de revisión como especificación. Sin acceso a Azure.
 **Salida de la IA**
 Tres identidades de ejecución con permiso por secreto e identidad de publicación OIDC; `main.bicep` (dueño) separado
 de `apps.bicep` (GitHub); trabajo de base de datos en cuatro pasos; nginx y API en la misma réplica en lugar de
-Static Web Apps; workflow manual con aprobación; scripts para preparar, pausar, apagar y borrar; tabla de costos con
+Static Web Apps; workflow manual con aprobación; scripts para preparar, pausar, reanudar y borrar; tabla de costos con
 la Retail Prices API; ensayo local contra PostgreSQL 16 sin superusuario.
 
 **Validación y corrección humana**
@@ -1554,9 +1554,13 @@ la Retail Prices API; ensayo local contra PostgreSQL 16 sin superusuario.
 - **Corregido durante el trabajo:** el ensayo local daba un falso fallo por usar `/dev/null` con el `curl` de
   Windows; `bicep build` rechazó armar las referencias a la bóveda con `vaultUri`; el balanceador y las IP que crea
   la red propia (unos US$ 25 por mes aunque la app esté detenida) no estaban en la estimación anterior.
-- **Descartado:** Static Web Apps (enlazar la API exige plan pago); base con acceso público para ahorrar el
-  balanceador (abre el puerto a cualquier cliente de Azure; queda a decisión del dueño); guardar claves de Azure en
-  GitHub.
+- **Corregido por la revisión del PR:** el sujeto OIDC usaba el formato viejo (el repo usa el inmutable y el ingreso
+  habría fallado); la red privada obligaba a pagar un balanceador que el dueño no quería, así que la base de la demo
+  pasó a acceso público restringido a «servicios de Azure» (riesgo anotado en el ADR 0001); *Contributor* se cambió
+  por un rol a medida; `borrar` exige la etiqueta del proyecto y confirmación; la clave de DeepSeek ya no va en la
+  línea de comandos; se agregó la franja de demo.
+- **Descartado:** Static Web Apps (enlazar la API exige plan pago); guardar claves de Azure en GitHub; impedir que
+  quien publica use la identidad de base de datos (las migraciones la necesitan: lo controla la aprobación humana).
 
 ---
 
