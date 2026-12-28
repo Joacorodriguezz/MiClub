@@ -85,11 +85,13 @@ async function ok<T extends { status: number; body: any }>(pending: PromiseLike<
 
 function notify(paymentId: string, overrides: { id?: string; secret?: string } = {}) {
   const ts = '1700000000';
-  const v1 = createHmac('sha256', overrides.secret ?? WEBHOOK_SECRET).update(`id:${paymentId};request-id:req;ts:${ts};`).digest('hex');
+  // Cada entrega de Mercado Pago tiene su propio `x-request-id`, que va firmado.
+  const requestId = encodeURIComponent(overrides.id ?? 'req');
+  const v1 = createHmac('sha256', overrides.secret ?? WEBHOOK_SECRET).update(`id:${paymentId};request-id:${requestId};ts:${ts};`).digest('hex');
   return request(app)
     .post(`/api/v1/webhooks/mercado-pago?data.id=${paymentId}&type=payment`)
     .set('x-signature', `ts=${ts},v1=${v1}`)
-    .set('x-request-id', 'req')
+    .set('x-request-id', requestId)
     .send({ id: overrides.id ?? `n-${paymentId}`, type: 'payment', action: 'payment.updated', user_id: provider.user, data: { id: paymentId } });
 }
 
