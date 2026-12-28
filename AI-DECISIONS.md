@@ -1530,6 +1530,27 @@ el descuento fijo no se prorratea.
 
 ---
 
+## AID-057 · Revisión de cobros, importación y seguridad
+
+**Fecha:** 2026-12-27 · **Responsable:** pendiente de revisión del equipo
+
+**Problema abordado**
+Determinar qué cambios requieren los PR #33, #40, #45 y #46 antes de integrarlos y cómo mantener las reglas del dominio.
+
+**Prompt / Herramienta**
+Revisión de código y arquitectura con Codex y agentes independientes. Se pidieron hallazgos reproducibles y un plan en el repositorio.
+
+**Salida de la IA**
+El [doc 17](docs/17-revision-cobros.md) registra cinco casos reproducidos con dobles, hipótesis pendientes de integración
+y un plan de cambios por módulo. Se ajustó la plantilla de PR. Las correcciones de producto siguen pendientes.
+
+**Validación y corrección humana**
+- **Aceptado:** pendiente de revisión del equipo.
+- **Corregido:** pendiente.
+- **Descartado:** pendiente.
+
+---
+
 ## Plantilla para nuevas entradas
 
 ```markdown

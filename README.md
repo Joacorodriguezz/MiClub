@@ -133,6 +133,7 @@ Empezar por [CLAUDE.md](CLAUDE.md): contexto del proyecto y **reglas no negociab
 | [11 · Migración a otra nube](docs/11-migracion-cloud.md) | Análisis previo de pasar a Google Cloud o Azure (histórico) |
 | [14 · Muestra](docs/14-propuestas-y-muestra.md) | Guion, plan B y preguntas probables |
 | [15 · Roadmap a producción](docs/15-roadmap-a-produccion.md) | Qué falta para salir |
+| [17 · Revisión de cobros y seguridad](docs/17-revision-cobros.md) | Casos reproducidos, prioridades y criterios de cierre |
 | [Legal](docs/legal/README.md) | Borradores de privacidad y términos, sin revisión legal |
 
 ## Reglas no negociables
