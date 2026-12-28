@@ -9,10 +9,10 @@ const pollMs = (polls: number) => (polls < 10 ? 1500 : 5000);
 /** Unos dos minutos preguntando. Después la página sigue sirviendo, con un botón para volver a mirar. */
 const POLLS = 32;
 
-/** Sin recibo no se sabe cuál es el suyo (hay más de un pago posible): se cuenta lo que pasó sin afirmar que sigue en pie. */
-function paidMessage(receipt: PaymentResult['receipt']) {
+/** Los pagos viejos no guardaban de qué intento salieron: se cuenta lo que pasó, sin recibo y sin afirmar que sigue en pie. */
+function outcome({ status, receipt }: PaymentResult) {
   if (!receipt) return <><h1>Recibimos tu pago</h1><p>Su recibo está con los demás, en tu cuenta del club. Si después se devolvió, ahí también figura.</p></>;
-  if (receipt.reversal) return <><h1>Este pago se devolvió</h1><p>Lo que habías pagado volvió a quedar pendiente. Abajo está el recibo, con el motivo.</p></>;
+  if (status === 'REVERSED') return <><h1>Este pago se devolvió</h1><p>Lo que habías pagado volvió a quedar pendiente. Abajo está el recibo, con el motivo.</p></>;
   return <><h1>Pago acreditado</h1><p>Este es tu recibo.</p></>;
 }
 
@@ -27,18 +27,18 @@ export function PaymentReturn({ result, error, returned, reload, retry, leave, o
   /** Qué hacer después de pagar. */ children?: ReactNode;
 }) {
   const [polls, setPolls] = useState(0);
-  const paid = result?.status === 'PAID';
-  const waiting = !paid && polls < POLLS;
+  const closed = result !== null && result.status !== 'PENDING';
+  const waiting = !closed && polls < POLLS;
   useEffect(() => {
     if (!waiting) return;
     const timer = setTimeout(() => { setPolls(polls + 1); reload(); }, pollMs(polls));
     return () => clearTimeout(timer);
   }, [waiting, polls, reload]);
 
-  if (paid) {
+  if (closed) {
     return (
       <div className="pay-result">
-        <div role="status">{paidMessage(result.receipt)}</div>
+        <div role="status">{outcome(result)}</div>
         {children}
         {result.receipt && <ReceiptView receipt={{ ...result.receipt, organizationName, accountName }} nested />}
       </div>

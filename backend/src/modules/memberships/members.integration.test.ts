@@ -497,6 +497,9 @@ describe('cuenta del socio', () => {
     expect(res.body).toEqual({ status: 'PENDING', receipt: null });
     expect((await as(socio, clubA.id).get(`/me/accounts/${clubA.other.accountId}/checkout/${intent.id}`)).status).toBe(404);
     expect((await as(socio, clubA.id).get(`/me/accounts/${clubA.family.accountId}/checkout/${randomUUID()}`)).status).toBe(404);
+    // Desde la cuenta propia tampoco se ve el intento de otra.
+    const foreign = await db.paymentIntent.create({ data: { organizationId: clubA.id, accountId: clubA.other.accountId, amountCents: 100n, provider: 'mercado_pago', status: 'PAID', expiresAt: new Date() } });
+    expect((await as(socio, clubA.id).get(`/me/accounts/${clubA.family.accountId}/checkout/${foreign.id}`)).status).toBe(404);
   });
 
   it('el carnet lleva un código que no dice nada, y se muestra aunque deba', async () => {

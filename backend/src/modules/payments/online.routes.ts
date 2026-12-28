@@ -7,13 +7,16 @@ import { HttpError } from '../../shared/errors/http-error';
 import { asyncHandler } from '../../shared/http/async-handler';
 import { serialize, tenantRoute } from '../../shared/http/routes';
 import { whatsappNumber } from '../../shared/utils/text';
+import { parseUuid } from '../../shared/validation/ids';
 import { parseWith, text, uuid } from '../../shared/validation/body';
 import type { SessionAuth } from '../../shared/types/session-auth';
 import { listBalances } from '../finance/balances.service';
-import {
-  activateMethod, activeMethod, connectAccount, connectionAlerts, connectUrl, disconnectAccount, lastReconciliation, legacyProviderId,
-  listPaymentMethods, paymentLinks, publicStatement, receiveNotification, requireOnline, startCheckout,
-} from './online.service';
+import { activateMethod, activeMethod, connectAccount, connectionAlerts, connectUrl, disconnectAccount, lastReconciliation, listPaymentMethods, removeRetainedAccount, requireConfirmationToReconnect } from './connection.service';
+import { legacyProviderId, providersOf, requireOnline } from './providers';
+import { paymentLinks, publicStatement, startCheckout } from './checkout.service';
+import { receiveNotification } from './sync.service';
+import { dismissNotices, listNotices } from './notices.service';
+import { recordAppRefund } from './payments.service';
 import { resolveSimulatedCheckout, simulatedCheckout } from './simulated.service';
 
 const callback = z.object({ code: text(500), state: text(500) });
@@ -22,7 +25,12 @@ const simulated = z.object({ result: z.enum(['approve', 'pending', 'reject']) })
 const provider = z.object({ provider: text(32) });
 const collection = z.object({ accountIds: z.array(uuid).min(1).max(500).optional() });
 
-/** Desconectar con cobros abiertos pide `?confirm=true`. */
+const dismissal = z.object({
+  provider: text(32), providerAccountId: text(200).nullable(), reason: text(500), stopNotices: z.boolean().default(false),
+});
+const refund = z.object({ reason: text(1000) });
+
+/** Desconectar o reconectar con cobros abiertos pide `?confirm=true`. */
 const confirmed = (req: Request) => req.query.confirm === 'true';
 
 const pesos = new Intl.NumberFormat('es-AR', { style: 'currency', currency: 'ARS' });
@@ -39,7 +47,7 @@ export function createCollectionRouter(services: Services | undefined, auth?: Se
   const complete = tenantRoute(
     auth, 'owner',
     ({ req, organizationId, authUserId, run, userId }) =>
-      connectAccount(deps(), organizationId, authUserId, parseWith(callback, req.body), run, userId),
+      connectAccount(deps(), organizationId, authUserId, parseWith(callback, req.body), run, userId, confirmed(req)),
   );
   const reconcileNow = tenantRoute(
     auth, 'transfers.reconcile',
@@ -74,12 +82,46 @@ export function createCollectionRouter(services: Services | undefined, auth?: Se
       await run(async (tx) => activateMethod(tx, deps(), organizationId, id, await userId(tx)));
     }),
   );
+  router.get(
+    '/payment-methods/notices',
+    tenantRoute(auth, 'owner', ({ organizationId, run }) =>
+      run(async (tx) => ({ accounts: await listNotices(tx, organizationId, providersOf(deps())) }))),
+  );
+  router.post(
+    '/payment-methods/notices/dismiss',
+    tenantRoute(auth, 'owner', ({ req, organizationId, run, userId }) => {
+      const input = parseWith(dismissal, req.body);
+      return run(async (tx) => dismissNotices(
+        tx, organizationId, providersOf(deps()), { ...input, confirmed: confirmed(req) }, await userId(tx),
+      ));
+    }),
+  );
+  router.post(
+    '/accounts/:accountId/payments/:paymentId/refund',
+    tenantRoute(auth, 'owner', ({ req, organizationId, run, userId }) => {
+      const accountId = parseUuid(req.params.accountId, 'accountId');
+      const paymentId = parseUuid(req.params.paymentId, 'paymentId');
+      const { reason } = parseWith(refund, req.body);
+      return run(async (tx) => recordAppRefund(tx, organizationId, accountId, paymentId, await userId(tx), reason));
+    }),
+  );
   router.post('/payment-methods/callback', complete);
   router.post('/payment-methods/reconcile', reconcileNow);
   router.post(
     '/payment-methods/:provider/connect',
-    tenantRoute(auth, 'owner', async ({ req, organizationId, authUserId }) =>
-      ({ url: connectUrl(deps(), organizationId, authUserId, req.params.provider ?? '') })),
+    tenantRoute(auth, 'owner', async ({ req, organizationId, authUserId, run }) => {
+      const id = req.params.provider ?? '';
+      const url = connectUrl(deps(), organizationId, authUserId, id);
+      await run((tx) => requireConfirmationToReconnect(tx, organizationId, id, confirmed(req)));
+      return { url };
+    }),
+  );
+  router.delete(
+    '/payment-methods/:provider/retained-accounts/:providerAccountId',
+    tenantRoute(auth, 'owner', ({ req, organizationId, run, userId }) =>
+      run(async (tx) => removeRetainedAccount(
+        tx, organizationId, req.params.provider ?? '', req.params.providerAccountId ?? '', await userId(tx), confirmed(req),
+      ))),
   );
   router.delete(
     '/payment-methods/:provider',
@@ -110,8 +152,12 @@ export function createCollectionRouter(services: Services | undefined, auth?: Se
   );
   router.post(
     '/mercado-pago/connect',
-    tenantRoute(auth, 'owner', async ({ organizationId, authUserId }) =>
-      ({ url: connectUrl(deps(), organizationId, authUserId, legacyProviderId(deps())) })),
+    tenantRoute(auth, 'owner', async ({ req, organizationId, authUserId, run }) => {
+      const id = legacyProviderId(deps());
+      const url = connectUrl(deps(), organizationId, authUserId, id);
+      await run((tx) => requireConfirmationToReconnect(tx, organizationId, id, confirmed(req)));
+      return { url };
+    }),
   );
   router.post('/mercado-pago/callback', complete);
   router.delete(

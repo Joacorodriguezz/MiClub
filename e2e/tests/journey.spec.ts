@@ -854,6 +854,41 @@ test.describe('club grande', () => {
   });
 });
 
+test('el aviso de la demo aparece solo si el servidor lo dice, y no tapa el menú ni los diálogos', async ({ page }) => {
+  // Todo el recorrido sale de una sola IP y sin pausas: acá ya está cerca del tope de pedidos del ingreso.
+  compose(['db', 'psql', '-q', '-U', 'postgres', '-d', 'miclub', '-c', 'DELETE FROM auth."rateLimit"']);
+  await page.goto('/ingresar');
+  await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+  await expect(page.getByRole('note')).toHaveCount(0);
+
+  await page.route('**/api/health', (route) => route.fulfill({ json: { status: 'ok', demo: true } }));
+  await page.setViewportSize({ width: 360, height: 740 });
+  await page.reload();
+  const banner = page.getByRole('note').filter({ hasText: 'Demo: datos inventados, no se cobra nada' });
+  await expect(banner).toBeVisible();
+  await login(page, 'dueno.alerces@demo.miclub.test');
+  await expect(page.getByRole('heading', { name: 'Pendientes' })).toBeVisible();
+  for (const size of ['100%', '200%']) {
+    await page.evaluate((to) => { document.documentElement.style.fontSize = to; window.scrollTo(0, 0); }, size);
+    await expect(banner).toBeInViewport({ ratio: 1 });
+    expect(await banner.evaluate((e) => e.scrollWidth <= e.clientWidth && e.scrollHeight <= e.clientHeight), size).toBe(true);
+    await expectNoHorizontalScroll(page);
+    const top = (await banner.boundingBox())!;
+    expect((await page.getByRole('main').boundingBox())!.y, size).toBeGreaterThanOrEqual(top.y + top.height - 1);
+    await expect(page.getByRole('navigation', { name: 'Principal' }).getByRole('link', { name: 'Más' })).toBeInViewport({ ratio: 1 });
+    // Sigue a la vista al bajar, salvo con la letra agrandada: ahí ocuparía demasiado.
+    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+    if (size === '100%') await expect(banner).toBeInViewport({ ratio: 1 });
+    else await expect(banner).not.toBeInViewport();
+  }
+  await page.getByRole('navigation', { name: 'Principal' }).getByRole('link', { name: 'Socios' }).click();
+  await page.getByRole('button', { name: 'Filtros' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toBeVisible();
+  // Lo que se ve en el borde de arriba del diálogo es el diálogo, no el aviso.
+  expect(await dialog.evaluate((e) => { const box = e.getBoundingClientRect(); return e.contains(document.elementFromPoint(box.left + box.width / 2, Math.max(box.top, 0) + 4)); })).toBe(true);
+});
+
 /** Un recargo tarda días en llegar: se corre hacia atrás la cuenta de una familia y se corre el trabajo que los aplica. */
 function daysPass(accountName: string) {
   compose(['db', 'psql', '-q', '-U', 'postgres', '-d', 'miclub', '-v', 'ON_ERROR_STOP=1', '-v', `account=${accountName}`], `

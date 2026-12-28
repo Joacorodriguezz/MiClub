@@ -124,4 +124,8 @@ export const ROUTE_MATRIX: Record<string, Access> = {
   'POST /payment-methods/callback': 'owner',
   'POST /payment-methods/:provider/connect': 'owner',
   'DELETE /payment-methods/:provider': 'owner',
+  'DELETE /payment-methods/:provider/retained-accounts/:providerAccountId': 'owner',
+  'GET /payment-methods/notices': 'owner',
+  'POST /payment-methods/notices/dismiss': 'owner',
+  'POST /accounts/:accountId/payments/:paymentId/refund': 'owner',
 };

@@ -25,7 +25,7 @@ export function PayPage() {
 
   function content(s: PublicStatement): ReactNode {
     // Un pago que no es de este link no se informa: se muestra lo que se debe.
-    if (s.paymentStatus === 'PAID' || (s.paymentStatus !== null && returned !== 'abandoned')) {
+    if (s.paymentStatus !== null && (s.paymentStatus !== 'PENDING' || returned !== 'abandoned')) {
       return (
         <PaymentReturn result={{ status: s.paymentStatus, receipt: s.receipt }} returned={returned} reload={query.reload} retry={back} leave={back}
           organizationName={s.organizationName} accountName={s.accountName}>

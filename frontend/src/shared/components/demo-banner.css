@@ -1,0 +1,4 @@
+/* Aviso de la demo: va en el flujo y queda pegado arriba, así crece con la letra sin tapar nada. Si crece mucho, se va al bajar. */
+.demo-banner { position: sticky; z-index: 5; top: 0; max-width: none; margin: 0; padding: 4px var(--lado); border-bottom: 1px solid var(--linea-fuerte); background: var(--suelo); font-size: 0.875rem; font-weight: 650; line-height: 1.35; text-align: center; }
+.demo-banner.tall { position: static; }
+@media print { .demo-banner { position: static; } }

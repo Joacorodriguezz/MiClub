@@ -8,7 +8,8 @@ import { fileURLToPath } from 'node:url';
  * Encabezados de seguridad del contenedor web (`nginx.conf` es la plantilla que usa la imagen).
  * Lo que cambie acá hay que repetirlo en el ingress de Azure: ver `infra/README.md`.
  */
-const conf = readFileSync(new URL('../nginx.conf', import.meta.url), 'utf8');
+// Con `core.autocrlf` en Windows el archivo llega con CRLF.
+const conf = readFileSync(new URL('../nginx.conf', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 const header = (name: string) => new RegExp(`add_header\\s+${name}\\s+"([^"]*)"\\s+always;`).exec(conf)?.[1];
 const directives = (csp: string) => new Map(csp.split(';').map((d) => d.trim()).filter(Boolean).map((d) => {
   const [name, ...values] = d.split(/\s+/);
@@ -40,7 +41,11 @@ test('nosniff, Referrer-Policy y anti-iframe en cualquier respuesta (también er
 
 test('ningún location pisa los encabezados del server, salvo /api/ (que deja pasar los de la API)', () => {
   const plain = conf.replace(/\$\{[A-Z_]+\}/g, 'VAR'); // las llaves de las variables no son bloques
-  const blocks = [...plain.matchAll(/location\s+([^{]+?)\s*\{([^}]*)\}/g)];
+  // La anidada de `/api/` hereda sus encabezados: no puede definir ninguno.
+  const nested = /\n {4}location (~ [^\n]+) \{\n([\s\S]*?)\n {4}\}/.exec(plain);
+  assert.ok(nested, 'falta la location de las rutas con clave');
+  assert.doesNotMatch(nested[2]!, /add_header|proxy_set_header/);
+  const blocks = [...plain.replace(nested[0], '').matchAll(/location\s+([^{]+?)\s*\{([^}]*)\}/g)];
   assert.deepEqual(blocks.map((b) => b[1]), ['/api/', '/']);
   for (const [, path, body] of blocks) {
     assert.equal(/add_header/.test(body!), path === '/api/', `add_header en location ${path}`);
@@ -57,6 +62,17 @@ test('las claves que viajan en la URL no van al log de accesos', () => {
   for (const path of ['pago-simulado', 'api/v1/public/simulated-checkouts/', 'api/v1/public/pay/', 'pagar/']) {
     assert.ok(map.includes(`~^/${path}`), path);
   }
+});
+
+test('las rutas con clave no escriben la URL en el error log', () => {
+  const nested = /location ~ (\S+) \{([^}]*error_log[\s\S]*?)\n {4}\}/.exec(conf);
+  assert.ok(nested);
+  const matches = new RegExp(nested[1]!);
+  for (const path of ['/api/v1/public/pay/x', '/api/v1/public/simulated-checkouts/x', '/api/auth/reset-password/x']) {
+    assert.match(path, matches);
+  }
+  assert.doesNotMatch('/api/v1/accounts', matches);
+  assert.match(nested[2]!, /error_log \S+ crit;/);
 });
 
 function connectFor(dsn: string, extra = ''): string | null {

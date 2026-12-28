@@ -87,7 +87,8 @@ abre algo lleva `row-link` y un solo link o botón `open`, que ocupa todo el ren
 3. Un botón principal por pantalla. Sin tarjetas apiladas, sellos, bloques negros ni íconos que no agreguen información.
 4. Celular primero: 390 y 360 px sin desborde y 44 px para lo que se toca (`tap` en un link suelto dentro de un texto).
    Con la letra al 200 % no se corta nada: `@container (max-width: 15rem)` pone uno abajo del otro lo que iba lado a lado,
-   y la barra del pie crece (`useBottomNav` guarda su alto en `--pie`).
+   y la barra del pie crece (`useBottomNav` guarda su alto en `--pie`). Lo que se pega arriba o llena el alto de la
+   pantalla descuenta `--franja`, el alto del aviso de la demo.
 5. AA, foco visible, teclado, `<dialog>` con título y `prefers-reduced-motion`. Ningún estado se dice solo con color.
 6. Los filtros van detrás de un botón, y los activos quedan a la vista para quitarlos.
 7. Lo que la persona no puede hacer no aparece. Una pantalla sin permiso dice cuál falta y a quién pedirlo.

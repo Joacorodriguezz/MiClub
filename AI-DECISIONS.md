@@ -1414,11 +1414,12 @@ familia y, en el celular, la lista «Qué debe». El color del club queda en el 
 - **Validación:** el e2e activa el recargo, corre el trabajo real que lo aplica y lo mira del lado del socio; para no esperar días, retrasa en la base la fecha de emisión de una sola familia de ejemplo.
 
 **Ampliación (correcciones de la revisión final del PR #40)**
-- **Recibo al volver de pagar:** se elegía el pago más reciente que compartía una cuota, y con una devolución de por medio mostraba el recibo de otro pago. Ahora solo se muestra si hay un único pago posible desde que se inició ese intento; si no, se informa el estado sin recibo. El vínculo guardado entre pago e intención llega con #46.
+- **Recibo al volver de pagar:** se elegía el pago más reciente que compartía una cuota, y con una devolución de por medio mostraba el recibo de otro pago. Ahora sale del vínculo guardado entre el pago y el intento (#46): cada intento muestra el suyo, y si se devolvió lo dice. Los pagos anteriores a ese vínculo informan el estado sin recibo.
 - **Cuentas homónimas:** al identificar una transferencia se ven el teléfono y los últimos tres números del DNI cuando el nombre se repite en el club. La API los manda solo a quien puede ver el padrón, y nunca el DNI completo en esa pantalla.
 - **Meses incompletos:** la decisión de a quién le falta una cuota pasó a funciones puras (`fresh-fees.ts`) que comparten la emisión y la consulta, y la consulta lee el padrón una sola vez. Con 2.027 cuentas y 10 meses, 471 ms contra 2.064 ms de calcular mes por mes en la misma base (`MEASURE_MONTHS=10 npm run measure:large -- 3850`, que además compara los dos resultados).
 - **Errores de validación:** nombran el campo en castellano y ningún nombre interno llega a la pantalla.
 - **Letra al 200 %:** nada se corta a 360 y 390 px.
+- **Aviso de la demo:** va en el flujo, pegado arriba, y publica su alto en `--franja`. Con alto fijo y en un solo renglón se cortaba al agrandar la letra.
 
 ---
 
@@ -1614,7 +1615,74 @@ el descuento fijo no se prorratea.
 
 ---
 
-## AID-058 · El segundo factor en la web: activar, ingresar y desactivar
+## AID-056 · Cambiar de cuenta de cobro sin perder pagos
+
+**Fecha:** 2026-12-27 · **Responsable:** pendiente de revisión humana (dueño del proyecto)
+
+**Problema abordado**
+Con un link ya entregado, cambiar la cuenta del club dejaba el pago sin acreditar y sin aviso.
+
+**Prompt / Herramienta**
+Claude Code (Sonnet), a partir de los hallazgos de la revisión del PR #44.
+
+**Salida de la IA**
+Confirmación antes de reconectar con cobros abiertos; credenciales de la cuenta reemplazada retenidas
+cifradas solo mientras haya cobros abiertos; cuenta anotada en cada aviso; `error_log` de nginx sin las
+rutas con clave.
+
+**Validación y corrección humana**
+- **Aceptado:** pendiente de revisión del PR.
+- **Corregido (por la propia IA):** un aviso de la cuenta vieja se habría dado por procesado al conectar
+  otra; la reconciliación habría marcado como faltantes los cobros de la cuenta anterior.
+- **Descartado:** retener credenciales cuando el dueño desconecta (pidió dejar de usar la cuenta: se
+  guardan solo los avisos); responder error al proveedor para que reintente.
+- **Tras la segunda revisión:** reconciliación por cuenta aislada; desconectar toma el lock; el club no
+  ve pagos ajenos de una cuenta compartida; la cuenta reemplazada se recuerda sin vencimiento; el dueño
+  registra devoluciones y cierra avisos. Una prueba existente frenó que el permiso de devolución
+  habilitara la anulación manual de un cobro de la app: se separó con `is_refund`. Al cerrar avisos se
+  puede cerrar la cuenta, para no recibir para siempre los de ventas ajenas a MiClub.
+- **Tras la auditoría externa (doc 17):** la cuenta esperada viaja con cada consulta y renovación; el
+  checkout se registra como «en preparación» y se revalida antes de entregar el link; la renovación
+  usa un lock propio y 30 s (el proveedor corta a los 10 s); cada cobro en línea guarda su intención.
+  Los históricos quedan sin vínculo: atribuirlos sería adivinar.
+
+---
+
+## AID-058 · Infraestructura de la demo en Azure: identidades separadas, costo y publicación manual
+
+**Fecha:** 2026-12-28 · **Responsable:** Joaquín (asistido por IA)
+
+**Problema abordado**
+El borrador del PR #33 daba a API, trabajos y migraciones una sola identidad con lectura de toda la bóveda (la
+auditoría lo marcó alto), usaba variables anteriores al login propio y no tenía forma de publicar, apagar ni estimar
+el gasto contra el tope de US$ 60.
+
+**Prompt / Herramienta**
+Claude Code (Sonnet 5.6) en un worktree propio, con las decisiones del dueño (ADR 0001, encuesta del 27/12) y el
+informe de revisión como especificación. Sin acceso a Azure.
+
+**Salida de la IA**
+Tres identidades de ejecución con permiso por secreto e identidad de publicación OIDC; `main.bicep` (dueño) separado
+de `apps.bicep` (GitHub); trabajo de base de datos en cuatro pasos; nginx y API en la misma réplica en lugar de
+Static Web Apps; workflow manual con aprobación; scripts para preparar, pausar, reanudar y borrar; tabla de costos con
+la Retail Prices API; ensayo local contra PostgreSQL 16 sin superusuario.
+
+**Validación y corrección humana**
+- **Aceptado:** pendiente de revisión humana del PR.
+- **Corregido durante el trabajo:** el ensayo local daba un falso fallo por usar `/dev/null` con el `curl` de
+  Windows; `bicep build` rechazó armar las referencias a la bóveda con `vaultUri`; el balanceador y las IP que crea
+  la red propia (unos US$ 25 por mes aunque la app esté detenida) no estaban en la estimación anterior.
+- **Corregido por la revisión del PR:** el sujeto OIDC usaba el formato viejo (el repo usa el inmutable y el ingreso
+  habría fallado); la red privada obligaba a pagar un balanceador que el dueño no quería, así que la base de la demo
+  pasó a acceso público restringido a «servicios de Azure» (riesgo anotado en el ADR 0001); *Contributor* se cambió
+  por un rol a medida; `borrar` exige la etiqueta del proyecto y confirmación; la clave de DeepSeek ya no va en la
+  línea de comandos; se agregó la franja de demo.
+- **Descartado:** Static Web Apps (enlazar la API exige plan pago); guardar claves de Azure en GitHub; impedir que
+  quien publica use la identidad de base de datos (las migraciones la necesitan: lo controla la aprobación humana).
+
+---
+
+## AID-060 · El segundo factor en la web: activar, ingresar y desactivar
 
 **Fecha:** 2026-12-28 · **Responsable:** pendiente de revisión por el equipo
 
@@ -1638,8 +1706,6 @@ códigos TOTP calculados en la prueba. Contador por sesión, aparte del de ingre
   así que se saltearía los dos pasos: ahora dice fuera del teléfono, por ejemplo impresos.
 - **Límite aceptado:** la API no distingue un código vencido de uno repetido, y el mensaje cubre los dos casos.
 - **Falta decidir:** cómo recupera el acceso quien pierde el teléfono y los códigos. La pantalla dice a quién avisar y no ofrece un atajo.
-
----
 
 ---
 
