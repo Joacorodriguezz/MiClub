@@ -1,5 +1,6 @@
 import { useDeferredValue, useEffect, useState } from 'react';
 import { useClub, useClubQuery } from '../features/auth/AuthContext';
+import { dniEndingOf, whoIs } from '../features/payments/sameName';
 import { Dialog } from '../shared/components/Dialog';
 import { Done, Empty, MORE, PageHeader } from '../shared/components/layout';
 import { Field, Loaded, Money, Notice, Table } from '../shared/components/ui';
@@ -64,7 +65,7 @@ export function TransfersPage() {
 function guess({ suggestion: s }: Transfer) {
   if (!s) return 'Buscando de quién es…';
   const found = s.candidates.find((c) => c.accountId === s.accountId);
-  if (found) return found.name;
+  if (found) return [found.name, found.sharedName && `(${[found.members.join(', '), whoIs(found)].filter(Boolean).join('. ')})`].filter(Boolean).join(' ');
   return s.candidates.length > 0 ? `${plural(s.candidates.length, 'posible', 'posibles')}, hay que elegir` : 'No encontramos de quién es';
 }
 
@@ -72,12 +73,12 @@ function Identify({ transfer: t, saved }: { transfer: Transfer; saved: (text: st
   const { api } = useClub();
   const s = t.suggestion;
   const [picked, setPicked] = useState<string | null>(null);
-  const [other, setOther] = useState<{ id: string; name: string } | null>(null);
+  const [other, setOther] = useState<{ id: string; name: string; detail: string } | null>(null);
   const [remember, setRemember] = useState(true);
   const { run, busy, error } = useAction();
   const accountId = picked ?? s?.accountId ?? null;
-  const options = [...(s?.candidates ?? []).map((c) => ({ id: c.accountId, name: c.name, detail: [c.members.join(', '), c.exactDebt ? 'Debe exactamente ese importe' : c.debtCents > 0 ? `Debe ${pesos(c.debtCents)}` : 'No debe nada'].filter(Boolean).join('. ') })),
-    ...(other ? [{ ...other, detail: 'La elegiste vos' }] : [])];
+  const options = [...(s?.candidates ?? []).map((c) => ({ id: c.accountId, name: c.name, detail: [c.members.join(', '), whoIs(c), c.exactDebt ? 'Debe exactamente ese importe' : c.debtCents > 0 ? `Debe ${pesos(c.debtCents)}` : 'No debe nada'].filter(Boolean).join('. ') })),
+    ...(other ? [{ ...other, detail: ['La elegiste vos', other.detail].filter(Boolean).join('. ') }] : [])];
   const chosen = options.find((o) => o.id === accountId);
   const send = (action: string, text: string, body?: unknown) => void run(async () => {
     await api(`/transfers/${t.id}/${action}`, { method: 'POST', body: body ?? {} });
@@ -114,7 +115,7 @@ function Identify({ transfer: t, saved }: { transfer: Transfer; saved: (text: st
   );
 }
 
-function AccountPicker({ label, onPick }: { label: string; onPick: (account: { id: string; name: string }) => void }) {
+function AccountPicker({ label, onPick }: { label: string; onPick: (account: { id: string; name: string; detail: string }) => void }) {
   const [search, setSearch] = useState('');
   const term = useDeferredValue(search.trim());
   const query = useClubQuery<{ accounts: AccountRow[] }>(term.length >= 2 ? `/accounts?limit=6&search=${encodeURIComponent(term)}` : null);
@@ -125,9 +126,10 @@ function AccountPicker({ label, onPick }: { label: string; onPick: (account: { i
       {query.data && (
         <div className="results">
           {query.data.accounts.length === 0 && <span className="muted" role="status">Sin resultados.</span>}
-          {query.data.accounts.map((a) => (
-            <button key={a.id} type="button" className="secondary" onClick={() => { onPick({ id: a.id, name: a.name }); setSearch(''); }}><span>{a.name}<small>{a.peopleNames}</small></span></button>
-          ))}
+          {query.data.accounts.map((a) => {
+            const detail = [a.peopleNames, whoIs({ ...a, dniEnding: dniEndingOf(a.people) })].filter(Boolean).join('. ');
+            return <button key={a.id} type="button" className="secondary" onClick={() => { onPick({ id: a.id, name: a.name, detail }); setSearch(''); }}><span>{a.name}<small>{detail}</small></span></button>;
+          })}
         </div>
       )}
     </div>

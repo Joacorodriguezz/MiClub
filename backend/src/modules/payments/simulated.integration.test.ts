@@ -7,6 +7,8 @@ import { createServices, type Services } from '../../config/services';
 import { drainJobs } from '../../infrastructure/jobs/queue';
 import { createJobHandlers } from '../../jobs';
 import { adminClient, apiAs, createTokens, createUser, deleteOrganizations, runtimeClient, type TestUser } from '../../testing/helpers';
+import { withTenant } from '../../infrastructure/database/tenant';
+import { getIntentResult } from './intent-result';
 import { reconcile } from './online.service';
 
 /** El cobro de la demo: la página simulada recorre el mismo camino que un proveedor real. */
@@ -120,6 +122,55 @@ describe('pago simulado', () => {
     for (const result of ['approve', 'pending', 'reject']) await ok(resolve(key, result), 409);
     await runJobs();
     expect(await debt()).toBe(7_000);
+  });
+
+  describe('el recibo de cada intento', () => {
+    const charge = async (concept: string) =>
+      (await ok(club.post(`/accounts/${accountId}/charges`, { type: 'REGISTRATION', concept, amountCents: 3_000, dueDate: '2026-08-20' }), 201)).id as string;
+    const pay = async (intent: { key: string }) => {
+      await ok(resolve(intent.key, 'approve'));
+      await runJobs();
+    };
+    const result = (intent: { intentId: string }) => withTenant(org, (tx) => getIntentResult(tx, org, accountId, intent.intentId), client);
+    const refund = async (intent: { intentId: string }) => {
+      const { id } = await db.simulatedPayment.findFirstOrThrow({ where: { organizationId: org, intentId: intent.intentId } });
+      const payment = await db.payment.findFirstOrThrow({ where: { organizationId: org, externalReference: `sim:${id}` } });
+      await db.paymentReversal.create({ data: { organizationId: org, paymentId: payment.id, reason: 'Devolución de prueba' } });
+      return payment.id;
+    };
+    const paymentOf = async (intent: { intentId: string }) => {
+      const { id } = await db.simulatedPayment.findFirstOrThrow({ where: { organizationId: org, intentId: intent.intentId } });
+      return (await db.payment.findFirstOrThrow({ where: { organizationId: org, externalReference: `sim:${id}` } })).id;
+    };
+
+    it('devuelto y pagado de nuevo: el primero no muestra el recibo del segundo', async () => {
+      await charge('Cuota devuelta');
+      const first = await start();
+      await pay(first);
+      expect((await result(first))!.receipt).toMatchObject({ id: await paymentOf(first), reversal: null });
+      await refund(first);
+      // Con un solo pago posible, el recibo es el suyo y dice que se devolvió.
+      expect((await result(first))!.receipt).toMatchObject({ id: await paymentOf(first), reversal: { reason: 'Devolución de prueba' } });
+      const second = await start();
+      await pay(second);
+      expect(await result(first)).toEqual({ status: 'PAID', receipt: null });
+      expect((await result(second))!.receipt).toMatchObject({ id: await paymentOf(second), reversal: null });
+    });
+
+    it('dos pagos de la misma cuota: ninguno de los dos se atribuye el recibo del otro', async () => {
+      await charge('Cuota pagada dos veces');
+      const first = await start();
+      // Con otra cuota de por medio el segundo intento es distinto, y los dos incluyen la primera.
+      await charge('Otra cuota');
+      const second = await start();
+      expect(first.intentId).not.toBe(second.intentId);
+      await pay(first);
+      // El segundo quedó abierto: mientras no se pague no tiene recibo, aunque la cuota ya esté paga.
+      expect(await result(second)).toEqual({ status: 'PENDING', receipt: null });
+      await pay(second);
+      expect(await result(first)).toEqual({ status: 'PAID', receipt: null });
+      expect(await result(second)).toEqual({ status: 'PAID', receipt: null });
+    });
   });
 
   it('con NODE_ENV=production la página no existe, ni con una clave válida', async () => {

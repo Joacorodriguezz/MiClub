@@ -142,7 +142,7 @@ function Setup({ email, cancel, finish }: { email: string; cancel: () => void; f
         <p>Abrí la aplicación de códigos, elegí agregar una cuenta y escaneá esto.</p>
         <Qr text={data.uri} label="Código QR para la aplicación de códigos" />
         <p>¿Estás en el mismo teléfono? <a href={data.uri}>Abrila desde acá</a> o copiá la clave.</p>
-        <div className="offline"><dl><div><dt>Clave</dt><dd>{groupKey(data.key)}</dd><CopyButton value={data.key} label="la clave" /></div></dl></div>
+        <div className="offline"><dl><div><dt>Clave</dt><dd><span>{groupKey(data.key)}</span><CopyButton value={data.key} label="la clave" /></dd></div></dl></div>
         <div className="row"><button type="button" onClick={() => setStep('codes')}>Ya la agregué</button>{leave}</div>
       </Step>
     );

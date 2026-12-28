@@ -20,6 +20,7 @@ import {
 import { getCollectionRules, updateCollectionRules } from './collection-rules.service';
 import { billingModeOf, issueDisciplineFees, planDisciplineFees } from './discipline-billing.service';
 import { adjustCharge, createCharge, previewFees } from './fees.service';
+import { listIncompletePeriods } from './incomplete-periods';
 import { listLateFeesToReview } from './late-fee-review';
 import { getAccountStatement } from './ledger.service';
 
@@ -54,9 +55,6 @@ const adjustment = z.object({
  */
 export const ISSUE_TRANSACTION_TIMEOUT_MS = 60_000;
 
-/** Meses emitidos, del más nuevo al más viejo, en los que se busca si quedó alguien sin cuota. */
-const INCOMPLETE_LOOKBACK = 12;
-
 function body(req: Request): Record<string, unknown> {
   return typeof req.body === 'object' && req.body !== null ? req.body : {};
 }
@@ -64,15 +62,15 @@ function body(req: Request): Record<string, unknown> {
 export function parsePeriodInput(raw: Record<string, unknown>) {
   const { year, month } = raw;
   if (typeof year !== 'number' || !Number.isInteger(year) || year < PERIOD_YEAR_MIN || year > PERIOD_YEAR_MAX) {
-    throw badRequest(`year tiene que ser un año entre ${PERIOD_YEAR_MIN} y ${PERIOD_YEAR_MAX}`);
+    throw badRequest(`Año: tiene que estar entre ${PERIOD_YEAR_MIN} y ${PERIOD_YEAR_MAX}`);
   }
   if (typeof month !== 'number' || !Number.isInteger(month) || month < 1 || month > 12) {
-    throw badRequest('month tiene que ser un número de mes entre 1 y 12');
+    throw badRequest('Mes: tiene que estar entre 1 y 12');
   }
   const dueDate = parseDateOnly(raw.dueDate, 'dueDate');
   const periodMonth = `${year}-${String(month).padStart(2, '0')}`;
   if (!formatDateOnly(dueDate).startsWith(`${periodMonth}-`)) {
-    throw badRequest(`dueDate tiene que caer en el mes del período (${periodMonth})`);
+    throw badRequest(`Vencimiento: tiene que caer en ${periodMonth.split('-').reverse().join('/')}`);
   }
   return { year, month, dueDate };
 }
@@ -129,17 +127,9 @@ export function createFinanceRouter(auth?: SessionAuth): Router {
   // recalcula cada mes desde el padrón: la lista se ve enseguida y esto llega un momento después.
   router.get(
     '/billing-periods/incomplete',
-    tenantRoute(auth, 'billing.issue', ({ organizationId, run }) => run(async (tx) => {
-      const issued = (await listBillingPeriods(tx, organizationId)).filter((p) => p.status === 'ISSUED').slice(0, INCOMPLETE_LOOKBACK);
-      const incomplete: { id: string; missingCount: number }[] = [];
-      for (const { id } of issued) {
-        const plan = (await billingModeOf(tx, organizationId, id)) === 'DISCIPLINES'
-          ? await planDisciplineFees(tx, organizationId, id)
-          : await previewFees(tx, organizationId, id);
-        if (plan.items.length > 0 || plan.categoriesWithoutPrice.length > 0) incomplete.push({ id, missingCount: plan.items.length });
-      }
-      return { incomplete };
-    }, { timeoutMs: ISSUE_TRANSACTION_TIMEOUT_MS })),
+    tenantRoute(auth, 'billing.issue', ({ organizationId, run }) => run(async (tx) => ({
+      incomplete: await listIncompletePeriods(tx, organizationId),
+    }), { timeoutMs: ISSUE_TRANSACTION_TIMEOUT_MS })),
   );
 
   router.post(

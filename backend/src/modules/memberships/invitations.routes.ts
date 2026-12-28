@@ -14,7 +14,7 @@ import { hashInvitationToken, invitationLink, newInvitationToken } from './invit
 import { permissionList } from './permissions.routes';
 import { withRequirements } from './permissions';
 
-const email = z.string('tiene que ser un texto').trim().toLowerCase().max(200).regex(/^[^@\s]+@[^@\s]+\.[^@\s]+$/, 'no es un email válido');
+const email = z.string().trim().toLowerCase().max(200).regex(/^[^@\s]+@[^@\s]+\.[^@\s]+$/, 'no es un email válido');
 const staffInvitation = z.object({ email, role: z.enum(['ADMIN']).default('ADMIN'), permissions: permissionList.default([]) });
 const memberInvitation = z.object({ email, relation: z.enum(['TITULAR', 'FAMILIAR', 'TUTOR']).default('TITULAR') });
 const tokenBody = z.object({ token: z.string().trim().min(20).max(200) });

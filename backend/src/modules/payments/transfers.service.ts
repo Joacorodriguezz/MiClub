@@ -7,7 +7,7 @@ import { formatDateOnly } from '../../shared/utils/dates';
 import { normalizeText } from '../../shared/utils/text';
 import { runAiTask } from '../ai/ai.service';
 import { audit, toJson } from '../audit/audit.service';
-import { listBalances } from '../finance/balances.service';
+import { accountsSharingName, listBalances } from '../finance/balances.service';
 import { recordManualPayment } from './payments.service';
 import type { CandidateAccount } from './transfer-review';
 import { RANKING_PROMPT, rankingSchema, suggestFor, type Suggestion } from './transfer-suggestion';
@@ -71,7 +71,12 @@ export async function suggestTransfer(services: Services, organizationId: string
     tx.transfer.updateMany({ where: { id, organizationId, status: 'PENDING' }, data: { suggestion: toJson(suggestion) } }), client);
 }
 
-export async function listTransfers(tx: TenantTransaction, organizationId: string) {
+export async function listTransfers(
+  tx: TenantTransaction,
+  organizationId: string,
+  /** Teléfono y final del DNI, para distinguir cuentas homónimas: solo para quien puede ver el padrón. */
+  { contact }: { contact: boolean },
+) {
   const rows = await tx.transfer.findMany({
     where: { organizationId, status: 'PENDING' }, orderBy: [{ occurredOn: 'desc' }, { createdAt: 'desc' }], take: 200,
   });
@@ -80,14 +85,26 @@ export async function listTransfers(tx: TenantTransaction, organizationId: strin
   const accountIds = [...new Set(rows.flatMap((t) => suggestionOf(t)?.candidates.map((c) => c.accountId) ?? []))];
   const people = await tx.person.findMany({
     where: { organizationId, accountId: { in: accountIds }, status: { not: 'INACTIVE' } },
-    orderBy: [{ birthDate: { sort: 'asc', nulls: 'last' } }, { firstName: 'asc' }], select: { accountId: true, firstName: true },
+    orderBy: [{ birthDate: { sort: 'asc', nulls: 'last' } }, { firstName: 'asc' }], select: { accountId: true, firstName: true, dni: true },
   });
-  const membersOf = (accountId: string) => people.filter((p) => p.accountId === accountId).map((p) => p.firstName);
+  const shared = await accountsSharingName(tx, organizationId, accountIds);
+  const phones = new Map(contact
+    ? (await tx.account.findMany({ where: { organizationId, id: { in: accountIds } }, select: { id: true, phone: true } })).map((a) => [a.id, a.phone])
+    : []);
+  const identify = (accountId: string) => {
+    const members = people.filter((p) => p.accountId === accountId);
+    return {
+      members: members.map((p) => p.firstName),
+      sharedName: shared.has(accountId),
+      phone: phones.get(accountId) ?? null,
+      dniEnding: (contact && members.find((p) => p.dni)?.dni?.slice(-3)) || null,
+    };
+  };
   return rows.map((t) => {
     const suggestion = suggestionOf(t);
     return {
       id: t.id, description: t.description, amountCents: t.amountCents, occurredOn: formatDateOnly(t.occurredOn),
-      suggestion: suggestion && { ...suggestion, candidates: suggestion.candidates.map((c) => ({ ...c, members: membersOf(c.accountId) })) },
+      suggestion: suggestion && { ...suggestion, candidates: suggestion.candidates.map((c) => ({ ...c, ...identify(c.accountId) })) },
     };
   });
 }

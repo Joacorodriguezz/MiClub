@@ -7,7 +7,7 @@ import { normalizeDni, toCsv } from '../../shared/utils/text';
 import { cents, optionalDate, optionalEmail, optionalText, parseWith, text, uuid } from '../../shared/validation/body';
 import { parseUuid } from '../../shared/validation/ids';
 import type { SessionAuth } from '../../shared/types/session-auth';
-import { listBalances } from '../finance/balances.service';
+import { accountsSharingName, listBalances } from '../finance/balances.service';
 import {
   addPerson, createAccount, createCategory, deleteCategory, listCategories, requireAccount, setPrice,
   updateAccount, updatePerson,
@@ -63,7 +63,11 @@ export function createPeopleRouter(auth?: SessionAuth): Router {
       // «Ver padrón» no incluye la plata: sin «Ver deudas y pagos» la lista no trae montos ni filtra por deuda.
       const money = await can('finance.view');
       if (!money && filter.status) await need('finance.view');
-      const result = await run((tx) => listBalances(tx, organizationId, filter));
+      const result = await run(async (tx) => {
+        const { total, accounts } = await listBalances(tx, organizationId, filter);
+        const shared = await accountsSharingName(tx, organizationId, accounts.map((a) => a.id));
+        return { total, accounts: accounts.map((a) => ({ ...a, sharedName: shared.has(a.id) })) };
+      });
       if (money) return result;
       return {
         total: result.total,

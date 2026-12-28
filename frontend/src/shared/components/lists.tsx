@@ -5,7 +5,7 @@ import { CloseIcon } from './icons';
 export function SearchBar({ value, onChange, onFilters, children }: { value: string; onChange: (text: string) => void; onFilters: () => void; children?: ReactNode }) {
   return (
     <div className="bar">
-      <input className="search" type="search" aria-label="Buscar por nombre o DNI" aria-keyshortcuts="/" placeholder="Buscar por nombre o DNI" autoComplete="off" enterKeyHint="search" value={value} onChange={(e) => onChange(e.target.value)} />
+      <input className="search" type="search" aria-label="Buscar por nombre o DNI" aria-keyshortcuts="/" placeholder="Nombre o DNI" autoComplete="off" enterKeyHint="search" value={value} onChange={(e) => onChange(e.target.value)} />
       <button type="button" className="secondary" onClick={onFilters}>Filtros</button>
       {children}
     </div>

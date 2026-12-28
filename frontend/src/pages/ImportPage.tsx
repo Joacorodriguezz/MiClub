@@ -180,7 +180,9 @@ function Preview({ batch, preview, saved }: { batch: ImportBatch; preview: NonNu
   const warnings = preview.people.filter((p) => p.warnings.length > 0).length;
   return (
     <>
-      <p>Por tipo de socio: {preview.categories.map((c) => `${c.name} (${c.count})`).join(', ')}.</p>
+      {preview.categories.length > 0
+        ? <p>Por tipo de socio: {preview.categories.map((c) => `${c.name} (${c.count})`).join(', ')}.</p>
+        : <p>No hay socios nuevos para cargar{preview.discarded.length > 0 && '. Abajo está el motivo de cada fila'}.</p>}
       {families.length > 0 && (
         <Section title="Grupos familiares">
           <p className="muted">Cada grupo comparte una cuenta y recibe una sola cuota. Desmarcá los que no son familia.</p>
@@ -201,39 +203,43 @@ function Preview({ batch, preview, saved }: { batch: ImportBatch; preview: NonNu
           <Discarded rows={preview.discarded.map((d) => ({ ...d, row: d.row + 1 }))} />
         </Section>
       )}
-      <Section title="Socios" actions={warnings > 0 && (
-        <label className="choice"><input type="checkbox" checked={onlyWarnings} onChange={(e) => setOnlyWarnings(e.target.checked)} /><span>Solo con avisos</span></label>
-      )}>
-        <Table stack pick caption="Socios de la planilla" head={['', 'Socio', 'DNI', 'Nacimiento', 'Tipo de socio', 'Para mirar']}>
-          {shown.slice(0, visible).map((p) => (
-            <tr key={p.row} className={excluded.has(p.row) ? 'left-out' : undefined}>
-              <Pick label={`Importar a ${p.firstName} ${p.lastName}`} checked={!excluded.has(p.row)} toggle={() => setExcluded(toggle(excluded, p.row))} />
-              <th scope="row" className="name">{p.lastName}, {p.firstName}</th>
-              <td className="under">{p.dni ? <><span className="unit">DNI </span>{p.dni}</> : 'Falta el DNI'}</td>
-              <td className="off-phone">{p.birthDate && day(p.birthDate)}</td>
-              <td className="side">{p.category}</td>
-              {/* La falta de DNI ya está en su columna. */}
-              <td className="under"><b>{p.warnings.filter((w) => w !== 'Sin DNI').join('. ')}</b></td>
-            </tr>
-          ))}
-        </Table>
-        {shown.length > visible && <p><button type="button" className="secondary" onClick={() => setVisible(visible + 100)}>Ver más</button> Se ven {visible} de {shown.length}. Se importan todos los tildados.</p>}
-      </Section>
-      <div className="confirm-bar">
-        <div className="line">
-          <p><strong>{included.length} socios</strong>{excluded.size > 0 && `, sacaste ${excluded.size}`}{families.length > split.size && `, ${families.length - split.size} ${families.length - split.size === 1 ? 'grupo familiar' : 'grupos familiares'}`}</p>
-          <div className="row">
-            {error && <button type="button" onClick={saved}>Actualizar</button>}
-            <button type="button" disabled={busy || included.length === 0} onClick={() => void run(async () => {
-              await api(`/imports/${batch.id}/confirm`, {
-                method: 'POST', body: { excludedRows: [...excluded], splitGroups: [...split], expectedPeople: included.length },
-              });
-              saved();
-            })}>{busy ? 'Importando…' : `Importar ${included.length} socios`}</button>
+      {preview.people.length > 0 && (
+        <>
+          <Section title="Socios" actions={warnings > 0 && (
+            <label className="choice"><input type="checkbox" checked={onlyWarnings} onChange={(e) => setOnlyWarnings(e.target.checked)} /><span>Solo con avisos</span></label>
+          )}>
+            <Table stack pick caption="Socios de la planilla" head={['', 'Socio', 'DNI', 'Nacimiento', 'Tipo de socio', 'Para mirar']}>
+              {shown.slice(0, visible).map((p) => (
+                <tr key={p.row} className={excluded.has(p.row) ? 'left-out' : undefined}>
+                  <Pick label={`Importar a ${p.firstName} ${p.lastName}`} checked={!excluded.has(p.row)} toggle={() => setExcluded(toggle(excluded, p.row))} />
+                  <th scope="row" className="name">{p.lastName}, {p.firstName}</th>
+                  <td className="under">{p.dni ? <><span className="unit">DNI </span>{p.dni}</> : 'Falta el DNI'}</td>
+                  <td className="off-phone">{p.birthDate && day(p.birthDate)}</td>
+                  <td className="side">{p.category}</td>
+                  {/* La falta de DNI ya está en su columna. */}
+                  <td className="under"><b>{p.warnings.filter((w) => w !== 'Sin DNI').join('. ')}</b></td>
+                </tr>
+              ))}
+            </Table>
+            {shown.length > visible && <p><button type="button" className="secondary" onClick={() => setVisible(visible + 100)}>Ver más</button> Se ven {visible} de {shown.length}. Se importan todos los tildados.</p>}
+          </Section>
+          <div className="confirm-bar">
+            <div className="line">
+              <p><strong>{included.length} socios</strong>{excluded.size > 0 && `, sacaste ${excluded.size}`}{families.length > split.size && `, ${families.length - split.size} ${families.length - split.size === 1 ? 'grupo familiar' : 'grupos familiares'}`}</p>
+              <div className="row">
+                {error && <button type="button" onClick={saved}>Actualizar</button>}
+                <button type="button" disabled={busy || included.length === 0} onClick={() => void run(async () => {
+                  await api(`/imports/${batch.id}/confirm`, {
+                    method: 'POST', body: { excludedRows: [...excluded], splitGroups: [...split], expectedPeople: included.length },
+                  });
+                  saved();
+                })}>{busy ? 'Importando…' : `Importar ${included.length} socios`}</button>
+              </div>
+            </div>
+            <Notice>{error}</Notice>
           </div>
-        </div>
-        <Notice>{error}</Notice>
-      </div>
+        </>
+      )}
     </>
   );
 }

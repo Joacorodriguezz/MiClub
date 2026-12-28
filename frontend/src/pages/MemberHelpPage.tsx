@@ -40,7 +40,7 @@ export function MemberHelpPage() {
                 </>
               )}
               <Section title={online ? 'Por fuera de la app' : 'En el club o por transferencia'}><OfflineWays transfer={transfer} /></Section>
-              <Section title="Tus recibos"><p>Cada pago registrado tiene el suyo en <Link to="/socio/recibos">Recibos</Link>, también los que hiciste en efectivo.</p></Section>
+              <Section title="Tus recibos"><p>Cada pago registrado tiene el suyo en <Link className="tap" to="/socio/recibos">Recibos</Link>, también los que hiciste en efectivo.</p></Section>
             </>
           );
         }}

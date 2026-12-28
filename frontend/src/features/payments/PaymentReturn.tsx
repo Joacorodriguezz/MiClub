@@ -9,6 +9,13 @@ const pollMs = (polls: number) => (polls < 10 ? 1500 : 5000);
 /** Unos dos minutos preguntando. Después la página sigue sirviendo, con un botón para volver a mirar. */
 const POLLS = 32;
 
+/** Sin recibo no se sabe cuál es el suyo (hay más de un pago posible): se cuenta lo que pasó sin afirmar que sigue en pie. */
+function paidMessage(receipt: PaymentResult['receipt']) {
+  if (!receipt) return <><h1>Recibimos tu pago</h1><p>Su recibo está con los demás, en tu cuenta del club. Si después se devolvió, ahí también figura.</p></>;
+  if (receipt.reversal) return <><h1>Este pago se devolvió</h1><p>Lo que habías pagado volvió a quedar pendiente. Abajo está el recibo, con el motivo.</p></>;
+  return <><h1>Pago acreditado</h1><p>Este es tu recibo.</p></>;
+}
+
 /**
  * Cómo terminó un pago al volver del medio online: acreditado con su recibo, por confirmar, pendiente o rechazado.
  * `result` viene de la API y manda siempre; `returned` solo dice qué contar mientras tanto.
@@ -31,7 +38,7 @@ export function PaymentReturn({ result, error, returned, reload, retry, leave, o
   if (paid) {
     return (
       <div className="pay-result">
-        <div role="status"><h1>Pago acreditado</h1><p>{result.receipt ? 'Este es tu recibo.' : 'El recibo va a estar en tu cuenta del club.'}</p></div>
+        <div role="status">{paidMessage(result.receipt)}</div>
         {children}
         {result.receipt && <ReceiptView receipt={{ ...result.receipt, organizationName, accountName }} nested />}
       </div>

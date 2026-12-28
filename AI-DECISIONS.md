@@ -1413,6 +1413,13 @@ familia y, en el celular, la lista «Qué debe». El color del club queda en el 
 - **Corregido al integrar:** el Inicio de #42 contaba por vencimiento; quedó por período, como Cuotas. La miniatura de deudores tomaba el recargo de un integrante como un cargo de la cuenta.
 - **Validación:** el e2e activa el recargo, corre el trabajo real que lo aplica y lo mira del lado del socio; para no esperar días, retrasa en la base la fecha de emisión de una sola familia de ejemplo.
 
+**Ampliación (correcciones de la revisión final del PR #40)**
+- **Recibo al volver de pagar:** se elegía el pago más reciente que compartía una cuota, y con una devolución de por medio mostraba el recibo de otro pago. Ahora solo se muestra si hay un único pago posible desde que se inició ese intento; si no, se informa el estado sin recibo. El vínculo guardado entre pago e intención llega con #46.
+- **Cuentas homónimas:** al identificar una transferencia se ven el teléfono y los últimos tres números del DNI cuando el nombre se repite en el club. La API los manda solo a quien puede ver el padrón, y nunca el DNI completo en esa pantalla.
+- **Meses incompletos:** la decisión de a quién le falta una cuota pasó a funciones puras (`fresh-fees.ts`) que comparten la emisión y la consulta, y la consulta lee el padrón una sola vez. Con 2.027 cuentas y 10 meses, 471 ms contra 2.064 ms de calcular mes por mes en la misma base (`MEASURE_MONTHS=10 npm run measure:large -- 3850`, que además compara los dos resultados).
+- **Errores de validación:** nombran el campo en castellano y ningún nombre interno llega a la pantalla.
+- **Letra al 200 %:** nada se corta a 360 y 390 px.
+
 ---
 
 ## AID-047 · Pendientes de seguridad de la base: rol dueño, pools, presupuesto de IA y emisión

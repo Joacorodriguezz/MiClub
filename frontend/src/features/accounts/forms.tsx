@@ -125,7 +125,7 @@ export function PaymentForm({ account, statement: s, saved }: { account: Account
           paidAt: date === today() ? undefined : `${date}T12:00:00-03:00`,
         },
       });
-      saved(<>Se registró el pago de {pesos(amountCents)} de {account.name}. <Link to={`/pagos/${payment.id}/constancia`}>Ver el recibo</Link></>);
+      saved(<>Se registró el pago de {pesos(amountCents)} de {account.name}. <Link className="tap" to={`/pagos/${payment.id}/constancia`}>Ver el recibo</Link></>);
     });
   }
   return (

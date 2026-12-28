@@ -5,6 +5,7 @@ import { SignOut } from '../../features/auth/SignOut';
 import { ColorField, type ClubColors } from '../../features/organizations/ColorField';
 import { AccessProvider, useAccess } from '../../features/permissions/AccessContext';
 import { ClubLine, Field, Loading, Notice } from '../../shared/components/ui';
+import { useBottomNav } from '../../shared/hooks/useBottomNav';
 import { useClubColor } from '../../shared/hooks/useClubColor';
 import { useAction } from '../../shared/hooks/useQuery';
 
@@ -45,13 +46,14 @@ function Shell() {
   useClubColor(club.color, club.secondaryColor);
   const { pathname } = useLocation();
   const screen = pathname.split('/')[1];
+  const nav = useBottomNav();
   // Al cambiar de pantalla se arranca desde arriba. Entre la lista y su ficha, la posición la cuida `Split`.
   useEffect(() => { window.scrollTo(0, 0); }, [screen]);
   const current = ({ to, also = [] }: Item) => ([to, ...also].some((a) => (a === '/' ? pathname === a : pathname.startsWith(a))) ? 'page' as const : undefined);
   return (
     <div className="app">
       <a className="skip" href="#contenido">Ir al contenido</a>
-      <nav className="nav" aria-label="Principal">
+      <nav ref={nav} className="nav" aria-label="Principal">
         <ClubSwitch />
         {NAV.filter((n) => !n.permission || can(n.permission)).map((n) => (
           <Link key={n.to} to={n.to} className={n.phone ? undefined : 'wide-item'} aria-current={current(n)}>
