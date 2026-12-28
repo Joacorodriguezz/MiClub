@@ -43,7 +43,7 @@ function TwoFactorPage({ back }: { back: { to: string; label: string } }) {
           if (view === 'setup') {
             return (
               <Setup email={session!.user.email} cancel={() => setView('status')}
-                finish={() => changed('Ya está activo. El código que usaste no sirve otra vez: si vas a ingresar ahora, esperá a que la aplicación muestre el siguiente.')} />
+                finish={() => changed('Listo. El código que usaste no sirve otra vez: si vas a ingresar ahora, esperá a que la aplicación muestre el siguiente.')} />
             );
           }
           if (view === 'codes') {
@@ -150,7 +150,7 @@ function Setup({ email, cancel, finish }: { email: string; cancel: () => void; f
   if (step === 'codes') {
     return (
       <Step title="2 de 3. Guardá tus códigos de recuperación">
-        <p>Sirven para ingresar si perdés el teléfono. Guardalos en otro lado: impresos o en tu correo.</p>
+        <p>Sirven para ingresar si perdés el teléfono. Guardalos fuera del teléfono, por ejemplo impresos.</p>
         <RecoveryCodes codes={data.codes} email={email} action="Seguir" next={() => setStep('confirm')}>{leave}</RecoveryCodes>
       </Step>
     );

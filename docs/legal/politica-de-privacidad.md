@@ -73,8 +73,8 @@ cuentas del club se puedan reconstruir. Los plazos de conservación y de supresi
 
 Separación por club en la base de datos, permisos por persona, contraseñas con hash, sesión en una cookie
 que el código de la página no puede leer, credenciales de Mercado Pago cifradas, límite de intentos de ingreso
-y registros sin datos personales. El segundo factor de autenticación no está disponible todavía y, cuando
-exista, será opcional. Ningún sistema es infalible: ante un incidente, `[PLAZO Y FORMA DE AVISO]`.
+y registros sin datos personales. Cada persona puede sumar, si quiere, un segundo paso
+al ingresar (un código de una aplicación de su teléfono), cuando el servicio lo tiene habilitado. Ningún sistema es infalible: ante un incidente, `[PLAZO Y FORMA DE AVISO]`.
 
 ## 9. Tus derechos
 
