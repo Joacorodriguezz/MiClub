@@ -101,7 +101,7 @@ async function burst(count: number, send: (i: number) => PromiseLike<request.Res
 describe('leer y renovar una sesión válida', () => {
   it('5 personas en la misma conexión, con uso continuo durante 6 minutos, nunca reciben 429', async () => {
     const ip = freshIp();
-    const people = [];
+    const people: Awaited<ReturnType<typeof person>>[] = [];
     for (let i = 0; i < 5; i++) people.push(await person(ip));
     const statuses: number[] = [];
     for (let tick = 0; tick < 36; tick++) {
@@ -113,7 +113,7 @@ describe('leer y renovar una sesión válida', () => {
 
   it('30 personas en la misma red hacen 300 lecturas y 300 renovaciones en un minuto sin cortes', async () => {
     const ip = freshIp();
-    const people = [];
+    const people: Awaited<ReturnType<typeof person>>[] = [];
     for (let i = 0; i < 30; i++) people.push(await person(ip));
     const statuses: number[] = [];
     for (let round = 0; round < 10; round++) {
