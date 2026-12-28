@@ -9,7 +9,7 @@ import { parseUuid } from '../../shared/validation/ids';
 import type { SessionAuth } from '../../shared/types/session-auth';
 import { listBalances } from '../finance/balances.service';
 import {
-  addPerson, createAccount, createCategory, deleteCategory, listCategories, listPeopleMissingDni, requireAccount, setPrice,
+  addPerson, createAccount, createCategory, deleteCategory, listCategories, listDniConflicts, listPeopleMissingDni, requireAccount, setPrice,
   updateAccount, updatePerson,
 } from './people.service';
 
@@ -148,6 +148,11 @@ export function createPeopleRouter(auth?: SessionAuth): Router {
       },
       { status: 201 },
     ),
+  );
+
+  router.get(
+    '/people/dni-conflicts',
+    tenantRoute(auth, 'members.view', ({ organizationId, run }) => run((tx) => listDniConflicts(tx, organizationId))),
   );
 
   router.get(

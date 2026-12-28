@@ -1,6 +1,6 @@
 import type { Payment, PaymentMethod } from '@prisma/client';
 import type { TenantTransaction } from '../../infrastructure/database/tenant';
-import { conflict, isUniqueViolation, notFound } from '../../shared/errors/http-error';
+import { badRequest, conflict, isUniqueViolation, notFound } from '../../shared/errors/http-error';
 import { type AdvanceSlot, flagExcess } from '../finance/advances';
 import { attachAdvances, checkAmountCovers, resolveAdvances } from '../finance/advances.service';
 import type { Allocation } from '../finance/allocation';
@@ -22,6 +22,8 @@ export interface NewManualPayment {
   chargeId?: string;
   /** Cuotas futuras que este pago adelanta. */
   advance?: AdvanceSlot[];
+  /** Solo transferencias: la plata ya entró y lo que sobre queda para revisar. */
+  reviewExcess?: boolean;
 }
 
 export interface RecordedPayment {
@@ -103,13 +105,17 @@ export async function recordManualPayment(
     }
   }
 
-  const { chargeId, advance, ...data } = input;
+  const { chargeId, advance, reviewExcess, ...data } = input;
+  if (reviewExcess && input.method !== 'TRANSFER') {
+    throw badRequest('Solo una transferencia, que ya entró, puede dejar el resto para revisar');
+  }
+  const acceptExcess = options.acceptExcess || reviewExcess === true;
   if (chargeId && !(await tx.charge.findFirst({ where: { organizationId, accountId: input.accountId, id: chargeId } }))) {
     throw notFound('Cargo inexistente en esta cuenta');
   }
   const quotes = await resolveAdvances(tx, organizationId, input.accountId, advance ?? []);
-  if (quotes.length > 0 || !options.acceptExcess) {
-    await checkAmountCovers(tx, organizationId, input.accountId, input.amountCents, quotes, options.acceptExcess);
+  if (quotes.length > 0 || !acceptExcess) {
+    await checkAmountCovers(tx, organizationId, input.accountId, input.amountCents, quotes, input.method, acceptExcess);
   }
   let payment: Payment;
   try {
@@ -133,7 +139,7 @@ export async function recordManualPayment(
   const allocations = await allocateToCharges(
     tx, organizationId, input.accountId, payment.id, chargeId ? [chargeId] : [],
   );
-  if (options.acceptExcess) await flagExcess(tx, organizationId, payment.id, 'TRANSFER_EXCESS');
+  if (acceptExcess) await flagExcess(tx, organizationId, payment.id, 'TRANSFER_EXCESS');
   return { payment, allocations, replayed: false };
 }
 

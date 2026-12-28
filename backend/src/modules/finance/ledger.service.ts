@@ -33,59 +33,51 @@ export async function lockAccount(tx: TenantTransaction, accountId: string): Pro
   await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtextextended(${`ledger:${accountId}`}, 0))`;
 }
 
+/** Cuentas por tanda: las listas de una consulta no pueden pasar de 32.767 parámetros. */
+export const ALLOCATION_BATCH = 500;
+
 /**
  * Aplica todo el dinero sin aplicar de cada cuenta a sus cargos abiertos, en
  * orden FIFO. Es idempotente: si no hay saldo a favor o no hay deuda, no hace
  * nada. Se llama después de registrar un pago y después de emitir cargos.
  *
- * Trabaja en bloque: un lock, una lectura de pagos, una de cargos y un insert,
- * sin importar cuántas cuentas sean. Así la emisión de un período no hace varias
- * consultas por cuenta dentro de la transacción.
+ * Trabaja por tandas de cuentas dentro de la misma transacción (la emisión sigue
+ * siendo todo o nada): por tanda, un lock, una lectura de pagos con dinero, una de
+ * cargos abiertos y un insert.
  */
 export async function allocateOpenBalances(
   tx: TenantTransaction,
   organizationId: string,
   accountIds: string[],
 ): Promise<Allocation[]> {
-  const uniqueIds = [...new Set(accountIds)];
-  if (uniqueIds.length === 0) return [];
+  // Ordenadas antes de partir: los locks se toman siempre en el mismo orden.
+  const uniqueIds = [...new Set(accountIds)].sort();
+  const allocations: Allocation[] = [];
+  for (let start = 0; start < uniqueIds.length; start += ALLOCATION_BATCH) {
+    allocations.push(...await allocateBatch(tx, organizationId, uniqueIds.slice(start, start + ALLOCATION_BATCH)));
+  }
+  return allocations;
+}
 
+async function allocateBatch(tx: TenantTransaction, organizationId: string, accountIds: string[]): Promise<Allocation[]> {
   // Mismas claves que `lockAccount` (y que el trigger de aplicaciones), tomadas en orden por la base.
-  await tx.$queryRaw`SELECT 1 AS locked FROM app_lock_ledger_accounts(${uniqueIds}::uuid[])`;
+  await tx.$queryRaw`SELECT 1 AS locked FROM app_lock_ledger_accounts(${accountIds}::uuid[])`;
 
-  // Un pago revertido no tiene dinero para aplicar, y sus aplicaciones no cuentan.
-  const payments = await tx.payment.findMany({
-    where: { organizationId, accountId: { in: uniqueIds }, reversal: null },
-    orderBy: [{ paidAt: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
-    select: { id: true, accountId: true, amountCents: true, allocations: effectiveAllocations },
-  });
-  const accountsWithPayments = [...new Set(payments.map((p) => p.accountId))];
-  if (accountsWithPayments.length === 0) return [];
+  // Solo pagos con dinero sin aplicar. Un pago revertido no tiene, y sus aplicaciones no cuentan.
+  const payments = await tx.$queryRaw<{ id: string; accountId: string; available: bigint }[]>`
+    SELECT p.id, p.account_id AS "accountId", (p.amount_cents - COALESCE(a.total, 0))::bigint AS available
+    FROM payments p
+    LEFT JOIN LATERAL (SELECT SUM(amount_cents) AS total FROM payment_allocations
+                       WHERE organization_id = p.organization_id AND payment_id = p.id) a ON true
+    WHERE p.organization_id = ${organizationId}::uuid AND p.account_id = ANY(${accountIds}::uuid[])
+      AND NOT EXISTS (SELECT 1 FROM payment_reversals r WHERE r.payment_id = p.id)
+      AND p.amount_cents > COALESCE(a.total, 0)
+    ORDER BY p.paid_at, p.created_at, p.id`;
+  if (payments.length === 0) return [];
 
-  const charges = (await tx.charge.findMany({
-    where: { organizationId, accountId: { in: accountsWithPayments } },
-    select: {
-      id: true,
-      accountId: true,
-      type: true,
-      dueDate: true,
-      createdAt: true,
-      concept: true,
-      personId: true,
-      disciplineId: true,
-      billingPeriod: { select: { year: true, month: true } },
-      discipline: { select: { name: true } },
-      amountCents: true,
-      allocations: effectiveAllocations,
-      adjustments: { select: { amountCents: true } },
-    },
-  })).sort(compareCharges);
-
-  const available = new Map(payments.map((p) => [p.id, p.amountCents - sum(p.allocations.map((a) => a.amountCents))]));
-  const outstanding = new Map(charges.map((c) => [
-    c.id,
-    c.amountCents - sum(c.adjustments.map((a) => a.amountCents)) - sum(c.allocations.map((a) => a.amountCents)),
-  ]));
+  const charges = await openCharges(tx, organizationId, [...new Set(payments.map((p) => p.accountId))]);
+  const available = new Map(payments.map((p) => [p.id, p.available]));
+  const outstanding = new Map(charges.map((c) => [c.id, c.outstanding]));
 
   // Primero los adelantos cuya cuota ya se emitió: van a su cuota, y solo a esa.
   const advanced = await settleAdvances(tx, organizationId, payments.map((p) => p.id), charges, available, outstanding);
@@ -106,6 +98,45 @@ export async function allocateOpenBalances(
   }
 
   return [...advanced, ...allocations];
+}
+
+/**
+ * Cargos con algo por pagar, en el orden en que se cancelan. Se suman las cuotas ya pagas que tienen un adelanto sin
+ * cruzar: el cruce tiene que quedar asentado aunque no haya nada que aplicar.
+ */
+async function openCharges(tx: TenantTransaction, organizationId: string, accountIds: string[]) {
+  const rows = await tx.$queryRaw<{
+    id: string; accountId: string; type: string; dueDate: Date; createdAt: Date; concept: string;
+    personId: string | null; disciplineId: string | null; disciplineName: string | null;
+    year: number | null; month: number | null; outstanding: bigint;
+  }[]>`
+    SELECT c.id, c.account_id AS "accountId", c.type::text AS type, c.due_date AS "dueDate", c.created_at AS "createdAt",
+           c.concept, c.person_id AS "personId", c.discipline_id AS "disciplineId", d.name AS "disciplineName",
+           bp.year, bp.month,
+           (c.amount_cents - COALESCE(adj.total, 0) - COALESCE(pa.total, 0))::bigint AS outstanding
+    FROM charges c
+    LEFT JOIN billing_periods bp ON bp.organization_id = c.organization_id AND bp.id = c.billing_period_id
+    LEFT JOIN disciplines d ON d.organization_id = c.organization_id AND d.id = c.discipline_id
+    LEFT JOIN LATERAL (SELECT SUM(amount_cents) AS total FROM charge_adjustments
+                       WHERE organization_id = c.organization_id AND charge_id = c.id) adj ON true
+    LEFT JOIN LATERAL (SELECT SUM(x.amount_cents) AS total FROM payment_allocations x
+                       WHERE x.organization_id = c.organization_id AND x.charge_id = c.id
+                         AND NOT EXISTS (SELECT 1 FROM payment_reversals r WHERE r.payment_id = x.payment_id)) pa ON true
+    WHERE c.organization_id = ${organizationId}::uuid AND c.account_id = ANY(${accountIds}::uuid[])
+      AND (c.amount_cents - COALESCE(adj.total, 0) - COALESCE(pa.total, 0) > 0
+        OR (c.type = 'FEE' AND EXISTS (
+          SELECT 1 FROM payment_advances v
+          WHERE v.organization_id = c.organization_id AND v.account_id = c.account_id
+            AND v.year = bp.year AND v.month = bp.month
+            AND NOT EXISTS (SELECT 1 FROM payment_advance_settlements s WHERE s.advance_id = v.id)
+            AND NOT EXISTS (SELECT 1 FROM payment_advance_releases x WHERE x.advance_id = v.id))))`;
+  return rows
+    .map(({ disciplineName, year, month, ...c }) => ({
+      ...c,
+      discipline: disciplineName === null ? null : { name: disciplineName },
+      billingPeriod: year === null || month === null ? null : { year, month },
+    }))
+    .sort(compareCharges);
 }
 
 /**

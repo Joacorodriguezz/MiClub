@@ -243,6 +243,27 @@ export async function deleteCategory(tx: TenantTransaction, organizationId: stri
 }
 
 /** Socios sin baja a los que les falta el DNI (cargados antes de que fuera obligatorio). */
+/**
+ * Socios vigentes cuyo DNI es el mismo una vez normalizado (quedaron así de antes: la migración no fusiona ni borra).
+ * Los resuelve una persona corrigiendo o dando de baja.
+ */
+export async function listDniConflicts(tx: TenantTransaction, organizationId: string) {
+  const people = await tx.person.findMany({
+    where: { organizationId, dni: { not: null }, status: { not: 'INACTIVE' } },
+    orderBy: [{ lastName: 'asc' }, { firstName: 'asc' }, { id: 'asc' }],
+    select: { id: true, firstName: true, lastName: true, dni: true, status: true, accountId: true, account: { select: { name: true } } },
+  });
+  const byDni = new Map<string, typeof people>();
+  for (const p of people) {
+    const key = normalizeDni(p.dni) ?? p.dni!;
+    byDni.set(key, [...(byDni.get(key) ?? []), p]);
+  }
+  const groups = [...byDni].filter(([, list]) => list.length > 1).map(([dni, list]) => ({
+    dni, people: list.map(({ account, ...p }) => ({ ...p, accountName: account.name })),
+  }));
+  return { total: groups.length, groups };
+}
+
 export async function listPeopleMissingDni(tx: TenantTransaction, organizationId: string) {
   const people = await tx.person.findMany({
     where: { organizationId, dni: null, status: { not: 'INACTIVE' } },

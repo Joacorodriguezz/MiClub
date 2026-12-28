@@ -190,6 +190,7 @@ describe('importación, padrón y emisión', () => {
     const report = await ok(club.post(`/imports/${id}/confirm`, { version, expectedPeople: 451 }));
     expect(report).toMatchObject({ people: 451, newCategories: ['Activo'] });
     expect(report.pending).toHaveLength(49);
+    expect(report.pendingCount).toBe(49);
     await ok(club.post(`/imports/${id}/confirm`, { version, expectedPeople: 451 }), 409);
     const stored = await db.importBatch.findUniqueOrThrow({ where: { id } });
     expect(stored.rows).toEqual([]);

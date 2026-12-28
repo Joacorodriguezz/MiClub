@@ -58,6 +58,7 @@ function parseManualPayment(accountId: string, raw: Record<string, unknown>): Ne
     notes: optionalText(raw.notes, 'notes', 1000),
     ...(raw.chargeId ? { chargeId: parseUuid(raw.chargeId, 'chargeId') } : {}),
     ...(raw.advance === undefined ? {} : { advance: parseWith(advanceList, raw.advance) }),
+    ...(raw.reviewExcess === true ? { reviewExcess: true } : {}),
   };
 }
 

@@ -14,6 +14,7 @@ export interface PaymentRequest {
   notes: string | null;
   chargeId: string | null;
   advance: string[];
+  reviewExcess: boolean;
 }
 
 export const normalizeRequest = (input: NewManualPayment): PaymentRequest => ({
@@ -25,10 +26,11 @@ export const normalizeRequest = (input: NewManualPayment): PaymentRequest => ({
   notes: input.notes,
   chargeId: input.chargeId?.toLowerCase() ?? null,
   advance: (input.advance ?? []).map((a) => slotKey(a).toLowerCase()).sort(),
+  reviewExcess: input.reviewExcess === true,
 });
 
 const FIELDS = [
-  'accountId', 'amountCents', 'method', 'paidAt', 'externalReference', 'notes', 'chargeId', 'advance',
+  'accountId', 'amountCents', 'method', 'paidAt', 'externalReference', 'notes', 'chargeId', 'advance', 'reviewExcess',
 ] as const satisfies readonly (keyof PaymentRequest)[];
 
 /** Campo por campo: el orden de las claves de lo que vuelve de la base no importa. */

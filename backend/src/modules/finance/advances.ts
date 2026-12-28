@@ -1,4 +1,5 @@
 import type { TenantTransaction } from '../../infrastructure/database/tenant';
+import { todayInArgentina } from '../../shared/utils/dates';
 
 /**
  * Lectura de los adelantos de cuotas. El estado se deriva (regla 5): no se guarda. Los de un pago
@@ -20,7 +21,8 @@ export const slotKey = (s: AdvanceSlot) => `${s.year}-${s.month}|${s.personId ??
  * - PENDING: la cuota de ese mes todavía no se emitió.
  * - APPLIED: se aplicó entero a la cuota.
  * - SURPLUS: la cuota costó menos; sobra `heldCents` y alguien tiene que decidir.
- * - NO_CHARGE: ese mes ya se emitió sin esa cuota, o la persona se dio de baja; alguien tiene que decidir.
+ * - NO_CHARGE: ese mes ya se emitió sin esa cuota, terminó sin emitirse, o la persona se dio de baja; alguien tiene
+ *   que decidir.
  * - RELEASED: se liberó; el dinero volvió a ser saldo a favor común.
  */
 export type AdvanceStatus = 'PENDING' | 'APPLIED' | 'SURPLUS' | 'NO_CHARGE' | 'RELEASED';
@@ -62,14 +64,16 @@ export async function listAdvances(
       select: { year: true, month: true },
     })).map((p) => `${p.year}-${p.month}`),
   );
+  const thisMonth = todayInArgentina().slice(0, 7);
   return rows.map(({ person, account, discipline, settlement, release, ...r }) => {
+    const over = `${r.year}-${String(r.month).padStart(2, '0')}` < thisMonth;
     const appliedCents = settlement?.appliedCents ?? 0n;
     const status: AdvanceStatus = release
       ? 'RELEASED'
       : settlement
         ? (appliedCents >= r.amountCents ? 'APPLIED' : 'SURPLUS')
         // La cuota por cuenta no tiene persona: si ya no queda nadie en la cuenta, no se va a cobrar.
-        : (person ? person.status === 'INACTIVE' : account.people.length === 0) || issued.has(`${r.year}-${r.month}`) ? 'NO_CHARGE' : 'PENDING';
+        : (person ? person.status === 'INACTIVE' : account.people.length === 0) || over || issued.has(`${r.year}-${r.month}`) ? 'NO_CHARGE' : 'PENDING';
     return {
       ...r,
       personName: person ? `${person.lastName}, ${person.firstName}` : null,

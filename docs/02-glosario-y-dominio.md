@@ -374,7 +374,9 @@ social (fecha de ingreso del socio) y para la cuota de cada disciplina (inicio d
 ## DNI obligatorio
 
 - Todo socio tiene DNI, **único dentro de su club** entre los no dados de baja. Se normaliza (sin puntos, espacios,
-  guiones ni ceros a la izquierda) al crear, editar e importar.
+  guiones ni ceros a la izquierda) al crear, editar e importar. Los guardados antes se normalizan con una migración
+  donde no hay choque; los que chocan se listan (`GET /people/dni-conflicts`) para que alguien los resuelva: nada se
+  borra ni se fusiona solo.
 - Valen el DNI argentino (6 a 9 dígitos, incluidos los de extranjeros) y el documento o pasaporte extranjero con hasta
   tres letras (`AAB123456`). Se rechazan todos los dígitos iguales y los rellenos como `12345678`.
 - Quien se cargó antes sin DNI no se rompe: se le emite y se le cobra igual, se lista como «falta el DNI», se puede
@@ -388,12 +390,15 @@ El caso principal es el socio que paga **desde la app** con el medio que conect�
 cargados por el club, son el segundo camino. La regla es una sola para los dos.
 
 - **No se paga de más.** Un pago cargado por el club que supera la deuda se rechaza, salvo que diga qué cuotas se
-  adelantan; en ese caso es exactamente la deuda más esas cuotas (primero se cancela lo que se debe).
+  adelantan; en ese caso es exactamente la deuda más esas cuotas (primero se cancela lo que se debe). Una
+  **transferencia**, que ya entró, puede cargarse además dejando el resto para revisar, si quien la carga lo indica.
 - Se adelantan cuotas de meses **sin emitir** desde el mes en curso hasta **diciembre**, solo en los meses de cobro de
   cada concepto. El precio lo calcula el servidor como la emisión (con descuentos y becas vigentes para ese mes).
 - El adelanto queda atado a mes y concepto y **no se consume en otra deuda**. Se aplica al emitirse esa cuota. Si
   costó más, queda la diferencia a pagar; si costó menos, o no se emitió (baja), el dinero queda a la vista para que
-  alguien decida: liberarlo (vuelve a ser saldo a favor) o revertir el pago.
+  alguien decida: liberarlo (vuelve a ser saldo a favor) o revertir el pago. Lo mismo si el mes termina sin emitirse.
+- Una **beca, bonificación o anulación posterior** a una cuota pagada con adelanto se aplica con contraasiento: lo que
+  sobra queda a favor de la cuenta.
 - **Revertir el pago** (o la devolución informada por el medio de cobro) deshace el adelanto y lo aplicado: lo que
   vuelve a deberse puede generar recargo.
 - Una cuota cubierta por un adelanto no genera recargo. Anular un recargo pago deja esa plata a favor y no toca lo

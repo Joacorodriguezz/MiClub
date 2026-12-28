@@ -111,6 +111,20 @@ Las reglas están en el doc 02. `advance` es `[{ year, month, personId?, discipl
 | GET | `/payments/review` | `finance.view` | `{ excess: [...], advances: [...] }` |
 | POST | `/payments/:id/review/resolve` | `payments.record` | `{ reason }` |
 
+Una transferencia cargada a mano por más de la deuda responde 409 con `{ error, excessCents, options }`; `options`
+trae `advance` (elegir meses) y `reviewExcess` (mandar `reviewExcess: true`: la plata queda marcada para revisar). En
+efectivo se rechaza sin opciones. En `excess`, `excessCents` es el sobrante de hoy: si una emisión lo consumió, baja o
+sale de la lista (salvo `ADVANCE_SHORT`). Un adelanto de un mes que terminó sin emitirse aparece como `NO_CHARGE`.
+
+Bonificar o anular una cuota pagada con adelanto (`POST /charges/:chargeId/adjustments`) devuelve el sobrante con un
+contraasiento; la respuesta lo informa en `releasedCents`.
+
+El Inicio calcula `tasks.lateFeesToReview` en un pedido aparte a la base (4 s como mucho): si falla llega `null` y el
+resto del Inicio sale igual.
+
+`GET /people/dni-conflicts` (`members.view`): `{ total, groups: [{ dni, people }] }`, socios vigentes con el mismo DNI
+una vez normalizado. La confirmación de una importación informa `pendingCount`: filas que no entraron.
+
 Por el link público `advance` es una lista de `ref` (no de meses): `advanceOptions: [{ ref, year, month, firstName,
 disciplineName, amountCents, available }]` y `advances: [{ year, month, firstName, disciplineName, amountCents }]`, sin
 ids ni estado interno. El socio recibe los adelantos sin `accountId`.

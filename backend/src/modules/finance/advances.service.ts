@@ -1,8 +1,8 @@
 import type { TenantTransaction } from '../../infrastructure/database/tenant';
-import { badRequest, conflict, notFound } from '../../shared/errors/http-error';
+import { badRequest, conflict, notFound, HttpError } from '../../shared/errors/http-error';
 import { todayInArgentina } from '../../shared/utils/dates';
 import { audit } from '../audit/audit.service';
-import { type AdvanceSlot, type AdvanceView, listAdvances, slotKey } from './advances';
+import { type AdvanceSlot, type AdvanceView, listAdvances, slotKey, heldByPayment } from './advances';
 import { planDisciplineFees, usesDisciplines } from './discipline-billing.service';
 import { formatPesos } from './discounts';
 import { previewFees } from './fees.service';
@@ -110,22 +110,31 @@ export async function checkAmountCovers(
   accountId: string,
   amountCents: bigint,
   quotes: readonly AdvanceQuote[],
+  method: string,
   /** El dinero ya entró (transferencia): puede sobrar, pero tiene que alcanzar para lo que se adelanta. */
   acceptExcess = false,
 ): Promise<void> {
   const { debtCents } = (await getAccountStatement(tx, organizationId, accountId)).totals;
+  // Una transferencia ya entró: la respuesta dice cuánto sobra y qué se puede hacer con eso.
+  const over = (excess: bigint, options: string[]) =>
+    method === 'TRANSFER' && excess > 0n ? { excessCents: Number(excess), options } : undefined;
   if (quotes.length === 0) {
     if (amountCents > debtCents) {
-      throw conflict(
-        `El pago (${formatPesos(amountCents)}) supera lo que se debe (${formatPesos(debtCents)}). Para cobrar de más indicá qué cuotas se adelantan`,
+      throw new HttpError(
+        409,
+        `El pago (${formatPesos(amountCents)}) supera lo que se debe (${formatPesos(debtCents)}). Para cobrar de más indicá qué cuotas se adelantan`
+          + (method === 'TRANSFER' ? ' o dejá el resto para revisar' : ''),
+        over(amountCents - debtCents, ['advance', 'reviewExcess']),
       );
     }
     return;
   }
   const expected = debtCents + totalOf(quotes);
   if (acceptExcess ? amountCents < expected : amountCents !== expected) {
-    throw conflict(
+    throw new HttpError(
+      409,
       `El pago tiene que ser de ${formatPesos(expected)}: ${formatPesos(debtCents)} de deuda y ${formatPesos(totalOf(quotes))} de cuotas adelantadas`,
+      over(amountCents - expected, ['reviewExcess']),
     );
   }
 }
@@ -176,7 +185,14 @@ export async function listPaymentReviews(tx: TenantTransaction, organizationId: 
     tx.paymentReview.findMany({
       where: { organizationId, resolvedAt: null, payment: { reversal: null } },
       orderBy: { createdAt: 'asc' },
-      include: { payment: { select: { accountId: true, method: true, amountCents: true, paidAt: true, account: { select: { name: true } } } } },
+      include: {
+        payment: {
+          select: {
+            accountId: true, method: true, amountCents: true, paidAt: true, account: { select: { name: true } },
+            allocations: { select: { amountCents: true } },
+          },
+        },
+      },
     }),
     listAdvances(tx, organizationId),
   ]);
@@ -186,11 +202,19 @@ export async function listPaymentReviews(tx: TenantTransaction, organizationId: 
       where: { organizationId, id: { in: [...new Set(pending.map((a) => a.accountId))] } }, select: { id: true, name: true },
     })).map((a) => [a.id, a.name]),
   );
-  return {
-    excess: reviews.map((r) => ({
+  // El sobrante se mira hoy: una emisión posterior pudo haberlo consumido. El faltante de un adelanto no cambia.
+  const held = await heldByPayment(tx, organizationId, reviews.map((r) => r.paymentId));
+  const excess = reviews.map((r) => {
+    const free = r.payment.amountCents - r.payment.allocations.reduce((acc, a) => acc + a.amountCents, 0n)
+      - (held.get(r.paymentId) ?? 0n);
+    return {
       paymentId: r.paymentId, accountId: r.payment.accountId, accountName: r.payment.account.name, reason: r.reason,
-      excessCents: r.excessCents, amountCents: r.payment.amountCents, method: r.payment.method, paidAt: r.payment.paidAt,
-    })),
+      excessCents: r.reason === 'ADVANCE_SHORT' || free > r.excessCents ? r.excessCents : free,
+      amountCents: r.payment.amountCents, method: r.payment.method, paidAt: r.payment.paidAt,
+    };
+  });
+  return {
+    excess: excess.filter((r) => r.excessCents > 0n),
     advances: pending.map((a) => ({ ...a, accountName: names.get(a.accountId) ?? '' })),
   };
 }

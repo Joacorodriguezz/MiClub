@@ -1565,6 +1565,16 @@ socios que ya existen).
 ## Plantilla para nuevas entradas
 
 ```markdown
+
+**Corregido tras la revisión profunda (2026-12-28)**
+- El Inicio fallaba con 24 meses de historia: la consulta de recargos ya no devuelve pagos que no pueden contar y el
+  conteo corre aparte (si falla, `lateFeesToReview: null`). Medido con 2.000 cuentas: 1,1–1,3 s (24 meses) y
+  2,5–2,9 s (60 meses); con 5.000 cuentas y 24 meses, 2,8–4,0 s, al borde del tope de 4 s del conteo.
+- La emisión fallaba por el límite de parámetros: se reparte en tandas de 500 cuentas, solo sobre cargos abiertos y
+  sin contar lo reservado, en la misma transacción. Medido: 8,0 s (2.000 cuentas), 18,2 s (5.000).
+- Además: DNI con ceros ya guardados, transferencia por más de la deuda, sobrante calculado al momento, beca posterior
+  a un adelanto y adelantos de meses nunca emitidos.
+
 ## AID-NNN · <título corto>
 
 **Fecha:** AAAA-MM-DD · **Responsable:** <nombre>

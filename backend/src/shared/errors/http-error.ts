@@ -7,7 +7,7 @@ export class HttpError extends Error {
     public readonly status: number,
     message: string,
     /** Datos para la pantalla que se suman al cuerpo del error (solo 4xx). Nada sensible. */
-    public readonly details?: Record<string, number | string | boolean>,
+    public readonly details?: Record<string, number | string | boolean | readonly string[]>,
   ) {
     super(message);
     this.name = 'HttpError';

@@ -19,7 +19,7 @@ import { issueDisciplineFees, planDisciplineFees } from './discipline-billing.se
 import { listDebtors } from './debtors.service';
 import { listDebtorFamilies } from './families.service';
 import { adjustCharge, createCharge, previewFees } from './fees.service';
-import { getClubHome } from './home.service';
+import { getClubHome, getHomeWithReview } from './home.service';
 import { keepLateFee, listLateFeesToReview } from './late-fee-review';
 import { applyLateFees } from './late-fees.service';
 import { getAccountStatement, lockAccount } from './ledger.service';
@@ -318,7 +318,7 @@ describe('recargos: orden de pago, libreta, deudores, inicio y revisión', () =>
     expect(await review(own)).toMatchObject({
       count: 1, items: [{ chargeId: lateFee!.id, sourceChargeId: feeId, amountCents: 1_000n, paidCents: 1_000n, outstandingCents: 0n }],
     });
-    expect((await own.as((tx) => getClubHome(tx, own.orgId, { today: '2099-06-20' }))).tasks.lateFeesToReview).toBe(1);
+    expect((await getHomeWithReview(own.as, own.orgId, { today: '2099-06-20' })).tasks.lateFeesToReview).toBe(1);
 
     const result = await own.as((tx) => adjustCharge(tx, own.orgId, lateFee!.id, { type: 'VOID', reason: 'Pagó en término' }, own.userId));
     expect(result).toMatchObject({ amountCents: 1_000n, releasedCents: 1_000n });
@@ -447,13 +447,11 @@ describe('recargos: orden de pago, libreta, deudores, inicio y revisión', () =>
     expect((await statement(own, accountId, '2099-06-20')).charges.find((x) => x.lateFee)!.lateFee!.sourcePaidInTime).toBe(false);
   });
 
-  it('el conteo de recargos a revisar: fuera del bloque del Inicio y sin subconsultas por fila', T, async () => {
-    // Sin medir tiempos: se mira cuántos bloques `withHashJoins` hay abiertos al correr la consulta y su plan.
-    const open: number[] = [];
-    const plans: string[] = [];
-    await c.as(async (tx) => {
+  /** Una transacción del club que anota los bloques `withHashJoins` abiertos y el plan al correr el conteo. */
+  const spying = (seen: { open: number[]; plans: string[]; fail?: boolean }) =>
+    <T>(fn: (tx: TenantTransaction) => Promise<T>) => c.as((tx) => {
       let depth = 0;
-      const spy = new Proxy(tx, {
+      return fn(new Proxy(tx, {
         get(target, property) {
           if (property === '$executeRaw') {
             return (strings: TemplateStringsArray, ...values: unknown[]) => {
@@ -464,20 +462,31 @@ describe('recargos: orden de pago, libreta, deudores, inicio y revisión', () =>
           if (property !== '$queryRaw') return Reflect.get(target, property) as unknown;
           return async (strings: TemplateStringsArray, ...values: unknown[]) => {
             if (strings.join('').includes('late-fee-review')) {
-              open.push(depth);
+              if (seen.fail) throw new Error('corte');
+              seen.open.push(depth);
               const query = Prisma.sql(strings, ...values);
               const plan = await target.$queryRawUnsafe<{ 'QUERY PLAN': string }[]>(`EXPLAIN ${query.text}`, ...query.values);
-              plans.push(plan.map((row) => row['QUERY PLAN']).join('\n'));
+              seen.plans.push(plan.map((row) => row['QUERY PLAN']).join('\n'));
             }
             return target.$queryRaw(strings, ...values);
           };
         },
-      });
-      await getClubHome(spy, c.orgId, { today: '2099-09-21' });
+      }));
     });
-    expect(open).toEqual([1]);
-    expect(plans[0]).toContain('CTE');
-    expect(plans[0]).not.toContain('SubPlan');
+
+  it('el conteo de recargos a revisar: en su transacción y sin subconsultas por fila', T, async () => {
+    // Sin medir tiempos: se mira cuántos bloques `withHashJoins` hay abiertos al correr la consulta y su plan.
+    const seen = { open: [] as number[], plans: [] as string[] };
+    await getHomeWithReview(spying(seen), c.orgId, { today: '2099-09-21' });
+    expect(seen.open).toEqual([1]);
+    expect(seen.plans[0]).toContain('CTE');
+    expect(seen.plans[0]).not.toContain('SubPlan');
+  });
+
+  it('si el conteo falla, el Inicio sale igual y la tarjeta queda sin número', T, async () => {
+    const home = await getHomeWithReview(spying({ open: [], plans: [], fail: true }), c.orgId, { today: '2099-09-21' });
+    expect(home.tasks.lateFeesToReview).toBeNull();
+    expect(home.tasks.debtorFamilies).toBeGreaterThanOrEqual(0);
   });
 
   it('cuota bonificada y sin pagos: no «pagó en término»', T, async () => {

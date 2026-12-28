@@ -148,6 +148,9 @@ export async function createCharge(
  * Un recargo por mora se puede anular aunque esté pago: lo aplicado se devuelve con una aplicación en negativo y
  * queda como saldo a favor para la próxima cuota.
  *
+ * Lo mismo con una cuota que se pagó con un adelanto: la beca o la anulación posterior devuelve lo que aquel adelanto
+ * aplicó de más.
+ *
  * Anular (`VOID`) una cuota anula también su recargo por mora: sin cuota no hay mora.
  * Una bonificación no toca el recargo ya aplicado.
  */
@@ -163,9 +166,14 @@ export async function adjustCharge(
   await lockAccount(tx, charge.accountId);
   const [row] = await tx.$queryRaw<{ outstanding: bigint }[]>`
     SELECT app_charge_outstanding(${organizationId}::uuid, ${chargeId}::uuid) AS outstanding`;
-  const releasedCents = input.type === 'VOID' && charge.type === 'LATE_FEE'
-    ? await releaseAllocations(tx, organizationId, chargeId)
-    : 0n;
+  let releasedCents = 0n;
+  if (input.type === 'VOID' && charge.type === 'LATE_FEE') {
+    releasedCents = await releaseAllocations(tx, organizationId, chargeId);
+  } else if (charge.type === 'FEE') {
+    // Anular libera todo lo que aplicó el adelanto; bonificar, solo lo que no entra en lo que falta.
+    const wanted = input.type === 'VOID' ? null : (input.amountCents ?? 0n) - (row?.outstanding ?? 0n);
+    releasedCents = await releaseAdvanced(tx, organizationId, chargeId, wanted);
+  }
   const outstanding = (row?.outstanding ?? 0n) + releasedCents;
   if (outstanding <= 0n) throw conflict('El cargo ya no tiene saldo pendiente');
   const amountCents = input.type === 'VOID' ? outstanding : input.amountCents;
@@ -196,6 +204,33 @@ async function releaseAllocations(tx: TenantTransaction, organizationId: string,
     .map((a) => ({ organizationId, paymentId: a.paymentId, chargeId, amountCents: -a._sum.amountCents! }));
   if (releases.length > 0) await tx.paymentAllocation.createMany({ data: releases });
   return releases.reduce((acc, r) => acc - r.amountCents, 0n);
+}
+
+/** Contraasiento de hasta `wanted` (o todo) de lo que los adelantos le aplicaron a una cuota. */
+async function releaseAdvanced(
+  tx: TenantTransaction, organizationId: string, chargeId: string, wanted: bigint | null,
+): Promise<bigint> {
+  if (wanted !== null && wanted <= 0n) return 0n;
+  const rows = await tx.$queryRaw<{ paymentId: string; releasable: bigint }[]>`
+    SELECT v.payment_id AS "paymentId", LEAST(SUM(s.applied_cents), (
+        SELECT COALESCE(SUM(a.amount_cents), 0) FROM payment_allocations a
+        WHERE a.organization_id = v.organization_id AND a.payment_id = v.payment_id AND a.charge_id = s.charge_id))::bigint AS releasable
+    FROM payment_advance_settlements s
+    JOIN payment_advances v ON v.organization_id = s.organization_id AND v.id = s.advance_id
+    WHERE s.organization_id = ${organizationId}::uuid AND s.charge_id = ${chargeId}::uuid
+      AND NOT EXISTS (SELECT 1 FROM payment_reversals r WHERE r.payment_id = v.payment_id)
+    GROUP BY v.organization_id, v.payment_id, s.charge_id`;
+  let released = 0n;
+  const releases = [];
+  for (const { paymentId, releasable } of rows) {
+    const left = wanted === null ? releasable : wanted - released;
+    const cents = releasable < left ? releasable : left;
+    if (cents <= 0n) continue;
+    released += cents;
+    releases.push({ organizationId, paymentId, chargeId, amountCents: -cents });
+  }
+  if (releases.length > 0) await tx.paymentAllocation.createMany({ data: releases });
+  return released;
 }
 
 const releaseReason = (reason: string, releasedCents: bigint) => releasedCents === 0n

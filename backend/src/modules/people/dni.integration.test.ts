@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import type { Express } from 'express';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../../app';
@@ -64,5 +66,23 @@ describe('DNI obligatorio', () => {
     await c.api.patch(`/people/${old.id}`, { lastName: 'Editada' }).expect(200);
     expect((await c.api.get('/people/missing-dni')).body.total).toBe(0);
     expect((await db.person.findUniqueOrThrow({ where: { id: old.id } })).dni).toBe('28000111');
+  });
+});
+
+describe('DNI guardados antes con ceros o puntos', () => {
+  it('la migración normaliza donde no hay choque y lista los que chocan sin tocarlos', async () => {
+    const c = await club();
+    const account = await db.account.create({ data: { organizationId: c.orgId, name: 'Ceros' } });
+    const add = (firstName: string, dni: string) => db.person.create({
+      data: { organizationId: c.orgId, accountId: account.id, categoryId: c.category, firstName, lastName: 'Cero', dni, joinedOn: new Date('2020-01-01') },
+    });
+    const [a, b, alone] = [await add('A', '07123456'), await add('B', '7123456'), await add('C', '08.222.333')];
+    const sql = readFileSync(path.resolve(__dirname, '../../../prisma/migrations/20261230300400_dni_zeros_and_advance_release/migration.sql'), 'utf8');
+    // Solo el UPDATE: las políticas de la migración se prueban al aplicar todas las migraciones desde cero.
+    await db.$executeRawUnsafe(sql.slice(sql.indexOf('WITH compact'), sql.indexOf('DROP POLICY')).trim().replace(/;$/, ''));
+    const dni = async (id: string) => (await db.person.findUniqueOrThrow({ where: { id } })).dni;
+    expect([await dni(a.id), await dni(b.id), await dni(alone.id)]).toEqual(['07123456', '7123456', '8222333']);
+    const listed = await c.api.get('/people/dni-conflicts').expect(200);
+    expect(listed.body).toMatchObject({ total: 1, groups: [{ dni: '7123456', people: [{ id: a.id }, { id: b.id }] }] });
   });
 });

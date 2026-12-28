@@ -6,7 +6,7 @@ import { type TenantTransaction, withTenant } from '../../infrastructure/databas
 import { enqueue } from '../../infrastructure/jobs/queue';
 import { badRequest, conflict, notFound } from '../../shared/errors/http-error';
 import { parseDateOnly, todayInArgentina } from '../../shared/utils/dates';
-import { normalizeText } from '../../shared/utils/text';
+import { normalizeDni, normalizeText } from '../../shared/utils/text';
 import { runAiTask } from '../ai/ai.service';
 import { audit, toJson } from '../audit/audit.service';
 import type { Sheet } from './file';
@@ -97,7 +97,8 @@ async function existingDnis(tx: TenantTransaction, organizationId: string): Prom
   const rows = await tx.person.findMany({
     where: { organizationId, dni: { not: null }, status: { not: 'INACTIVE' } }, select: { dni: true },
   });
-  return new Set(rows.map((r) => r.dni!));
+  // Normalizados también al leer: pueden quedar valores viejos con ceros adelante.
+  return new Set(rows.map((r) => normalizeDni(r.dni) ?? r.dni!));
 }
 
 /** Una persona corrigió el plan. */
@@ -192,6 +193,7 @@ const batch = await findBatch(tx, organizationId, id);
     // Sin el contenido de la fila: son datos de personas que no entraron.
     discarded: preview.discarded.map(({ row, reason }) => ({ row: row + 1, reason })),
     // Socios que quedaron afuera por el DNI: hay que cargarlos aparte.
+    pendingCount: preview.pending.length,
     pending: preview.pending.map(({ row, reason }) => ({ row: row + 1, reason })),
   };
   await tx.importBatch.update({

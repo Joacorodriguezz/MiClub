@@ -79,6 +79,7 @@ const lateFeeRows = (tx: TenantTransaction, organizationId: string, scope: Prism
     LEFT JOIN payment_advance_releases x ON x.advance_id = v.id
     WHERE x.advance_id IS NULL
     GROUP BY fees.id, v.payment_id),
+  first_source AS (SELECT fee_id, MIN(created_at) AS recorded_at FROM source GROUP BY fee_id),
   intime AS MATERIALIZED (
     SELECT fees.id AS fee_id, pay.id AS payment_id, pay.created_at,
            pay.amount_cents - COALESCE(used.total, 0) AS unapplied, COALESCE(used.total, 0) AS applied,
@@ -88,7 +89,11 @@ const lateFeeRows = (tx: TenantTransaction, organizationId: string, scope: Prism
     LEFT JOIN used ON used.payment_id = pay.id
     LEFT JOIN al src ON src.payment_id = pay.id AND src.charge_id = fees.source_charge_id
     LEFT JOIN al own ON own.payment_id = pay.id AND own.charge_id = fees.id
-    LEFT JOIN advanced ON advanced.fee_id = fees.id AND advanced.payment_id = pay.id),
+    LEFT JOIN advanced ON advanced.fee_id = fees.id AND advanced.payment_id = pay.id
+    LEFT JOIN first_source fs ON fs.fee_id = fees.id
+    -- Un pago cargado antes de que la cuota tuviera algo cubierto, sin nada para ella ni sin aplicar, no puede contar.
+    WHERE src.total IS NOT NULL OR own.total IS NOT NULL OR pay.amount_cents > COALESCE(used.total, 0)
+      OR pay.created_at > fs.recorded_at),
   -- Cuánto tenía cubierto la cuota antes de que se cargara cada pago.
   events AS (
     SELECT fee_id, NULL::uuid AS payment_id, created_at, total AS covers FROM source
@@ -107,8 +112,10 @@ const lateFeeRows = (tx: TenantTransaction, organizationId: string, scope: Prism
          COALESCE(GREATEST(i.unapplied + LEAST(i.applied - i.to_source - i.to_fee, c.before) - i.advanced, 0), 0)::bigint AS extra
   FROM fees
   LEFT JOIN has_payment ON has_payment.fee_id = fees.id
-  LEFT JOIN intime i ON i.fee_id = fees.id
-  LEFT JOIN covered c ON c.fee_id = i.fee_id AND c.payment_id = i.payment_id
+  -- Solo los pagos que pueden contar: sin este filtro son miles de filas por cuenta con historia larga.
+  LEFT JOIN (intime i JOIN covered c ON c.fee_id = i.fee_id AND c.payment_id = i.payment_id) ON i.fee_id = fees.id
+    AND (i.to_source + i.to_fee > 0
+      OR GREATEST(i.unapplied + LEAST(i.applied - i.to_source - i.to_fee, c.before) - i.advanced, 0) > 0)
   ORDER BY fees.id, i.created_at, i.payment_id`);
 
 interface Fee {
