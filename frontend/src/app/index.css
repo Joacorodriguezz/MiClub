@@ -175,3 +175,6 @@ input[type='checkbox'], input[type='radio'] { width: 1.35rem; height: 1.35rem; m
 @media (prefers-reduced-motion: reduce) {
   *, ::before, ::after { animation: none !important; transition: none !important; }
 }
+
+/* Ingreso e invitación: un email largo no puede ensanchar la pantalla del teléfono. */
+.gate p { overflow-wrap: anywhere; }
