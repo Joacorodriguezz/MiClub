@@ -16,7 +16,7 @@ import {
   PERIOD_YEAR_MAX,
   PERIOD_YEAR_MIN,
 } from './billing-periods.service';
-import { getCollectionRules, updateCollectionRules } from './collection-rules.service';
+import { getCollectionRules, pendingAdvancePrices, updateCollectionRules } from './collection-rules.service';
 import { billingModeOf, issueDisciplineFees, planDisciplineFees } from './discipline-billing.service';
 import { adjustCharge, createCharge, previewFees } from './fees.service';
 import { keepLateFee, listLateFeesToReview } from './late-fee-review';
@@ -31,7 +31,9 @@ const collectionRules = z.object({
     daysAfterDue: z.number().int().min(1).max(365).nullish(),
   }).optional(),
   joinProration: z.enum(['FULL_MONTH', 'PRORATED', 'NEXT_MONTH']).optional(),
-}).refine((v) => v.lateFee !== undefined || v.joinProration !== undefined, 'No hay nada para cambiar');
+  freezeAdvancePrice: z.boolean().optional(),
+}).refine((v) => v.lateFee !== undefined || v.joinProration !== undefined || v.freezeAdvancePrice !== undefined,
+  'No hay nada para cambiar');
 const issueInput = z.object({ expectedTotalCents: cents(0) });
 const newCharge = z.object({
   type: z.enum(['REGISTRATION', 'EXTRAORDINARY']),
@@ -100,14 +102,18 @@ export function createFinanceRouter(auth?: SessionAuth): Router {
   router.get(
     '/collection-rules',
     tenantRoute(auth, ['finance.view', 'pricing.manage'], ({ organizationId, run }) =>
-      run((tx) => getCollectionRules(tx, organizationId))),
+      run(async (tx) => ({ ...await getCollectionRules(tx, organizationId), pendingAdvances: await pendingAdvancePrices(tx, organizationId) }))),
   );
 
   router.put(
     '/collection-rules',
     tenantRoute(auth, 'pricing.manage', ({ req, organizationId, run, userId }) => {
       const input = parseWith(collectionRules, req.body);
-      return run(async (tx) => updateCollectionRules(tx, organizationId, input, await userId(tx)));
+      return run(async (tx) => ({
+        ...await updateCollectionRules(tx, organizationId, input, await userId(tx)),
+        // Cambiar la regla no toca lo ya pagado: se informa a cuántos adelantos no alcanza.
+        pendingAdvances: await pendingAdvancePrices(tx, organizationId),
+      }));
     }),
   );
 

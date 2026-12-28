@@ -5,7 +5,7 @@ import { getAccountStatement } from '../finance/ledger.service';
 
 // Lo que un cobro en línea adelanta: queda congelado en la intención y se reserva cuando entra la plata.
 
-export type StoredAdvance = AdvanceSlot & { amountCents: string };
+export type StoredAdvance = AdvanceSlot & { amountCents: string; quotedDueDate?: string };
 export const storedAdvances = (value: unknown) => (value ?? []) as StoredAdvance[];
 
 /** Para reutilizar un checkout: mismas cuotas adelantadas y mismos precios. */
@@ -20,7 +20,7 @@ export const advancesSignature = (list: readonly StoredAdvance[]) =>
 export async function attachIntentAdvances(
   tx: TenantTransaction,
   organizationId: string,
-  intent: { accountId: string; advances: unknown },
+  intent: { accountId: string; advances: unknown; createdAt: Date },
   paymentId: string,
   amountCents: bigint,
 ) {
@@ -47,5 +47,6 @@ export async function attachIntentAdvances(
     });
   }
   const quotes = reserve.map((a) => ({ ...a, personName: null, disciplineName: null }));
-  await attachAdvances(tx, organizationId, intent.accountId, paymentId, quotes);
+  // Con menos plata que la cotizada no se congela el precio.
+  await attachAdvances(tx, organizationId, intent.accountId, paymentId, quotes, { quotedAt: intent.createdAt, freeze: shortCents === 0n });
 }

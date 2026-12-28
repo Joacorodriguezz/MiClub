@@ -353,6 +353,8 @@ enum AdjustmentKind {
   MULTI_DISCIPLINE
   SIBLING
   SCHOLARSHIP
+  /// Cubre la suba de una cuota adelantada.
+  PRICE_FREEZE
 
   @@map("adjustment_kind")
 }
@@ -375,20 +377,24 @@ model ChargeAdjustment {
   type           ChargeAdjustmentType
   amountCents    BigInt               @map("amount_cents")
   reason         String
-  userId         String               @map("user_id") @db.Uuid
+  userId         String?              @map("user_id") @db.Uuid
   createdAt      DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
   kind           AdjustmentKind?
+  /// El adelanto cuyo precio se respeta (`PRICE_FREEZE` y su contraasiento).
+  advanceId      String?              @map("advance_id") @db.Uuid
   /// Regla que lo generó (multidisciplina, hermano). Null en becas y ajustes manuales.
   discountRuleId String?              @map("discount_rule_id") @db.Uuid
   scholarshipId  String?              @map("scholarship_id") @db.Uuid
 
   organization Organization  @relation(fields: [organizationId], references: [id])
   charge       Charge        @relation(fields: [organizationId, chargeId], references: [organizationId, id], onDelete: Restrict)
-  user         User          @relation(fields: [userId], references: [id])
+  user         User?         @relation(fields: [userId], references: [id], onDelete: Restrict)
+  advance      PaymentAdvance? @relation(fields: [organizationId, advanceId], references: [organizationId, id], onDelete: Restrict, map: "charge_adjustments_organization_id_advance_id_fkey")
   discountRule DiscountRule? @relation(fields: [organizationId, discountRuleId], references: [organizationId, id], onDelete: Restrict)
   scholarship  Scholarship?  @relation(fields: [organizationId, scholarshipId], references: [organizationId, id], onDelete: Restrict)
 
   @@index([organizationId, chargeId])
+  @@index([advanceId], map: "charge_adjustments_advance_id_idx")
   @@map("charge_adjustments")
 }
 
@@ -1278,6 +1284,8 @@ model CollectionRules {
   /// Día en que se encendió: el recargo alcanza las cuotas que vencen desde ese día.
   lateFeeEnabledOn DateTime?     @map("late_fee_enabled_on") @db.Date
   joinProration    JoinProration @default(FULL_MONTH) @map("join_proration")
+  /// Una cuota adelantada respeta el precio pagado.
+  freezeAdvancePrice Boolean     @default(true) @map("freeze_advance_price")
   updatedByUserId  String        @map("updated_by_user_id") @db.Uuid
   updatedAt        DateTime      @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
@@ -1297,6 +1305,10 @@ model PaymentAdvance {
   personId       String?  @map("person_id") @db.Uuid
   disciplineId   String?  @map("discipline_id") @db.Uuid
   amountCents    BigInt   @map("amount_cents")
+  /// La regla y la cotización vigentes cuando se pagó.
+  freezePrice    Boolean  @default(false) @map("freeze_price")
+  quotedAt       DateTime @default(now()) @map("quoted_at") @db.Timestamptz(6)
+  quotedDueDate  DateTime? @map("quoted_due_date") @db.Date
   createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
 
   payment    Payment                   @relation(fields: [organizationId, paymentId], references: [organizationId, id], onDelete: Restrict, map: "payment_advances_payment_fkey")
@@ -1306,6 +1318,7 @@ model PaymentAdvance {
   settlement PaymentAdvanceSettlement?
   release    PaymentAdvanceRelease?
 
+  adjustments ChargeAdjustment[]
   @@unique([organizationId, id])
   @@index([organizationId, accountId])
   @@index([paymentId])

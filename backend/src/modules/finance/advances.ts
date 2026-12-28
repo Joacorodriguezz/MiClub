@@ -38,6 +38,8 @@ export interface AdvanceView extends AdvanceSlot {
   /** Lo reservado que no se consume en otra deuda. */
   heldCents: bigint;
   status: AdvanceStatus;
+  /** Si la cuota sube, no se paga la diferencia. */
+  priceFrozen: boolean;
 }
 
 export async function listAdvances(
@@ -50,6 +52,7 @@ export async function listAdvances(
     orderBy: [{ year: 'asc' }, { month: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
     select: {
       id: true, paymentId: true, accountId: true, year: true, month: true, personId: true, disciplineId: true, amountCents: true,
+      freezePrice: true, payment: { select: { refunds: { select: { id: true }, take: 1 } } },
       person: { select: { firstName: true, lastName: true, status: true } },
       account: { select: { people: { where: { status: { not: 'INACTIVE' } }, select: { id: true }, take: 1 } } },
       discipline: { select: { name: true } },
@@ -65,7 +68,7 @@ export async function listAdvances(
     })).map((p) => `${p.year}-${p.month}`),
   );
   const thisMonth = todayInArgentina().slice(0, 7);
-  return rows.map(({ person, account, discipline, settlement, release, ...r }) => {
+  return rows.map(({ person, account, discipline, settlement, release, freezePrice, payment, ...r }) => {
     const over = `${r.year}-${String(r.month).padStart(2, '0')}` < thisMonth;
     const appliedCents = settlement?.appliedCents ?? 0n;
     const status: AdvanceStatus = release
@@ -81,6 +84,7 @@ export async function listAdvances(
       appliedCents,
       heldCents: status === 'RELEASED' || status === 'APPLIED' ? 0n : r.amountCents - appliedCents,
       status,
+      priceFrozen: freezePrice && payment.refunds.length === 0,
     };
   });
 }

@@ -21,6 +21,7 @@ export interface LateFeeInput {
 export interface CollectionRulesInput {
   lateFee?: LateFeeInput;
   joinProration?: JoinProration;
+  freezeAdvancePrice?: boolean;
 }
 
 export function serializeRules(rules: CollectionRules | null) {
@@ -35,6 +36,8 @@ export function serializeRules(rules: CollectionRules | null) {
       enabledOn: rules?.lateFeeEnabled ? formatDateOnly(rules.lateFeeEnabledOn!) : null,
     },
     joinProration: (rules?.joinProration ?? 'FULL_MONTH') as JoinProration,
+    /** Una cuota adelantada respeta el precio pagado. Vale la regla vigente al pagar. */
+    freezeAdvancePrice: rules?.freezeAdvancePrice ?? true,
   };
 }
 
@@ -43,6 +46,25 @@ export const getCollectionRules = async (tx: TenantTransaction, organizationId: 
 
 export const getJoinProration = async (tx: TenantTransaction, organizationId: string): Promise<JoinProration> =>
   (await getCollectionRules(tx, organizationId)).joinProration;
+
+/** Adelantos todavía sin emitir, por mes, según conserven o no el precio pagado: a cuáles no alcanza un cambio de la regla. */
+export async function pendingAdvancePrices(tx: TenantTransaction, organizationId: string) {
+  const groups = await tx.paymentAdvance.groupBy({
+    by: ['year', 'month', 'freezePrice'],
+    where: { organizationId, settlement: { is: null }, release: { is: null }, payment: { reversal: null } },
+    _count: { _all: true },
+    orderBy: [{ year: 'asc' }, { month: 'asc' }],
+  });
+  const months = new Map<string, { year: number; month: number; keepPrice: number; payDifference: number }>();
+  for (const { year, month, freezePrice, _count } of groups) {
+    const key = `${year}-${month}`;
+    const entry = months.get(key) ?? { year, month, keepPrice: 0, payDifference: 0 };
+    entry[freezePrice ? 'keepPrice' : 'payDifference'] += _count._all;
+    months.set(key, entry);
+  }
+  const total = (k: 'keepPrice' | 'payDifference') => [...months.values()].reduce((acc, m) => acc + m[k], 0);
+  return { keepPrice: total('keepPrice'), payDifference: total('payDifference'), months: [...months.values()] };
+}
 
 /** Columnas del recargo. `previousEnabledOn` se conserva mientras siga encendido: cambiar el monto no lo mueve. */
 function lateFeeColumns(input: LateFeeInput, previousEnabledOn: Date | null, today: string) {
@@ -78,6 +100,7 @@ export async function updateCollectionRules(
       ? lateFeeColumns(input.lateFee, before?.lateFeeEnabled ? before.lateFeeEnabledOn : null, today)
       : {}),
     ...(input.joinProration ? { joinProration: input.joinProration } : {}),
+    ...(input.freezeAdvancePrice === undefined ? {} : { freezeAdvancePrice: input.freezeAdvancePrice }),
     updatedByUserId: userId,
   };
   const after = await tx.collectionRules.upsert({

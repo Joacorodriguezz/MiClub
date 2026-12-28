@@ -628,6 +628,8 @@ describe('API de reglas de cobro', () => {
     expect((await api.get('/collection-rules')).body).toEqual({
       lateFee: { enabled: false, type: null, fixedCents: null, percentBp: null, daysAfterDue: null, enabledOn: null },
       joinProration: 'FULL_MONTH',
+      freezeAdvancePrice: true,
+      pendingAdvances: { keepPrice: 0, payDifference: 0, months: [] },
     });
     expect((await api.put('/collection-rules', {})).status).toBe(400);
     expect((await api.put('/collection-rules', { lateFee: { enabled: true, type: 'PERCENT', daysAfterDue: 5 } })).status).toBe(400);

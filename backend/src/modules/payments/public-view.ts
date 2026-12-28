@@ -27,13 +27,14 @@ export const publicAdvance = (a: AdvanceView, firstNames: ReadonlyMap<string, st
   firstName: (a.personId && firstNames.get(a.personId)) || null,
   disciplineName: a.disciplineName,
   amountCents: a.amountCents,
+  priceFrozen: a.priceFrozen,
 });
 
 /** El socio ve lo suyo; la cuenta ya la sabe. */
 export const memberAdvance = (a: AdvanceView) => ({
   id: a.id, paymentId: a.paymentId, year: a.year, month: a.month, personId: a.personId, disciplineId: a.disciplineId,
   personName: a.personName, disciplineName: a.disciplineName, amountCents: a.amountCents,
-  appliedCents: a.appliedCents, heldCents: a.heldCents, status: a.status,
+  appliedCents: a.appliedCents, heldCents: a.heldCents, status: a.status, priceFrozen: a.priceFrozen,
 });
 
 /** Una cuenta de una sola persona se muestra como «Nombre I.»; una familia, con el nombre de la cuenta. */

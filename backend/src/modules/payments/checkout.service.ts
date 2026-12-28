@@ -106,8 +106,10 @@ export async function publicStatement(services: Services, token: string, intentI
 async function publicAdvances(tx: TenantTransaction, organizationId: string, accountId: string, advances: AdvanceView[]) {
   const people = await tx.person.findMany({ where: { organizationId, accountId }, select: { id: true, firstName: true } });
   const firstNames = new Map(people.map((p) => [p.id, p.firstName]));
-  const { options } = await advanceOptions(tx, organizationId, accountId);
+  const { options, priceFrozen } = await advanceOptions(tx, organizationId, accountId);
   return {
+    /** Si la cuota que se adelanta sube, no se paga la diferencia. */
+    advancePriceFrozen: priceFrozen,
     advances: advances
       .filter((a) => a.status === 'PENDING' || a.status === 'APPLIED')
       .map((a) => publicAdvance(a, firstNames)),
@@ -164,8 +166,8 @@ export async function startAccountCheckout(
     const amountCents = (selection?.amountCents ?? 0n) + totalOf(quotes);
     const count = chargeIds.length + quotes.length;
     const title = quotes.length === 0 && selection ? selection.title : `${count} ${count === 1 ? 'cuota' : 'cuotas'} del club`;
-    const advances = quotes.map(({ year, month, personId, disciplineId, amountCents: cents }) => ({
-      year, month, personId, disciplineId, amountCents: String(cents),
+    const advances = quotes.map(({ year, month, personId, disciplineId, amountCents: cents, quotedDueDate }) => ({
+      year, month, personId, disciplineId, amountCents: String(cents), quotedDueDate,
     }));
     const method = await activeMethod(tx, services, organizationId);
     const provider = method?.ready ? providerById(services, method.id) : undefined;

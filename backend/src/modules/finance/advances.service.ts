@@ -1,8 +1,9 @@
 import type { TenantTransaction } from '../../infrastructure/database/tenant';
 import { badRequest, conflict, notFound, HttpError } from '../../shared/errors/http-error';
-import { todayInArgentina } from '../../shared/utils/dates';
+import { formatDateOnly, parseDateOnly, todayInArgentina } from '../../shared/utils/dates';
 import { audit } from '../audit/audit.service';
 import { type AdvanceSlot, type AdvanceView, listAdvances, slotKey, heldByPayment, refundedByPayment } from './advances';
+import { getCollectionRules } from './collection-rules.service';
 import { planDisciplineFees, usesDisciplines } from './discipline-billing.service';
 import { formatPesos } from './discounts';
 import { previewFees } from './fees.service';
@@ -18,6 +19,8 @@ export interface AdvanceQuote extends AdvanceSlot {
   personName: string | null;
   disciplineName: string | null;
   amountCents: bigint;
+  /** Vencimiento con el que se cotizó (`YYYY-MM-DD`): con él se sabe qué precio de lista regía. */
+  quotedDueDate?: string;
 }
 
 export interface AdvanceOption extends AdvanceQuote {
@@ -33,7 +36,7 @@ export async function advanceOptions(
   organizationId: string,
   accountId: string,
   today: string = todayInArgentina(),
-): Promise<{ year: number; options: AdvanceOption[] }> {
+): Promise<{ year: number; priceFrozen: boolean; options: AdvanceOption[] }> {
   const [year, currentMonth] = today.split('-').map(Number) as [number, number];
   const [periods, organization, byDiscipline, advances] = await Promise.all([
     tx.billingPeriod.findMany({ where: { organizationId, year }, select: { id: true, month: true, status: true, dueDate: true } }),
@@ -68,9 +71,10 @@ export async function advanceOptions(
         })));
       }
     }
-    options.push(...quotes.map((q) => ({ ...q, status: advanced.has(slotKey(q)) ? 'ADVANCED' as const : 'AVAILABLE' as const })));
+    const quotedDueDate = formatDateOnly(target.dueDate);
+    options.push(...quotes.map((q) => ({ ...q, quotedDueDate, status: advanced.has(slotKey(q)) ? 'ADVANCED' as const : 'AVAILABLE' as const })));
   }
-  return { year, options };
+  return { year, priceFrozen: (await getCollectionRules(tx, organizationId)).freezeAdvancePrice, options };
 }
 
 const monthLabel = (s: AdvanceSlot) => `${String(s.month).padStart(2, '0')}/${s.year}`;
@@ -94,6 +98,7 @@ export async function resolveAdvances(
     if (option.status === 'ADVANCED') throw conflict(`La cuota de ${monthLabel(slot)} ya está adelantada`);
     return {
       ...slot, personName: option.personName, disciplineName: option.disciplineName, amountCents: option.amountCents,
+      quotedDueDate: option.quotedDueDate!,
     };
   });
 }
@@ -145,11 +150,20 @@ export async function attachAdvances(
   accountId: string,
   paymentId: string,
   quotes: readonly AdvanceQuote[],
+  /** `quotedAt`: cuándo se cotizó un cobro en línea. `freeze: false`: entró menos de lo cotizado. */
+  quoted: { quotedAt?: Date; freeze?: boolean } = {},
 ): Promise<void> {
+  if (quotes.length === 0) return;
+  // Vale la regla vigente al pagar: queda guardada en el adelanto.
+  const freezePrice = quoted.freeze !== false && (await getCollectionRules(tx, organizationId)).freezeAdvancePrice;
   // De a una: el trigger suma lo ya insertado.
-  for (const { year, month, personId, disciplineId, amountCents } of quotes) {
+  for (const { year, month, personId, disciplineId, amountCents, quotedDueDate } of quotes) {
     await tx.paymentAdvance.create({
-      data: { organizationId, accountId, paymentId, year, month, personId, disciplineId, amountCents },
+      data: {
+        organizationId, accountId, paymentId, year, month, personId, disciplineId, amountCents, freezePrice,
+        ...(quoted.quotedAt ? { quotedAt: quoted.quotedAt } : {}),
+        ...(quotedDueDate ? { quotedDueDate: parseDateOnly(quotedDueDate, 'quotedDueDate') } : {}),
+      },
     });
   }
 }

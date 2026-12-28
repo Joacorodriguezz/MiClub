@@ -1,4 +1,6 @@
 import type { BillingPeriod } from '@prisma/client';
+import { previewFees } from './fees.service';
+import { applyPriceFreeze, cutoffOf, freezeCents, frozenAdvances } from './price-freeze';
 import { analyzeAfterBulk } from '../../infrastructure/database/stats';
 import type { TenantTransaction } from '../../infrastructure/database/tenant';
 import { conflict, isUniqueViolation, notFound } from '../../shared/errors/http-error';
@@ -102,6 +104,18 @@ export async function issueBillingPeriod(
 
   const accountIds = items.map((item) => item.accountId);
   await tx.$queryRaw`SELECT 1 AS locked FROM app_lock_ledger_accounts(${accountIds}::uuid[])`;
+  // Antes de crear los cargos: la misma familia de hoy, con la lista de cuando se adelantó.
+  const frozen = new Map((await frozenAdvances(tx, organizationId, period))
+    .filter((a) => a.personId === null).map((a) => [a.accountId, a]));
+  let before = new Map<string, bigint>();
+  let billed = new Set<string>();
+  if (frozen.size > 0) {
+    const cutoffs = new Map([...frozen].map(([accountId, a]) => [accountId, cutoffOf(a)]));
+    before = new Map((await previewFees(tx, organizationId, period.id, cutoffs)).items.map((i) => [i.accountId, i.amountCents]));
+    billed = new Set((await tx.charge.findMany({
+      where: { organizationId, billingPeriodId: period.id, type: 'FEE' }, select: { accountId: true },
+    })).map((c) => c.accountId));
+  }
   const { count } = await tx.charge.createMany({
     data: items.map((item) => ({
       organizationId,
@@ -115,6 +129,19 @@ export async function issueBillingPeriod(
     })),
     skipDuplicates: true,
   });
+
+  if (frozen.size > 0) {
+    const charges = await tx.charge.findMany({
+      where: { organizationId, billingPeriodId: period.id, type: 'FEE', personId: null },
+      select: { id: true, accountId: true, amountCents: true },
+    });
+    await applyPriceFreeze(tx, organizationId, charges.flatMap((c) => {
+      const advance = frozen.get(c.accountId);
+      if (!advance || billed.has(c.accountId)) return [];
+      const cents = freezeCents(c.amountCents, before.get(c.accountId) ?? c.amountCents, advance.amountCents);
+      return cents > 0n ? [{ chargeId: c.id, advanceId: advance.id, cents }] : [];
+    }), issuedByUserId);
+  }
 
   const issuedPeriod =
     period.status === 'OPEN'

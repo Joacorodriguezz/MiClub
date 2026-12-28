@@ -558,7 +558,7 @@ describe('aislamiento de todas las tablas', () => {
       return row;
     });
     await db.paymentAdvanceRelease.create({ data: { organizationId: orgA, advanceId: advance.id, userId: owner.id, reason: 'Aislamiento' } });
-    await db.paymentReview.create({ data: { organizationId: orgA, paymentId: paid.id, reason: 'ONLINE_EXCESS', excessCents: 1n } });
+    await db.paymentReview.upsert({ where: { paymentId: paid.id }, update: {}, create: { organizationId: orgA, paymentId: paid.id, reason: 'ONLINE_EXCESS', excessCents: 1n } });
     await db.paymentRefund.create({ data: { organizationId: orgA, paymentId: paid.id, amountCents: 1n } });
     await db.paymentRequest.upsert({ where: { paymentId: paid.id }, update: {}, create: { organizationId: orgA, paymentId: paid.id, request: {} } });
     await db.lateFeeDismissal.create({ data: { organizationId: orgA, chargeId: anyCharge.id, userId: owner.id } });

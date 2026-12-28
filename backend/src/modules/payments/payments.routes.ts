@@ -184,8 +184,19 @@ export function createPaymentsRouter(auth?: SessionAuth): Router {
         const reserved = advances.map((a) => ({ amountCents: a.heldCents }));
         const refundedCents = payment.refunds.reduce((acc, r) => acc + r.amountCents, 0n);
         const credit = receiptCredit(payment, [...applied, ...reserved, { amountCents: payment.reversal ? 0n : refundedCents }]);
+        // Lo que este pago adelantado dejó sin cobrar por respetar el precio.
+        const freezes = await tx.chargeAdjustment.groupBy({
+          by: ['chargeId'], where: { organizationId, advance: { paymentId: id } }, _sum: { amountCents: true },
+        });
+        const concepts = new Map((await tx.charge.findMany({
+          where: { organizationId, id: { in: freezes.map((f) => f.chargeId) } }, select: { id: true, concept: true },
+        })).map((c) => [c.id, c.concept]));
+        const bonuses = freezes.filter((f) => (f._sum.amountCents ?? 0n) > 0n).map((f) => ({
+          chargeId: f.chargeId, concept: concepts.get(f.chargeId)!, reason: 'Precio congelado por pago adelantado',
+          amountCents: f._sum.amountCents!,
+        }));
         return {
-          id, organizationName: payment.organization.name, accountId: payment.accountId, accountName: payment.account.name,
+          id, bonuses, organizationName: payment.organization.name, accountId: payment.accountId, accountName: payment.account.name,
           amountCents: payment.amountCents, method: payment.method, ...providerOf(payment), paidAt: payment.paidAt,
           externalReference: payment.externalReference, reversal: payment.reversal,
           applied, advances, refundedCents, creditCents: credit > 0n ? credit : 0n,

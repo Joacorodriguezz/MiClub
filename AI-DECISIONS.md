@@ -1625,6 +1625,18 @@ socios que ya existen).
   cobro en línea menor a lo cotizado cubre primero la deuda y queda para revisar; el link público responde una lista
   explícita de campos; y un recargo a revisar se puede dejar.
 
+## AID-059 · Precio congelado por pago adelantado
+
+**Fecha:** 2026-12-28
+
+- **Decisión del dueño del producto:** una cuota adelantada respeta el precio pagado («En general si, ya que como pagas
+  adelantado ese es el beneficio»). Configurable por club, encendida por defecto.
+- **Criterio propuesto por el agente coordinador (IA), no dicho por el dueño:** se congelan las subas de precio, no los
+  cambios pedidos por la familia (categoría, disciplina, tipo de socio, beca o descuento que se pierde).
+- **Implementación (IA):** recálculo de la cuota con la lista vigente al pagar y bonificación inmutable con contraasiento.
+- **Límite:** las reglas de descuento no tienen historia; un cambio de porcentaje hecho por el club se cobra.
+- **Validación:** pruebas en `advances.integration.test.ts`; queda para revisión profunda.
+
 ---
 
 ## Plantilla para nuevas entradas

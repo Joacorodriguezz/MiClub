@@ -433,3 +433,6 @@ Queda una:
 
 - [x] **Enero y febrero.** Resuelto por defecto: la cuota social se cobra todo el año; cada precio
       de disciplina trae sus meses de cobro (ver «Decisiones de implementación»). Falta confirmarlo con un club.
+
+**Precio congelado por pago adelantado.** Bonificación que cubre la suba de lista de una cuota ya adelantada. No edita el
+cargo y se revierte si el pago se anula o se devuelve. Detalle en `backend/src/modules/finance/README.md`.

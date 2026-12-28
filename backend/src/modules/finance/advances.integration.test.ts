@@ -20,7 +20,7 @@ import { enroll } from '../sports/enrollments.service';
 import { addEquivalence, confirmEquivalences, createDiscipline, createLeague, createSeason } from '../sports/sports.service';
 import { createBillingPeriod, issueBillingPeriod } from './billing-periods.service';
 import { issueDisciplineFees } from './discipline-billing.service';
-import { grantScholarship, setDisciplinePrice } from './pricing.service';
+import { grantScholarship, revokeScholarship, setDisciplinePrice } from './pricing.service';
 import { accountsWithCredit } from './balances.service';
 import { updateCollectionRules } from './collection-rules.service';
 import { adjustCharge, createCharge, previewFees } from './fees.service';
@@ -175,9 +175,10 @@ describe('adelanto de cuotas cargado por el club', () => {
     expect(s.totals).toMatchObject({ debtCents: 500n, creditCents: 0n, advanceCents: 0n });
   });
 
-  it('si el precio sube queda la diferencia; si baja, el sobrante espera una decisión', T, async () => {
+  it('con el precio congelado apagado, si sube queda la diferencia; si baja, el sobrante espera una decisión', T, async () => {
     const up = await club();
     const a = await member(up);
+    await up.as((tx) => updateCollectionRules(tx, up.orgId, { freezeAdvancePrice: false }, up.userId));
     await pay(up, a.accountId, PRICE, [slot(currentMonth)]);
     await newPrice(up, PRICE + 2_000n);
     await issue(up, currentMonth);
@@ -343,7 +344,7 @@ describe('adelanto pagando desde la app', () => {
     expect(open.body.advanceOptions[0]).toMatchObject({ month: currentMonth, amountCents: Number(PRICE), available: true });
     // Sin sesión: ni ids de pago, cuenta o persona, ni nombre completo, ni estado interno.
     expect(Object.keys(open.body).sort()).toEqual([
-      'accountName', 'advanceCents', 'advanceOptions', 'advances', 'canPayOnline', 'charges', 'creditCents', 'debtCents',
+      'accountName', 'advanceCents', 'advanceOptions', 'advancePriceFrozen', 'advances', 'canPayOnline', 'charges', 'creditCents', 'debtCents',
       'organizationColor', 'organizationName', 'paymentMethod', 'paymentStatus',
     ]);
     // Cuenta de una sola persona: nombre de pila e inicial, no «Apellido, Nombre».
@@ -363,12 +364,12 @@ describe('adelanto pagando desde la app', () => {
     const libreta = await c.api.get(`/accounts/${accountId}/libreta`).expect(200);
     expect(libreta.body.advances).toMatchObject([{ month: currentMonth, status: 'PENDING' }]);
     const paid = await request(app).get(`/api/v1/public/pay/${token}`).expect(200);
-    expect(Object.keys(paid.body.advances[0]).sort()).toEqual(['amountCents', 'disciplineName', 'firstName', 'month', 'year']);
+    expect(Object.keys(paid.body.advances[0]).sort()).toEqual(['amountCents', 'disciplineName', 'firstName', 'month', 'priceFrozen', 'year']);
     expect(paid.body).toMatchObject({ creditCents: Number(PRICE), advanceCents: Number(PRICE) });
     const treasury = await c.api.get(`/accounts/${accountId}/statement`).expect(200);
     expect(Object.keys(treasury.body.advances[0]).sort()).toEqual([
       'accountId', 'amountCents', 'appliedCents', 'disciplineId', 'disciplineName', 'heldCents', 'id', 'month',
-      'paymentId', 'personId', 'personName', 'status', 'year',
+      'paymentId', 'personId', 'personName', 'priceFrozen', 'status', 'year',
     ]);
   });
 
@@ -769,3 +770,166 @@ describe('muchos adelantos en un club', () => {
   });
 });
 
+
+describe('precio congelado por pago adelantado', () => {
+  const freeze = { kind: 'PRICE_FREEZE' as const };
+  /** Precio nuevo cargado después del pago: rige desde el 1 de enero del año en curso. */
+  const raise = newPrice;
+  const feeCharges = (accountId: string) => db.charge.findMany({ where: { accountId, type: 'FEE' }, include: { adjustments: true } });
+  const frozenCents = async (accountId: string) => (await db.chargeAdjustment.aggregate({
+    where: { ...freeze, charge: { accountId } }, _sum: { amountCents: true },
+  }))._sum.amountCents ?? 0n;
+  const rules = (c: Club, freezeAdvancePrice: boolean) =>
+    c.as((tx) => updateCollectionRules(tx, c.orgId, { freezeAdvancePrice }, c.userId));
+
+  it('si sube (también varias veces) no se paga la diferencia: bonificación visible, sin recargo y todo cierra', T, async () => {
+    const c = await club();
+    await c.as((tx) => updateCollectionRules(tx, c.orgId, {
+      lateFee: { enabled: true, type: 'PERCENT', percentBp: 1000, daysAfterDue: 5 },
+    }, c.userId, `${year - 1}-01-01`));
+    const { accountId } = await member(c);
+    expect((await c.as((tx) => advanceOptions(tx, c.orgId, accountId))).priceFrozen).toBe(true);
+    await pay(c, accountId, PRICE, [slot(currentMonth)]);
+    await raise(c, 12_000n);
+    await raise(c, 15_000n);
+    await issue(c, currentMonth);
+    await issue(c, currentMonth);
+    const s = await statement(c, accountId);
+    expect(s.totals).toMatchObject({ chargedCents: 15_000n, adjustedCents: 5_000n, appliedCents: PRICE, debtCents: 0n, creditCents: 0n });
+    expect(s.charges[0]).toMatchObject({
+      amountCents: 15_000n, status: 'PAID', adjustments: [{ kind: 'PRICE_FREEZE', amountCents: 5_000n }],
+    });
+    expect((await c.as((tx) => applyLateFees(tx, c.orgId, `${year + 1}-02-01`))).createdCount).toBe(0);
+    const payment = await db.payment.findFirstOrThrow({ where: { accountId } });
+    const receipt = await c.api.get(`/payments/${payment.id}/receipt`).expect(200);
+    expect(receipt.body.bonuses).toMatchObject([{ amountCents: 5_000 }]);
+    expect(await db.auditLog.count({ where: { organizationId: c.orgId, action: 'price-freeze' } })).toBe(1);
+
+    // Anular el pago revierte también el beneficio.
+    await c.as((tx) => reverseManualPayment(tx, c.orgId, accountId, payment.id, c.userId, 'Error'));
+    expect(await frozenCents(accountId)).toBe(0n);
+    const after = await statement(c, accountId);
+    expect(after.totals).toMatchObject({ adjustedCents: 0n, debtCents: 15_000n, creditCents: 0n });
+    expect((await feeCharges(accountId))[0]!.adjustments.map((a) => a.amountCents).sort()).toEqual([-5_000n, 5_000n]);
+  });
+
+  it('si baja, el sobrante queda a favor', T, async () => {
+    const c = await club();
+    const { accountId } = await member(c);
+    await pay(c, accountId, PRICE, [slot(currentMonth)]);
+    await raise(c, 8_000n);
+    await issue(c, currentMonth);
+    expect(await frozenCents(accountId)).toBe(0n);
+    expect((await statement(c, accountId)).advances).toMatchObject([{ status: 'SURPLUS', heldCents: 2_000n }]);
+  });
+
+  it('hermanos: se congela la suba de los dos; el que cambia de categoría paga solo ese cambio', T, async () => {
+    const c = await club();
+    const bigger = (await c.as((tx) => createCategory(tx, c.orgId, { name: 'Mayor', amountCents: 14_000n, validFrom: date('2000-01-01') }, c.userId))).id;
+    const family = async () => c.as(async (tx) => {
+      const account = await createAccount(tx, c.orgId, {
+        people: ['Uno', 'Dos'].map((firstName) => ({
+          firstName, lastName: 'Ibarra', categoryId: c.category, dni: String(dni += 1), joinedOn: date('2000-01-01'),
+        })),
+      }, c.userId);
+      return { accountId: account.id, people: await tx.person.findMany({ where: { accountId: account.id } }) };
+    });
+    const [same, moved] = [await family(), await family()];
+    await pay(c, same.accountId, 2n * PRICE, [slot(currentMonth)]);
+    await pay(c, moved.accountId, 2n * PRICE, [slot(currentMonth)]);
+    await raise(c, 12_000n);
+    await c.as((tx) => updatePerson(tx, c.orgId, moved.people[0]!.id, { categoryId: bigger }, c.userId));
+    await issue(c, currentMonth);
+    expect(await frozenCents(same.accountId)).toBe(4_000n);
+    expect((await statement(c, same.accountId)).totals.debtCents).toBe(0n);
+    // 14.000 + 12.000 = 26.000; a la lista de cuando pagó, 14.000 + 10.000 = 24.000: la suba es 2.000.
+    expect(await frozenCents(moved.accountId)).toBe(2_000n);
+    expect((await statement(c, moved.accountId)).totals).toMatchObject({ debtCents: 4_000n, creditCents: 0n });
+  });
+
+  it('cobro en línea: congela desde la cotización; con menos plata que la cotizada o devolución parcial, no', T, async () => {
+    const c = await club();
+    const [full, short, refunded] = [await member(c), await member(c), await member(c)];
+    const intents = [];
+    for (const m of [full, short, refunded]) intents.push(await checkout(c, m.accountId, [slot(currentMonth)]));
+    // La lista sube entre abrir el cobro y pagarlo.
+    await raise(c, 12_000n);
+    await online(c, intents[0]!.id, PRICE);
+    await online(c, intents[1]!.id, PRICE - 1n);
+    const id = randomUUID();
+    await online(c, intents[2]!.id, PRICE, id);
+    await online(c, intents[2]!.id, PRICE, id, 'APPROVED', 1_000n);
+    await issue(c, currentMonth);
+    expect(await frozenCents(full.accountId)).toBe(2_000n);
+    expect((await statement(c, full.accountId)).totals.debtCents).toBe(0n);
+    expect(await frozenCents(short.accountId)).toBe(0n);
+    expect(await frozenCents(refunded.accountId)).toBe(0n);
+  });
+
+  it('devolución después de emitir: se revierte el beneficio', T, async () => {
+    const c = await club();
+    const { accountId } = await member(c);
+    const intent = await checkout(c, accountId, [slot(currentMonth)]);
+    const id = randomUUID();
+    await online(c, intent.id, PRICE, id);
+    await raise(c, 12_000n);
+    await issue(c, currentMonth);
+    await online(c, intent.id, PRICE, id, 'APPROVED', 1_000n);
+    expect(await frozenCents(accountId)).toBe(0n);
+    expect((await statement(c, accountId)).totals).toMatchObject({ adjustedCents: 0n, debtCents: 2_000n });
+    await online(c, intent.id, PRICE, id, 'REVERSED');
+    expect((await statement(c, accountId)).totals).toMatchObject({ adjustedCents: 0n, debtCents: 12_000n, creditCents: 0n });
+  });
+
+  it('vale la regla vigente al pagar, apagada o encendida', T, async () => {
+    const c = await club();
+    const [before, after] = [await member(c), await member(c)];
+    await pay(c, before.accountId, PRICE, [slot(currentMonth)]);
+    const put = await c.api.put('/collection-rules', { freezeAdvancePrice: false }).expect(200);
+    expect(put.body).toMatchObject({ freezeAdvancePrice: false, pendingAdvances: { keepPrice: 1, payDifference: 0 } });
+    await pay(c, after.accountId, PRICE, [slot(currentMonth)]);
+    await rules(c, true);
+    await rules(c, false);
+    await raise(c, 12_000n);
+    await issue(c, currentMonth);
+    expect((await statement(c, before.accountId)).totals.debtCents).toBe(0n);
+    expect((await statement(c, after.accountId)).totals.debtCents).toBe(2_000n);
+  });
+
+  it('por disciplinas: congela la suba; perder la beca se cobra', T, async () => {
+    const c = await club();
+    const { accountId, personId } = await member(c);
+    const { discipline, league } = await c.as(async (tx) => {
+      const discipline = (await createDiscipline(tx, c.orgId, 'Fútbol', c.userId)).id;
+      const league = (await createLeague(tx, c.orgId, discipline, 'Liga', c.userId)).id;
+      const season = (await createSeason(tx, c.orgId, { year }, c.userId)).id;
+      await addEquivalence(tx, c.orgId, league, season, { name: 'Sub', birthYearFrom: year - 12, birthYearTo: year - 12 }, c.userId);
+      await confirmEquivalences(tx, c.orgId, league, season, c.userId);
+      return { discipline, league };
+    });
+    const price = (amountCents: bigint) => c.as((tx) => setDisciplinePrice(tx, c.orgId, {
+      categoryId: c.category, disciplineId: discipline, amountCents, validFrom: date(`${year}-01-01`),
+    }, c.userId));
+    await price(20_000n);
+    await c.as(async (tx) => {
+      await tx.person.update({ where: { id: personId, organizationId: c.orgId }, data: { birthDate: date(`${year - 12}-05-05`) } });
+      await enroll(tx, c.orgId, personId, { disciplineId: discipline, leagueId: league, startedOn: date(`${year}-01-01`) }, c.userId);
+    });
+    const scholarship = await c.as((tx) => grantScholarship(tx, c.orgId, personId, {
+      disciplineId: discipline, valueType: 'PERCENT', percentBp: 5000, validFrom: date(`${year}-01-01`), reason: 'Beca',
+    }, c.userId));
+    const fee = { ...slot(currentMonth), personId, disciplineId: discipline };
+    await pay(c, accountId, 10_000n, [fee]);
+    await price(30_000n);
+    await c.as((tx) => revokeScholarship(tx, c.orgId, scholarship.id, c.userId));
+    await c.as(async (tx) => {
+      const period = await createBillingPeriod(tx, c.orgId, { year, month: currentMonth, dueDate: date(`${year}-${String(currentMonth).padStart(2, '0')}-10`) });
+      await issueDisciplineFees(tx, c.orgId, period.id, null, c.userId);
+    });
+    // Hoy sin beca: 30.000; a la lista de cuando pagó, 20.000. Se congelan 10.000 y perder la beca se cobra.
+    expect((await db.chargeAdjustment.findMany({ where: { ...freeze, organizationId: c.orgId } })).map((a) => a.amountCents)).toEqual([10_000n]);
+    const s = await statement(c, accountId);
+    const charge = s.charges.find((x) => x.disciplineId === discipline)!;
+    expect(charge).toMatchObject({ amountCents: 30_000n, paidCents: 10_000n, outstandingCents: 10_000n });
+  });
+});

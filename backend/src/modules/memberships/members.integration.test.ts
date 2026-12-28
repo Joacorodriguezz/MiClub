@@ -482,7 +482,7 @@ describe('cuenta del socio', () => {
     expect(statement.body.totals.advanceCents).toBe(1_800_000);
     expect(Object.keys(statement.body.advances[0]).sort()).toEqual([
       'amountCents', 'appliedCents', 'disciplineId', 'disciplineName', 'heldCents', 'id', 'month', 'paymentId',
-      'personId', 'personName', 'status', 'year',
+      'personId', 'personName', 'priceFrozen', 'status', 'year',
     ]);
     const libreta = await as(socio, clubA.id).get(`${own}/libreta`);
     expect(libreta.body.advances).toHaveLength(1);

@@ -7,6 +7,8 @@ import { requireAccount } from '../people/people.service';
 import { billsInMonth } from './billing-months';
 import { type ChargeToIssue, defaultChargeConcept } from './billing-periods.service';
 import { getJoinProration } from './collection-rules.service';
+import { priceHistory } from './discipline-billing.service';
+import { priceAsOf, type PriceCutoffs } from './price-freeze';
 import type { QuoteTarget } from './discipline-billing.service';
 import { allocateOpenBalance, lockAccount } from './ledger.service';
 import { chargeForJoin, prorationLabel } from './proration';
@@ -37,6 +39,8 @@ export async function previewFees(
   tx: TenantTransaction,
   organizationId: string,
   target: string | QuoteTarget,
+  /** Para estas cuentas se usa la lista de precios que regía entonces (precio congelado). */
+  cutoffs: PriceCutoffs = new Map(),
 ): Promise<FeePreview> {
   const period = typeof target === 'string'
     ? await tx.billingPeriod.findFirst({ where: { organizationId, id: target } })
@@ -74,6 +78,15 @@ export async function previewFees(
 
   // Un precio con meses de cobro que no incluyen este período no genera cuota (no es un precio faltante).
   const priceOf = new Map(prices.map((p) => [p.category_id, billsInMonth(p.billing_months, period.month) ? p.amount_cents : 0n]));
+  const history = cutoffs.size === 0 ? [] : (await priceHistory(tx, organizationId)).filter((r) => r.discipline_id === null);
+  /** El precio de la lista de hoy, o el que regía cuando esa cuenta adelantó el mes. */
+  const listPrice = (accountId: string, categoryId: string) => {
+    const cutoff = cutoffs.get(accountId);
+    const old = cutoff && priceAsOf(history.filter((r) => r.category_id === categoryId), cutoff.at, cutoff.dueDate ?? dueDate);
+    if (!old) return priceOf.get(categoryId);
+    return billsInMonth(old.billing_months, period.month) ? old.amount_cents : 0n;
+  };
+
   const rule = await getJoinProration(tx, organizationId);
   let deferredCount = 0;
   const alreadyIssued = new Set(issued.map((c) => c.accountId));
@@ -82,7 +95,7 @@ export async function previewFees(
     accountName: string; names: string[]; amountCents: bigint; prorated: boolean; deferred: number;
   }>();
   for (const p of people) {
-    const amount = priceOf.get(p.categoryId);
+    const amount = listPrice(p.accountId, p.categoryId);
     if (amount === undefined) missing.add(p.category.name);
     const entry = byAccount.get(p.accountId)
       ?? { accountName: p.account.name, names: [], amountCents: 0n, prorated: false, deferred: 0 };

@@ -5,7 +5,11 @@ import type { TenantTransaction } from '../../infrastructure/database/tenant';
 import { conflict, notFound } from '../../shared/errors/http-error';
 import { formatDateOnly } from '../../shared/utils/dates';
 import { audit } from '../audit/audit.service';
+import { slotKey } from './advances';
 import { accountsWithCredit } from './balances.service';
+import {
+  applyPriceFreeze, cutoffOf, freezeCents, frozenAdvances, frozenSlot, type PriceCutoffs, priceAsOf, type PriceRow,
+} from './price-freeze';
 import { billsInMonth, isEnrolledIn, monthBounds } from './billing-months';
 import { type AppliedDiscount, type BillLine, computeDiscounts, type DiscountValue } from './discounts';
 import { getJoinProration } from './collection-rules.service';
@@ -117,6 +121,8 @@ export async function planDisciplineFees(
   tx: TenantTransaction,
   organizationId: string,
   target: string | QuoteTarget,
+  /** Para estas cuotas se usa la lista de precios que regía entonces (precio congelado). */
+  cutoffs: PriceCutoffs = new Map(),
 ): Promise<DisciplineFeePlan> {
   const period = typeof target === 'string'
     ? await tx.billingPeriod.findFirst({ where: { organizationId, id: target } })
@@ -177,6 +183,16 @@ export async function planDisciplineFees(
     prices.map((p) => [`${p.discipline_id ?? ''}|${p.category_id}`, { cents: p.amount_cents, months: p.billing_months }]),
   );
   const personById = new Map(people.map((p) => [p.id, p]));
+  const history = cutoffs.size === 0 ? [] : await priceHistory(tx, organizationId);
+  /** El precio de la lista de hoy, o el que regía cuando se adelantó esa cuota. */
+  const listPrice = (personId: string, categoryId: string, disciplineId: string | null) => {
+    const current = priceOf.get(`${disciplineId ?? ''}|${categoryId}`);
+    const cutoff = cutoffs.get(slotKey({ year: period.year, month: period.month, personId, disciplineId }));
+    if (!cutoff) return current;
+    const rows = history.filter((r) => r.category_id === categoryId && r.discipline_id === disciplineId);
+    const old = priceAsOf(rows, cutoff.at, cutoff.dueDate ?? dueDate);
+    return old ? { cents: old.amount_cents, months: old.billing_months } : current;
+  };
   const startOf = new Map(enrollments.map((e) => [e.id, formatDateOnly(e.startedOn)]));
   const birthOf = (personId: string) => { const b = personById.get(personId)?.birthDate; return b ? formatDateOnly(b) : null; };
 
@@ -234,7 +250,7 @@ export async function planDisciplineFees(
   };
 
   for (const person of people) {
-    consider(person, `s:${person.id}`, priceOf.get(`|${person.categoryId}`), person.category.name, {
+    consider(person, `s:${person.id}`, listPrice(person.id, person.categoryId, null), person.category.name, {
       disciplineId: null, disciplineName: null, enrollmentId: null,
     }, formatDateOnly(person.joinedOn));
   }
@@ -261,7 +277,7 @@ export async function planDisciplineFees(
     const slot = `${e.personId}|${e.disciplineId}`;
     if (billedPersonDiscipline.has(slot) && !issuedKeys.has(`e:${e.id}`)) continue;
     billedPersonDiscipline.add(slot);
-    consider(person, `e:${e.id}`, priceOf.get(`${e.disciplineId}|${person.categoryId}`), `${e.discipline.name} · ${person.category.name}`, {
+    consider(person, `e:${e.id}`, listPrice(person.id, person.categoryId, e.disciplineId), `${e.discipline.name} · ${person.category.name}`, {
       disciplineId: e.disciplineId, disciplineName: e.discipline.name, enrollmentId: e.id,
     }, firstStartOf.get(slot)!);
   }
@@ -326,6 +342,12 @@ const chunks = <T>(list: T[]): T[][] => {
   return out;
 };
 
+/** Toda la lista de precios, con cuándo se cargó cada fila. */
+export const priceHistory = (tx: TenantTransaction, organizationId: string) =>
+  tx.$queryRaw<(PriceRow & { discipline_id: string | null; category_id: string })[]>`
+    SELECT discipline_id, category_id, amount_cents, billing_months, valid_from::text AS valid_from, created_at
+    FROM category_prices WHERE organization_id = ${organizationId}::uuid`;
+
 /**
  * Emite el período. `expectedTotalCents` es el total de precios base que vio quien confirma: si
  * el padrón, las inscripciones o los precios cambiaron en el medio, no se emite.
@@ -357,6 +379,12 @@ export async function issueDisciplineFees(
   const accountIds = [...new Set(plan.items.map((i) => i.accountId))];
   await tx.$queryRaw`SELECT 1 AS locked FROM app_lock_ledger_accounts(${accountIds}::uuid[])`;
 
+  // Antes de crear los cargos: la misma familia de hoy, con la lista de cuando se adelantó.
+  const frozen = new Map((await frozenAdvances(tx, organizationId, period)).map((a) => [frozenSlot(a), a]));
+  const before = frozen.size === 0 ? null : new Map((await planDisciplineFees(
+    tx, organizationId, periodId, new Map([...frozen].map(([slot, a]) => [slot, cutoffOf(a)])),
+  )).items.map((i) => [i.key, i.netCents]));
+
   const ids = new Map(plan.items.map((item) => [item.key, randomUUID()]));
   for (const group of chunks(plan.items)) {
     await tx.charge.createMany({
@@ -379,6 +407,14 @@ export async function issueDisciplineFees(
       userId, kind: d.kind, discountRuleId: d.ruleId, scholarshipId: d.scholarshipId,
     })));
   for (const group of chunks(adjustments)) await tx.chargeAdjustment.createMany({ data: group });
+
+  await applyPriceFreeze(tx, organizationId, plan.items.flatMap((item) => {
+    const chargeId = ids.get(item.key)!;
+    const advance = frozen.get(slotKey({ year: period.year, month: period.month, personId: item.personId, disciplineId: item.disciplineId }));
+    if (!advance || !created.has(chargeId)) return [];
+    const cents = freezeCents(item.netCents, before!.get(item.key) ?? item.netCents, advance.amountCents);
+    return cents > 0n ? [{ chargeId, advanceId: advance.id, cents }] : [];
+  }), userId);
 
   const issuedPeriod = period.status === 'OPEN'
     ? await tx.billingPeriod.update({ where: { id: period.id, organizationId }, data: { status: 'ISSUED', issuedAt: new Date(), issuedByUserId: userId } })

@@ -145,3 +145,18 @@ Socio: `GET /me/accounts/:accountId/advance-options` y `POST .../checkout` con `
 libreta traen `advances: [{ id, paymentId, year, month, personId, disciplineId, personName, disciplineName,
 amountCents, appliedCents, heldCents, status: PENDING\|APPLIED\|SURPLUS\|NO_CHARGE\|RELEASED }]` y el estado de cuenta
 suma `totals.advanceCents`.
+
+## Precio congelado por pago adelantado
+
+Decisión del dueño del producto (28/12): una cuota adelantada respeta el precio pagado. Regla por club en
+`PUT /collection-rules` (`freezeAdvancePrice`, encendida por defecto). Vale la regla vigente **al pagar**: queda en
+`payment_advances.freeze_price`, junto con cuándo se cotizó (`quoted_at`, `quoted_due_date`).
+
+- Al emitir, la suba se cubre con un ajuste `DISCOUNT`/`PRICE_FREEZE` («Precio congelado por pago adelantado»). El cargo
+  queda a su precio real. Se ve en el estado de cuenta y en `bonuses` del recibo, y queda auditado (`price-freeze`).
+- Qué se congela: se recalcula la cuota de hoy con la lista de precios que regía al pagar (`category_prices` no se
+  edita). La bonificación es `min(neto de hoy − adelantado, neto de hoy − neto con la lista anterior)`, nunca negativa. Así
+  la suba se cubre, y un cambio de categoría, disciplina, tipo de socio, hermanos o beca se cobra.
+- Los porcentajes de las reglas de descuento se editan en el lugar: si el club los cambia, se usa el de hoy.
+- No congela si entró menos de lo cotizado, si el pago se anuló o tiene algo devuelto. Si eso pasa después de emitir, la
+  base inserta el contraasiento (`amount_cents` negativo) junto con la reversión o la devolución.
