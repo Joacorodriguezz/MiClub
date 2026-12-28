@@ -53,7 +53,7 @@ const signIn = (agent: ReturnType<typeof request.agent>) =>
 async function command(args: string[], answers: string[]) {
   const output: string[] = [];
   const pending = [...answers];
-  const code = await runReset(identity.pool, args, {
+  const code = await runReset(identity, args, {
     ask: async (question) => { output.push(question); return pending.shift() ?? ''; },
     print: (line) => output.push(line),
   });
@@ -90,6 +90,10 @@ describe('reinicio del segundo factor', () => {
     const events = await db.$queryRaw<{ event: string; actor: string; reason: string }[]>`
       SELECT event, actor, reason FROM auth.security_event WHERE user_id = ${userId}::uuid AND event = 'two_factor.reset_by_support'`;
     expect(events).toEqual([{ event: 'two_factor.reset_by_support', actor: 'Soporte Uno', reason: 'Perdió el teléfono; confirmado con el OWNER' }]);
+
+    const mails = await db.$queryRaw<{ subject: string }[]>`
+      SELECT subject FROM auth.email_outbox WHERE to_email = ${email} ORDER BY created_at`;
+    expect(mails.at(-1)?.subject).toBe('Se reinició el segundo factor de tu cuenta');
 
     // Entra solo con la contraseña, y un código viejo ya no sirve para nada.
     const again = request.agent(app);

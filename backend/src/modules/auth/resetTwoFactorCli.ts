@@ -1,8 +1,7 @@
 import { createInterface } from 'node:readline';
 import { parseArgs } from 'node:util';
-import type { Pool } from 'pg';
 import { readAuthEnv } from '../../config/auth';
-import { createIdentity } from './identity';
+import { createIdentity, type Identity } from './identity';
 import { findResetTarget, resetTwoFactor } from './resetTwoFactor';
 
 export interface Console {
@@ -13,7 +12,11 @@ export interface Console {
 const USAGE = 'Uso: npm run auth:reset-2fa -- --email <mail> --motivo "<por qué>" --quien "<tu nombre>"';
 
 /** Devuelve el código de salida. Nada de lo que imprime es un secreto. */
-export async function runReset(pool: Pool, argv: string[], io: Console): Promise<number> {
+export async function runReset(
+  { pool, notifySecurity }: Pick<Identity, 'pool' | 'notifySecurity'>,
+  argv: string[],
+  io: Console,
+): Promise<number> {
   const { values } = parseArgs({
     args: argv,
     options: { email: { type: 'string' }, motivo: { type: 'string' }, quien: { type: 'string' } },
@@ -49,6 +52,7 @@ export async function runReset(pool: Pool, argv: string[], io: Console): Promise
   }
 
   await resetTwoFactor(pool, target, { actor, reason });
+  await notifySecurity(target.userId, 'reset');
   io.print('Listo. La persona ingresa con su contraseña y puede volver a activar el segundo factor.');
   return 0;
 }
@@ -61,7 +65,7 @@ async function main(): Promise<void> {
   // Por línea y no con `question`: así también funciona con la entrada redirigida.
   const lines = terminal[Symbol.asyncIterator]();
   try {
-    process.exitCode = await runReset(identity.pool, process.argv.slice(2), {
+    process.exitCode = await runReset(identity, process.argv.slice(2), {
       ask: async (question) => {
         process.stdout.write(question);
         return (await lines.next()).value ?? '';

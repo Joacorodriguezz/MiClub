@@ -94,21 +94,30 @@ nunca traen el token de sesión.
 | `POST /two-factor/verify-totp` (sin sesión) | `{ code, trustDevice? }` | `200` y cookie de sesión. `trustDevice: true` no vuelve a pedir el código en ese navegador por 30 días |
 | `POST /two-factor/verify-backup-code` | `{ code, trustDevice? }` | Igual; el código queda gastado |
 | `POST /two-factor/generate-backup-codes` (con sesión) | `{ password }` | `{ backupCodes }` nuevos; los anteriores dejan de servir |
-| `POST /two-factor/get-totp-uri` (con sesión) | `{ password }` | `{ totpURI }` |
 | `POST /two-factor/disable` (con sesión) | `{ password }` | `200`: borra el secreto y cierra las demás sesiones |
 
 Errores del segundo paso: `401` código incorrecto (`INVALID_CODE`, `INVALID_BACKUP_CODE`) o desafío
 vencido (`INVALID_TWO_FACTOR_COOKIE`: volver a pedir la contraseña); `400`
 `TOO_MANY_ATTEMPTS_REQUEST_NEW_CODE` (5 códigos malos: volver a ingresar); `429` cuenta frenada
-(`ACCOUNT_TEMPORARILY_LOCKED`) o más de 30 pedidos por minuto desde la IP.
+(`ACCOUNT_TEMPORARILY_LOCKED`, con `Retry-After`) o más de 30 pedidos por minuto desde la IP.
+
+`/two-factor/get-totp-uri` **no se expone** (404): devolvía el secreto a quien tuviera la sesión y la contraseña.
+
+### Perdí el acceso
+
+`GET /api/v1/public/support` (público, sin sesión) responde `{ "contact": string | null, "message": string }`. `contact` sale de
+`SUPPORT_CONTACT`; sin configurar es `null` y `message` es «Pedile ayuda al administrador de tu club.».
 
 ### Topes por cuenta
 
-- **Segundo paso:** 10 fallas cada 15 minutos, sumando `verify-totp` y `verify-backup-code`. Se cuenta **antes** de
-  verificar, de forma atómica en la base (`auth.hit_attempt`) y por la cuenta de la sesión o de la cookie firmada del
-  desafío: pedidos en paralelo o desafíos nuevos no dan intentos de más. Un acierto devuelve solo su propio intento.
-- **Contraseña con la sesión abierta** (`enable`, `disable`, `get-totp-uri`, `generate-backup-codes`): 10 fallas cada
-  15 minutos, contador aparte.
+- **Código de la app** (`verify-totp`): cada 5 fallas seguidas la cuenta espera 1, 5, 15 y después 60 minutos
+  (`secondFactorLock.ts`, `auth.second_factor_guard`): unas 120 pruebas por día como máximo. Un acierto, o 24 h sin fallas,
+  vuelve a cero. Se cuenta **antes** de verificar y de forma atómica, por la cuenta de la sesión o de la cookie firmada del
+  desafío. El bloqueo de la librería está apagado.
+- **Código de recuperación:** 10 fallas cada 15 minutos por **cuenta + IP**, aparte: quien tiene la contraseña y frena el
+  código de la app no le quita a la dueña su código de recuperación ni sus dispositivos de confianza.
+- **Contraseña con la sesión abierta** (`enable`, `disable`, `generate-backup-codes`): 10 fallas cada 15 minutos,
+  contador aparte.
 - **Cada código TOTP sirve una sola vez** por cuenta: se reserva antes de verificarlo. Después de activar, el primer
   ingreso usa el código siguiente.
 
@@ -121,6 +130,9 @@ vencido (`INVALID_TWO_FACTOR_COOKIE`: volver a pedir la contraseña); `400`
 - Activar (solo con `verify-totp`; `verify-backup-code` antes de activar responde `400` y no gasta el código),
   desactivar, regenerar códigos y usar un código de recuperación quedan en `auth.security_event` (quién, cuándo,
   qué; sin secretos; el rol de identidad solo puede leer y agregar).
+- **Avisos por mail** (`securityNotice.ts`, con el transporte configurado; hoy `outbox`, no sale ningún mail): al activar,
+  desactivar, regenerar códigos y reiniciar, con qué hacer si no fue la persona. Al llegar al tope de códigos malos queda
+  `two_factor.locked` en la auditoría y sale **a lo sumo un mail por día**.
 
 ### Reiniciar el segundo factor (equipo de MiClub)
 

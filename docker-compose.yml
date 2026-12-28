@@ -36,6 +36,7 @@ x-backend: &backend
     # Cobro simulado: no hay Mercado Pago. Los links de invitación se ven en la app (outbox).
     PAYMENTS_PROVIDER: fake
     MAIL_TRANSPORT: outbox
+    SUPPORT_CONTACT: ${SUPPORT_CONTACT:-}
 
 services:
   db:

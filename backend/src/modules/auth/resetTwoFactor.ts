@@ -40,9 +40,10 @@ export async function resetTwoFactor(pool: Pool, target: ResetTarget, audit: { a
     await client.query('DELETE FROM auth.trusted_login WHERE account_key = $1', [
       createHash('sha256').update(target.email).digest('hex'),
     ]);
-    await client.query('DELETE FROM auth.attempt_counter WHERE key = ANY($1)', [
-      [`2fa:code:${target.userId}`, `2fa:pw:${target.userId}`],
+    await client.query('DELETE FROM auth.attempt_counter WHERE key = $1 OR starts_with(key, $2)', [
+      `2fa:pw:${target.userId}`, `2fa:backup:${target.userId}:`,
     ]);
+    await client.query('UPDATE auth.second_factor_guard SET failures = 0, locked_until = NULL WHERE user_id = $1', [target.userId]);
     await client.query(
       `INSERT INTO auth.security_event (user_id, event, actor, reason) VALUES ($1, 'two_factor.reset_by_support', $2, $3)`,
       [target.userId, audit.actor, audit.reason],
