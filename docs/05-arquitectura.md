@@ -14,7 +14,7 @@ Externos (opcionales): Mercado Pago · proveedor de IA · Sentry
 
 | Pieza | Hoy (local, `docker compose`) | Destino (Azure, sin aprovisionar) |
 |---|---|---|
-| Web | nginx | Static Web Apps o contenedor ([ADR 0001](architecture/adr/0001-nube-demo-y-produccion.md)) |
+| Web | nginx | nginx en la misma réplica de Container Apps que la API ([infra/azure](../infra/azure/README.md); propuesta a confirmar en el [ADR 0001](architecture/adr/0001-nube-demo-y-produccion.md)) |
 | API | contenedor | Container Apps, una copia en la demo |
 | Base | contenedor Postgres | Azure Database for PostgreSQL |
 | Trabajos | worker de la API y servicio `jobs` | worker de la API |

@@ -38,7 +38,7 @@ Azure ([ADR 0001](architecture/adr/0001-nube-demo-y-produccion.md)). **Demo:** t
 primera publicación una semana antes, encendida solo para probar y esa semana, una sola copia de la API,
 dirección gratuita, se acepta perder hasta un día de datos, alertas al mail del dueño.
 
-1. Infraestructura como código (Bicep, PR #33 en borrador: falta ajustarlo a lo de arriba y al modo demo).
+1. Infraestructura como código ([infra/azure](../infra/azure/README.md), PR #33): escrita y ensayada en local; falta desplegarla.
 2. Entornos separados (demo y producción), cada uno con su base y sus secretos.
 3. Secretos en Key Vault.
 4. **Producción:** perder como máximo **una hora** de datos, con restauración probada; alertas; despliegue

@@ -42,7 +42,7 @@ marcar = no está hecho, o no se puede verificar desde el repo. **Nada está des
 ### Checkpoint 1
 
 - [ ] Diagrama de arquitectura cloud detallado y vigente. El del [checkpoint 01](architecture/01-cloud-checkpoint-01.md) es de la arquitectura anterior; el vigente, en [architecture/README](architecture/README.md), no está desplegado
-- [ ] Ambiente de nube creado y conectado. Azure no está aprovisionado (Bicep en el PR #33, borrador)
+- [ ] Ambiente de nube creado y conectado. Azure no está aprovisionado ([Bicep y guía](../infra/azure/README.md), PR #33)
 - [x] Repositorio propio con actividad de los cuatro integrantes (`git shortlog -sn`). La distribución es muy despareja: la mayoría de los commits son de un integrante
 - [x] Schema inicial migrado (`backend/prisma/migrations/`)
 - [x] RLS con test de aislamiento en CI (`backend/src/infrastructure/database/tenant.integration.test.ts`, `backend/src/mvp.integration.test.ts`, `backend-ci.yml`; PR #7)
