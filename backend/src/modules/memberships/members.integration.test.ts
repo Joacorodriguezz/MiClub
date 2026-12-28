@@ -480,6 +480,10 @@ describe('cuenta del socio', () => {
     expect(statement.status, JSON.stringify(statement.body)).toBe(200);
     expect(statement.body.advances).toMatchObject([{ month: option.month, status: 'PENDING', heldCents: 1_800_000 }]);
     expect(statement.body.totals.advanceCents).toBe(1_800_000);
+    expect(Object.keys(statement.body.advances[0]).sort()).toEqual([
+      'amountCents', 'appliedCents', 'disciplineId', 'disciplineName', 'heldCents', 'id', 'month', 'paymentId',
+      'personId', 'personName', 'status', 'year',
+    ]);
     const libreta = await as(socio, clubA.id).get(`${own}/libreta`);
     expect(libreta.body.advances).toHaveLength(1);
     expect((await as(socio, clubA.id).get(`/me/accounts/${clubA.other.accountId}/advance-options`)).status).toBe(404);

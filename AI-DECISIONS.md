@@ -1555,6 +1555,10 @@ socios que ya existen).
   `NOT NULL` en `people.dni` (rompería a los socios sin DNI).
 - **Criterios que el dueño puede cambiar:** al adelantar se exige cancelar toda la deuda; la temporada llega hasta
   diciembre del año en curso; el documento extranjero admite hasta tres letras.
+- **Corregido tras una auditoría externa (2026-12-28):** la corrección de un DNI importado queda atada a hoja, fila y
+  mapeo, y se confirma la versión exacta revisada; el pago manual guarda el pedido original para comparar reintentos; un
+  cobro en línea menor a lo cotizado cubre primero la deuda y queda para revisar; el link público responde una lista
+  explícita de campos; y un recargo a revisar se puede dejar.
 
 ---
 

@@ -185,11 +185,12 @@ describe('importación, padrón y emisión', () => {
     const fixed = await ok(club.put(`/imports/${id}/rows/${row}/dni`, { dni: '33.999.888' }));
     expect(fixed.preview.people).toHaveLength(451);
 
-    await ok(club.post(`/imports/${id}/confirm`, { expectedPeople: 450 }), 409);
-    const report = await ok(club.post(`/imports/${id}/confirm`, { expectedPeople: 451 }));
+    const { version } = fixed.preview;
+    await ok(club.post(`/imports/${id}/confirm`, { version, expectedPeople: 450 }), 409);
+    const report = await ok(club.post(`/imports/${id}/confirm`, { version, expectedPeople: 451 }));
     expect(report).toMatchObject({ people: 451, newCategories: ['Activo'] });
     expect(report.pending).toHaveLength(49);
-    await ok(club.post(`/imports/${id}/confirm`, { expectedPeople: 451 }), 409);
+    await ok(club.post(`/imports/${id}/confirm`, { version, expectedPeople: 451 }), 409);
     const stored = await db.importBatch.findUniqueOrThrow({ where: { id } });
     expect(stored.rows).toEqual([]);
   });
@@ -217,7 +218,7 @@ describe('importación, padrón y emisión', () => {
     expect(batch).toMatchObject({ planSource: 'ai', status: 'READY' });
     expect(batch.preview.categories).toEqual([{ name: 'Cadete', count: 3 }]);
     expect(batch.preview.groups.map((g: { rows: number[] }) => g.rows.length)).toEqual([2, 1]);
-    await ok(club.post(`/imports/${batch.id}/confirm`, { expectedPeople: 3 }));
+    await ok(club.post(`/imports/${batch.id}/confirm`, { version: batch.preview.version, expectedPeople: 3 }));
   });
 
   it('no emite si falta un precio, y muestra el resumen antes', async () => {
@@ -551,6 +552,8 @@ describe('aislamiento de todas las tablas', () => {
     await db.paymentAdvanceSettlement.create({ data: { organizationId: orgA, advanceId: advance.id, chargeId: anyCharge.id, appliedCents: 0n } });
     await db.paymentAdvanceRelease.create({ data: { organizationId: orgA, advanceId: advance.id, userId: owner.id, reason: 'Aislamiento' } });
     await db.paymentReview.create({ data: { organizationId: orgA, paymentId: paid.id, reason: 'ONLINE_EXCESS', excessCents: 1n } });
+    await db.paymentRequest.upsert({ where: { paymentId: paid.id }, update: {}, create: { organizationId: orgA, paymentId: paid.id, request: {} } });
+    await db.lateFeeDismissal.create({ data: { organizationId: orgA, chargeId: anyCharge.id, userId: owner.id } });
     // Avisos de cobranza y promesas de pago: un caso por tabla nueva.
     await db.collectionNotice.create({ data: { organizationId: orgA, accountId: person.accountId, channel: 'WHATSAPP', createdByUserId: owner.id } });
     await db.paymentPromise.create({

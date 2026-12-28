@@ -342,7 +342,8 @@ del vencimiento. Lo aplica el job `finance.late-fees` (`npm run jobs` o el worke
   borra solo. «En término» cuenta, de los pagos con fecha anterior al recargo, lo que fue a esa cuota o quedó sin
   aplicar; lo que la familia eligió pagar de otro cargo no cuenta. La plata que ya justifica un recargo de la cuenta no
   cuenta para otro, y lo adelantado para meses posteriores tampoco. Queda en **recargos a revisar** (`GET /late-fees/review`, y su cantidad en «Pendientes» de Inicio) y
-  lo anula quien tiene «Anular pagos y cargos».
+  lo anula o decide dejarlo quien tiene «Anular pagos y cargos». El que se deja vuelve a la lista solo si después se
+  carga un pago que cuenta para él.
 - **Pago revertido:** la cuota vuelve a deber; si no tenía recargo, la próxima corrida lo aplica sobre lo que falte.
   Un recargo ya aplicado no se recalcula.
 - **Anular** el recargo: `POST /charges/:id/adjustments` como cualquier cargo (`VOID` con «Anular pagos y cargos»,
@@ -399,6 +400,8 @@ cargados por el club, son el segundo camino. La regla es una sola para los dos.
   adelantado.
 - **Excedente técnico** (pago online duplicado, deuda que cambió antes de acreditarse, transferencia confirmada por más
   de lo debido): no se rechaza porque la plata ya entró; queda como saldo a favor y marcado para revisar.
+- **Entra menos de lo cotizado** en un cobro en línea: primero se cubre la deuda; lo que no alcance para una cuota
+  adelantada no se reserva y queda para revisar.
 - Los saldos a favor anteriores no se tocan: se siguen aplicando a los cargos que se emitan, del más viejo al más nuevo.
 
 ## Reglas de negocio a confirmar con clubes reales

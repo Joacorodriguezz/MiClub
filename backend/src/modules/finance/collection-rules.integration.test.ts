@@ -20,7 +20,7 @@ import { listDebtors } from './debtors.service';
 import { listDebtorFamilies } from './families.service';
 import { adjustCharge, createCharge, previewFees } from './fees.service';
 import { getClubHome } from './home.service';
-import { listLateFeesToReview } from './late-fee-review';
+import { keepLateFee, listLateFeesToReview } from './late-fee-review';
 import { applyLateFees } from './late-fees.service';
 import { getAccountStatement, lockAccount } from './ledger.service';
 import { getAccountLibreta, getPersonLibreta } from './libreta.service';
@@ -398,6 +398,35 @@ describe('recargos: orden de pago, libreta, deudores, inicio y revisión', () =>
     // Anular ese recargo no pasa la marca al de la otra cuota.
     await own.as((tx) => adjustCharge(tx, own.orgId, first.items[0]!.chargeId, { type: 'VOID', reason: 'Pagó en término' }, own.userId));
     expect((await review(own)).count).toBe(0);
+  });
+
+  it('dejar el recargo lo saca de la lista sin tocar plata, y vuelve solo si entra otro pago que lo justifique', T, async () => {
+    const own = await club('Recargo que se deja');
+    await rules(own, percent(1000));
+    const { accountId } = await member(own, 'Deja');
+    await fee(own, accountId, 6);
+    await run(own, '2099-06-15');
+    await pay(own, accountId, 10_000n, '2099-06-05T12:00:00Z');
+    const [item] = (await review(own)).items;
+    const before = (await statement(own, accountId, '2099-06-20')).totals;
+    const keep = () => own.as((tx) => keepLateFee(tx, own.orgId, item!.chargeId, own.userId, 'Aviso tardío'));
+    await keep();
+    await keep(); // Repetirlo no suma nada.
+    expect((await review(own)).count).toBe(0);
+    expect((await statement(own, accountId, '2099-06-20')).totals).toEqual(before);
+    expect(await db.lateFeeDismissal.count({ where: { chargeId: item!.chargeId } })).toBe(1);
+    expect(await db.auditLog.count({ where: { entityId: item!.chargeId, action: 'late-fee-keep' } })).toBe(1);
+    // Un pago que no tiene que ver (posterior a la fecha del recargo) no lo trae de vuelta.
+    await pay(own, accountId, 1_000n, '2099-06-18T12:00:00Z');
+    expect((await review(own)).count).toBe(0);
+    await pay(own, accountId, 10_000n, '2099-06-06T12:00:00Z');
+    expect((await review(own)).items.map((i) => i.chargeId)).toEqual([item!.chargeId]);
+    // Otro club no lo puede dejar ni ver la decisión.
+    const other = await club('Ajeno');
+    await expect(other.as((tx) => keepLateFee(tx, other.orgId, item!.chargeId, other.userId, null)))
+      .rejects.toMatchObject({ status: 404 });
+    expect(await other.as((tx) => tx.lateFeeDismissal.count())).toBe(0);
+    expect(await other.as((tx) => tx.paymentRequest.count())).toBe(0);
   });
 
   it('lo pagado a otro cargo elegido no cuenta para la cuota que se pagó tarde', T, async () => {

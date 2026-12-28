@@ -255,6 +255,8 @@ model Charge {
   lateFees      Charge[]            @relation("LateFeeSource")
   settlements   PaymentAdvanceSettlement[]
 
+  dismissals LateFeeDismissal[]
+
   @@unique([organizationId, id])
   // La emisión idempotente la hacen tres índices únicos parciales (ver la migración `disciplines`):
   // uno por cuenta, período y tipo para los cargos sin socio, uno por inscripción y período, y uno
@@ -293,6 +295,7 @@ model Payment {
   transfer     Transfer?
   advances     PaymentAdvance[]
   review       PaymentReview?
+  originalRequest PaymentRequest?
 
   reversal PaymentReversal?
 
@@ -1313,4 +1316,32 @@ model PaymentReview {
 
   @@unique([organizationId, paymentId])
   @@map("payment_reviews")
+}
+
+/// El pedido original de un pago cargado con Idempotency-Key, para comparar reintentos.
+model PaymentRequest {
+  paymentId      String   @id @map("payment_id") @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  request        Json
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  payment Payment @relation(fields: [organizationId, paymentId], references: [organizationId, id], onDelete: Restrict, map: "payment_requests_payment_fkey")
+
+  @@unique([organizationId, paymentId])
+  @@map("payment_requests")
+}
+
+/// Alguien decidió dejar un recargo que estaba para revisar. No mueve plata.
+model LateFeeDismissal {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  chargeId       String   @map("charge_id") @db.Uuid
+  userId         String   @map("user_id") @db.Uuid
+  reason         String?
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  charge Charge @relation(fields: [organizationId, chargeId], references: [organizationId, id], onDelete: Restrict, map: "late_fee_dismissals_charge_fkey")
+
+  @@index([organizationId, chargeId])
+  @@map("late_fee_dismissals")
 }

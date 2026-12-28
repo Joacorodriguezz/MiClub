@@ -111,8 +111,18 @@ Las reglas están en el doc 02. `advance` es `[{ year, month, personId?, discipl
 | GET | `/payments/review` | `finance.view` | `{ excess: [...], advances: [...] }` |
 | POST | `/payments/:id/review/resolve` | `payments.record` | `{ reason }` |
 
+Por el link público `advance` es una lista de `ref` (no de meses): `advanceOptions: [{ ref, year, month, firstName,
+disciplineName, amountCents, available }]` y `advances: [{ year, month, firstName, disciplineName, amountCents }]`, sin
+ids ni estado interno. El socio recibe los adelantos sin `accountId`.
+
+Un cobro en línea menor a lo cotizado cubre primero la deuda; la cuota que no alcanza no se reserva y el pago queda en
+`excess` con `reason: ADVANCE_SHORT` (`excessCents` es lo cotizado que no se reservó).
+
+`POST /late-fees/review/:chargeId/keep` (`payments.void`, `{ reason? }`) deja el recargo: sale de la lista y del conteo
+sin mover plata, y vuelve solo si después se carga un pago que cuenta para él.
+
 Socio: `GET /me/accounts/:accountId/advance-options` y `POST .../checkout` con `advance`. Link público: `GET
-/public/pay/:token` trae `advanceOptions` y `advances`; `POST .../checkout` acepta `advance`. El estado de cuenta y la
+/public/pay/:token` y `POST .../checkout` (ver abajo). El estado de cuenta y la
 libreta traen `advances: [{ id, paymentId, year, month, personId, disciplineId, personName, disciplineName,
 amountCents, appliedCents, heldCents, status: PENDING\|APPLIED\|SURPLUS\|NO_CHARGE\|RELEASED }]` y el estado de cuenta
 suma `totals.advanceCents`.

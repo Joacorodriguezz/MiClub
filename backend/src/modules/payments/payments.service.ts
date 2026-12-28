@@ -1,12 +1,13 @@
 import type { Payment, PaymentMethod } from '@prisma/client';
 import type { TenantTransaction } from '../../infrastructure/database/tenant';
 import { conflict, isUniqueViolation, notFound } from '../../shared/errors/http-error';
-import { type AdvanceSlot, flagExcess, slotKey } from '../finance/advances';
+import { type AdvanceSlot, flagExcess } from '../finance/advances';
 import { attachAdvances, checkAmountCovers, resolveAdvances } from '../finance/advances.service';
 import type { Allocation } from '../finance/allocation';
 import { requireAccount } from '../people/people.service';
 import { allocateOpenBalance, allocateToCharges, lockAccount } from '../finance/ledger.service';
 import { isAppPayment } from './entry';
+import { normalizeRequest, type PaymentRequest, sameRequest } from './request';
 
 export interface NewManualPayment {
   requestId?: string;
@@ -31,8 +32,7 @@ export interface RecordedPayment {
 }
 
 /**
- * Compara un reintento con el pago ya registrado con la misma Idempotency-Key.
- * Compara todos los datos que el cliente mandó. Si no mandó `paidAt`, no hay
+ * Solo para claves anteriores a guardar el pedido (`payment_requests`): compara con lo que quedó en el pago. Si no mandó `paidAt`, no hay
  * con qué comparar (el servidor pone la hora del primer intento), así que no se
  * compara.
  */
@@ -56,9 +56,10 @@ export function samePayment(
  * importe mayor a la deuda exige decir qué cuotas se adelantan (`checkAmountCovers`).
  * Con `acceptExcess` (una transferencia que ya entró) se acepta y queda para revisar.
  *
- * Con `requestId` (Idempotency-Key) es idempotente: un reintento con la misma
- * clave y los mismos datos devuelve el pago ya registrado y sus aplicaciones.
- * La misma clave con otros datos es un conflicto.
+ * Con `requestId` (Idempotency-Key) es idempotente: se guarda el pedido original y un reintento idéntico devuelve el
+ * pago ya registrado y sus aplicaciones; cualquier diferencia (también el cargo prioritario o los adelantos) es un
+ * conflicto. En las claves sin pedido guardado, un reintento que pide un cargo o adelantos también es un conflicto:
+ * no se puede comprobar que sea el mismo, y es mejor que alguien mire la cuenta a dar por hecha una imputación.
  *
  * Los pagos hechos desde la app entran por el webhook (módulo de pagos online), no acá.
  */
@@ -78,15 +79,17 @@ export async function recordManualPayment(
   if (input.requestId) {
     const existing = await tx.payment.findFirst({
       where: { organizationId, requestId: input.requestId },
-      include: { allocations: { orderBy: { createdAt: 'asc' } }, advances: true },
+      include: { allocations: { orderBy: { createdAt: 'asc' } }, originalRequest: true },
     });
     if (existing) {
-      const { allocations, advances: advanced = [], ...payment } = existing;
-      const sameAdvances = advanced.map(slotKey).sort().join() === (input.advance ?? []).map(slotKey).sort().join();
-      if (!samePayment(payment, input) || !sameAdvances) {
-        throw conflict(
-          'La Idempotency-Key ya se usó para un pago con otros datos (cuenta, monto, método, fecha, referencia o notas)',
-        );
+      const { allocations, originalRequest, ...payment } = existing;
+      const identical = originalRequest
+        ? sameRequest(originalRequest.request as unknown as PaymentRequest, normalizeRequest(input))
+        : samePayment(payment, input) && !input.chargeId && !input.advance?.length;
+      if (!identical) {
+        throw conflict(originalRequest
+          ? 'La Idempotency-Key ya se usó para un pago con otros datos (cuenta, monto, método, fecha, referencia, notas, cargo o adelantos)'
+          : 'Ya se registró un pago con esta clave y no se puede comprobar que sea el mismo pedido. Revisá la cuenta antes de volver a cargarlo');
       }
       return {
         payment,
@@ -120,6 +123,11 @@ export async function recordManualPayment(
     throw err;
   }
 
+  if (input.requestId) {
+    await tx.paymentRequest.create({
+      data: { paymentId: payment.id, organizationId, request: { ...normalizeRequest(input) } },
+    });
+  }
   // Antes de aplicar: lo adelantado queda reservado.
   await attachAdvances(tx, organizationId, input.accountId, payment.id, quotes);
   const allocations = await allocateToCharges(

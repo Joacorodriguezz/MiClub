@@ -11,7 +11,8 @@ import type { Crypto } from '../../infrastructure/crypto/crypto';
 import { badRequest, conflict, HttpError, isUniqueViolation, notFound } from '../../shared/errors/http-error';
 import { CURRENCY } from '../../shared/utils/money';
 import { audit, toJson } from '../audit/audit.service';
-import { type AdvanceSlot, flagExcess, listAdvances, slotKey } from '../finance/advances';
+import { type AdvanceSlot, type AdvanceView, flagExcess, listAdvances, planIntentAdvances, slotKey } from '../finance/advances';
+import { optionRef, publicAdvance, publicOption } from './public-view';
 import { advanceOptions, attachAdvances, resolveAdvances, totalOf } from '../finance/advances.service';
 import { getAccountStatement, lockAccount, allocateOpenBalance, allocateToCharges } from '../finance/ledger.service';
 import { appMethodFor, isAppPayment } from './entry';
@@ -413,15 +414,37 @@ export async function publicStatement(services: Services, token: string, intentI
         .map((c) => ({
           id: c.id, concept: c.concept, dueDate: c.dueDate, overdue: c.overdue, outstandingCents: c.outstandingCents,
         })),
-      advances: statement.advances,
-      advanceOptions: (await advanceOptions(tx, organizationId, accountId)).options,
+      ...await publicAdvances(tx, organizationId, accountId, statement.advances),
     };
   }, services.client);
 }
 
+/** Los adelantos para el link público: sin ids ni estado interno. */
+async function publicAdvances(tx: TenantTransaction, organizationId: string, accountId: string, advances: AdvanceView[]) {
+  const people = await tx.person.findMany({ where: { organizationId, accountId }, select: { id: true, firstName: true } });
+  const firstNames = new Map(people.map((p) => [p.id, p.firstName]));
+  const { options } = await advanceOptions(tx, organizationId, accountId);
+  return {
+    advances: advances
+      .filter((a) => a.status === 'PENDING' || a.status === 'APPLIED')
+      .map((a) => publicAdvance(a, firstNames)),
+    advanceOptions: options.map((o) => publicOption(accountId, o, firstNames)),
+  };
+}
+
 /** Pago desde el link público de la cuenta. */
-export async function startCheckout(services: Services, token: string, chosen: string[] | undefined, advance?: AdvanceSlot[]) {
+export async function startCheckout(services: Services, token: string, chosen: string[] | undefined, refs?: string[]) {
   const { organizationId, accountId } = await resolveLink(services, token);
+  const advance = refs && await withTenant(organizationId, async (tx) => {
+    const { options } = await advanceOptions(tx, organizationId, accountId);
+    const byRef = new Map(options.map((o) => [optionRef(accountId, o), o]));
+    return refs.map((ref) => {
+      const option = byRef.get(ref);
+      if (!option) throw conflict('Esa cuota ya no se puede adelantar. Actualizá la página');
+      const { year, month, personId, disciplineId } = option;
+      return { year, month, personId, disciplineId };
+    });
+  }, services.client);
   return startAccountCheckout(
     services, organizationId, accountId, chosen, (intentId) => `${services.frontendUrl}/pagar/${token}?volver=${intentId}`, advance,
   );
@@ -528,14 +551,23 @@ async function attachIntentAdvances(
     (await listAdvances(tx, organizationId, { accountId: intent.accountId }))
       .filter((a) => a.status !== 'RELEASED').map(slotKey),
   );
-  let left = amountCents;
-  const quotes = [];
-  for (const a of stored) {
-    const cents = BigInt(a.amountCents);
-    if (taken.has(slotKey(a)) || cents > left) continue;
-    left -= cents;
-    quotes.push({ ...a, amountCents: cents, personName: null, disciplineName: null });
+  // La deuda de hoy: este pago todavía no se aplicó.
+  const { charges, totals } = await getAccountStatement(tx, organizationId, intent.accountId);
+  const owed = new Set(
+    charges
+      .filter((c) => c.type === 'FEE' && c.period && c.outstandingCents > 0n)
+      .map((c) => slotKey({ ...c.period!, personId: c.personId, disciplineId: c.disciplineId })),
+  );
+  const { reserve, shortCents } = planIntentAdvances(
+    stored.map((a) => ({ ...a, amountCents: BigInt(a.amountCents) })), taken, owed, amountCents, totals.debtCents,
+  );
+  if (shortCents > 0n) {
+    // La plata ya entró: se toma, y alguien mira por qué no alcanzó para lo que se quiso adelantar.
+    await tx.paymentReview.create({
+      data: { organizationId, paymentId, reason: 'ADVANCE_SHORT', excessCents: shortCents },
+    });
   }
+  const quotes = reserve.map((a) => ({ ...a, personName: null, disciplineName: null }));
   await attachAdvances(tx, organizationId, intent.accountId, paymentId, quotes);
 }
 

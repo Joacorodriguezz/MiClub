@@ -1,0 +1,72 @@
+import { randomUUID } from 'node:crypto';
+import { afterAll, describe, expect, it } from 'vitest';
+import type { Services } from '../../config/services';
+import { type TenantTransaction, withTenant } from '../../infrastructure/database/tenant';
+import { adminClient, deleteOrganizations, runtimeClient } from '../../testing/helpers';
+import { confirmBatch, correctPlan, correctRowDni, createBatch, findBatch, previewBatch } from './imports.service';
+import { rulesPlan } from './plan';
+
+/** Correcciones y confirmación contra Postgres real: se confirma exactamente lo que se revisó. */
+const db = adminClient();
+const runtime = runtimeClient();
+const orgs: string[] = [];
+const users: string[] = [];
+
+afterAll(async () => {
+  await deleteOrganizations(db, orgs);
+  await db.user.deleteMany({ where: { id: { in: users } } });
+  await Promise.all([db.$disconnect(), runtime.$disconnect()]);
+});
+
+const sheet = (name: string, ...rows: string[][]) => ({ name, rows: [['Apellido', 'Nombre', 'DNI'], ...rows] });
+const sheets = [
+  sheet('Uno', ['Perez', 'Ana', ''], ['Diaz', 'Eva', '28111222']),
+  sheet('Dos', ['Gomez', 'Luis', ''], ['Ruiz', 'Juan', '29111222']),
+];
+
+async function batch() {
+  const org = await db.organization.create({ data: { name: 'Imp', slug: `imp-${randomUUID().slice(0, 12)}` } });
+  orgs.push(org.id);
+  const user = await db.user.create({ data: { authUserId: randomUUID(), email: `${randomUUID()}@test.local` } });
+  users.push(user.id);
+  const as = <R>(fn: (tx: TenantTransaction) => Promise<R>) => withTenant(org.id, fn, runtime, { timeoutMs: 60_000 });
+  const { id } = await as((tx) => createBatch(tx, { ai: null } as Services, org.id, { fileName: 'p.xlsx', sheets }, user.id));
+  const preview = () => as(async (tx) => (await previewBatch(tx, org.id, await findBatch(tx, org.id, id))).preview!);
+  const onSheet = (index: number) => as((tx) => correctPlan(tx, org.id, id, { ...rulesPlan(sheets), sheet: index }));
+  const fix = (row: number, dni: string) => as((tx) => correctRowDni(tx, org.id, id, row, dni));
+  const confirm = (version: string, expectedPeople: number) =>
+    as((tx) => confirmBatch(tx, org.id, id, { excludedRows: [], splitGroups: [], expectedPeople, version }, user.id));
+  return { orgId: org.id, preview, onSheet, fix, confirm };
+}
+
+describe('importación: correcciones y versión revisada', () => {
+  it('la corrección de una hoja no pasa a la otra, y vuelve al volver', async () => {
+    const b = await batch();
+    await b.fix(1, '30111222');
+    await b.onSheet(1);
+    const other = await b.preview();
+    expect(other.people.map((p) => p.dni)).toEqual(['29111222']);
+    expect(other.pending).toMatchObject([{ row: 1, firstName: 'Luis', rawDni: '' }]);
+    await b.onSheet(0);
+    expect((await b.preview()).people.map((p) => [p.firstName, p.dni])).toEqual([['Ana', '30111222'], ['Eva', '28111222']]);
+  });
+
+  it('una confirmación de una versión anterior se rechaza aunque la cantidad coincida', async () => {
+    const b = await batch();
+    const seen = await b.preview();
+    await b.onSheet(1); // Otra gente, la misma cantidad.
+    await expect(b.confirm(seen.version, 1)).rejects.toMatchObject({ status: 409 });
+    expect(await db.person.count({ where: { organizationId: b.orgId } })).toBe(0);
+    const current = await b.preview();
+    await expect(b.confirm(current.version, 1)).resolves.toMatchObject({ people: 1 });
+  });
+
+  it('confirmar a la vez que alguien corrige no deja entrar lo que no se revisó', async () => {
+    const b = await batch();
+    const seen = await b.preview();
+    const [confirmed, fixed] = await Promise.allSettled([b.confirm(seen.version, 1), b.fix(1, '30111222')]);
+    // Gana uno: o se confirmó lo revisado, o la corrección entró antes y la confirmación quedó vieja.
+    expect([confirmed.status, fixed.status].filter((s) => s === 'fulfilled')).toHaveLength(1);
+    expect(await db.person.count({ where: { organizationId: b.orgId } })).toBe(confirmed.status === 'fulfilled' ? 1 : 0);
+  });
+});

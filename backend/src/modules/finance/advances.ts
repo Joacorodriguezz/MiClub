@@ -81,6 +81,34 @@ export async function listAdvances(
   });
 }
 
+/**
+ * Qué cuotas cotizadas se reservan con lo que de verdad entró. Primero se cubre la deuda; lo que no alcance para una
+ * cuota no se reserva y se informa como faltante. Una cuota ya emitida e impaga es parte de esa deuda.
+ */
+export function planIntentAdvances<T extends AdvanceSlot & { amountCents: bigint }>(
+  quoted: readonly T[],
+  taken: ReadonlySet<string>,
+  owedSlots: ReadonlySet<string>,
+  amountCents: bigint,
+  debtCents: bigint,
+): { reserve: T[]; shortCents: bigint } {
+  let left = amountCents > debtCents ? amountCents - debtCents : 0n;
+  let shortCents = 0n;
+  const reserve: T[] = [];
+  for (const quote of quoted) {
+    const key = slotKey(quote);
+    if (taken.has(key)) continue;
+    if (owedSlots.has(key)) {
+      if (amountCents < debtCents) shortCents += quote.amountCents;
+    } else if (quote.amountCents > left) shortCents += quote.amountCents;
+    else {
+      left -= quote.amountCents;
+      reserve.push(quote);
+    }
+  }
+  return { reserve, shortCents };
+}
+
 /** Lo reservado por los adelantos vigentes de cada pago: el reparto FIFO no lo puede usar. */
 export async function heldByPayment(
   tx: TenantTransaction,
@@ -104,6 +132,7 @@ export async function flagExcess(
   organizationId: string,
   paymentId: string,
   reason: 'ONLINE_EXCESS' | 'TRANSFER_EXCESS',
+  /* 'ADVANCE_SHORT' lo escribe el pago en línea, antes de repartir. */
 ): Promise<bigint> {
   const payment = await tx.payment.findFirstOrThrow({
     where: { organizationId, id: paymentId },

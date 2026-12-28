@@ -19,7 +19,7 @@ import {
 import { getCollectionRules, updateCollectionRules } from './collection-rules.service';
 import { billingModeOf, issueDisciplineFees, planDisciplineFees } from './discipline-billing.service';
 import { adjustCharge, createCharge, previewFees } from './fees.service';
-import { listLateFeesToReview } from './late-fee-review';
+import { keepLateFee, listLateFeesToReview } from './late-fee-review';
 import { getAccountStatement } from './ledger.service';
 
 const collectionRules = z.object({
@@ -44,6 +44,7 @@ const adjustment = z.object({
   amountCents: cents().optional(),
   reason: text(1000),
 });
+const keepLateFeeBody = z.object({ reason: text(1000).optional() });
 
 /**
  * La emisión escribe muchos cargos y aplicaciones en una sola transacción. Con
@@ -221,6 +222,16 @@ export function createFinanceRouter(auth?: SessionAuth): Router {
   router.get(
     '/late-fees/review',
     tenantRoute(auth, 'finance.view', ({ organizationId, run }) => run((tx) => listLateFeesToReview(tx, organizationId))),
+  );
+
+  // La otra decisión posible sobre un recargo a revisar: dejarlo.
+  router.post(
+    '/late-fees/review/:chargeId/keep',
+    tenantRoute(auth, 'payments.void', ({ req, organizationId, run, userId }) => {
+      const chargeId = parseUuid(req.params.chargeId, 'chargeId');
+      const { reason } = parseWith(keepLateFeeBody, req.body ?? {});
+      return run(async (tx) => keepLateFee(tx, organizationId, chargeId, await userId(tx), reason ?? null));
+    }),
   );
 
   router.post(

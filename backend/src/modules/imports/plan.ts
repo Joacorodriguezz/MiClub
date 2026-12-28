@@ -216,13 +216,22 @@ function splitName(full: string, order: Plan['nameOrder']): [last: string, first
   return [words.slice(0, cut).join(' '), words.slice(cut).join(' ')];
 }
 
+/**
+ * A qué corrección de DNI corresponde una fila: hoja, fila y las columnas con las que se la leyó. El archivo no cambia,
+ * así que con la misma clave la fila se interpreta igual; si cambia la hoja o el mapeo, la corrección no se usa.
+ */
+export function correctionKey(plan: Plan, row: number): string {
+  const column = (field: Field) => plan.columns.find((c) => c.field === field)?.index ?? -1;
+  return [plan.sheet, row, column('dni'), column('fullName'), column('lastName'), column('firstName'), plan.nameOrder].join(':');
+}
+
 /** Aplica el plan al archivo completo. Mismo plan y mismo archivo, mismo resultado. */
 export function applyPlan(
   sheets: Sheet[],
   plan: Plan,
   existingDnis: ReadonlySet<string>,
   today: string,
-  /** DNI corregidos a mano, por número de fila. */
+  /** DNI corregidos a mano, por `correctionKey`. */
   corrections: Readonly<Record<string, string>> = {},
 ): ImportPreview {
   const rows = sheets[plan.sheet]!.rows;
@@ -250,7 +259,7 @@ export function applyPlan(
       : [get(row, 'lastName'), get(row, 'firstName')];
     return normalizeText(`${last} ${first}`);
   };
-  const rawDniOf = (row: string[], index: number) => corrections[index] ?? get(row, 'dni');
+  const rawDniOf = (row: string[], index: number) => corrections[correctionKey(plan, index)] ?? get(row, 'dni');
   // Con qué nombres aparece cada DNI en el archivo: si son de personas distintas, no se adivina cuál es el bueno.
   const namesByDni = new Map<string, Set<string>>();
   rows.forEach((row, index) => {

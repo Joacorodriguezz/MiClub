@@ -1,7 +1,10 @@
 import { Prisma } from '@prisma/client';
 import type { TenantTransaction } from '../../infrastructure/database/tenant';
+import { conflict, notFound } from '../../shared/errors/http-error';
 import { formatDateOnly } from '../../shared/utils/dates';
+import { audit } from '../audit/audit.service';
 import { arDate, withHashJoins } from './ledger-sql';
+import { lockAccount } from './ledger.service';
 
 /**
  * Recargos que quedaron puestos sobre una cuota pagada en término **según la fecha del pago**: una transferencia que
@@ -27,6 +30,8 @@ interface Row {
   source_net: bigint;
   has_payment: boolean;
   payment_id: string | null;
+  /** Cuándo se cargó ese pago. */
+  recorded_at: Date | null;
   amount_cents: bigint;
   /** Lo que ese pago aplicó a la cuota o a su recargo. */
   direct: bigint;
@@ -96,7 +101,7 @@ const lateFeeRows = (tx: TenantTransaction, organizationId: string, scope: Prism
     FROM events),
   has_payment AS (SELECT fee_id FROM source GROUP BY fee_id HAVING SUM(total) > 0)
   SELECT fees.id, fees.source_charge_id, fees.open, fees.fee_date::text AS fee_date, fees.source_net::bigint AS source_net,
-         has_payment.fee_id IS NOT NULL AS has_payment, i.payment_id,
+         has_payment.fee_id IS NOT NULL AS has_payment, i.payment_id, i.created_at AS recorded_at,
          COALESCE(i.unapplied + i.applied, 0)::bigint AS amount_cents,
          COALESCE(i.to_source + i.to_fee, 0)::bigint AS direct,
          COALESCE(GREATEST(i.unapplied + LEAST(i.applied - i.to_source - i.to_fee, c.before) - i.advanced, 0), 0)::bigint AS extra
@@ -166,7 +171,10 @@ export async function accountLateFees(tx: TenantTransaction, organizationId: str
   return new Map(judge(rows).map((f) => [f.id, { sourceChargeId: f.sourceChargeId, sourcePaidInTime: f.paidInTime }] as const));
 }
 
-/** Ids de los recargos a revisar de todo el club: pagados en término y todavía sin anular. */
+/**
+ * Ids de los recargos a revisar de todo el club: pagados en término y todavía sin anular. Uno que alguien decidió
+ * dejar vuelve solo si después se carga un pago que cuenta para él.
+ */
 export async function lateFeeIdsToReview(tx: TenantTransaction, organizationId: string): Promise<string[]> {
   // Se traen también los anulados de esas cuentas: la plata que justificó uno no justifica otro.
   const rows = await lateFeeRows(tx, organizationId, Prisma.sql`
@@ -174,7 +182,40 @@ export async function lateFeeIdsToReview(tx: TenantTransaction, organizationId: 
       SELECT o.account_id FROM charges o LEFT JOIN adj oa ON oa.charge_id = o.id
       WHERE o.organization_id = ${organizationId}::uuid AND o.source_charge_id IS NOT NULL
         AND o.amount_cents > COALESCE(oa.total, 0))`);
-  return judge(rows).filter((f) => f.open && f.paidInTime).map((f) => f.id);
+  const dismissals = await tx.lateFeeDismissal.findMany({
+    where: { organizationId }, orderBy: { createdAt: 'asc' }, select: { chargeId: true, createdAt: true },
+  });
+  const kept = new Map(dismissals.map((d) => [d.chargeId, d.createdAt]));
+  return judge(rows)
+    .filter((f) => {
+      if (!f.open || !f.paidInTime) return false;
+      const since = kept.get(f.id);
+      return !since || f.payments.some((p) => p.recorded_at! > since && p.direct + p.extra > 0n);
+    })
+    .map((f) => f.id);
+}
+
+/** «Dejar el recargo»: sale de la lista y del conteo. No toca plata ni cargos. */
+export async function keepLateFee(
+  tx: TenantTransaction,
+  organizationId: string,
+  chargeId: string,
+  userId: string,
+  reason: string | null,
+) {
+  const charge = await tx.charge.findFirst({ where: { organizationId, id: chargeId, type: 'LATE_FEE' } });
+  if (!charge) throw notFound('Recargo inexistente');
+  await lockAccount(tx, charge.accountId);
+  if (!(await lateFeeIdsToReview(tx, organizationId)).includes(chargeId)) {
+    // Repetir el pedido no suma nada.
+    if (await tx.lateFeeDismissal.findFirst({ where: { organizationId, chargeId } })) return { chargeId, kept: true };
+    throw conflict('Ese recargo no está para revisar');
+  }
+  await tx.lateFeeDismissal.create({ data: { organizationId, chargeId, userId, reason } });
+  await audit(tx, organizationId, {
+    userId, entity: 'charge', entityId: chargeId, action: 'late-fee-keep', after: { reason },
+  });
+  return { chargeId, kept: true };
 }
 
 /** Cuántos se devuelven con detalle: `count` es el total. Se resuelven de a uno, del más viejo al más nuevo. */

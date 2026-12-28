@@ -10,6 +10,7 @@ import { advanceList } from '../../shared/validation/advance';
 import { parseWith, uuid } from '../../shared/validation/body';
 import { parseUuid } from '../../shared/validation/ids';
 import { advanceOptions } from '../finance/advances.service';
+import { memberAdvance } from '../payments/public-view';
 import { getAccountStatement } from '../finance/ledger.service';
 import { getAccountLibreta, getPersonLibreta, yearQuery } from '../finance/libreta.service';
 import { activePaymentMethod, startAccountCheckout } from '../payments/online.service';
@@ -115,7 +116,7 @@ export function createMemberRouter(services: Services | undefined, auth?: Sessio
           debtCents: s.totals.debtCents, overdueCents: s.totals.overdueCents, creditCents: s.totals.creditCents,
           advanceCents: s.totals.advanceCents,
         },
-        advances: s.advances,
+        advances: s.advances.map(memberAdvance),
         charges: s.charges.map(publicCharge),
         payments: s.payments.map(publicPayment),
       }));

@@ -336,8 +336,17 @@ describe('adelanto pagando desde la app', () => {
     const link = (await c.as((tx) => paymentLinks(tx, services, c.orgId, [accountId]))).get(accountId)!;
     const token = link.split('/').pop()!;
     const open = await request(app).get(`/api/v1/public/pay/${token}`).expect(200);
-    expect(open.body.advanceOptions[0]).toMatchObject({ month: currentMonth, amountCents: Number(PRICE), status: 'AVAILABLE' });
-    await request(app).post(`/api/v1/public/pay/${token}/checkout`).send({ advance: [slot(currentMonth)] }).expect(200);
+    expect(open.body.advanceOptions[0]).toMatchObject({ month: currentMonth, amountCents: Number(PRICE), available: true });
+    // Sin sesión: ni ids de pago, cuenta o persona, ni nombre completo, ni estado interno.
+    expect(Object.keys(open.body).sort()).toEqual([
+      'accountName', 'advanceOptions', 'advances', 'canPayOnline', 'charges', 'debtCents', 'organizationColor',
+      'organizationName', 'paymentMethod', 'paymentStatus',
+    ]);
+    expect(Object.keys(open.body.advanceOptions[0]).sort()).toEqual(
+      ['amountCents', 'available', 'disciplineName', 'firstName', 'month', 'ref', 'year'],
+    );
+    await request(app).post(`/api/v1/public/pay/${token}/checkout`).send({ advance: ['0'.repeat(32)] }).expect(409);
+    await request(app).post(`/api/v1/public/pay/${token}/checkout`).send({ advance: [open.body.advanceOptions[0].ref] }).expect(200);
 
     const options = await c.api.get(`/accounts/${accountId}/advance-options`).expect(200);
     expect(options.body.year).toBe(year);
@@ -347,6 +356,13 @@ describe('adelanto pagando desde la app', () => {
     expect(res.status, JSON.stringify(res.body)).toBe(201);
     const libreta = await c.api.get(`/accounts/${accountId}/libreta`).expect(200);
     expect(libreta.body.advances).toMatchObject([{ month: currentMonth, status: 'PENDING' }]);
+    const paid = await request(app).get(`/api/v1/public/pay/${token}`).expect(200);
+    expect(Object.keys(paid.body.advances[0]).sort()).toEqual(['amountCents', 'disciplineName', 'firstName', 'month', 'year']);
+    const treasury = await c.api.get(`/accounts/${accountId}/statement`).expect(200);
+    expect(Object.keys(treasury.body.advances[0]).sort()).toEqual([
+      'accountId', 'amountCents', 'appliedCents', 'disciplineId', 'disciplineName', 'heldCents', 'id', 'month',
+      'paymentId', 'personId', 'personName', 'status', 'year',
+    ]);
   });
 
   it('un club no puede adelantar ni ver adelantos de otro', T, async () => {
@@ -425,5 +441,79 @@ describe('adelantos con recargos y devoluciones', () => {
     expect(await online(c, intent.id, PRICE, id, 'REVERSED')).toBe('reversed');
     expect((await statement(c, accountId)).totals).toMatchObject({ debtCents: PRICE, creditCents: 0n });
     expect((await runLateFees(c)).createdCount).toBe(1);
+  });
+});
+
+describe('pago en línea por menos de lo cotizado', () => {
+  const quotedWithDebt = async () => {
+    const c = await club();
+    const { accountId } = await member(c);
+    await c.as((tx) => createCharge(tx, c.orgId, {
+      accountId, type: 'EXTRAORDINARY', concept: 'Rifa', amountCents: PRICE, dueDate: date(`${year}-12-31`),
+    }, c.userId));
+    const intent = await checkout(c, accountId, [slot(currentMonth)]);
+    expect(intent.amountCents).toBe(2n * PRICE);
+    return { c, accountId, intent };
+  };
+
+  it.each([
+    ['alcanza justo para la deuda', PRICE, 0n],
+    ['sobra algo que no llega a la cuota', PRICE + 5_000n, 5_000n],
+  ])('%s: cubre la deuda, no reserva y queda para revisar', T, async (_, received, credit) => {
+    const { c, accountId, intent } = await quotedWithDebt();
+    expect(await online(c, intent.id, received)).toBe('recorded');
+    const s = await statement(c, accountId);
+    expect(s.totals).toMatchObject({ debtCents: 0n, creditCents: credit });
+    expect(s.advances).toEqual([]);
+    expect((await c.as((tx) => listPaymentReviews(tx, c.orgId))).excess)
+      .toMatchObject([{ reason: 'ADVANCE_SHORT', excessCents: PRICE, amountCents: received }]);
+  });
+
+  it('ni para la deuda: se toma igual', T, async () => {
+    const { c, accountId, intent } = await quotedWithDebt();
+    expect(await online(c, intent.id, 4_000n)).toBe('recorded');
+    expect((await statement(c, accountId)).totals).toMatchObject({ debtCents: PRICE - 4_000n, creditCents: 0n });
+    expect((await c.as((tx) => listPaymentReviews(tx, c.orgId))).excess).toMatchObject([{ reason: 'ADVANCE_SHORT' }]);
+  });
+});
+
+describe('reintentos con la misma Idempotency-Key', () => {
+  const extra = (c: Club, accountId: string, concept: string) =>
+    c.as((tx) => createCharge(tx, c.orgId, {
+      accountId, type: 'EXTRAORDINARY', concept, amountCents: PRICE, dueDate: date(`${year}-12-31`),
+    }, c.userId));
+
+  it('el idéntico devuelve el original; cambiar el cargo prioritario es un conflicto', T, async () => {
+    const c = await club();
+    const { accountId } = await member(c);
+    const [a, b] = [await extra(c, accountId, 'A'), await extra(c, accountId, 'B')];
+    const key = randomUUID();
+    const send = (chargeId?: string) => c.api.post(`/accounts/${accountId}/payments`, {
+      method: 'CASH', amountCents: Number(PRICE), externalReference: key, ...(chargeId ? { chargeId } : {}),
+    }).set('Idempotency-Key', key);
+    const first = await send(a.id);
+    expect(first.status, JSON.stringify(first.body)).toBe(201);
+    const again = await send(a.id);
+    expect(again.status).toBe(200);
+    expect(again.body).toEqual(first.body);
+    expect((await send(b.id)).status).toBe(409);
+    expect((await send()).status).toBe(409);
+    expect(await db.payment.count({ where: { accountId } })).toBe(1);
+  });
+
+  it('una clave anterior al pedido guardado no da por hecha una imputación', T, async () => {
+    const c = await club();
+    const { accountId } = await member(c);
+    const a = await extra(c, accountId, 'A');
+    const requestId = randomUUID();
+    await db.payment.create({
+      data: { organizationId: c.orgId, accountId, amountCents: PRICE, method: 'CASH', paidAt: new Date(), requestId },
+    });
+    const input = {
+      accountId, amountCents: PRICE, method: 'CASH' as const, paidAt: null, externalReference: null, notes: null, requestId,
+    };
+    await expect(c.as((tx) => recordManualPayment(tx, c.orgId, input, c.userId))).resolves.toMatchObject({ replayed: true });
+    await expect(c.as((tx) => recordManualPayment(tx, c.orgId, { ...input, chargeId: a.id }, c.userId)))
+      .rejects.toMatchObject({ status: 409 });
   });
 });
