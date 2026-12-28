@@ -8,6 +8,17 @@ const env = { MP_CLIENT_ID: '1', MP_CLIENT_SECRET: 's', MP_WEBHOOK_SECRET: 'w', 
 const reply = (status: number, body: unknown) => vi.fn(async () => new Response(JSON.stringify(body), { status }));
 
 describe('Mercado Pago', () => {
+  it('rechaza una firma con claves repetidas', () => {
+    const v1 = createHmac('sha256', 'w').update('id:55;request-id:r1;ts:170;').digest('hex');
+    for (const signature of [`ts=zzz,ts=170,v1=${v1}`, `ts=170,v1=${v1},v1=${v1}`, `ts=170, ts =170,v1=${v1}`]) {
+      const notice = readNotification('w', {
+        query: { 'data.id': '55' }, body: { type: 'payment', user_id: 7 },
+        header: (name) => ({ 'x-signature': signature, 'x-request-id': 'r1' })[name],
+      });
+      expect(notice.kind).toBe('forged');
+    }
+  });
+
   it('la entrega se identifica por lo firmado, no por el cuerpo', () => {
     const v1 = createHmac('sha256', 'w').update('id:55;request-id:r1;ts:170;').digest('hex');
     const key = (body: Record<string, unknown>) => {

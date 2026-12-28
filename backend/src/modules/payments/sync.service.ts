@@ -12,6 +12,7 @@ import { lockAccount, allocateOpenBalance, allocateToCharges } from '../finance/
 import { withAccessToken } from './access-token';
 import { UUID, type ApplyOutcome, providerReference } from './decisions';
 import { appMethodFor, isAppPayment } from './entry';
+import { pendingVersions } from './notice-lines';
 import { routeToOwnerClub } from './notices.service';
 import { requireOnline, providersOf, providerById, legacyProvider, legacyProviderId } from './providers';
 import { isClosedNotice, withRetiredToken } from './retired.service';
@@ -154,8 +155,10 @@ export async function receiveNotification(services: Services, slug: string, requ
       // La misma entrega repetida no cambia nada; una nueva vuelve a abrir la línea de ese pago.
       if (!fresh) return;
       await save();
+      const where = { organizationId, provider: provider.id, eventKey: line };
+      await tx.webhookEvent.updateMany({ where, data: { version: { increment: 1 } } });
       await tx.webhookEvent.updateMany({
-        where: { organizationId, provider: provider.id, eventKey: line, processedAt: { not: null } },
+        where: { ...where, processedAt: { not: null } },
         data: { processedAt: null, outcome: null, receivedAt: new Date() },
       });
     }, client);
@@ -190,6 +193,7 @@ export async function syncPayment(
     where: { organizationId, provider: provider.id }, select: { providerUserId: true },
   }), services.client))?.providerUserId;
   if (!expected) return 'not-connected';
+  const seen = await withTenant(organizationId, (tx) => pendingVersions(tx, organizationId, provider.id, resourceId), services.client);
   const get = async (token: string, context: ProviderContext) =>
     ({ payment: await provider.getPayment(token, resourceId, context), consulted: context.accountId });
   const found = await withAccessToken(online, organizationId, provider, get, expected)
@@ -211,6 +215,7 @@ export async function syncPayment(
       where: {
         organizationId, provider: provider.id, resourceId, processedAt: null,
         AND: [
+          { OR: seen.map(({ id, version }) => ({ id, version })) },
           { OR: [{ providerUserId: consulted }, { providerUserId: null }] },
           { OR: [{ outcome: null }, { outcome: { not: 'duplicate' } }] },
         ],

@@ -657,6 +657,8 @@ model WebhookEvent {
   receivedAt     DateTime  @default(now()) @map("received_at") @db.Timestamptz(6)
   processedAt    DateTime? @map("processed_at") @db.Timestamptz(6)
   outcome        String?
+  /// Sube con cada entrega del aviso: una consulta no cierra lo que llegó después de empezar.
+  version        Int       @default(0)
 
   /// Del cobro que no se pudo acreditar, cuando se sabe cuál es.
   intentId       String?   @map("intent_id") @db.Uuid

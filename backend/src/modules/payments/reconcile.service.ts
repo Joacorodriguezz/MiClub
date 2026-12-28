@@ -5,6 +5,7 @@ import { toJson } from '../audit/audit.service';
 import { withAccessToken } from './access-token';
 import { providerReference, discrepancyOf, unlistedCutoff } from './decisions';
 import { appMethodFor } from './entry';
+import { pendingVersions } from './notice-lines';
 import { routeToOwnerClub } from './notices.service';
 import { type OnlineServices, requireOnline, providerById } from './providers';
 import { purgeRetiredAccounts, withRetiredToken } from './retired.service';
@@ -57,6 +58,8 @@ async function reconcileProvider(
     ...(current ? [{ account: current.providerUserId, retired: false }] : []),
     ...retired.map((account) => ({ account, retired: true })),
   ];
+  // Antes de preguntar: un aviso que llegue mientras tanto queda pendiente.
+  const seenNotices = await withTenant(organizationId, (tx) => pendingVersions(tx, organizationId, provider.id), services.client);
   const failures: unknown[] = [];
   const found = new Map<string, { payment: ProviderPayment; account: string; retired: boolean }>();
   let listed = 0;
@@ -101,7 +104,10 @@ async function reconcileProvider(
       await withTenant(organizationId, (tx) => tx.webhookEvent.updateMany({
         where: {
           organizationId, provider: provider.id, resourceId: payment.id, processedAt: null, outcome: { in: ['not-found', 'provider-error'] },
-          OR: [{ providerUserId: account }, { providerUserId: null }],
+          AND: [
+            { OR: [{ providerUserId: account }, { providerUserId: null }] },
+            { OR: seenNotices.filter((n) => n.resourceId === payment.id).map(({ id, version }) => ({ id, version })) },
+          ],
         },
         data: { processedAt: new Date(), outcome },
       }), services.client);

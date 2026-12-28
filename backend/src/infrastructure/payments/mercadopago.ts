@@ -36,6 +36,17 @@ export function mapPayment(raw: Json): ProviderPayment {
   };
 }
 
+/** Las partes de `x-signature`. Null si alguna clave se repite: firma y entrega leerían distinto. */
+function signatureParts(signature: string): Map<string, string> | null {
+  const parts = new Map<string, string>();
+  for (const part of signature.split(',')) {
+    const [key = '', ...value] = part.split('=');
+    if (parts.has(key.trim())) return null;
+    parts.set(key.trim(), value.join('=').trim());
+  }
+  return parts;
+}
+
 /**
  * Firma de los avisos: HMAC-SHA256 de `id:<data.id>;request-id:<x-request-id>;ts:<ts>;`
  * con la clave secreta del webhook.
@@ -44,14 +55,9 @@ export function verifySignature(
   secret: string,
   { signature, requestId, resourceId }: { signature: string; requestId: string; resourceId: string },
 ): boolean {
-  const parts = new Map(
-    signature.split(',').map((part) => {
-      const [key = '', ...value] = part.split('=');
-      return [key.trim(), value.join('=').trim()] as const;
-    }),
-  );
-  const ts = parts.get('ts');
-  const v1 = parts.get('v1');
+  const parts = signatureParts(signature);
+  const ts = parts?.get('ts');
+  const v1 = parts?.get('v1');
   if (!ts || !v1) return false;
   const manifest = `id:${resourceId.toLowerCase()};${requestId ? `request-id:${requestId};` : ''}ts:${ts};`;
   return safeEqual(createHmac('sha256', secret).update(manifest).digest(), Buffer.from(v1, 'hex'));
@@ -71,7 +77,7 @@ export function readNotification(secret: string, { query, body, header }: Notifi
   return {
     kind: 'payment', topic, resourceId, accountId: String(body.user_id ?? ''),
     // Solo lo firmado distingue una entrega: `body.id` lo puede cambiar quien repita el aviso.
-    eventKey: `${requestId}:${/(?:^|,)\s*ts=([^,]*)/.exec(signature)?.[1]?.trim()}:${resourceId.toLowerCase()}`.slice(0, 200),
+    eventKey: `${requestId}:${signatureParts(signature)?.get('ts')}:${resourceId.toLowerCase()}`.slice(0, 200),
   };
 }
 
