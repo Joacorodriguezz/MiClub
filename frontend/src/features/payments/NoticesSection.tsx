@@ -10,6 +10,7 @@ import { moment, plural } from '../../shared/utils/format';
 import { useClub, useClubQuery } from '../auth/AuthContext';
 import { byReason, canRefund, whatHappened } from './notices';
 import { RefundForm } from './RefundForm';
+import './notices.css';
 
 /** Qué se cierra: un aviso, los de un motivo o todos los de la cuenta. */
 interface Closing { account: NoticeAccount; notice?: PaymentNotice; reason?: NoticeReason; count: number }

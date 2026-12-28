@@ -864,8 +864,18 @@ test.describe('club grande', () => {
     await page.setViewportSize({ width: 360, height: 740 });
     await login(page, 'dueno.gransur@demo.miclub.test');
     await expect(page.getByRole('heading', { name: 'Pendientes' })).toBeVisible();
+    // El link más largo de Cuotas: el mes ya emitido al que le faltan muchas.
+    let periodId = (_id: string) => {};
+    const period = new Promise<string>((resolve) => { periodId = resolve; });
+    await page.route('**/billing-periods', async (route) => {
+      const response = await route.fetch();
+      periodId(((await response.json()) as { billingPeriods: { id: string }[] }).billingPeriods[0]!.id);
+      await route.fulfill({ response });
+    });
+    await page.route('**/billing-periods/incomplete', async (route) => route.fulfill({ json: { incomplete: [{ id: await period, missingCount: 88 }] } }));
     for (const path of ['/', '/deudores', '/cuentas', '/cuotas', '/transferencias', '/disciplinas', '/club/cobro', '/club/actividad']) {
       await open(page, path);
+      if (path === '/cuotas') await expect(page.getByRole('button', { name: /^Emitir las 88 que faltan/ })).toBeVisible();
       expect(await cut(page), path).toEqual([]);
       await expectNoHorizontalScroll(page);
       await expect(page.getByRole('navigation', { name: 'Principal' }).getByRole('link', { name: 'Más' })).toBeInViewport({ ratio: 1 });

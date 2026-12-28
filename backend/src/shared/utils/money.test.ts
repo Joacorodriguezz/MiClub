@@ -7,8 +7,9 @@ describe('montos en centavos', () => {
   });
 
   it('rechaza decimales, negativos, cero y texto', () => {
-    for (const value of [15.5, -100, 0, '1500', Number.MAX_SAFE_INTEGER + 1]) {
-      expect(() => parseAmountCents(value)).toThrow(/centavos/);
+    for (const value of [-100, 0]) expect(() => parseAmountCents(value)).toThrow('Importe: tiene que ser mayor que cero');
+    for (const value of [15.5, '1500', Number.MAX_SAFE_INTEGER + 1]) {
+      expect(() => parseAmountCents(value)).toThrow('Importe: no es válido');
     }
   });
 

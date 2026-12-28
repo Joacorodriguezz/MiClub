@@ -36,6 +36,7 @@ import { StatusPage } from '../pages/StatusPage';
 import { TeamPage } from '../pages/TeamPage';
 import { TransfersPage } from '../pages/TransfersPage';
 import './admin.css';
+import './large-text.css';
 
 export default function AdminApp() {
   return (

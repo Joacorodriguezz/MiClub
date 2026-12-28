@@ -24,7 +24,7 @@ describe('errores de validación', () => {
 
   it('un campo sin nombre en castellano y los mensajes de fábrica de Zod no se filtran', () => {
     const schema = z.object({ internalThing: z.number().int().min(3).max(9), kind: z.enum(['A', 'B']).optional() });
-    expect(message(schema, { internalThing: 'x' })).toBe('Dato inválido: no es válido');
+    expect(message(schema, { internalThing: 'x' })).toBe('Hay un dato que no es válido');
     expect(message(schema, { internalThing: 1 })).toBe('Dato inválido: tiene que ser al menos 3');
     expect(message(schema, { internalThing: 10 })).toBe('Dato inválido: tiene que ser como máximo 9');
     expect(message(schema, { internalThing: 4, kind: 'C' })).toBe('Dato inválido: elegí una de las opciones');
