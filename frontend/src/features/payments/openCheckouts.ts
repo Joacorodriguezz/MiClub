@@ -8,14 +8,13 @@ export function openCheckoutsIn(error: unknown): number | null {
 }
 
 /**
- * Lo que el dueño tiene que saber de una conexión, o null. Puede haber avisos en espera sin que falte reconectar: son de la
- * cuenta que el club usaba antes.
+ * Lo que hay que saber de una conexión, o null. Puede haber avisos para revisar sin que falte reconectar: de una cuenta
+ * anterior, de un pago repetido o de uno que no se pudo consultar.
  */
 export function connectionNotice(m: Pick<CollectionMethod, 'name' | 'reconnectRequired' | 'pendingNotices'>): string | null {
   if (m.reconnectRequired) return lostConnection(m);
   if (m.pendingNotices === 0) return null;
-  const one = m.pendingNotices === 1;
-  return `Hay ${one ? '1 aviso' : `${m.pendingNotices} avisos`} de pago de la cuenta de ${m.name} que usabas antes. Para ${one ? 'acreditarlo' : 'acreditarlos'}, volvé a conectarla.`;
+  return `Hay ${m.pendingNotices === 1 ? '1 aviso' : `${m.pendingNotices} avisos`} de pago de ${m.name} para revisar.`;
 }
 
 /** «Mercado Pago perdió la conexión. Volvé a conectarlo. Hay 3 avisos de pago en espera.» */

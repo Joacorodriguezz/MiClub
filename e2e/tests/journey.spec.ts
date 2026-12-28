@@ -27,6 +27,8 @@ const PAY = 'Pagar con Pago simulado';
 /** «$ 12.345» → 12345. */
 const pesosOf = (text: string | null) => Number((text ?? '').replace(/[^\d,-]/g, '').replace(',', '.'));
 
+const compose = (args: string[], input?: string) => execFileSync('docker', ['compose', 'exec', '-T', ...args], { cwd: join(__dirname, '..', '..'), input, stdio: ['pipe', 'pipe', 'inherit'] });
+
 async function login(page: Page, email: string, password = PASSWORD) {
   await page.goto('/ingresar');
   await page.getByLabel('Email').fill(email);
@@ -538,6 +540,69 @@ test('si el medio de cobro perdió la conexión, el dueño lo ve en Inicio y en 
   await expectNoHorizontalScroll(page);
 });
 
+test('los avisos de pago sin procesar: el dueño registra una devolución, cierra uno y después los de una cuenta', async ({ page }) => {
+  // Un pago cargado que el proveedor informó dos veces, y tres avisos de una cuenta que el club ya no usa.
+  compose(['db', 'psql', '-q', '-U', 'postgres', '-d', 'miclub', '-v', 'ON_ERROR_STOP=1'], `
+    WITH club AS (SELECT id FROM organizations WHERE name = 'Club Atlético Los Alerces'),
+    family AS (SELECT a.organization_id, a.id FROM accounts a JOIN club ON club.id = a.organization_id ORDER BY a.name LIMIT 1),
+    paid AS (
+      INSERT INTO payments (organization_id, account_id, amount_cents, method, provider, paid_at, external_reference)
+      SELECT organization_id, id, 123400, 'ONLINE', 'simulated', now(), 'sim:repetido-e2e' FROM family RETURNING organization_id
+    )
+    INSERT INTO webhook_events (organization_id, provider, event_key, topic, resource_id, provider_user_id, outcome, payment_status)
+    SELECT organization_id, 'simulated', 'e2e:' || resource, 'payment', resource, account, outcome, status FROM paid, (VALUES
+      ('repetido-e2e', 'cuenta-vieja', 'duplicate', 'APPROVED'), ('1001', 'cuenta-vieja', NULL, NULL),
+      ('1002', 'cuenta-vieja', 'not-found', NULL), ('1003', 'cuenta-vieja', 'not-found', NULL)) AS e(resource, account, outcome, status);
+    INSERT INTO payment_retired_accounts (organization_id, provider, provider_user_id, access_token_enc, keep_until)
+    SELECT id, 'simulated', 'cuenta-anterior', 'sin-uso', now() + interval '3 days' FROM organizations WHERE name = 'Club Atlético Los Alerces';`);
+  await page.setViewportSize({ width: 360, height: 740 });
+  await login(page, OWNER);
+  await page.getByRole('link', { name: 'Hay 4 avisos de pago de Pago simulado para revisar.' }).click();
+  const section = page.getByRole('region', { name: 'Avisos sin procesar' });
+  await expect(section).toContainText('No se sabe si fue un pago o una devolución');
+  await expectNoHorizontalScroll(page);
+
+  const dialog = page.getByRole('dialog');
+  // Cerrar uno que coincide con un pago de una familia avisa y pide confirmar.
+  const repeated = section.getByRole('row').filter({ hasText: 'repetido-e2e' });
+  await repeated.getByRole('button', { name: 'Cerrar aviso' }).click();
+  await dialog.getByLabel('Por qué lo cerrás').fill('Lo dejo para después');
+  await dialog.getByRole('button', { name: 'Cerrar aviso' }).click();
+  await expect(dialog.getByRole('alert')).toContainText('Un aviso coincide con un cobro de una familia');
+  await expect(dialog.getByRole('button', { name: 'Cerrar igual' })).toBeVisible();
+  await dialog.getByRole('button', { name: 'Cerrar', exact: true }).click();
+  await expect(repeated).toHaveCount(1);
+
+  await repeated.getByRole('button', { name: 'Registrar devolución' }).click();
+  await expect(dialog).toContainText('MiClub no mueve la plata');
+  await dialog.getByLabel('Por qué se devuelve').fill('Pagó dos veces');
+  await dialog.getByRole('button', { name: /^Registrar devolución de \$\s1\.234$/ }).click();
+  await expect(section).toContainText(/Se registró la devolución de \$\s1\.234/);
+  await expect(section.getByRole('row').filter({ hasText: 'repetido-e2e' })).toHaveCount(0);
+
+  await section.getByRole('row').filter({ hasText: '1002' }).getByRole('button', { name: 'Cerrar aviso' }).click();
+  await dialog.getByLabel('Por qué lo cerrás').fill('Era una prueba');
+  await dialog.getByRole('button', { name: 'Cerrar aviso' }).click();
+  await expect(section).toContainText('Se cerró el aviso.');
+  await expect(section).toContainText('1003');
+
+  // Cerrar los de la cuenta incluye los que no existen, y lo dice antes.
+  await section.getByRole('button', { name: 'Cerrar todos los de esta cuenta' }).click();
+  await expect(dialog).toContainText('Se cierran todos los avisos de Pago simulado, cuenta cuenta-vieja: de una cuenta sin conexión (1), no aparecen (1)');
+  await dialog.getByLabel('Por qué los cerrás').fill('Ya no usamos esa cuenta');
+  await dialog.getByRole('button', { name: 'Cerrar 2 avisos' }).click();
+  await expect(section).toContainText('No queda ninguno.');
+
+  const previous = page.getByRole('listitem').filter({ hasText: 'cuenta-anterior' });
+  await expect(previous).toContainText('Sin cobros abiertos');
+  await previous.getByRole('button', { name: /^Quitar/ }).click();
+  await expect(previous).toHaveCount(0);
+  await page.goto('/club/actividad');
+  await expect(page.getByText('Quitó una cuenta de cobro anterior')).toBeVisible();
+  await expect(page.getByText('Registró la devolución de un pago hecho por la app')).toBeVisible();
+  await expect(page.getByText('Cerró avisos de pago').first()).toBeVisible();
+});
+
 test('un cobro vencido no se puede aprobar: ofrece empezar el pago de nuevo', async ({ page }) => {
   await login(page, FAMILY);
   await page.getByRole('link', { name: 'Pagar' }).click();
@@ -849,8 +914,6 @@ test.describe('club grande', () => {
     await expectNoHorizontalScroll(page);
   });
 });
-
-const compose = (args: string[], input?: string) => execFileSync('docker', ['compose', 'exec', '-T', ...args], { cwd: join(__dirname, '..', '..'), input, stdio: ['pipe', 'pipe', 'inherit'] });
 
 test('el aviso de la demo aparece solo si el servidor lo dice, y no tapa el menú ni los diálogos', async ({ page }) => {
   // Todo el recorrido sale de una sola IP y sin pausas: acá ya está cerca del tope de pedidos del ingreso.

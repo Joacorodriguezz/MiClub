@@ -147,13 +147,23 @@ export interface CollectionMethod {
   id: string; name: string; status: 'NOT_CONNECTED' | 'CONNECTED' | 'REVOKED'; active: boolean; ready: boolean; connectedAt: string | null;
   /** Cobros empezados que todavía se pueden pagar. */ openCheckouts: number;
   /** El medio rechazó el acceso: hay que volver a conectarlo. */ reconnectRequired: boolean;
-  /** Avisos de pago guardados hasta reconectar. */ pendingNotices: number;
+  /** Avisos de pago que tiene que mirar el dueño. */ pendingNotices: number;
+  /** Cuentas que el club dejó de usar y se conservan mientras tengan cobros abiertos. */
+  retainedAccounts: { providerAccountId: string; retiredAt: string; keepUntil: string; openCheckouts: number }[];
   capabilities: { notifications: boolean; reconciliation: boolean };
   lastReconciliation: {
     at: string; checkedCount: number; createdCount: number;
     discrepancies: { reference: string; amountCents: number; detail: string }[];
   } | null;
 }
+export type NoticeReason = 'account-unavailable' | 'not-found' | 'provider-error' | 'duplicate';
+export interface PaymentNotice {
+  id: string; /** Número del pago en el medio de cobro. */ resourceId: string; topic: string; receivedAt: string; reason: NoticeReason;
+  /** Null: no se sabe si fue un pago o una devolución. */ paymentStatus: 'APPROVED' | 'REVERSED' | 'PARTIAL_REFUND' | null; refundedCents: number | null;
+  /** Con qué pago cargado, o cobro iniciado (`paymentId` null), coincide. */
+  match: { family: { id: string; name: string }; amountCents: number; paymentId: string | null; reversed: boolean } | null;
+}
+export interface NoticeAccount { provider: string; providerName: string; providerAccountId: string | null; count: number; notices: PaymentNotice[] }
 export interface PublicStatement {
   organizationName: string; organizationColor: string | null; organizationSecondaryColor: string | null; accountName: string; paymentMethod: ActiveMethod; debtCents: number;
   transfer: TransferDetails | null;

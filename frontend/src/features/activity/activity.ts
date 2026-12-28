@@ -29,6 +29,8 @@ const PHRASES: Record<string, string> = {
   'membership_permissions.update': 'Cambió los permisos de alguien del equipo',
   'organization.update': 'Cambió los datos del club',
   'payment.provider-payment': 'Entró un pago por la app', 'payment.provider-reversal': 'Se devolvió un pago hecho por la app',
+  'payment.refund-recorded': 'Registró la devolución de un pago hecho por la app', 'payment_notices.dismiss': 'Cerró avisos de pago',
+  'payment_integration.remove-retained': 'Quitó una cuenta de cobro anterior',
   'payment_integration.connect': 'Conectó un medio de cobro', 'payment_integration.disconnect': 'Desconectó un medio de cobro',
   'payment_integration.activate': 'Cambió el medio de cobro en uso',
   'payment_integration.revoked': 'Se cortó la conexión con un medio de cobro',

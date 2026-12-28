@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useClub, useClubQuery } from '../features/auth/AuthContext';
 import { TransferData } from '../features/payments/OfflineWays';
+import { NoticesSection } from '../features/payments/NoticesSection';
 import { connectionNotice } from '../features/payments/openCheckouts';
 import { useOpenCheckouts } from '../features/payments/useOpenCheckouts';
 import { useAccess } from '../features/permissions/AccessContext';
@@ -9,7 +10,7 @@ import { PageHeader } from '../shared/components/layout';
 import { Field, Loaded, Money, Notice, Section, Table } from '../shared/components/ui';
 import { useAction } from '../shared/hooks/useQuery';
 import type { CollectionMethod, TransferDetails } from '../shared/types/api';
-import { moment, plural } from '../shared/utils/format';
+import { moment, plural, shortDay } from '../shared/utils/format';
 
 /** Cómo le pagan al club: el medio de cobro de la app y los datos para transferir por fuera. */
 export function CollectionPage() {
@@ -61,7 +62,8 @@ function Methods({ owner }: { owner: boolean }) {
           return (
             <>
               {methods.map((m) => {
-                const text = connectionNotice(m);
+                // Al dueño los avisos se le muestran abajo, uno por uno.
+                const text = owner && !m.reconnectRequired ? null : connectionNotice(m);
                 return text && <Notice key={m.id}>{text}{!owner && ' Lo hace el dueño del club.'}</Notice>;
               })}
               <p>{current ? `Los socios pagan con ${current.name}. La plata va directo a la cuenta del club.` : `Los socios no pueden pagar desde la app. ${owner ? 'Conectá una cuenta del club: la plata va directo ahí.' : 'La cuenta la conecta el dueño del club.'}`}</p>
@@ -82,6 +84,7 @@ function Methods({ owner }: { owner: boolean }) {
                   </li>
                 ))}
               </ul>
+              <Retained methods={methods} owner={owner} reload={query.reload} />
               {owner && methods.length > 1 && <p className="muted">Se usa uno por vez. Al conectar otro, ese pasa a ser el que ven los socios y el anterior queda conectado, para que se acrediten los pagos en camino.</p>}
               <Notice>{error}</Notice>
               {connecting.dialog}{disconnecting.dialog}
@@ -94,11 +97,40 @@ function Methods({ owner }: { owner: boolean }) {
               )}
               {checking && <Notice kind="ok">Estamos comparando los pagos de los últimos tres días.</Notice>}
               {methods.map((m) => m.lastReconciliation && <LastCheck key={m.id} name={m.name} last={m.lastReconciliation} />)}
+              {owner && <NoticesSection changed={query.reload} />}
             </>
           );
         }}
       </Loaded>
     </Section>
+  );
+}
+
+/** Cuentas que el club cambió por otra y todavía tienen cobros en camino. */
+function Retained({ methods, owner, reload }: { methods: CollectionMethod[]; owner: boolean; reload: () => void }) {
+  const { api } = useClub();
+  const { run, busy, error } = useAction();
+  const removing = useOpenCheckouts({ title: 'Hay cobros abiertos', action: 'Quitar igual' });
+  const accounts = methods.flatMap((m) => m.retainedAccounts.map((a) => ({ ...a, method: m })));
+  if (accounts.length === 0) return null;
+  return (
+    <>
+      <h3>Cuentas anteriores</h3>
+      <p>Las guardamos para que se carguen los pagos que quedaron en camino. Después de la fecha se quitan solas.</p>
+      <ul className="methods rows">
+        {accounts.map(({ method: m, ...a }) => (
+          <li key={`${m.id} ${a.providerAccountId}`}>
+            <span><b>{m.name}, cuenta {a.providerAccountId}</b><small>{a.openCheckouts === 0 ? 'Sin cobros abiertos' : plural(a.openCheckouts, 'cobro abierto', 'cobros abiertos')}. Se usó hasta el {shortDay(a.retiredAt)} y se guarda hasta el {shortDay(a.keepUntil)}.</small></span>
+            {owner && <button type="button" className="link" disabled={busy} aria-label={`Quitar la cuenta ${a.providerAccountId} de ${m.name}`} onClick={() => void run(async () => {
+              await removing.guard((q) => api(`/payment-methods/${m.id}/retained-accounts/${encodeURIComponent(a.providerAccountId)}${q}`, { method: 'DELETE' }));
+              reload();
+            })}>Quitar</button>}
+          </li>
+        ))}
+      </ul>
+      <Notice>{error}</Notice>
+      {removing.dialog}
+    </>
   );
 }
 

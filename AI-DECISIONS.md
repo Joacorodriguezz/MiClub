@@ -1421,6 +1421,12 @@ familia y, en el celular, la lista «Qué debe». El color del club queda en el 
 - **Letra al 200 %:** nada se corta a 360 y 390 px.
 - **Aviso de la demo:** va en el flujo, pegado arriba, y publica su alto en `--franja`. Con alto fijo y en un solo renglón se cortaba al agrandar la letra.
 
+**Ampliación (avisos de cobro y cuentas anteriores)**
+- **Decidido:** los avisos van en «Medio de cobro», por cuenta y por motivo, con qué pasó y qué hacer. Por defecto se cierra uno; cerrar todos los de una cuenta es una acción aparte que enumera lo que incluye.
+- **Decidido:** sin dato del medio de cobro se dice que no se sabe si fue un pago o una devolución. Una devolución parcial no ofrece «Registrar devolución», porque la registraría entera.
+- **Descartado:** ofrecer «No recibir más avisos» con la cuenta todavía conectada: la API la ignora en ese caso.
+- **Validación:** el e2e registra una devolución, prueba el freno por coincidencia, cierra un aviso y después los de la cuenta, y quita una cuenta anterior. Los avisos se cargan en la base: el pago simulado no los genera.
+
 ---
 
 ## AID-047 · Pendientes de seguridad de la base: rol dueño, pools, presupuesto de IA y emisión

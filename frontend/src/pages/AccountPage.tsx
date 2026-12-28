@@ -7,6 +7,7 @@ import { People } from '../features/accounts/People';
 import { NoticeFlow } from '../features/debtors/NoticeFlow';
 import { movements, type Libreta } from '../features/libreta/libreta';
 import { OwedList, YearTable } from '../features/libreta/LibretaView';
+import { RefundForm } from '../features/payments/RefundForm';
 import { useAccess } from '../features/permissions/AccessContext';
 import { Dialog } from '../shared/components/Dialog';
 import { Back, Done, useTitle } from '../shared/components/layout';
@@ -228,16 +229,19 @@ function ChargeDetail({ charge: c, saved }: { charge: Statement['charges'][numbe
 }
 
 function PaymentDetail({ accountId, payment: p, saved }: { accountId: string; payment: Statement['payments'][number]; saved: Saved }) {
-  const { can } = useAccess();
+  const { can, role } = useAccess();
   const [reversing, setReversing] = useState(false);
+  /** Un pago de la app no se anula: se devuelve desde el medio de cobro y acá se registra. */
+  const [refunding, setRefunding] = useState(false);
   const left = p.amountCents - p.appliedCents;
   return (
     <>
       <p><Money cents={p.amountCents} big /></p>
       <p>{paidThrough(p)}, {moment(p.paidAt)}.{p.externalReference && ` Comprobante ${p.externalReference}.`}{!p.reversal && left > 0 && ` ${pesos(left)} quedaron para las próximas cuotas.`}</p>
       {p.reversal && <Notice kind="info">Se revirtió: {p.reversal.reason}</Notice>}
-      {reversing ? <ReversalForm accountId={accountId} payment={p} saved={saved} /> : (
+      {reversing ? <ReversalForm accountId={accountId} payment={p} saved={saved} /> : refunding && p.providerName ? <RefundForm accountId={accountId} payment={p} providerName={p.providerName} saved={saved} /> : (
         <div className="dialog-actions">
+          {!p.reversal && p.provider !== null && role === 'OWNER' && <button type="button" className="secondary" onClick={() => setRefunding(true)}>Registrar devolución</button>}
           {!p.reversal && p.provider === null && can('payments.void') && <button type="button" className="secondary" onClick={() => setReversing(true)}>Revertir</button>}
           <Link className="button" to={`/pagos/${p.id}/constancia`}>Ver recibo</Link>
         </div>
