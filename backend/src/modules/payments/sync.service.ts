@@ -129,27 +129,50 @@ export async function receiveNotification(services: Services, slug: string, requ
   const { eventKey, topic, resourceId, accountId } = notice;
   const rows = await client.$queryRaw<{ id: string }[]>`
     SELECT id FROM app_organizations_by_provider_account(${provider.id}, ${accountId}) AS id`;
+  // Una línea por cuenta y pago; `eventKey` solo distingue una entrega de otra.
+  const line = `${accountId}:${resourceId}`.slice(0, 200);
   // Un aviso de una cuenta que no está conectada ni tiene cobros recientes se acepta y se ignora.
   for (const { id: organizationId } of rows) {
     await withTenant(organizationId, async (tx) => {
       // De una cuenta cerrada y sin coincidencia: queda el registro, pero no suma pendientes.
       const ignored = await isClosedNotice(tx, organizationId, provider, accountId, resourceId);
-      await tx.webhookEvent.createMany({
+      const save = () => tx.webhookEvent.createMany({
         data: [{
-          organizationId, provider: provider.id, eventKey, topic, resourceId, providerUserId: accountId,
+          organizationId, provider: provider.id, eventKey: line, topic, resourceId, providerUserId: accountId,
           ...(ignored ? { processedAt: new Date(), outcome: 'ignored' } : {}),
         }],
         skipDuplicates: true,
       });
-      if (ignored) return;
-      await enqueue(tx, organizationId, {
+      if (ignored) {
+        await save();
+        return;
+      }
+      const fresh = await enqueue(tx, organizationId, {
         type: 'payments.sync', payload: { resourceId, provider: provider.id, account: accountId },
-        dedupeKey: `payment:${provider.id}:${eventKey}`,
+        dedupeKey: `payment:${provider.id}:${accountId}:${eventKey}`,
+      });
+      // La misma entrega repetida no cambia nada; una nueva vuelve a abrir la línea de ese pago.
+      if (!fresh) return;
+      await save();
+      await tx.webhookEvent.updateMany({
+        where: { organizationId, provider: provider.id, eventKey: line, processedAt: { not: null } },
+        data: { processedAt: null, outcome: null, receivedAt: new Date() },
       });
     }, client);
   }
   if (rows.length > 0) services.wakeWorker();
 }
+
+/** El trabajo agotó los reintentos con un error: el aviso queda a la vista del dueño. */
+export const flagUnsynced = (
+  services: Services, organizationId: string, resourceId: string, providerId = legacyProviderId(services), account?: string,
+) => withTenant(organizationId, (tx) => tx.webhookEvent.updateMany({
+  where: {
+    organizationId, provider: providerId, resourceId, processedAt: null, outcome: null,
+    ...(account ? { OR: [{ providerUserId: account }, { providerUserId: null }] } : {}),
+  },
+  data: { outcome: 'provider-error' },
+}), services.client);
 
 /**
  * Trabajo `payments.sync`: el aviso solo dice "mirá este pago"; la verdad la da la API, consultada

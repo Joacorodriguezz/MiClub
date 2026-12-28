@@ -63,6 +63,7 @@ const wallet: PaymentProvider = {
   },
   getPayment: async (_token, id, { accountId }) => {
     consultedBy.push([id, accountId]);
+    if (broken.has(accountId)) throw new ProviderError('caída');
     if (revoked.has(accountId)) throw new ProviderAuthError('revocado');
     return of(accountId).get(id) ?? null;
   },
@@ -861,3 +862,64 @@ describe('quitar las credenciales de una cuenta anterior', () => {
     expect(await reasons(c)).toMatchObject([{ resourceId: id, reason: 'account-unavailable' }]);
   });
 });
+
+describe('el proveedor falla hasta el último intento', () => {
+  it('el aviso queda a la vista con la cuenta conectada y la conciliación lo cierra', async () => {
+    const a = unique('a');
+    const c = await club(a);
+    const intent = await c.checkout();
+    const id = unique('p');
+    pay(a, id, intent);
+    broken.add(a);
+    await notify(a, id);
+    for (let i = 0; i < 3; i += 1) await retry(c.id);
+    expect(await reasons(c)).toEqual([]);
+    await retry(c.id);
+    expect(await db.job.count({ where: { organizationId: c.id, type: 'payments.sync', status: 'FAILED' } })).toBe(1);
+    expect(await reasons(c)).toMatchObject([{ resourceId: id, reason: 'provider-error' }]);
+    broken.delete(a);
+    await reconcile(services, c.id);
+    expect(await reasons(c)).toEqual([]);
+    expect(await c.debt()).toBe(0);
+  });
+});
+
+describe('cerrar solo algunos avisos', () => {
+  it('uno puntual o los de un motivo; sin filtro, todos como antes', async () => {
+    const [a, b] = [unique('a'), unique('b')];
+    const c = await club(a);
+    await c.connect(b);
+    await db.webhookEvent.createMany({
+      data: [null, null, 'not-found', 'not-found'].map((outcome) => {
+        const id = unique('n');
+        return { organizationId: c.id, provider: 'test_wallet', eventKey: id, topic: 'order', resourceId: id, providerUserId: a, outcome };
+      }),
+    });
+    const dismiss = (extra: object, status = 200) => ok(c.api.post('/payment-methods/notices/dismiss', {
+      provider: 'test_wallet', providerAccountId: a, reason: 'Revisado', ...extra,
+    }), status);
+    const [first] = (await reasons(c) as unknown as { id: string; reason: string }[]).filter((n) => n.reason === 'account-unavailable');
+    await dismiss({ noticeId: first!.id, stopNotices: true }, 400);
+    expect(await dismiss({ noticeId: first!.id })).toEqual({ dismissed: 1 });
+    expect(await dismiss({ onlyReason: 'not-found' })).toEqual({ dismissed: 2 });
+    expect(await reasons(c)).toMatchObject([{ reason: 'account-unavailable' }]);
+    expect(await dismiss({})).toEqual({ dismissed: 1 });
+  });
+});
+
+describe('una línea por pago', () => {
+  it('repetir la entrega no hace nada y una nueva reabre la misma línea', async () => {
+    const a = unique('a');
+    const c = await club(a);
+    const id = unique('p');
+    pay(a, id, await c.checkout());
+    await notify(a, id);
+    await notify(a, id);
+    expect(await eventsOf(c.id)).toMatchObject([{ outcome: 'recorded' }]);
+    of(a).get(id)!.status = 'REVERSED';
+    await notify(a, id, 'REFUNDED');
+    expect(await eventsOf(c.id)).toMatchObject([{ outcome: 'reversed' }]);
+    expect(await c.debt()).toBeGreaterThan(0);
+  });
+});
+

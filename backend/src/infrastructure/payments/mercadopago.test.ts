@@ -1,6 +1,6 @@
 import { createHmac } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
-import { createMercadoPago, mapPayment, verifySignature } from './mercadopago';
+import { createMercadoPago, mapPayment, readNotification, verifySignature } from './mercadopago';
 import { ProviderAuthError, ProviderError } from './provider';
 
 const ctx = { organizationId: 'o', accountId: '1' };
@@ -8,6 +8,19 @@ const env = { MP_CLIENT_ID: '1', MP_CLIENT_SECRET: 's', MP_WEBHOOK_SECRET: 'w', 
 const reply = (status: number, body: unknown) => vi.fn(async () => new Response(JSON.stringify(body), { status }));
 
 describe('Mercado Pago', () => {
+  it('la entrega se identifica por lo firmado, no por el cuerpo', () => {
+    const v1 = createHmac('sha256', 'w').update('id:55;request-id:r1;ts:170;').digest('hex');
+    const key = (body: Record<string, unknown>) => {
+      const notice = readNotification('w', {
+        query: { 'data.id': '55' }, body: { type: 'payment', user_id: 7, ...body },
+        header: (name) => ({ 'x-signature': `ts=170,v1=${v1}`, 'x-request-id': 'r1' })[name],
+      });
+      return notice.kind === 'payment' ? notice.eventKey : notice.kind;
+    };
+    expect(key({ id: 1, action: 'payment.created' })).toBe('r1:170:55');
+    expect(key({ id: 2, action: 'otra' })).toBe('r1:170:55');
+  });
+
   it('sin credenciales queda desactivado', () => {
     expect(createMercadoPago({}, 'https://f.test')).toBeNull();
   });

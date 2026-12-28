@@ -62,15 +62,16 @@ export function readNotification(secret: string, { query, body, header }: Notifi
   const data = (typeof body.data === 'object' && body.data !== null ? body.data : {}) as Json;
   const resourceId = String(query['data.id'] ?? data.id ?? '');
   if (!/^[\w-]{1,64}$/.test(resourceId)) return { kind: 'invalid' };
-  const valid = verifySignature(secret, {
-    signature: header('x-signature') ?? '', requestId: header('x-request-id') ?? '', resourceId,
-  });
+  const signature = header('x-signature') ?? '';
+  const requestId = header('x-request-id') ?? '';
+  const valid = verifySignature(secret, { signature, requestId, resourceId });
   if (!valid) return { kind: 'forged' };
   const topic = String(body.type ?? query.type ?? '').slice(0, 50);
   if (topic !== 'payment') return { kind: 'ignored' };
   return {
     kind: 'payment', topic, resourceId, accountId: String(body.user_id ?? ''),
-    eventKey: `${String(body.id ?? '')}:${String(body.action ?? '')}:${resourceId}`.slice(0, 200),
+    // Solo lo firmado distingue una entrega: `body.id` lo puede cambiar quien repita el aviso.
+    eventKey: `${requestId}:${/(?:^|,)\s*ts=([^,]*)/.exec(signature)?.[1]?.trim()}:${resourceId.toLowerCase()}`.slice(0, 200),
   };
 }
 

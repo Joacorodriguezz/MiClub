@@ -96,11 +96,11 @@ async function reconcileProvider(
       const foreign = await routeToOwnerClub(services, organizationId, provider, account, payment);
       if (foreign || fromRetired) continue;
     }
-    // Un aviso que se había quedado sin encontrar este pago ya está resuelto.
+    // Un aviso que se había quedado sin poder consultar este pago ya está resuelto.
     if (outcome !== 'unknown-reference') {
       await withTenant(organizationId, (tx) => tx.webhookEvent.updateMany({
         where: {
-          organizationId, provider: provider.id, resourceId: payment.id, processedAt: null, outcome: 'not-found',
+          organizationId, provider: provider.id, resourceId: payment.id, processedAt: null, outcome: { in: ['not-found', 'provider-error'] },
           OR: [{ providerUserId: account }, { providerUserId: null }],
         },
         data: { processedAt: new Date(), outcome },
