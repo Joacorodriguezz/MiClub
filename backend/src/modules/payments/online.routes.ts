@@ -15,7 +15,7 @@ import { activateMethod, activeMethod, connectAccount, connectionAlerts, connect
 import { legacyProviderId, providersOf, requireOnline } from './providers';
 import { paymentLinks, publicStatement, startCheckout } from './checkout.service';
 import { receiveNotification } from './sync.service';
-import { dismissNotices, listNotices } from './notices.service';
+import { dismissNotices, listNotices, NOTICE_REASONS } from './notices.service';
 import { recordAppRefund } from './payments.service';
 import { resolveSimulatedCheckout, simulatedCheckout } from './simulated.service';
 
@@ -27,6 +27,7 @@ const collection = z.object({ accountIds: z.array(uuid).min(1).max(500).optional
 
 const dismissal = z.object({
   provider: text(32), providerAccountId: text(200).nullable(), reason: text(500), stopNotices: z.boolean().default(false),
+  noticeId: uuid.optional(), onlyReason: z.enum(NOTICE_REASONS).optional(),
 });
 const refund = z.object({ reason: text(1000) });
 
