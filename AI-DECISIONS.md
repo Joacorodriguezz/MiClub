@@ -7,6 +7,73 @@ Requerido por la sección 3 del TPI (UTN FRLP — Desarrollo de Software Cloud, 
 > Ese documento describe la IA **dentro del producto**. Este audita la IA usada **para
 > construirlo**. El TPI exige las dos cosas.
 
+## Índice
+
+Ordenado por número. Las entradas del cuerpo no están todas en orden porque llegaron desde ramas distintas; para
+encontrar una, buscar `AID-NNN`. «Registrada» significa que la sección de validación está completa en la entrada.
+Lo que falta no se completa después por deducción: nadie puede reconstruir una revisión que no quedó registrada.
+
+| AID | Tema | Validación humana |
+|---|---|---|
+| 001 | Documentación del dominio y modelo de datos | Registrada |
+| 002 | Decisión de arquitectura de pagos (D1) | Registrada |
+| 003 | Verificación de un requisito del enunciado | Registrada |
+| 004 | Selección del stack (D6) | Registrada |
+| 005 | Diseño de la capa de IA del producto | Registrada |
+| 006 | Revisión del stack (D6) y estructura inicial del proyecto | **Pendiente de completar por el equipo** (parcial: falta completar «Corregido») |
+| 007 | Documento cloud del checkpoint 01 | **Pendiente de completar por el equipo**. Responsable no registrado. |
+| 008 | Decisiones de despliegue CP1 (regiones, planes, presupuesto) | **Pendiente de completar por el equipo** |
+| 009 | Backend base operativo (Express, health, Prisma, test) | Registrada |
+| 010 | Schema multi-tenant, RLS, test de aislamiento y CI | **Pendiente de completar por el equipo** (parcial: hay correcciones de la revisión; faltan puntos a validar) |
+| 011 | Aprovisionamiento de Supabase y Render, y rotación de credenciales | **Pendiente de completar por el equipo** |
+| 012 | GET /ready y generate único en el build de Render | **Pendiente de completar por el equipo** |
+| 013 | Frontend base que consulta /health y /ready | **Pendiente de completar por el equipo** |
+| 014 | Middleware de JWT y tenant con rol de runtime | **Pendiente de completar por el equipo** |
+| 015 | Login de Supabase y token hacia la API | **Pendiente de completar por el equipo** |
+| 016 | Pipeline de migraciones, Render y previews de Vercel | **Pendiente de completar por el equipo** |
+| 017 | Logs estructurados con club_id y sin datos personales | **Pendiente de completar por el equipo** |
+| 018 | Sentry en la API y en el frontend, DSN por entorno | **Pendiente de completar por el equipo** |
+| 019 | El access token exige el claim exp | **Pendiente de completar por el equipo** |
+| 020 | Correcciones de la review del PR #9 y validación del JWT con JWKS | **Pendiente de completar por el equipo** |
+| 021 | Preselección para revisar transferencias (IA-2) | **Pendiente de completar por el equipo** |
+| 022 | Cobranza detrás de la auth real e Idempotency-Key con replay | **Pendiente de completar por el equipo** |
+| 023 | Reversión íntegra de pagos manuales | **Pendiente de completar por el equipo** |
+| 024 | Consulta administrativa de cuenta corriente | **Pendiente de completar por el equipo**. Responsable no registrado. |
+| 025 | Roadmap a producción con hallazgos de las revisiones | **Pendiente de completar por el equipo** (parcial: hay puntos pendientes) |
+| 026 | Etiquetas de rol: el owner administra, no ADMIN = tesorero | **Pendiente de completar por el equipo** (parcial: hay puntos pendientes) |
+| 027 | Design system mínimo del frontend | **Pendiente de completar por el equipo** |
+| 028 | Cierre del MVP: padrón, cobro online, importador e interfaz | **Pendiente de completar por el equipo** |
+| 029 | El pipeline falla si no puede desplegar | **Pendiente de completar por el equipo** |
+| 030 | Rediseño de la interfaz | **Pendiente de completar por el equipo** |
+| 031 | Confirmación de un pago parcial y dependencias | **Pendiente de completar por el equipo** |
+| 032 | Color propio por club | **Pendiente de completar por el equipo** |
+| 033 | Integración del MVP y el rediseño con `development` | **Pendiente de completar por el equipo** |
+| 034 | Se sacan Vercel y Render del proyecto | **Pendiente de completar por el equipo** |
+| 035 | Login propio, cuenta del socio y entorno local con Docker | **Pendiente de completar por el equipo** |
+| 036 | Proveedor de IA intercambiable (DeepSeek / Claude) y evaluación comparativa | **Pendiente de completar por el equipo** |
+| 037 | Disciplinas, categorías por liga, precios y descuentos | **Pendiente de completar por el equipo** |
+| 038 | Revisión del PR #36 (disciplinas): doble cobro, rendimiento sin estadísticas y nota de beca | **Pendiente de completar por el equipo** |
+| 039 | Endurecimiento de la autenticación (revisión de seguridad) | **Pendiente de completar por el equipo** |
+| 040 | Permisos por persona asignados por el dueño del club | **Pendiente de completar por el equipo**. La sección está escrita, pero no dice que la haya hecho una persona. |
+| 041 | Libreta anual, deudores por familia, avisos y promesas, e inicio del club | **Pendiente de completar por el equipo**. La sección está escrita, pero no dice que la haya hecho una persona. |
+| 042 | Revisión de seguridad independiente del PR #37 | **Pendiente de completar por el equipo** |
+| 043 | Revisión del PR #39 (libreta, deudores e inicio): arreglos | **Pendiente de completar por el equipo** |
+| 047 | Pendientes de seguridad de la base: rol dueño, pools, presupuesto de IA y emisión | **Pendiente de completar por el equipo** |
+| 048 | Segundo factor opcional (TOTP) con Better Auth | **Pendiente de completar por el equipo** |
+| 049 | CI, e2e, reconciliación programada y modo demo | **Pendiente de completar por el equipo** |
+| 050 | Documentación a la realidad, guion de la muestra y borradores legales | **Pendiente de completar por el equipo** (parcial: decisiones del dueño; la redacción está sin revisar) |
+| 051 | Ledger de cobranza: períodos, cargos, pagos y cuenta corriente | **Pendiente de completar por el equipo** |
+| 053 | Medios de cobro intercambiables y pago simulado completo | **Pendiente de completar por el equipo** |
+| 054 | Reglas de cobro por club: recargo por mora y alta a mitad de mes | **Pendiente de completar por el equipo** |
+| 059 | Límites entre capas, deuda medida en CI y documentación al día | **Pendiente de completar por el equipo** |
+
+**Numeración.** El log tuvo dos `AID-019` y dos `AID-023`: quedó `AID-019` para el claim `exp` (se había anotado
+como «019 bis»), `AID-023` para la reversión de pagos y el ledger pasó a `AID-051`. No hay números repetidos en esta
+rama. Los que faltan acá están en ramas sin integrar (`044` en el PR #41, `045` y `046` en el #40, `055` en el #45,
+`056` en el #46, `057` en el #47, `058` en `feat/ui-segundo-factor`); `052` no se usó.
+
+---
+
 ## Cómo se usa este log
 
 Se agrega una entrada cuando un asistente de IA participa en una **decisión de diseño
@@ -24,25 +91,6 @@ Regla del equipo: **una entrada sin sección 4 escrita por una persona no cuenta
 El valor del log está en la auditoría, no en el registro.
 
 Convención de identificadores: `AID-NNN`, correlativo, nunca reutilizado.
-
-## Estado de las entradas (revisado el 2026-12-27)
-
-Lo que falta no se completó después: nadie puede reconstruir una revisión que no quedó registrada.
-
-| Qué falta | Entradas |
-|---|---|
-| Revisión humana: la sección de validación dice «pendiente» o «a completar» | 008, 010 a 018, 019, 020 a 024, 027 a 039, 042, 043, 051 |
-| Alguna parte de la validación sin completar o sin verificar | 006, 025, 026 |
-| Responsable no registrado | 007, 024 |
-
-**Numeración.** El log tuvo dos `AID-019` y dos `AID-023`. Quedó `AID-019` para el claim `exp` (se había
-anotado como «019 bis»), `AID-023` para la reversión de pagos y el ledger pasó a `AID-051`. Las entradas
-no están en orden numérico porque llegaron desde ramas distintas.
-
-**Entradas que llegan con otros PR.** `AID-045` y `046` vienen con el PR #40, `047` y `048` con el #43, `053`
-con los medios de cobro, `054` con las reglas de cobro y `055` con DNI y adelantos.
-
----
 
 ## AID-001 · Documentación del dominio y modelo de datos
 
@@ -407,77 +455,6 @@ Verificación hecha durante la sesión, contra Postgres 16 local:
   - Confirmar que la API se conecta por el pooler de Supabase en modo transacción.
   - Revisar que nombrar el código en inglés (en lugar del español del CLAUDE.md
     original) sea la decisión del equipo.
-
-## AID-051 · Ledger de cobranza: períodos, cargos, pagos y cuenta corriente
-
-> Antes `AID-019` y después `AID-023`: los dos números ya tenían dueño. Renumerada el 2026-12-27.
-
-**Fecha:** 2026-10-29 · **Responsable:** Joaquín · **Herramienta:** Claude Opus 5.5 vía Claude Code
-
-**Problema abordado**
-El Checkpoint 2 pide backend operativo y pruebas de integración. El núcleo de
-MiClub es el ledger: emitir las cuotas de un período sin duplicar, registrar
-pagos, aplicarlos a la deuda y derivar el saldo, cumpliendo las reglas 1, 2, 3, 5,
-6 y 7 del CLAUDE.md. No había ninguna tabla de dinero.
-
-**Prompt / Herramienta**
-Claude Code, sobre la rama del PR #7. Pedido: implementar las tareas de M3
-Cobranza para el CP2 (schema del ledger, emisión idempotente, pago manual con
-aplicación a los cargos más viejos, saldo derivado y prueba de integración del
-flujo), commitear y pushear.
-
-**Salida de la IA**
-- Modelos `BillingPeriod`, `Charge`, `Payment` y `PaymentAllocation`. Montos
-  `BIGINT` en centavos, moneda `ARS`, vencimientos como `DATE` en hora de Argentina.
-- Migración `finance_ledger`: el SQL de tablas lo generó el propio Prisma
-  (`migrate diff` entre el schema anterior y el nuevo) y se le agregó a mano:
-  checks de montos, triggers que prohíben UPDATE y DELETE en los registros de
-  dinero (también para el dueño de las tablas), un trigger que impide aplicar más
-  de lo que tiene el pago o le falta al cargo y exige misma cuenta, un trigger
-  que impide que un período emitido vuelva a abierto, permisos de solo SELECT e
-  INSERT para `miclub_app` y RLS forzado en las cuatro tablas.
-- Emisión idempotente por índice único `(organization_id, account_id,
-  billing_period_id, type)` con `ON CONFLICT DO NOTHING`. Reemitir no duplica.
-- Aplicación FIFO como función pura (`allocateFifo`), con lock por cuenta
-  (`pg_advisory_xact_lock`) para que dos pagos simultáneos no se pisen. El saldo a
-  favor se aplica solo cuando se emiten cuotas nuevas.
-- Cuenta corriente derivada: estado de cada cargo, deuda, saldo a favor, vencido
-  y "al día / moroso". Nada de eso se guarda.
-- Rutas bajo `/api/v1` que exigen `req.tenant`. Como el middleware de auth no
-  existe todavía, hoy responden 401: nunca se toma el club de un header.
-- 13 tests unitarios nuevos y 19 de integración (flujo completo, idempotencia,
-  inmutabilidad, topes, aislamiento entre clubes y API por HTTP).
-
-Verificación hecha durante la sesión, contra Postgres 16 local:
-- Typecheck, build, tests unitarios (19) e integración (28, con los 9 de AID-010)
-  en verde. En este entorno el binario de Prisma estaba bloqueado: los tests de
-  integración corrieron con el motor WASM y el adaptador `pg`, con el mismo código
-  de la app. El CI corre con el motor normal.
-- Sacando el trigger de inmutabilidad, el de aplicaciones y la política RLS de
-  `charges`, fallan 6 tests: detectan la regresión.
-- Corrección durante la sesión: los triggers usaban SQLSTATE de clase 23, que
-  Prisma traduce a sus propios códigos y pierde el mensaje. Quedaron con el código
-  por defecto.
-
-**Revisión del 20/11/2026 con Codex (Astra)**
-
-Joaquín pidió revisar el módulo y preparar un PR a development. Se conservó la migración original y se añadió otra para la FK compuesta por club y período y la clave de operación del pago manual. La emisión toma los locks por cuenta en orden estable antes de consultar pagos. La cuenta corriente comparte esos locks para leer cargos y pagos coherentes. Cada ruta exige un actor y una transacción del rol de runtime.
-
-PostgreSQL 16.16 efímero local: tres migraciones aplicadas, diff de Prisma sin diferencias, typecheck y build correctos, 19 pruebas unitarias y 34 de integración aprobadas. Los nuevos casos cubren pago durante la emisión, FK entre clubes y doble envío de efectivo. El test HTTP inyecta el contexto de autenticación. Falta integrar el JWT del PR #9 y resolver el usuario interno de la membresía. Se renumeró esta entrada para respetar las entradas del PR #9 y la rama de verificación CP1.
-
-**Validación y corrección humana**
-- _(A completar por Joaquín después de leer el código.)_ Puntos a validar:
-  - `account_id` no tiene FK porque la tabla de cuentas es del módulo de padrón
-    (Facundo). Acordar que su migración agregue la FK.
-  - La emisión recibe el monto de cada cuenta desde quien llama. Acordar con el
-    módulo de padrón cómo se calcula desde categoría y precio vigente.
-  - Confirmar la regla FIFO (pagos más viejos a cargos más viejos) con un club.
-  - Solo hay cargos `FEE` y `LATE_FEE`. Bonificaciones y anulaciones de cargos
-    quedan para contraasientos, antes de la defensa.
-  - Acordar con el módulo de Mercado Pago (Lucas) que el webhook registre el pago
-    y llame a `allocateOpenBalance`.
-
----
 
 ## AID-011 · Aprovisionamiento de Supabase y Render, y rotación de credenciales
 
@@ -1462,6 +1439,77 @@ segundo factor opcional.
 
 ---
 
+## AID-051 · Ledger de cobranza: períodos, cargos, pagos y cuenta corriente
+
+> Antes `AID-019` y después `AID-023`: los dos números ya tenían dueño. Renumerada el 2026-12-27.
+
+**Fecha:** 2026-10-29 · **Responsable:** Joaquín · **Herramienta:** Claude Opus 5.5 vía Claude Code
+
+**Problema abordado**
+El Checkpoint 2 pide backend operativo y pruebas de integración. El núcleo de
+MiClub es el ledger: emitir las cuotas de un período sin duplicar, registrar
+pagos, aplicarlos a la deuda y derivar el saldo, cumpliendo las reglas 1, 2, 3, 5,
+6 y 7 del CLAUDE.md. No había ninguna tabla de dinero.
+
+**Prompt / Herramienta**
+Claude Code, sobre la rama del PR #7. Pedido: implementar las tareas de M3
+Cobranza para el CP2 (schema del ledger, emisión idempotente, pago manual con
+aplicación a los cargos más viejos, saldo derivado y prueba de integración del
+flujo), commitear y pushear.
+
+**Salida de la IA**
+- Modelos `BillingPeriod`, `Charge`, `Payment` y `PaymentAllocation`. Montos
+  `BIGINT` en centavos, moneda `ARS`, vencimientos como `DATE` en hora de Argentina.
+- Migración `finance_ledger`: el SQL de tablas lo generó el propio Prisma
+  (`migrate diff` entre el schema anterior y el nuevo) y se le agregó a mano:
+  checks de montos, triggers que prohíben UPDATE y DELETE en los registros de
+  dinero (también para el dueño de las tablas), un trigger que impide aplicar más
+  de lo que tiene el pago o le falta al cargo y exige misma cuenta, un trigger
+  que impide que un período emitido vuelva a abierto, permisos de solo SELECT e
+  INSERT para `miclub_app` y RLS forzado en las cuatro tablas.
+- Emisión idempotente por índice único `(organization_id, account_id,
+  billing_period_id, type)` con `ON CONFLICT DO NOTHING`. Reemitir no duplica.
+- Aplicación FIFO como función pura (`allocateFifo`), con lock por cuenta
+  (`pg_advisory_xact_lock`) para que dos pagos simultáneos no se pisen. El saldo a
+  favor se aplica solo cuando se emiten cuotas nuevas.
+- Cuenta corriente derivada: estado de cada cargo, deuda, saldo a favor, vencido
+  y "al día / moroso". Nada de eso se guarda.
+- Rutas bajo `/api/v1` que exigen `req.tenant`. Como el middleware de auth no
+  existe todavía, hoy responden 401: nunca se toma el club de un header.
+- 13 tests unitarios nuevos y 19 de integración (flujo completo, idempotencia,
+  inmutabilidad, topes, aislamiento entre clubes y API por HTTP).
+
+Verificación hecha durante la sesión, contra Postgres 16 local:
+- Typecheck, build, tests unitarios (19) e integración (28, con los 9 de AID-010)
+  en verde. En este entorno el binario de Prisma estaba bloqueado: los tests de
+  integración corrieron con el motor WASM y el adaptador `pg`, con el mismo código
+  de la app. El CI corre con el motor normal.
+- Sacando el trigger de inmutabilidad, el de aplicaciones y la política RLS de
+  `charges`, fallan 6 tests: detectan la regresión.
+- Corrección durante la sesión: los triggers usaban SQLSTATE de clase 23, que
+  Prisma traduce a sus propios códigos y pierde el mensaje. Quedaron con el código
+  por defecto.
+
+**Revisión del 20/11/2026 con Codex (Astra)**
+
+Joaquín pidió revisar el módulo y preparar un PR a development. Se conservó la migración original y se añadió otra para la FK compuesta por club y período y la clave de operación del pago manual. La emisión toma los locks por cuenta en orden estable antes de consultar pagos. La cuenta corriente comparte esos locks para leer cargos y pagos coherentes. Cada ruta exige un actor y una transacción del rol de runtime.
+
+PostgreSQL 16.16 efímero local: tres migraciones aplicadas, diff de Prisma sin diferencias, typecheck y build correctos, 19 pruebas unitarias y 34 de integración aprobadas. Los nuevos casos cubren pago durante la emisión, FK entre clubes y doble envío de efectivo. El test HTTP inyecta el contexto de autenticación. Falta integrar el JWT del PR #9 y resolver el usuario interno de la membresía. Se renumeró esta entrada para respetar las entradas del PR #9 y la rama de verificación CP1.
+
+**Validación y corrección humana**
+- _(A completar por Joaquín después de leer el código.)_ Puntos a validar:
+  - `account_id` no tiene FK porque la tabla de cuentas es del módulo de padrón
+    (Facundo). Acordar que su migración agregue la FK.
+  - La emisión recibe el monto de cada cuenta desde quien llama. Acordar con el
+    módulo de padrón cómo se calcula desde categoría y precio vigente.
+  - Confirmar la regla FIFO (pagos más viejos a cargos más viejos) con un club.
+  - Solo hay cargos `FEE` y `LATE_FEE`. Bonificaciones y anulaciones de cargos
+    quedan para contraasientos, antes de la defensa.
+  - Acordar con el módulo de Mercado Pago (Lucas) que el webhook registre el pago
+    y llame a `allocateOpenBalance`.
+
+---
+
 ## AID-053 · Medios de cobro intercambiables y pago simulado completo
 
 **Fecha:** 2026-12-27 · **Responsable:** pendiente de revisión humana (dueño del proyecto)
@@ -1527,6 +1575,31 @@ el descuento fijo no se prorratea.
   (el job necesita una política nueva y no se tocan las de tablas existentes).
 
 ---
+
+---
+
+## AID-059 · Límites entre capas, deuda medida en CI y documentación al día
+
+**Fecha:** 2026-12-28 · **Responsable:** pendiente de completar por el equipo · **Herramienta:** Claude Code
+
+**Problema abordado**
+`shared` importaba módulos, nada impedía romper los límites ni que creciera la deuda que midió la auditoría
+(`docs/17-revision-cobros.md`, PR #47), la prueba de los 1.000 ingresos en paralelo fallaba de a ratos, el backend y el
+frontend usaban distinta versión de TypeScript y varios documentos describían el stack anterior.
+
+**Prompt / Herramienta**
+Claude Code, con el pedido de resolver esa deuda sin cambiar comportamiento y sin tocar las zonas con ramas abiertas.
+
+**Salida de la IA**
+- El armado de rutas con permisos pasó a `backend/src/http/`; reexportación temporal en `shared/http/routes.ts`.
+- Reglas de ESLint para `shared`, `infrastructure` y las reglas puras; las nuevas van en `modules/<módulo>/domain/`.
+- `architecture-baseline.json` y una prueba que falla si la deuda sube o si baja sin actualizar la base.
+- TypeScript 6 en el backend (el JavaScript generado es idéntico al de 5.9).
+- La prueba intermitente fallaba por el vencimiento de 5 s del pool (4 conexiones por réplica) y por asertos que
+  dependían de la velocidad de la máquina.
+
+**Validación y corrección humana**
+Pendiente de completar por el equipo.
 
 ---
 
