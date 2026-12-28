@@ -6,4 +6,4 @@ Comunicaciones salientes (a implementar más adelante):
 - comprobantes
 - recordatorios
 
-No implementado todavía.
+No implementado. En el MVP los avisos son links `wa.me` que arma el módulo payments.

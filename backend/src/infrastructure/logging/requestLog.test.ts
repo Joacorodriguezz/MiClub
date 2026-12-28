@@ -1,8 +1,16 @@
 import request from 'supertest';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../../app';
+import { loggablePath } from './requestLog';
 
 const CLUB_ID = '22222222-2222-4222-8222-222222222222';
+
+describe('rutas con credenciales', () => {
+  it('oculta la clave del cobro simulado y el token del link', () => {
+    expect(loggablePath('/api/v1/public/simulated-checkouts/abc.def?x=1')).toBe('/api/v1/public/simulated-checkouts/[token]');
+    expect(loggablePath('/api/v1/public/pay/abc.def/checkout')).toBe('/api/v1/public/pay/[token]/checkout');
+  });
+});
 
 describe('request logger', () => {
   const lines: string[] = [];
@@ -82,5 +90,13 @@ describe('request logger', () => {
     expect(serialized).not.toContain('secret');
     expect(serialized).not.toContain('postgresql');
     expect(serialized).not.toContain('admin@test.local');
+  });
+});
+
+describe('loggablePath y el token de recuperación', () => {
+  it('no deja el token de reset de la librería en el log', async () => {
+    const { loggablePath } = await import('./requestLog');
+    expect(loggablePath('/api/auth/reset-password/abc123secreto?callbackURL=/x')).toBe('/api/auth/reset-password/[token]');
+    expect(loggablePath('/api/auth/sign-in/email')).toBe('/api/auth/sign-in/email');
   });
 });

@@ -1,0 +1,8 @@
+{
+  "name": "miclub",
+  "private": true,
+  "description": "Raíz del repo: solo scripts de entorno local. El código está en backend/, frontend/ y e2e/.",
+  "scripts": {
+    "local:init": "node scripts/local-init.mjs"
+  }
+}

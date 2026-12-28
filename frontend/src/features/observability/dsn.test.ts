@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
 import { describe, it } from 'node:test';
 import { readSentryDsn } from './dsn.ts';
 import { scrubSentryEvent } from './scrub.ts';
+
+const SECRET = randomBytes(9).toString('hex');
 
 describe('readSentryDsn', () => {
   it('rechaza vacío, http y el placeholder', () => {
@@ -25,7 +28,7 @@ describe('scrubSentryEvent', () => {
       scrubSentryEvent({
         message: 'falló admin@test.local',
         user: { email: 'admin@test.local', username: 'Ada' },
-        request: { data: { dni: '30111222', password: 'local-test-password' } },
+        request: { data: { dni: '30111222', password: SECRET } },
         breadcrumbs: [{ message: 'Bearer eyJ.secreto' }],
         exception: { values: [{ value: 'postgresql://user:secret@db.example/postgres' }] },
       }),
@@ -34,7 +37,7 @@ describe('scrubSentryEvent', () => {
     assert.equal(line.includes('admin@test.local'), false);
     assert.equal(line.includes('Ada'), false);
     assert.equal(line.includes('30111222'), false);
-    assert.equal(line.includes('local-test-password'), false);
+    assert.equal(line.includes(SECRET), false);
     assert.equal(line.includes('eyJ'), false);
     assert.equal(line.includes('postgresql'), false);
     assert.equal(line.includes('secret'), false);

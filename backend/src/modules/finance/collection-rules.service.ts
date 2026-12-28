@@ -1,0 +1,91 @@
+import type { CollectionRules } from '@prisma/client';
+import type { TenantTransaction } from '../../infrastructure/database/tenant';
+import { badRequest } from '../../shared/errors/http-error';
+import { formatDateOnly, parseDateOnly, todayInArgentina } from '../../shared/utils/dates';
+import { audit } from '../audit/audit.service';
+import type { JoinProration } from './proration';
+
+/**
+ * Reglas de cobro por club: recargo por mora y alta a mitad de mes. Sin fila rigen los valores por defecto
+ * (recargo apagado, mes completo). Cada cambio queda en `audit_logs` con el antes y el después.
+ */
+
+export interface LateFeeInput {
+  enabled: boolean;
+  type?: 'FIXED' | 'PERCENT' | null;
+  fixedCents?: bigint | null;
+  percentBp?: number | null;
+  daysAfterDue?: number | null;
+}
+
+export interface CollectionRulesInput {
+  lateFee?: LateFeeInput;
+  joinProration?: JoinProration;
+}
+
+export function serializeRules(rules: CollectionRules | null) {
+  return {
+    lateFee: {
+      enabled: rules?.lateFeeEnabled ?? false,
+      type: rules?.lateFeeKind ?? null,
+      fixedCents: rules?.lateFeeFixedCents ?? null,
+      percentBp: rules?.lateFeePercentBp ?? null,
+      daysAfterDue: rules?.lateFeeDays ?? null,
+      /** Desde qué vencimiento alcanza el recargo. Null si está apagado. */
+      enabledOn: rules?.lateFeeEnabled ? formatDateOnly(rules.lateFeeEnabledOn!) : null,
+    },
+    joinProration: (rules?.joinProration ?? 'FULL_MONTH') as JoinProration,
+  };
+}
+
+export const getCollectionRules = async (tx: TenantTransaction, organizationId: string) =>
+  serializeRules(await tx.collectionRules.findUnique({ where: { organizationId } }));
+
+export const getJoinProration = async (tx: TenantTransaction, organizationId: string): Promise<JoinProration> =>
+  (await getCollectionRules(tx, organizationId)).joinProration;
+
+/** Columnas del recargo. `previousEnabledOn` se conserva mientras siga encendido: cambiar el monto no lo mueve. */
+function lateFeeColumns(input: LateFeeInput, previousEnabledOn: Date | null, today: string) {
+  const kind = input.type ?? null;
+  if (input.enabled) {
+    if (!kind) throw badRequest('lateFee.type: elegí monto fijo o porcentaje');
+    if (kind === 'FIXED' && !input.fixedCents) throw badRequest('lateFee.fixedCents: es obligatorio');
+    if (kind === 'PERCENT' && !input.percentBp) throw badRequest('lateFee.percentBp: es obligatorio');
+    if (!input.daysAfterDue) throw badRequest('lateFee.daysAfterDue: es obligatorio');
+  }
+  return {
+    lateFeeEnabled: input.enabled,
+    lateFeeKind: kind,
+    lateFeeFixedCents: kind === 'FIXED' ? (input.fixedCents ?? null) : null,
+    lateFeePercentBp: kind === 'PERCENT' ? (input.percentBp ?? null) : null,
+    lateFeeDays: input.daysAfterDue ?? null,
+    lateFeeEnabledOn: input.enabled ? (previousEnabledOn ?? parseDateOnly(today, 'today')) : null,
+  };
+}
+
+export async function updateCollectionRules(
+  tx: TenantTransaction,
+  organizationId: string,
+  input: CollectionRulesInput,
+  userId: string,
+  today: string = todayInArgentina(),
+) {
+  // Serializa dos cambios simultáneos del mismo club.
+  await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtextextended(${`rules:${organizationId}`}, 0))`;
+  const before = await tx.collectionRules.findUnique({ where: { organizationId } });
+  const data = {
+    ...(input.lateFee
+      ? lateFeeColumns(input.lateFee, before?.lateFeeEnabled ? before.lateFeeEnabledOn : null, today)
+      : {}),
+    ...(input.joinProration ? { joinProration: input.joinProration } : {}),
+    updatedByUserId: userId,
+  };
+  const after = await tx.collectionRules.upsert({
+    where: { organizationId }, create: { organizationId, ...data }, update: data,
+  });
+  await audit(tx, organizationId, {
+    userId, entity: 'collection_rules', entityId: organizationId, action: 'update',
+    before: serializeRules(before), after: serializeRules(after),
+  });
+  return serializeRules(after);
+}

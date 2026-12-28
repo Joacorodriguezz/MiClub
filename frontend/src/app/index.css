@@ -1,353 +1,177 @@
-/*
- * Base y composición de pantallas. Los valores salen de tokens.css;
- * los componentes reutilizables viven en shared/components/components.css.
- */
+/* Base común: la descargan todas las pantallas, también la de pago. Lo que solo usa la
+   administración va en admin.css.
+
+   La idea visual es el talonario del club: cada cuota es un cupón con su talón. Los colores
+   son los de las copias: blanco el original, verde lo cobrado, rosa lo vencido, amarillo lo
+   que está por hacer. El color del club tiñe el menú, las acciones y el escudo. */
+@font-face {
+  font-family: 'Archivo Titulares';
+  src: url('../assets/fonts/archivo-titulares.woff2') format('woff2');
+  font-weight: 700;
+  font-display: swap;
+}
+
 :root {
-  color: var(--color-ink);
-  background: var(--color-tribuna);
-  font-family: var(--font-body);
-  font-size: var(--text-base);
-  line-height: var(--leading-body);
+  /* Marca MiClub: neutra a propósito, para no llevar el color del rival de nadie. El color
+     del club la reemplaza (shared/utils/theme.ts). */
+  --cancha: #24282d;
+  --sobre: #ffffff;
+  --boton: #24282d;
+  --boton-oscuro: #4b4f53;
+  --boton-borde: transparent;
+  --accion: #24282d;
+  --tinte: #e5e5e6;
+  --suave: #e6e7e8;
+  --cal: #f0f0f0;
+  --hoja: #fff;
+  --tinta: #1c1d1f;
+  --gris: #54575b;
+  --linea: #dcdddf;
+  --borde: #7b7f84;
+  --verde: #dcf0e2;
+  --verde-tinta: #0b5536;
+  --rosa: #fbdfe2;
+  --rosa-tinta: #9c1430;
+  --amarillo: #ffefb8;
+  --amarillo-tinta: #654700;
+  --banderin: #b2b4b6;
+
+  --e1: 0.25rem;
+  --e2: 0.5rem;
+  --e3: 0.75rem;
+  --e4: 1rem;
+  --e5: 1.5rem;
+  --e6: 2.25rem;
+  --e7: 3.5rem;
+
+  --r-control: 0.5rem;
+  --r-hoja: 0.875rem;
+
+  --sistema: 'Segoe UI', system-ui, -apple-system, Roboto, sans-serif;
+  --texto: var(--sistema);
+  --titulares: 'Archivo Titulares', var(--sistema);
+
+  font-size: 106.25%;
+  color: var(--tinta);
+  background: var(--cal);
+  accent-color: var(--accion);
+  -webkit-text-size-adjust: 100%;
 }
 
-* {
-  box-sizing: border-box;
+* { box-sizing: border-box; }
+body { margin: 0; font-family: var(--texto); line-height: 1.5; }
+h1, h2, h3 { margin: 0; font-family: var(--titulares); font-weight: 700; line-height: 1.2; text-wrap: balance; overflow-wrap: anywhere; }
+h1 { font-size: 1.75rem; letter-spacing: -0.015em; }
+h2 { font-size: 1.15rem; }
+h3 { font-size: 1rem; }
+p { margin: var(--e2) 0; max-width: 65ch; }
+small { display: block; color: var(--gris); font-size: 0.875rem; font-weight: 400; }
+code { font-family: ui-monospace, monospace; font-size: 0.92em; overflow-wrap: anywhere; }
+a { color: var(--accion); text-underline-offset: 0.2em; }
+svg { display: block; flex: none; }
+:focus-visible { outline: 3px solid var(--tinta); outline-offset: 2px; box-shadow: 0 0 0 2px var(--banderin); }
+.muted { color: var(--gris); }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.plain { margin: 0; padding: 0; list-style: none; }
+.row { display: flex; flex-wrap: wrap; gap: var(--e2) var(--e3); align-items: center; }
+.narrow { max-width: 31rem; margin: 0 auto; padding: var(--e6) var(--e4) var(--e7); }
+
+/* Importes */
+.money { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.money.strong { font-weight: 700; }
+.money.big { font-family: var(--titulares); font-weight: 700; font-size: clamp(1.9rem, 8vw, 2.6rem); line-height: 1.1; letter-spacing: -0.02em; }
+.money.big .cents { font-size: 0.55em; letter-spacing: 0; }
+
+/* Botones */
+button, .button {
+  display: inline-flex; align-items: center; justify-content: center; gap: var(--e2);
+  min-height: 2.75rem; padding: 0.5rem 1.1rem; border: 1px solid var(--boton-borde); border-radius: var(--r-control);
+  background: var(--boton); color: var(--sobre); font: inherit; font-weight: 600; line-height: 1.25; text-align: center; text-decoration: none; cursor: pointer;
+}
+button:hover:not(:disabled), .button:hover { background: var(--boton-oscuro); }
+button:disabled { border-color: transparent; background: var(--suave); color: var(--gris); cursor: not-allowed; }
+button.secondary, .button.secondary { background: var(--hoja); border-color: var(--borde); color: var(--tinta); }
+button.secondary:hover:not(:disabled), .button.secondary:hover { background: var(--tinte); border-color: var(--accion); }
+button.danger { border-color: transparent; background: var(--rosa-tinta); color: #fff; }
+button.danger:hover:not(:disabled) { background: #7c0d24; }
+button.link { min-height: 2.75rem; padding: 0; border-color: transparent; background: none; color: var(--accion); text-decoration: underline; text-underline-offset: 0.2em; }
+button.link:hover:not(:disabled) { background: none; text-decoration-thickness: 2px; }
+button.link:disabled { background: none; color: var(--gris); }
+button.wide, .button.wide { width: 100%; min-height: 3.5rem; font-size: 1.1rem; }
+
+/* Avisos */
+.notice { display: flex; gap: var(--e3); margin: var(--e4) 0; padding: var(--e3) var(--e4); border-radius: var(--r-control); background: var(--amarillo); color: var(--amarillo-tinta); }
+.notice > svg { margin-top: 0.15rem; }
+.notice > div { min-width: 0; overflow-wrap: anywhere; }
+.notice.ok { background: var(--verde); color: var(--verde-tinta); }
+.notice.bad { background: var(--rosa); color: var(--rosa-tinta); }
+.notice a, .notice button.link { min-height: 0; padding: 0; color: inherit; font-weight: 600; }
+
+/* Etiquetas de estado */
+.tag { display: inline-block; padding: 0.1rem 0.55rem; border-radius: 0.3rem; background: var(--suave); color: var(--tinta); font-size: 0.875rem; font-weight: 600; line-height: 1.5; white-space: nowrap; }
+.tag.ok { background: var(--verde); color: var(--verde-tinta); }
+.tag.bad { background: var(--rosa); color: var(--rosa-tinta); }
+.tag.wait { background: var(--amarillo); color: var(--amarillo-tinta); }
+
+/* Cupón: talón a la izquierda, troquel y cuerpo */
+.ticket { --talon: 6.25rem; display: grid; grid-template-columns: var(--talon) minmax(0, 1fr); overflow: hidden; border-radius: var(--r-hoja); background: var(--hoja); box-shadow: inset 0 0 0 1px var(--linea); }
+.stub { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: var(--e3) var(--e2); border-right: 2px dashed #fff; background: var(--suave); color: var(--tinta); text-align: center; line-height: 1.15; }
+.stub::before, .stub::after { content: ''; position: absolute; right: -0.55rem; width: 1rem; height: 1rem; border: 1px solid var(--linea); border-radius: 50%; background: var(--fondo-cupon, var(--cal)); }
+.stub::before { top: -0.55rem; }
+.stub::after { bottom: -0.55rem; }
+.stub b { font-family: var(--titulares); font-size: 1.35rem; }
+.stub span { font-size: 0.875rem; }
+.stub.ok { background: var(--verde); color: var(--verde-tinta); }
+.stub.bad { background: var(--rosa); color: var(--rosa-tinta); }
+.stub.wait { background: var(--amarillo); color: var(--amarillo-tinta); }
+.stub.solid { background: var(--cancha); color: var(--sobre); }
+.ticket-body { min-width: 0; padding: var(--e4) var(--e5); }
+
+/* Sello de goma */
+.stamp { display: inline-block; padding: 0.15rem 0.8rem; border: 3px solid currentcolor; border-radius: 0.4rem; color: var(--verde-tinta); font-family: var(--titulares); font-size: 1.35rem; line-height: 1.3; transform: rotate(-5deg); }
+.stamp.bad { color: var(--rosa-tinta); }
+
+/* Escudo del club */
+.crest text { font-family: var(--titulares); font-weight: 700; font-size: 15px; }
+
+/* Casillas y opciones */
+input[type='checkbox'], input[type='radio'] { width: 1.35rem; height: 1.35rem; margin: 0.1rem 0 0; flex: none; }
+
+/* Espera */
+.skeleton { display: grid; gap: var(--e3); margin: var(--e5) 0; }
+.skeleton i { height: 3.75rem; border-radius: var(--r-hoja); background: var(--suave); animation: pulso 1.4s ease-in-out infinite alternate; }
+.skeleton i:first-child { height: 7rem; }
+@keyframes pulso { to { opacity: 0.45; } }
+
+/* Página de pago */
+.pay { max-width: 31rem; min-height: 100vh; min-height: 100dvh; margin: 0 auto; padding: 0 var(--e4) var(--e5); display: flex; flex-direction: column; }
+.pay-club { display: flex; align-items: center; gap: var(--e3); margin: 0 calc(-1 * var(--e4)) var(--e5); padding: var(--e4); background: var(--cancha); color: var(--sobre); font-weight: 600; line-height: 1.3; }
+.pay-club p { margin: 0; }
+.pay .ticket { --talon: 3.6rem; }
+.pay .stub { gap: var(--e1); font-weight: 600; }
+.pay .ticket-body { padding: var(--e3) var(--e4); }
+.coupons { display: grid; gap: var(--e3); margin: var(--e4) 0; padding: 0; list-style: none; }
+.coupon { cursor: pointer; }
+.coupon .ticket-body { display: grid; grid-template-columns: 1fr auto; gap: 0 var(--e3); align-items: center; }
+.coupon .money { font-weight: 700; font-size: 1.1rem; }
+.coupon:has(:focus-visible) { outline: 3px solid var(--tinta); outline-offset: 2px; }
+.coupon.off .stub, .coupon.off .ticket-body > span { opacity: 0.6; }
+.coupon.off .money { text-decoration: line-through; }
+.pay-total { position: sticky; bottom: 0; margin: auto calc(-1 * var(--e4)) 0; padding: var(--e4); border-top: 1px solid var(--linea); background: var(--hoja); }
+.pay-total > p { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 0 var(--e3); margin: 0 0 var(--e3); }
+.pay-total small { margin-top: var(--e3); text-align: center; }
+.pay-done { margin: var(--e5) 0; padding: var(--e6) var(--e4); border-radius: var(--r-hoja); background: var(--hoja); box-shadow: inset 0 0 0 1px var(--linea); text-align: center; }
+.pay-done p { margin: var(--e4) auto 0; }
+@media (max-width: 30rem) {
+  .pay .ticket-body { padding: var(--e3); }
+  .coupon .ticket-body > span:first-child { display: contents; }
+  .coupon small { grid-row: 2; grid-column: 1 / -1; }
+}
+@media (min-width: 40rem) {
+  .pay-club { margin-inline: 0; border-radius: 0 0 var(--r-hoja) var(--r-hoja); }
+  .pay-total { position: static; margin: var(--e4) 0 0; border: 1px solid var(--linea); border-radius: var(--r-hoja); }
 }
 
-body {
-  margin: 0;
-}
-
-h1,
-h2,
-h3,
-h4 {
-  margin: 0;
-  font-family: var(--font-display);
-  font-stretch: 87.5%;
-  font-weight: var(--weight-display);
-  line-height: var(--leading-tight);
-}
-
-p {
-  margin: 0;
-}
-
-code {
-  font-family: var(--font-mono);
-  font-size: 0.92em;
-}
-
-a {
-  color: var(--color-club);
-  text-underline-offset: 0.2em;
-}
-
-a:hover {
-  color: var(--color-club-strong);
-}
-
-/* Foco: anillo amarillo por dentro y azul por fuera. Se ve sobre fondo claro y sobre la barra azul. */
-:focus-visible {
-  outline: 3px solid var(--focus-ring);
-  outline-offset: 2px;
-  box-shadow: 0 0 0 2px var(--focus-halo);
-}
-
-/* ---------- Página ---------- */
-.page {
-  display: grid;
-  gap: var(--space-5);
-  max-width: var(--page-narrow);
-  margin: 0 auto;
-  padding: var(--space-6) var(--space-4) var(--space-7);
-}
-
-.page--wide {
-  max-width: var(--page-wide);
-}
-
-.lead {
-  color: var(--color-muted);
-}
-
-.stack {
-  display: grid;
-  gap: var(--space-4);
-}
-
-/* ---------- Marca ---------- */
-/* La franja amarilla debajo del nombre es la firma visual: aparece solo acá y en la barra del club. */
-.brand {
-  justify-self: start;
-  padding-bottom: var(--space-2);
-  border-bottom: 5px solid var(--color-franja);
-  color: var(--color-club);
-  font-size: var(--text-xl);
-  letter-spacing: 0.01em;
-}
-
-/* ---------- Ingreso ---------- */
-.form {
-  display: grid;
-  gap: var(--space-4);
-  padding: var(--space-5) var(--space-4);
-  border: 1px solid var(--color-line);
-  border-radius: var(--radius-panel);
-  background: var(--color-surface);
-}
-
-.form .btn {
-  margin-top: var(--space-2);
-}
-
-/* ---------- Selección de club ---------- */
-.club-list {
-  display: grid;
-  margin: 0;
-  padding: 0;
-  border-top: 1px solid var(--color-line);
-  list-style: none;
-}
-
-.club-list li {
-  border-bottom: 1px solid var(--color-line);
-}
-
-.club-option {
-  display: grid;
-  width: 100%;
-  min-height: 3.5rem;
-  gap: 0.1rem;
-  padding: var(--space-3) var(--space-3) var(--space-3) var(--space-4);
-  border: 0;
-  border-left: 5px solid transparent;
-  background: transparent;
-  color: var(--color-ink);
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-
-.club-option:hover:not(:disabled) {
-  border-left-color: var(--color-franja);
-  background: var(--color-club-tint);
-}
-
-.club-option:disabled {
-  opacity: 0.65;
-  cursor: progress;
-}
-
-.club-option__name {
-  font-family: var(--font-display);
-  font-stretch: 87.5%;
-  font-size: var(--text-lg);
-  font-weight: var(--weight-display);
-  line-height: var(--leading-tight);
-}
-
-.club-role {
-  color: var(--color-muted);
-  font-size: var(--text-sm);
-}
-
-.actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-3);
-}
-
-/* ---------- Barra del club ---------- */
-.club-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3) var(--space-4);
-  padding: var(--space-4);
-  border-bottom: 5px solid var(--color-franja);
-  border-radius: var(--radius-panel) var(--radius-panel) 0 0;
-  background: var(--color-club);
-  box-shadow: var(--shadow-raised);
-  color: var(--color-surface);
-}
-
-.club-bar__context {
-  font-size: var(--text-sm);
-  opacity: 0.85;
-}
-
-.club-bar .club-name {
-  font-size: var(--text-xl);
-}
-
-.club-bar .club-role {
-  color: inherit;
-  opacity: 0.85;
-}
-
-/* Sobre el azul de la barra, el anillo exterior pasa a blanco para que se vea. */
-.club-bar :focus-visible {
-  outline-color: var(--color-surface);
-}
-
-.club-bar .btn--secondary {
-  border-color: var(--color-surface);
-  color: var(--color-surface);
-}
-
-.club-bar .btn--secondary:hover:not(:disabled) {
-  background: var(--color-club-strong);
-}
-
-/* ---------- Cuenta corriente ---------- */
-.section-title {
-  font-size: var(--text-lg);
-}
-
-.lookup {
-  display: grid;
-  gap: var(--space-3);
-}
-
-@media (min-width: 40.01rem) {
-  .lookup {
-    grid-template-columns: minmax(0, 1fr) auto;
-    align-items: end;
-  }
-}
-
-.status-line {
-  color: var(--color-muted);
-}
-
-/* Vacía sigue en el árbol de accesibilidad (región viva), pero no ocupa lugar en la grilla. */
-.status-line:empty {
-  position: absolute;
-}
-
-/* Marcador: el bloque memorable de la app. Estado arriba, deuda grande, el resto al costado. */
-.marcador {
-  display: grid;
-  gap: var(--space-4);
-  padding: var(--space-4) var(--space-4) var(--space-5);
-  border: 1px solid var(--color-line);
-  border-top: 6px solid var(--color-neutral-ink);
-  border-radius: var(--radius-panel);
-  background: var(--color-surface);
-}
-
-.marcador--ok {
-  border-top-color: var(--color-ok-ink);
-}
-
-.marcador--bad {
-  border-top-color: var(--color-bad-ink);
-}
-
-.marcador__head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2) var(--space-3);
-}
-
-.marcador__head h3 {
-  font-family: var(--font-body);
-  font-stretch: normal;
-  font-size: var(--text-base);
-}
-
-.marcador__head .badge {
-  font-size: var(--text-base);
-  white-space: normal; /* "Sin movimientos para esta cuenta" no desborda a 320 px ni con texto al 200 % */
-}
-
-.marcador__currency {
-  color: var(--color-muted);
-  font-size: var(--text-sm);
-}
-
-.marcador__totals {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: var(--space-4);
-  margin: 0;
-}
-
-.marcador__totals .marcador__main {
-  grid-column: 1 / -1;
-}
-
-.marcador__totals div {
-  display: grid;
-  gap: 0.1rem;
-}
-
-.marcador__totals dt {
-  color: var(--color-muted);
-  font-size: var(--text-sm);
-}
-
-.marcador__totals dd {
-  margin: 0;
-  font-family: var(--font-display);
-  font-size: var(--text-lg);
-  font-weight: var(--weight-display);
-  line-height: var(--leading-tight);
-}
-
-.marcador__totals .marcador__main dd {
-  font-size: var(--text-2xl);
-}
-
-@media (min-width: 40.01rem) {
-  .marcador__totals {
-    grid-template-columns: 2fr 1fr 1fr;
-    align-items: end;
-  }
-
-  .marcador__totals .marcador__main {
-    grid-column: auto;
-  }
-
-  .marcador__totals div + div {
-    padding-left: var(--space-4);
-    border-left: 1px solid var(--color-line-soft);
-  }
-}
-
-/* ---------- Estado técnico ---------- */
-.check-detail {
-  display: grid;
-  grid-template-columns: 6.5rem 1fr;
-  gap: var(--space-1) var(--space-3);
-  margin: var(--space-3) 0 0;
-}
-
-.check-detail dt {
-  color: var(--color-muted);
-}
-
-.check-detail dd {
-  margin: 0;
-  font-family: var(--font-mono);
-  font-size: var(--text-sm);
-}
-
-@media (max-width: 40rem) {
-  .page {
-    padding-top: var(--space-5);
-  }
-
-  .club-bar {
-    margin-inline: calc(var(--space-4) * -1);
-    border-radius: 0;
-  }
-
-  .check-detail {
-    grid-template-columns: 1fr;
-  }
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after { animation: none !important; transition: none !important; }
 }

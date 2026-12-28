@@ -6,13 +6,14 @@ Deuda que una cuenta tiene con el club y su cuenta corriente. Separar estrictame
 - **Charge**: deuda concreta de una cuenta en un período (cuota `FEE` o recargo
   `LATE_FEE`). Inmutable: el monto queda congelado al emitir.
 - **PaymentAllocation**: qué parte de un pago cancela qué cargo.
-- **FeePlan** (pendiente): regla de cuánto debería pagar alguien. Hoy el monto lo
-  pasa quien emite. Sale del padrón (categoría y precio vigente).
+- **ChargeAdjustment**: contraasiento que bonifica o anula lo que falta pagar de un cargo.
 
 No confundir Charge con Payment (movimiento real de dinero, en el módulo payments).
 
 ## Implementado
 
+- `fees.service.ts`: calcula la cuota de cada cuenta desde el padrón, cargos sueltos y ajustes.
+- `balances.service.ts`: deuda por cuenta, filtros y panel.
 - `billing-periods.service.ts`: crear y listar períodos, y **emisión idempotente**
   (un cargo por cuenta, período y tipo; reemitir no duplica).
 - `ledger.service.ts`: aplicación FIFO del dinero sin aplicar a los cargos abiertos
@@ -29,13 +30,69 @@ No confundir Charge con Payment (movimiento real de dinero, en el módulo paymen
 |---|---|---|
 | GET | `/billing-periods` | Lista los períodos del club |
 | POST | `/billing-periods` | Crea un período: `{ year, month, dueDate: "YYYY-MM-DD" }` |
-| POST | `/billing-periods/:periodId/issue` | Emite cuotas: `{ charges: [{ accountId, amountCents, concept? }] }` |
+| GET | `/billing-periods/:periodId/preview` | Qué se emitiría |
+| POST | `/billing-periods/:periodId/issue` | Emite: `{ expectedTotalCents }`, el total que se vio en el resumen |
 | GET | `/accounts/:accountId/statement` | Cuenta corriente de una cuenta |
+| POST | `/accounts/:accountId/charges` | Matrícula o extraordinaria |
+| POST | `/charges/:chargeId/adjustments` | Bonifica (`DISCOUNT`) o anula (`VOID`) |
+| GET | `/dashboard` | Números del panel |
 
 Montos en JSON: enteros en centavos (`amountCents: 1500000` = $15.000).
 
-## Pendiente
+## Disciplinas, descuentos y deudores
 
-- FK de `account_id` a la tabla de cuentas (la crea el módulo de padrón).
-- Bonificaciones y anulaciones de cargos como contraasientos.
-- IA-2: conciliación semántica de pagos (doc 09).
+Con al menos una disciplina activa, el club emite por inscripción (`discipline-billing.service.ts`): un cargo por
+socio y disciplina más la cuota social, idempotente (índices únicos parciales en `charges`), con descuentos como
+ajustes visibles (`discounts.ts`, función pura). Sin disciplinas rige la emisión por cuenta. Ver las decisiones en el doc 02.
+
+| Método | Ruta | Qué hace |
+|---|---|---|
+| GET/POST | `/disciplines/:id/prices` | Precio por tipo de socio y disciplina, con vigencia y `months` (1–12; nulo = todo el año) |
+| GET | `/discounts` | Reglas, becas y `stackDiscounts` |
+| PUT | `/discounts/rules/multi-discipline`, `/discounts/rules/sibling` | `{ valueType: PERCENT\|FIXED, percentBp, fixedCents, siblingScope }` |
+| PUT | `/discounts/settings` | `{ stackDiscounts }` |
+| POST | `/people/:id/scholarships`, `/scholarships/:id/revoke` | Becas |
+| GET | `/debtors` | Filtros `disciplineId, leagueId, category, birthYear, seasonId, minMonthsOwed, search`; `sort=debt\|months\|name\|oldest`; `cursor`, `limit` |
+| GET | `/disciplines-summary` | Deuda por disciplina, liga y categoría |
+
+### Libreta, familias deudoras, avisos e inicio
+
+Todo se deriva del ledger en cada consulta; lo único que se guarda son los avisos y las promesas (append-only: trigger, RLS y auditoría).
+Estados de un casillero: `PAID` (con el día en que terminó de pagarse, hora de Argentina), `DUE`, `PARTIAL`, `VOIDED`, `SCHOLARSHIP`, `NO_CHARGE`, `NOT_ISSUED`.
+Un pago se reparte siempre en el mismo orden: vencimiento, cuota social, disciplinas por nombre, concepto, alta, id (`charge-order.ts`).
+Una familia está *avisada* si su último aviso es posterior al último vencimiento adeudado. Una promesa se cumple con los pagos no revertidos hechos después de registrarla.
+La libreta de la familia suma `accountLine` («De la cuenta»: cuotas por cuenta y cargos sueltos del año) y `otherYears`; `totals` es la deuda de la cuenta corriente.
+Ver pide «Ver deudas y pagos»; registrar avisos y promesas, «Avisar deudores». El teléfono solo viaja con «Avisar deudores» o «Ver padrón».
+
+| Método | Ruta | Qué hace |
+|---|---|---|
+| GET | `/home` | Inicio del club en una llamada: tareas, avance contra el mes anterior a la misma altura, cobrado/falta, disciplinas de peor a mejor y hasta 3 categorías atípicas |
+| GET | `/people/:id/libreta?year`, `/accounts/:id/libreta?year` | Libreta del socio / de la familia |
+| GET | `/me/people/:id/libreta`, `/me/accounts/:id/libreta` | Lo mismo para el socio, solo de su familia y sin notas internas |
+| GET | `/debtors/families` | Como `/debtors` más `uncategorized`, `maxMonthsOwed`, `notice=noticed\|unnoticed\|no-phone\|promise-overdue`, `sort`, `cursor`, `year` |
+| GET | `/accounts/:id/collection` | Historial de avisos y promesas de la cuenta |
+| POST | `/accounts/:id/notices` | `{ channel, note?, requestId? }` (idempotente por `requestId`) |
+| POST | `/accounts/:id/promises` | `{ promisedOn, amountCents?, note?, requestId? }` |
+| POST | `/leagues/:id/equivalences/copy-exceptions` | Copia las excepciones manuales a la temporada nueva sin tocar la anterior |
+
+### Reglas de cobro (recargo por mora y alta a mitad de mes)
+
+Las reglas están en el doc 02. Montos en centavos, porcentajes en puntos básicos.
+
+| Método | Ruta | Permiso | Qué hace |
+|---|---|---|---|
+| GET | `/collection-rules` | `finance.view` o `pricing.manage` | `{ lateFee: { enabled, type, fixedCents, percentBp, daysAfterDue, enabledOn }, joinProration }` |
+| GET | `/late-fees/review` | `finance.view` | `{ count, items: [{ chargeId, sourceChargeId, accountId, accountName, personId, personName, concept, period: { year, month }, amountCents, paidCents, outstandingCents, dueDate }] }`: recargos sobre cuotas pagadas en término. `count` es el total; `items`, los 200 más viejos |
+| PUT | `/collection-rules` | `pricing.manage` | `{ lateFee?: { enabled, type?: FIXED\|PERCENT, fixedCents?, percentBp?, daysAfterDue? }, joinProration?: FULL_MONTH\|PRORATED\|NEXT_MONTH }`. `lateFee` se reemplaza entero |
+
+El resumen de emisión suma `deferredCount` y, en el modo por disciplinas, `items[].proration`
+(`{ days, monthDays, fullCents }` o `null`). En el estado de cuenta un recargo es un cargo `type: LATE_FEE` con
+`lateFee: { sourceChargeId, sourcePaidInTime }`. `late-fees.service.ts` lo aplica desde el job `finance.late-fees`.
+
+- Anular un recargo (aunque esté pago): `POST /charges/:chargeId/adjustments` `{ type: 'VOID', reason }` →
+  `{ id, amountCents, releasedCents }`. `releasedCents` es lo que ya estaba pago y queda a favor.
+- Libreta: cada casillero suma `lateFee` (otro casillero, o `null`); `lines[].totals` incluye los recargos y suma
+  `lateFeeDebtCents`.
+- `GET /payments/:id/receipt`: `applied` va sumado por cargo y sin ceros, y suma `creditCents` (lo que queda a favor).
+  Toda otra vista de recibo usa `payments/receipt.ts`.
+- `GET /home`: suma `tasks.lateFeesToReview` y `collection.lateFeesMissingThisMonthCents`.

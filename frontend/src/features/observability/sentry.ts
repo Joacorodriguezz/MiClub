@@ -34,4 +34,4 @@ export function initSentry(): boolean {
   return true;
 }
 
-export { ErrorBoundary } from '@sentry/react';
+export { captureException } from '@sentry/react';

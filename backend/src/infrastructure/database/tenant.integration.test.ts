@@ -86,6 +86,12 @@ beforeAll(async () => {
   periodA = periods[0].id;
   periodB = periods[1].id;
 
+  // Los cargos y pagos cuelgan de una cuenta (FK compuesta con el club).
+  await Promise.all([
+    admin.account.create({ data: { id: accountA, organizationId: orgA, name: 'Cuenta A' } }),
+    admin.account.create({ data: { id: accountB, organizationId: orgB, name: 'Cuenta B' } }),
+  ]);
+
   const charges = await Promise.all([
     admin.charge.create({
       data: {
@@ -137,6 +143,8 @@ afterAll(async () => {
     await tx.payment.deleteMany({ where: { organizationId: { in: orgs } } });
     await tx.charge.deleteMany({ where: { organizationId: { in: orgs } } });
     await tx.billingPeriod.deleteMany({ where: { organizationId: { in: orgs } } });
+    await tx.collectionRules.deleteMany({ where: { organizationId: { in: orgs } } });
+    await tx.account.deleteMany({ where: { organizationId: { in: orgs } } });
     await tx.organizationMembership.deleteMany({ where: { organizationId: { in: orgs } } });
     await tx.user.deleteMany({ where: { id: { in: [userA, userB] } } });
     await tx.organization.deleteMany({ where: { id: { in: orgs } } });
@@ -460,5 +468,40 @@ describe('aislamiento multi-tenant de los registros de dinero (RLS)', () => {
         app,
       ),
     ).rejects.toThrow();
+  });
+});
+
+describe('aislamiento multi-tenant de las reglas de cobro (RLS)', () => {
+  beforeAll(async () => {
+    await admin.collectionRules.createMany({
+      data: [
+        { organizationId: orgA, updatedByUserId: userA, joinProration: 'PRORATED' },
+        { organizationId: orgB, updatedByUserId: userB, joinProration: 'NEXT_MONTH' },
+      ],
+    });
+  });
+
+  it('cada club ve solo sus reglas y sin contexto no se ve ninguna', async () => {
+    const rows = await withTenant(orgA, (tx) => tx.collectionRules.findMany(), app);
+    expect(rows.map((r) => r.organizationId)).toEqual([orgA]);
+    expect(await app.collectionRules.findMany({ where: { organizationId: { in: [orgA, orgB] } } })).toEqual([]);
+  });
+
+  it('el club A no puede cambiar ni crear las del club B', async () => {
+    const changed = await withTenant(orgA, (tx) =>
+      tx.collectionRules.updateMany({ where: { organizationId: orgB }, data: { joinProration: 'FULL_MONTH' } }), app);
+    expect(changed.count).toBe(0);
+    await expect(withTenant(orgA, (tx) =>
+      tx.collectionRules.create({ data: { organizationId: orgB, updatedByUserId: userA } }), app)).rejects.toThrow();
+  });
+
+  it('un recargo del club A no puede salir de una cuota del club B', async () => {
+    await expect(withTenant(orgA, (tx) =>
+      tx.charge.create({
+        data: {
+          organizationId: orgA, accountId: accountA, type: 'LATE_FEE', concept: 'Ajeno', amountCents: 1n,
+          dueDate: new Date('2099-02-01'), sourceChargeId: chargeB,
+        },
+      }), app)).rejects.toThrow();
   });
 });

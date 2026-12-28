@@ -17,7 +17,14 @@ describe('validateProductionEnv', () => {
     expect(validateProductionEnv()).toMatch(/CORS_ORIGIN/);
   });
 
-  it('no exige CORS_ORIGIN fuera de producción', () => {
+  it('sin NODE_ENV se trata como producción y también exige CORS_ORIGIN', () => {
+    delete process.env.NODE_ENV;
+    delete process.env.CORS_ORIGIN;
+
+    expect(validateProductionEnv()).toMatch(/CORS_ORIGIN/);
+  });
+
+  it('no exige CORS_ORIGIN en development', () => {
     process.env.NODE_ENV = 'development';
     delete process.env.CORS_ORIGIN;
 
@@ -27,21 +34,21 @@ describe('validateProductionEnv', () => {
 
 describe('buildCorsOptions', () => {
   it('acepta varios orígenes separados por coma', () => {
-    process.env.CORS_ORIGIN = 'http://localhost:5173,https://app.vercel.app';
+    process.env.CORS_ORIGIN = 'http://localhost:5173,https://app.miclub.example';
     delete process.env.CORS_ORIGIN_PATTERN;
 
     const options = buildCorsOptions();
-    expect(options.origin).toEqual(['http://localhost:5173', 'https://app.vercel.app']);
+    expect(options.origin).toEqual(['http://localhost:5173', 'https://app.miclub.example']);
   });
 
   it('combina lista exacta con patrón para previews', async () => {
-    process.env.CORS_ORIGIN = 'https://miclub.vercel.app';
-    process.env.CORS_ORIGIN_PATTERN = '^https://[\\w-]+\\.vercel\\.app$';
+    process.env.CORS_ORIGIN = 'https://miclub.example';
+    process.env.CORS_ORIGIN_PATTERN = '^https://[\\w-]+\\.preview\\.miclub\\.example$';
 
     const options = buildCorsOptions();
     expect(typeof options.origin).toBe('function');
 
-    const preview = 'https://miclub-git-feat-x.vercel.app';
+    const preview = 'https://pr-12.preview.miclub.example';
     await new Promise<void>((resolve, reject) => {
       const originFn = options.origin as (
         origin: string | undefined,

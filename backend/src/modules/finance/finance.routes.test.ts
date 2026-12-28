@@ -1,8 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { defaultChargeConcept } from './billing-periods.service';
-import { ISSUE_TRANSACTION_TIMEOUT_MS, parseChargesToIssue, parsePeriodInput } from './finance.routes';
+import { ISSUE_TRANSACTION_TIMEOUT_MS, parsePeriodInput } from './finance.routes';
 
-const ACCOUNT = '00000000-0000-4000-8000-000000000003';
 
 describe('parsePeriodInput: dueDate en el mes del período', () => {
   it('acepta un vencimiento dentro del mes', () => {
@@ -25,28 +24,6 @@ describe('parsePeriodInput: dueDate en el mes del período', () => {
   it('rechaza años fuera del rango del CHECK de la base (2000–2100)', () => {
     expect(() => parsePeriodInput({ year: 1999, month: 3, dueDate: '1999-03-10' })).toThrow(/entre 2000 y 2100/);
     expect(() => parsePeriodInput({ year: 2101, month: 3, dueDate: '2101-03-10' })).toThrow(/entre 2000 y 2100/);
-  });
-});
-
-describe('parseChargesToIssue: concept', () => {
-  it('acepta un concepto de hasta 200 caracteres', () => {
-    const concept = 'a'.repeat(200);
-    const [item] = parseChargesToIssue([{ accountId: ACCOUNT, amountCents: 100, concept }], null);
-    expect(item.concept).toBe(concept);
-  });
-
-  it('rechaza un concepto de más de 200 caracteres', () => {
-    expect(() =>
-      parseChargesToIssue([{ accountId: ACCOUNT, amountCents: 100, concept: 'a'.repeat(201) }], null),
-    ).toThrow(/hasta 200 caracteres/);
-  });
-
-  it('sin concepto usa "Cuota MM/YYYY" del período', () => {
-    const [item] = parseChargesToIssue(
-      [{ accountId: ACCOUNT, amountCents: 100 }],
-      { year: 2026, month: 3 },
-    );
-    expect(item.concept).toBe('Cuota 03/2026');
   });
 });
 

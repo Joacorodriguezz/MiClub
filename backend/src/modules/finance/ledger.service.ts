@@ -1,13 +1,17 @@
-import type { PaymentMethod } from '@prisma/client';
+import type { AdjustmentKind, ChargeAdjustmentType, PaymentMethod } from '@prisma/client';
 import type { TenantTransaction } from '../../infrastructure/database/tenant';
 import { formatDateOnly, todayInArgentina } from '../../shared/utils/dates';
 import { CURRENCY } from '../../shared/utils/money';
+import { compareCharges } from './charge-order';
+import { accountLateFees } from './late-fee-review';
 import {
+  allocateFifo,
   allocateFifoByAccount,
   type Allocation,
   chargeStatus,
   type ChargeStatus,
 } from './allocation';
+import { providerOf } from '../payments/entry';
 
 /**
  * Ledger de una cuenta: aplicación de pagos y cuenta corriente.
@@ -15,6 +19,8 @@ import {
  * Toda función recibe la transacción de `withTenant`: RLS ya limita al club, y
  * además cada query filtra por `organizationId` (regla 3 del CLAUDE.md).
  */
+
+const effectiveAllocations = { where: { payment: { reversal: null } }, select: { amountCents: true } };
 
 const sum = (values: bigint[]) => values.reduce((acc, v) => acc + v, 0n);
 
@@ -46,19 +52,30 @@ export async function allocateOpenBalances(
   // Mismas claves que `lockAccount` (y que el trigger de aplicaciones), tomadas en orden por la base.
   await tx.$queryRaw`SELECT 1 AS locked FROM app_lock_ledger_accounts(${uniqueIds}::uuid[])`;
 
+  // Un pago revertido no tiene dinero para aplicar, y sus aplicaciones no cuentan.
   const payments = await tx.payment.findMany({
-    where: { organizationId, accountId: { in: uniqueIds } },
+    where: { organizationId, accountId: { in: uniqueIds }, reversal: null },
     orderBy: [{ paidAt: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
-    select: { id: true, accountId: true, amountCents: true, allocations: { select: { amountCents: true } } },
+    select: { id: true, accountId: true, amountCents: true, allocations: effectiveAllocations },
   });
   const accountsWithPayments = [...new Set(payments.map((p) => p.accountId))];
   if (accountsWithPayments.length === 0) return [];
 
-  const charges = await tx.charge.findMany({
+  const charges = (await tx.charge.findMany({
     where: { organizationId, accountId: { in: accountsWithPayments } },
-    orderBy: [{ dueDate: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
-    select: { id: true, accountId: true, amountCents: true, allocations: { select: { amountCents: true } } },
-  });
+    select: {
+      id: true,
+      accountId: true,
+      type: true,
+      dueDate: true,
+      createdAt: true,
+      concept: true,
+      discipline: { select: { name: true } },
+      amountCents: true,
+      allocations: effectiveAllocations,
+      adjustments: { select: { amountCents: true } },
+    },
+  })).sort(compareCharges);
 
   const allocations = allocateFifoByAccount(
     payments.map((p) => ({
@@ -69,7 +86,8 @@ export async function allocateOpenBalances(
     charges.map((c) => ({
       accountId: c.accountId,
       id: c.id,
-      outstandingCents: c.amountCents - sum(c.allocations.map((a) => a.amountCents)),
+      outstandingCents:
+        c.amountCents - sum(c.adjustments.map((a) => a.amountCents)) - sum(c.allocations.map((a) => a.amountCents)),
     })),
   );
 
@@ -80,6 +98,49 @@ export async function allocateOpenBalances(
   }
 
   return allocations;
+}
+
+/**
+ * Aplica un pago primero a los cargos elegidos, en ese orden, y lo que sobre por FIFO.
+ */
+export async function allocateToCharges(
+  tx: TenantTransaction,
+  organizationId: string,
+  accountId: string,
+  paymentId: string,
+  chargeIds: string[],
+): Promise<Allocation[]> {
+  await lockAccount(tx, accountId);
+
+  const [charges, payments] = await Promise.all([
+    tx.charge.findMany({
+      where: { organizationId, accountId, id: { in: chargeIds } },
+      select: {
+        id: true, type: true, dueDate: true, createdAt: true, concept: true, discipline: { select: { name: true } },
+        amountCents: true, allocations: effectiveAllocations, adjustments: { select: { amountCents: true } },
+      },
+    }),
+    tx.payment.findMany({
+      where: { organizationId, accountId, reversal: null, id: paymentId },
+      select: { id: true, amountCents: true, allocations: effectiveAllocations },
+    }),
+  ]);
+
+  const chosen = allocateFifo(
+    payments.map((p) => ({
+      id: p.id,
+      availableCents: p.amountCents - sum(p.allocations.map((a) => a.amountCents)),
+    })),
+    [...charges].sort(compareCharges).map((c) => ({
+      id: c.id,
+      outstandingCents:
+        c.amountCents - sum(c.adjustments.map((a) => a.amountCents)) - sum(c.allocations.map((a) => a.amountCents)),
+    })),
+  );
+  if (chosen.length > 0) {
+    await tx.paymentAllocation.createMany({ data: chosen.map((a) => ({ organizationId, ...a })) });
+  }
+  return [...chosen, ...(await allocateOpenBalance(tx, organizationId, accountId))];
 }
 
 /** Aplica el dinero sin aplicar de una sola cuenta. Ver `allocateOpenBalances`. */
@@ -95,14 +156,27 @@ export type AccountStatus = 'UP_TO_DATE' | 'IN_ARREARS';
 
 export interface StatementCharge {
   id: string;
-  period: { year: number; month: number };
+  /** Null en los cargos sueltos (matrícula, extraordinarias). */
+  period: { year: number; month: number } | null;
   type: string;
   concept: string;
   amountCents: bigint;
+  /** Bonificado o anulado. */
+  adjustedCents: bigint;
+  adjustments: { type: ChargeAdjustmentType; kind: AdjustmentKind | null; amountCents: bigint; reason: string; createdAt: Date }[];
+  /** Socio y disciplina del cargo. Null en los cargos por cuenta y en los sueltos. */
+  personId: string | null;
+  disciplineId: string | null;
+  /**
+   * Recargo por mora: la cuota que lo originó y si pagos con fecha anterior al recargo (cargados después) ya la
+   * cubrían, para ofrecer anularlo. Solo en la vista del club.
+   */
+  lateFee?: { sourceChargeId: string; sourcePaidInTime: boolean };
   paidCents: bigint;
   outstandingCents: bigint;
   dueDate: string;
-  status: ChargeStatus;
+  /** VOIDED: anulado. WAIVED: bonificado por completo. */
+  status: ChargeStatus | 'VOIDED' | 'WAIVED';
   overdue: boolean;
 }
 
@@ -111,8 +185,12 @@ export interface StatementPayment {
   amountCents: bigint;
   appliedCents: bigint;
   method: PaymentMethod;
+  /** Null en efectivo, transferencia y otros. */
+  provider: string | null;
+  providerName: string | null;
   paidAt: Date;
   externalReference: string | null;
+  reversal: { userId: string | null; reason: string; createdAt: Date } | null;
 }
 
 export interface AccountStatement {
@@ -124,7 +202,8 @@ export interface AccountStatement {
     chargedCents: bigint;
     paidCents: bigint;
     appliedCents: bigint;
-    /** Deuda = cargos − aplicaciones de pago (regla 1). */
+    adjustedCents: bigint;
+    /** Deuda = cargos − ajustes − aplicaciones de pago (regla 1). */
     debtCents: bigint;
     /** Saldo a favor: dinero recibido que todavía no cancela ningún cargo. */
     creditCents: bigint;
@@ -142,27 +221,49 @@ export async function getAccountStatement(
   organizationId: string,
   accountId: string,
   today: string = todayInArgentina(),
+  /**
+   * 'member': lo lee la cuenta del socio (`miclub_member`), que no puede leer quién cargó un cargo ni quién revirtió un
+   * pago (permisos por columna, migración member_ledger_column_grants): no se pide `userId` de la reversión.
+   */
+  view: 'club' | 'member' = 'club',
 ): Promise<AccountStatement> {
   await lockAccount(tx, accountId);
   const [charges, payments] = await Promise.all([
     tx.charge.findMany({
       where: { organizationId, accountId },
       orderBy: [{ dueDate: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
-      include: {
+      // Solo las columnas del estado de cuenta: sin `created_by_user_id`, que el socio no puede leer.
+      select: {
+        id: true, type: true, concept: true, amountCents: true, dueDate: true, personId: true, disciplineId: true,
         billingPeriod: { select: { year: true, month: true } },
-        allocations: { select: { amountCents: true } },
+        allocations: effectiveAllocations,
+        adjustments: {
+          orderBy: { createdAt: 'asc' },
+          select: { type: true, kind: true, amountCents: true, reason: true, createdAt: true },
+        },
       },
     }),
     tx.payment.findMany({
       where: { organizationId, accountId },
       orderBy: [{ paidAt: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
-      include: { allocations: { select: { amountCents: true } } },
+      // Solo las columnas del estado de cuenta: el socio lee esto como `miclub_member`, que no ve `notes`,
+      // `recorded_by_user_id`, `request_id` ni quién revirtió (permisos por columna, migraciones
+      // member_payments_column_grants y member_ledger_column_grants).
+      select: {
+        id: true, amountCents: true, method: true, provider: true, paidAt: true, externalReference: true,
+        allocations: effectiveAllocations,
+        reversal: { select: view === 'member' ? { reason: true, createdAt: true } : { userId: true, reason: true, createdAt: true } },
+      },
     }),
   ]);
 
+  const lateFees = view === 'club' ? await accountLateFees(tx, organizationId, accountId) : new Map<string, never>();
+
   const statementCharges: StatementCharge[] = charges.map((c) => {
     const paidCents = sum(c.allocations.map((a) => a.amountCents));
-    const outstandingCents = c.amountCents - paidCents;
+    const adjustedCents = sum(c.adjustments.map((a) => a.amountCents));
+    const netCents = c.amountCents - adjustedCents;
+    const outstandingCents = netCents - paidCents;
     const dueDate = formatDateOnly(c.dueDate);
     return {
       id: c.id,
@@ -170,10 +271,18 @@ export async function getAccountStatement(
       type: c.type,
       concept: c.concept,
       amountCents: c.amountCents,
+      adjustedCents,
+      adjustments: c.adjustments,
+      personId: c.personId,
+      disciplineId: c.disciplineId,
+      ...(lateFees.has(c.id) ? { lateFee: lateFees.get(c.id)! } : {}),
       paidCents,
       outstandingCents,
       dueDate,
-      status: chargeStatus(c.amountCents, paidCents),
+      status:
+        netCents > 0n
+          ? chargeStatus(netCents, paidCents)
+          : c.adjustments.some((a) => a.type === 'VOID') ? 'VOIDED' : 'WAIVED',
       overdue: outstandingCents > 0n && dueDate < today,
     };
   });
@@ -183,14 +292,17 @@ export async function getAccountStatement(
     amountCents: p.amountCents,
     appliedCents: sum(p.allocations.map((a) => a.amountCents)),
     method: p.method,
+    ...providerOf(p),
     paidAt: p.paidAt,
     externalReference: p.externalReference,
+    reversal: p.reversal && { userId: (p.reversal as { userId?: string | null }).userId ?? null, reason: p.reversal.reason, createdAt: p.reversal.createdAt },
   }));
 
   const chargedCents = sum(statementCharges.map((c) => c.amountCents));
   const appliedCents = sum(statementCharges.map((c) => c.paidCents));
-  const paidCents = sum(statementPayments.map((p) => p.amountCents));
-  const debtCents = chargedCents - appliedCents;
+  const paidCents = sum(statementPayments.filter((p) => !p.reversal).map((p) => p.amountCents));
+  const adjustedCents = sum(statementCharges.map((c) => c.adjustedCents));
+  const debtCents = chargedCents - adjustedCents - appliedCents;
   const creditCents = paidCents - appliedCents;
   const overdueCents = sum(
     statementCharges.filter((c) => c.overdue).map((c) => c.outstandingCents),
@@ -202,6 +314,7 @@ export async function getAccountStatement(
     status: overdueCents > 0n ? 'IN_ARREARS' : 'UP_TO_DATE',
     totals: {
       chargedCents,
+      adjustedCents,
       paidCents,
       appliedCents,
       debtCents,

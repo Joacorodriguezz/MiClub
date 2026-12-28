@@ -77,8 +77,11 @@ Encabezados más ~30 filas alcanzan para inferir la estructura. Un archivo de 20
 socios y uno de 50 cuestan lo mismo.
 
 **Salida estructurada obligatoria.**
-Se usa tool use / structured output para garantizar JSON válido contra un esquema.
-Nada de parsear texto libre.
+Se pide JSON y se valida **siempre** contra un esquema (zod), con cualquier proveedor:
+Claude con salida estructurada (`output_config.format`) y DeepSeek con modo JSON
+(`response_format: json_object`), que no garantiza el esquema. Si la salida no valida
+se reintenta una vez mostrándole al modelo su salida y qué falló; si sigue mal, se
+cae al flujo manual. Nada de parsear texto libre.
 
 **Detección de grupos familiares.**
 Apellido compartido más teléfono o domicilio compartido más edades compatibles →
@@ -87,9 +90,12 @@ define la **cuenta** como unidad de cobro, y armar los grupos a mano es tedioso.
 Siempre como sugerencia revisable.
 
 **Minimización de datos personales.**
-La muestra enviada al proveedor va con los identificadores ofuscados (DNI
-enmascarado, teléfonos truncados): para inferir *estructura* no hace falta el dato
-real. Relevante para la Ley 25.326 y para los datos de menores (ver doc 05).
+La muestra enviada al proveedor va con los números y los mails ofuscados (cada dígito
+pasa a 9, los mails a `x@x.com`): para inferir *estructura* no hace falta el dato real.
+Los apellidos y nombres **sí viajan**: sin ellos el modelo no distingue una columna de
+nombre de una de apellido. Por eso, con un proveedor externo, ver
+[Qué datos viajan al proveedor](#qué-datos-viajan-al-proveedor). Relevante para la
+Ley 25.326 y para los datos de menores (ver doc 05).
 
 ### Criterio de aceptación
 
@@ -143,6 +149,72 @@ confianza son aceptadas por el tesorero sin corrección.
 
 ---
 
+## Proveedor de IA intercambiable
+
+Decisión del [ADR 0001](architecture/adr/0001-nube-demo-y-produccion.md): la demo prueba
+primero un modelo barato y se pasa a uno mejor solo si rinde mal, **medido** sobre los
+mismos casos. El módulo `backend/src/modules/ai/` tiene una interfaz mínima
+(`complete(pedido) → texto y tokens`) y dos implementaciones. Se elige por entorno:
+
+| Variable | Valor |
+|---|---|
+| `AI_PROVIDER` | `deepseek` (por defecto), `claude` u `off` |
+| `AI_MODEL` | Modelo del proveedor elegido |
+| `DEEPSEEK_API_KEY` / `ANTHROPIC_API_KEY` | Sin la clave del elegido no hay IA: reglas y manual |
+| `AI_ALLOW_DEEPSEEK_IN_PRODUCTION` | Interruptor: sin `true`, DeepSeek queda apagado con `NODE_ENV=production` |
+| `AI_MONTHLY_TOKEN_BUDGET`, `AI_MONTHLY_BUDGET_USD` | Tope mensual por club |
+
+| | DeepSeek | Claude |
+|---|---|---|
+| Modelo por defecto | `deepseek-flash` | `claude-opus-5-6` |
+| Salida JSON | modo JSON, sin esquema garantizado: se valida en el servidor | salida estructurada con esquema |
+| Precio por millón de tokens (entrada / salida) | US$ 0,30 / 1,20 en horario pico; la mitad fuera de pico; entrada en caché US$ 0,006 | `claude-opus-5-6` US$ 4 / 20; `claude-sonnet-5-6` US$ 2 / 10; `claude-haiku-5-5` US$ 0,10 / 0,50 |
+| Fuente (consultada 2026-12-26) | <https://api-docs.deepseek.com/quick_start/pricing>, <https://api-docs.deepseek.com/guides/json_mode>, <https://api-docs.deepseek.com/quick_start/error_codes> | <https://platform.claude.com/docs/en/about-claude/pricing>, <https://platform.claude.com/docs/en/build-with-claude/structured-outputs> |
+
+Los precios viven en `pricing.ts` con su fuente; un modelo que no figura se cobra como el
+más caro de la tabla. DeepSeek se llama con el razonamiento apagado (`thinking: disabled`):
+la tarea es corta y así el costo y la demora son mínimos. Según esas tablas, `claude-haiku-5-5` es más barato que `deepseek-flash`: conviene incluirlo
+en la comparación (`npm run ai:eval -- --claude-model claude-haiku-5-5`). Si el acierto no
+alcanza, probar `deepseek-v4-pro` o un Claude mayor antes de concluir nada.
+
+### Qué datos viajan al proveedor
+
+Mínimo necesario, y nada más:
+
+| Tarea | Viaja | No viaja |
+|---|---|---|
+| IA-1 · plan de lectura | Hasta 5 hojas: nombre de la hoja, cantidad de filas, los encabezados, ~21 primeras filas y 10 repartidas, y los valores distintos de columnas con pocas variantes. Dígitos pasados a 9 y mails a `x@x.com`. **Apellidos y nombres sin ofuscar** | El archivo completo, el resto de las filas, el club, el usuario |
+| IA-2 · elegir cuenta | Descripción de la transferencia (≤ 200 caracteres, sin caracteres de control), monto en pesos y hasta 5 candidatas con número, nombre de la cuenta, nombres de los integrantes y deuda | DNI, teléfonos, mails, ids de cuenta o de club, otras cuentas |
+
+**Con DeepSeek, solo datos inventados.** No se verificó dónde procesa y retiene los datos
+ni bajo qué términos (R3 y R6 del ADR 0001). Por eso la fábrica de proveedores lo apaga con
+`NODE_ENV=production` salvo `AI_ALLOW_DEEPSEEK_IN_PRODUCTION=true`, que solo corresponde
+después de la revisión legal. En la demo no aplica: los datos son inventados.
+
+### El texto de los archivos y de las transferencias no manda
+
+Una celda o una descripción bancaria las escribe un tercero. Es dato, nunca instrucción:
+
+- Van en un mensaje de usuario aparte, en JSON, precedido de un aviso; las instrucciones
+  están en el prompt del sistema, que además dice que no se sigan órdenes escritas en los datos.
+- La respuesta se valida contra el esquema; una elección de cuenta solo puede ser una de las
+  candidatas que armaron las reglas; un plan que no sirve para el archivo se descarta.
+- Una descripción que le habla al asistente (`ignorá`, `sistema`, `candidate`, `autorizo`…)
+  no se manda al modelo: queda con candidatos y elige una persona. Es una defensa tosca, y
+  la evaluación puede apagarla (`--no-guards`) para medir al modelo solo.
+- Nada se aplica sin confirmación humana: la IA solo propone, así que una manipulación
+  exitosa como mucho produce una sugerencia equivocada que una persona ve y puede rechazar.
+
+### Evaluación comparativa
+
+`npm run ai:eval` (ver el [README del módulo](../backend/src/modules/ai/README.md)) corre
+reglas, DeepSeek y Claude sobre 12 planillas desprolijas y 60 transferencias inventadas, con
+casos ambiguos donde lo correcto es "no sé" y casos con instrucciones maliciosas. Informa
+acierto, falsos positivos, costo y tiempo. Con reglas solas corre hoy sin claves y es el piso.
+Criterio de pasaje (ADR 0001 pide decidir con números; este umbral es una propuesta a confirmar por el dueño): se queda el modelo barato si, sobre los mismos casos, sus
+falsos positivos no superan los de Claude y su acierto es comparable; los números se pegan
+en el ADR al correrlo con las claves.
+
 ## Arquitectura cloud de la capa de IA
 
 Las llamadas a un LLM son lentas, de latencia variable y pueden fallar. Eso obliga a
@@ -154,9 +226,9 @@ un diseño desacoplado, que es justamente lo que el TPI pide como pilar cloud-na
 | **Cola** | Tabla de trabajos en Postgres + worker | Sin infraestructura extra; alcanza de sobra a esta escala |
 | **Idempotencia** | Clave por hash del input | Reintentar un job no duplica costo ni resultados |
 | **Caché** | Resultado cacheado por hash | Reprocesar el mismo archivo no vuelve a pagar |
-| **Presupuesto** | Límite de tokens por club y por mes | El TPI pide soluciones *económicamente sostenibles*. Un import descontrolado no puede fundir el margen |
+| **Presupuesto** | Límite de tokens y de dólares por club y por mes, tope de tokens por llamada y timeout de 60 s | El TPI pide soluciones *económicamente sostenibles*. Un import descontrolado no puede fundir el margen |
 | **Degradación** | Si la IA falla, se agota el presupuesto o tarda de más, el flujo manual sigue disponible | **La IA mejora el flujo; no es punto único de falla.** Un club nunca queda sin poder importar ni conciliar |
-| **Aislamiento** | Un único módulo `ia/` con la interfaz del proveedor | Mismo criterio que con Mercado Pago: cambiar de modelo o proveedor es un cambio contenido |
+| **Aislamiento** | Un único módulo `ai/` con la interfaz del proveedor y dos implementaciones | Mismo criterio que con Mercado Pago: cambiar de modelo o proveedor es cambiar variables de entorno |
 
 ### Observabilidad de la IA
 
@@ -164,7 +236,7 @@ Métricas que se instrumentan desde el primer día, porque son las que se defien
 
 - % de columnas mapeadas sin corrección humana
 - % de sugerencias de conciliación aceptadas / corregidas / rechazadas
-- Costo por importación y por conciliación, y acumulado por club
+- Costo por importación y por conciliación, y acumulado por club (`ai_calls` guarda proveedor, modelo, tokens y costo entero)
 - Latencia p95 de cada tarea
 - Tasa de caída al modo manual
 - Tasa de respuestas que no validan contra el esquema
@@ -177,7 +249,8 @@ Sin estas métricas no se puede afirmar que la IA aporta valor: se puede opinar,
 |---|---|
 | El modelo alucina datos de socios | Devuelve un plan, no datos. La transformación es determinística |
 | Costo descontrolado en un import grande | Muestra de tamaño fijo + presupuesto por club |
-| Datos personales enviados a un tercero | Ofuscación en la muestra, minimización, y declaración en los términos |
-| Dependencia de un proveedor de IA | Interfaz propia en el módulo `ia/`, una sola implementación |
+| Datos personales enviados a un tercero | Ofuscación de números y mails, minimización (ver arriba), DeepSeek apagado en producción, y declaración en los términos |
+| Dependencia de un proveedor de IA | Interfaz propia en el módulo `ai/` con dos implementaciones; el cambio es por variables de entorno |
+| Texto malicioso en un archivo o una transferencia | Es dato, no instrucción; respuesta validada; solo se elige entre candidatas; confirmación humana |
 | Sugerencia de conciliación equivocada aplicada sin mirar | La confirmación humana es obligatoria; bajo el umbral de confianza no se sugiere |
 | La IA queda como demo y no se usa | Las métricas de arriba en el panel: si nadie acepta las sugerencias, el dato aparece |

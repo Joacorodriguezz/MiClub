@@ -2,9 +2,28 @@
 
 Ordenadas por **costo de equivocarse**, no por urgencia.
 
-**Decididas:** D1 (dónde cae la plata), D6 (stack), D12 (qué IA).
+**Decididas:** D1, D2, D4, D5, D6, D8, D9, D11 y D12.
 **En curso:** D3 (club de diseño).
-**Abiertas:** D2, D4, D5, D7 a D11.
+**Abiertas:** D7 (DNI). D10 quedó resuelta en el código con permisos por persona.
+
+## Decisiones del dueño del 2026-12-27
+
+| Tema | Decisión |
+|---|---|
+| D2 · cómo cobramos | Precio fijo por club, revisable. Importe sin definir |
+| D4 · cuenta corriente | Por familia (cuenta). Confirmada |
+| D5 · débito automático | Después de la muestra |
+| D8 · avisos | WhatsApp con el mensaje ya escrito; lo envía una persona |
+| D9 · comprobantes | Recibo, no factura. Consultar a un contador antes de vender |
+| D11 · dirección web | Una sola, sin subdominios. Confirmada |
+| Mails | Simulados en la muestra; el servicio se elige después |
+| Segundo factor | Siempre opcional |
+| Muestra | Febrero de 2027, día sin definir. Funciones congeladas dos semanas antes. Orden del [guion](14-propuestas-y-muestra.md): quién debe y avisar; el socio paga desde el celular; importar el padrón; identificar transferencias. El carnet y la parte técnica, solo si preguntan |
+| Azure | Tope de US$ 60 hasta la muestra. Primera publicación una semana antes; encendido solo para probar y esa semana. Una sola copia de la API (sin mostrar balanceo). Dirección gratuita |
+| Copias de seguridad | Hasta un día de pérdida en la demo; hasta una hora con clubes reales. Alertas al mail del dueño |
+
+El recargo por mora (configurable, apagado) y el alta a mitad de mes (configurable) se están
+implementando aparte (rama `feat/reglas-cobro`); las reglas quedan en el doc 02.
 
 ---
 
@@ -34,7 +53,7 @@ pero es una barrera de entrada para clubes chicos.
 **Depende de:** validar si las suscripciones de MP soportan comisión de aplicación
 (doc 04, sección "Riesgo crítico").
 
-**Estado:** sin decidir
+**Estado:** ✅ DECIDIDA (2026-12-27) — precio fijo por club, revisable. Falta el importe.
 
 ---
 
@@ -65,7 +84,7 @@ entrevista y el checklist de qué pedirles.
 excepción, en clubes de barrio. Retrofitearlo implica migrar el ledger completo.
 El costo hoy son dos tablas más; el costo después es una migración de datos financieros.
 
-**Estado:** sin decidir
+**Estado:** ✅ DECIDIDA (2026-12-27) — cuenta por familia; ya está así en el código.
 
 ---
 
@@ -77,7 +96,7 @@ un SaaS en vez de seguir con el Excel. Pero depende de D1, D2 y del riesgo de MP
 **Opciones:** en el MVP (riesgo de que bloquee el lanzamiento) · inmediatamente
 después de validar el cobro simple (recomendado) · más adelante.
 
-**Estado:** sin decidir
+**Estado:** ✅ DECIDIDA (2026-12-27) — después de la muestra.
 
 ---
 
@@ -90,6 +109,8 @@ con Supabase Postgres, Auth y Storage.** Se eligió por cobertura completa de la
 de componentes del TPI con servicios gestionados, aceptando el costo conocido de
 escribir el CRUD administrativo a mano. Comparativo completo, matriz justificada y
 alternativas descartadas en el [doc 05](05-arquitectura.md).
+
+**Estado (2026-12-26): reemplazada parcialmente por el [ADR 0001](architecture/adr/0001-nube-demo-y-produccion.md):** el stack de aplicación es React + Vite + Node/Express + Prisma + PostgreSQL, el desarrollo es local y el destino es Azure. No se usan Vercel, Render ni Supabase. El texto de arriba es el registro de la decisión original.
 
 ---
 
@@ -122,7 +143,7 @@ los Excel viejos lo tienen mal tipeado, y hay socios históricos sin el dato.
 **Recomendación:** id interno como clave real; DNI como identificador *opcional*
 con unicidad por club cuando está presente. Nunca como PK.
 
-**Estado:** sin decidir
+**Estado:** 🟠 ABIERTA. Hoy el código lo toma opcional y único por club entre las personas no dadas de baja.
 
 ---
 
@@ -135,7 +156,7 @@ costo, verificación de negocio y plantillas que se aprueban.
 Costo cero, sin dependencias, funciona el día 1. La API oficial cuando el volumen
 lo justifique y haya ingresos.
 
-**Estado:** sin decidir
+**Estado:** ✅ DECIDIDA (2026-12-27) — WhatsApp con mensaje escrito que envía una persona.
 
 ---
 
@@ -146,7 +167,7 @@ lo justifique y haya ingresos.
 Muchas asociaciones civiles están exentas, pero **no todas**, y prometer lo que no
 existe quema la venta. Requiere consultar con un contador y con clubes reales.
 
-**Estado:** sin investigar
+**Estado:** ✅ DECIDIDA (2026-12-27) — recibo, no factura. Consultar a un contador antes de vender.
 
 ---
 
@@ -157,7 +178,7 @@ existe quema la venta. Requiere consultar con un contador y con clubes reales.
 **Recomendación:** dos roles en el MVP. `portero` aparece con el QR (fase 2) y ahí
 se justifica solo. Agregar roles es barato; quitarlos, no.
 
-**Estado:** sin decidir
+**Estado:** resuelta en el código (PR #38): el dueño asigna permisos persona por persona.
 
 ---
 
@@ -168,7 +189,7 @@ se justifica solo. Agregar roles es barato; quitarlos, no.
 El subdominio se ve más profesional y habilita white-label a futuro; el path es más
 simple (sin DNS wildcard ni certificados). **Recomendación: path en el MVP.**
 
-**Estado:** sin decidir
+**Estado:** ✅ DECIDIDA (2026-12-27) — una sola dirección web.
 
 ---
 

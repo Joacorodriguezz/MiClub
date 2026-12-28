@@ -10,6 +10,13 @@ Implementado:
   (migración `init_tenancy`).
 - Contexto de tenant: `withTenant` en `src/infrastructure/database/tenant.ts`.
 
+Invitaciones y cuenta del socio (ADR 0002):
+- `invitations.routes.ts`: el OWNER invita personal administrativo; el personal invita a socios (una persona del
+  padrón). Token de 256 bits, un solo uso, vence a los 7 días, guardado como SHA-256. El link se muestra solo a
+  quien invitó y solo con el transporte `outbox` (desarrollo). Aceptar: `/api/v1/public/invitations/{preview,accept}`.
+- `member.routes.ts`: `/api/v1/me/...`, solo lectura de lo propio (personas, cuentas, cuotas, pagos) y el inicio de
+  un pago. El aislamiento lo hace la base: rol `miclub_member` y políticas por club **y** vínculo (`withMember`).
+- El vínculo cuenta ↔ persona sale **solo** de aceptar una invitación; nunca de conocer un DNI o un mail.
+
 Pendiente:
-- resolver el tenant del request desde el JWT de Supabase Auth y la membresía
-- permisos por rol
+- permisos por rol (el dueño asigna permisos a tesorero y cobradores)

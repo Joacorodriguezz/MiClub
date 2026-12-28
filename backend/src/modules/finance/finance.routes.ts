@@ -1,34 +1,57 @@
-import { type Request, type Response, Router } from 'express';
+import { type Request, Router } from 'express';
 import type { BillingPeriod } from '@prisma/client';
-import { badRequest } from '../../shared/errors/http-error';
-import { asyncHandler } from '../../shared/http/async-handler';
-import type { SessionAuth } from '../../shared/types/session-auth';
-import { requireRole } from '../auth/requireRole';
-import { tenantGuard } from '../auth/tenant-guard';
-import { currentUserId, getTenant } from '../../shared/http/tenant-context';
+import { z } from 'zod';
+import { badRequest, conflict } from '../../shared/errors/http-error';
+import { tenantRoute } from '../../shared/http/routes';
 import { formatDateOnly, parseDateOnly } from '../../shared/utils/dates';
-import { centsToNumber, parseAmountCents } from '../../shared/utils/money';
+import { cents, dateOnly, parseWith, text } from '../../shared/validation/body';
 import { parseUuid } from '../../shared/validation/ids';
+import { audit } from '../audit/audit.service';
+import type { SessionAuth } from '../../shared/types/session-auth';
+import { getDashboard } from './balances.service';
 import {
-  type ChargeToIssue,
   createBillingPeriod,
-  defaultChargeConcept,
-  findBillingPeriodSummary,
   issueBillingPeriod,
   listBillingPeriods,
   PERIOD_YEAR_MAX,
   PERIOD_YEAR_MIN,
 } from './billing-periods.service';
-import { type AccountStatement, getAccountStatement } from './ledger.service';
+import { getCollectionRules, updateCollectionRules } from './collection-rules.service';
+import { billingModeOf, issueDisciplineFees, planDisciplineFees } from './discipline-billing.service';
+import { adjustCharge, createCharge, previewFees } from './fees.service';
+import { listLateFeesToReview } from './late-fee-review';
+import { getAccountStatement } from './ledger.service';
 
-const MAX_CHARGES_PER_ISSUE = 5000;
-const MAX_CONCEPT_LENGTH = 200;
+const collectionRules = z.object({
+  lateFee: z.object({
+    enabled: z.boolean(),
+    type: z.enum(['FIXED', 'PERCENT']).nullish(),
+    fixedCents: cents().nullish(),
+    percentBp: z.number().int().min(1).max(10000).nullish(),
+    daysAfterDue: z.number().int().min(1).max(365).nullish(),
+  }).optional(),
+  joinProration: z.enum(['FULL_MONTH', 'PRORATED', 'NEXT_MONTH']).optional(),
+}).refine((v) => v.lateFee !== undefined || v.joinProration !== undefined, 'No hay nada para cambiar');
+const issueInput = z.object({ expectedTotalCents: cents(0) });
+const newCharge = z.object({
+  type: z.enum(['REGISTRATION', 'EXTRAORDINARY']),
+  concept: text(200),
+  amountCents: cents(),
+  dueDate: dateOnly,
+});
+const adjustment = z.object({
+  type: z.enum(['VOID', 'DISCOUNT']),
+  amountCents: cents().optional(),
+  reason: text(1000),
+});
+
 /**
  * La emisión escribe muchos cargos y aplicaciones en una sola transacción. Con
- * el timeout por defecto de Prisma (5 s) un club grande podría cortarse a mitad
- * de camino. Solo esta operación tiene timeout propio.
+ * el timeout por defecto de Prisma (5 s) un club grande se cortaría a mitad de
+ * camino. Solo las operaciones masivas (esta y la confirmación de una importación)
+ * tienen timeout propio; el resto usa el valor por defecto.
  */
-export const ISSUE_TRANSACTION_TIMEOUT_MS = 30_000;
+export const ISSUE_TRANSACTION_TIMEOUT_MS = 60_000;
 
 function body(req: Request): Record<string, unknown> {
   return typeof req.body === 'object' && req.body !== null ? req.body : {};
@@ -50,33 +73,6 @@ export function parsePeriodInput(raw: Record<string, unknown>) {
   return { year, month, dueDate };
 }
 
-export function parseChargesToIssue(raw: unknown, period: { year: number; month: number } | null): ChargeToIssue[] {
-  if (!Array.isArray(raw) || raw.length === 0 || raw.length > MAX_CHARGES_PER_ISSUE) {
-    throw badRequest(`charges tiene que ser una lista de 1 a ${MAX_CHARGES_PER_ISSUE} cuotas`);
-  }
-  const seen = new Set<string>();
-  return raw.map((item: unknown, index: number) => {
-    const entry = typeof item === 'object' && item !== null ? (item as Record<string, unknown>) : {};
-    const accountId = parseUuid(entry.accountId, `charges[${index}].accountId`);
-    if (seen.has(accountId)) {
-      throw badRequest(`La cuenta ${accountId} aparece dos veces`);
-    }
-    seen.add(accountId);
-    if (typeof entry.concept === 'string' && entry.concept.length > MAX_CONCEPT_LENGTH) {
-      throw badRequest(`charges[${index}].concept tiene que tener hasta ${MAX_CONCEPT_LENGTH} caracteres`);
-    }
-    const concept =
-      typeof entry.concept === 'string' && entry.concept.trim() !== ''
-        ? entry.concept.trim()
-        : defaultChargeConcept(period);
-    return {
-      accountId,
-      amountCents: parseAmountCents(entry.amountCents, `charges[${index}].amountCents`),
-      concept,
-    };
-  });
-}
-
 export function serializeBillingPeriod(p: BillingPeriod) {
   return {
     id: p.id,
@@ -88,102 +84,158 @@ export function serializeBillingPeriod(p: BillingPeriod) {
   };
 }
 
-export function serializeStatement(s: AccountStatement) {
-  return {
-    accountId: s.accountId,
-    currency: s.currency,
-    status: s.status,
-    totals: Object.fromEntries(
-      Object.entries(s.totals).map(([key, value]) => [key, centsToNumber(value)]),
-    ),
-    charges: s.charges.map((c) => ({
-      ...c,
-      amountCents: centsToNumber(c.amountCents),
-      paidCents: centsToNumber(c.paidCents),
-      outstandingCents: centsToNumber(c.outstandingCents),
-    })),
-    payments: s.payments.map((p) => ({
-      ...p,
-      amountCents: centsToNumber(p.amountCents),
-      appliedCents: centsToNumber(p.appliedCents),
-      paidAt: p.paidAt.toISOString(),
-    })),
-  };
-}
-
 /**
  * Rutas de cobranza. Todas pasan por el middleware de auth (`tenantGuard`) y
  * corren dentro de `withTenant`, así que RLS aplica en cada query.
  */
 export function createFinanceRouter(auth?: SessionAuth): Router {
   const router = Router();
-  const requireTenant = tenantGuard(auth);
-  // Punto de extensión: hoy OWNER y ADMIN pasan. OWNER asigna permisos a roles
-  // administrativos (tesorero, cobrador); el modelo granular va en un PR aparte.
-  const requireCobranza = requireRole('OWNER', 'ADMIN');
+
+  router.get(
+    '/dashboard',
+    tenantRoute(auth, 'finance.view', ({ organizationId, run }) => run((tx) => getDashboard(tx, organizationId))),
+  );
+
+  router.get(
+    '/collection-rules',
+    tenantRoute(auth, ['finance.view', 'pricing.manage'], ({ organizationId, run }) =>
+      run((tx) => getCollectionRules(tx, organizationId))),
+  );
+
+  router.put(
+    '/collection-rules',
+    tenantRoute(auth, 'pricing.manage', ({ req, organizationId, run, userId }) => {
+      const input = parseWith(collectionRules, req.body);
+      return run(async (tx) => updateCollectionRules(tx, organizationId, input, await userId(tx)));
+    }),
+  );
 
   router.get(
     '/billing-periods',
-    requireTenant,
-    requireCobranza,
-    asyncHandler(async (req: Request, res: Response) => {
-      const { organizationId, run } = getTenant(req);
-      const periods = await run((tx) => listBillingPeriods(tx, organizationId));
-      res.json({ billingPeriods: periods.map(serializeBillingPeriod) });
-    }),
+    tenantRoute(auth, 'finance.view', async ({ organizationId, run }) => ({
+      billingPeriods: (await run((tx) => listBillingPeriods(tx, organizationId))).map(serializeBillingPeriod),
+    })),
   );
 
   router.post(
     '/billing-periods',
-    requireTenant,
-    requireCobranza,
-    asyncHandler(async (req: Request, res: Response) => {
-      const { organizationId, run } = getTenant(req);
-      const input = parsePeriodInput(body(req));
-      const period = await run((tx) =>
-        createBillingPeriod(tx, organizationId, input),
-      );
-      res.status(201).json(serializeBillingPeriod(period));
+    tenantRoute(
+      auth, 'billing.issue',
+      ({ req, organizationId, run, userId }) => {
+        const input = parsePeriodInput(body(req));
+        return run(async (tx) => {
+          const period = await createBillingPeriod(tx, organizationId, input);
+          await audit(tx, organizationId, {
+            userId: await userId(tx), entity: 'billing_period', entityId: period.id, action: 'create', after: period,
+          });
+          return serializeBillingPeriod(period);
+        });
+      },
+      { status: 201 },
+    ),
+  );
+
+  // Resumen de impacto antes de emitir.
+  router.get(
+    '/billing-periods/:periodId/preview',
+    tenantRoute(auth, 'billing.issue', ({ req, organizationId, run }) => {
+      const periodId = parseUuid(req.params.periodId, 'periodId');
+      // Con disciplinas, la cuota sale de la cuota social y de cada inscripción, con sus descuentos. Un período ya
+      // emitido sigue completándose como se emitió (ver `billingModeOf`).
+      return run(async (tx) =>
+        (await billingModeOf(tx, organizationId, periodId)) === 'DISCIPLINES'
+          ? planDisciplineFees(tx, organizationId, periodId)
+          : previewFees(tx, organizationId, periodId));
     }),
   );
 
+  // Los montos salen del padrón, nunca del cliente. `expectedTotalCents` es el total que
+  // vio quien confirma: si el padrón o los precios cambiaron en el medio, no se emite.
   router.post(
     '/billing-periods/:periodId/issue',
-    requireTenant,
-    requireCobranza,
-    asyncHandler(async (req: Request, res: Response) => {
-      const { organizationId, authUserId, run } = getTenant(req);
+    tenantRoute(auth, 'billing.issue', ({ req, organizationId, run, userId }) => {
       const periodId = parseUuid(req.params.periodId, 'periodId');
-      const result = await run(
-        async (tx) => {
-          const userId = await currentUserId(tx, authUserId);
-          const period = await findBillingPeriodSummary(tx, organizationId, periodId);
-          const items = parseChargesToIssue(body(req).charges, period);
-          return issueBillingPeriod(tx, organizationId, periodId, items, userId);
-        },
-        { timeoutMs: ISSUE_TRANSACTION_TIMEOUT_MS },
-      );
-      res.json({
-        billingPeriod: serializeBillingPeriod(result.period),
-        createdCount: result.createdCount,
-        skippedCount: result.skippedCount,
-        allocatedCount: result.allocatedCount,
-      });
+      const { expectedTotalCents } = parseWith(issueInput, req.body);
+      return run(async (tx) => {
+        if ((await billingModeOf(tx, organizationId, periodId)) === 'DISCIPLINES') {
+          const result = await issueDisciplineFees(tx, organizationId, periodId, expectedTotalCents, await userId(tx));
+          return {
+            billingPeriod: serializeBillingPeriod(result.period),
+            createdCount: result.createdCount,
+            skippedCount: result.skippedCount,
+            allocatedCount: result.allocatedCount,
+            discountCount: result.discountCount,
+            discountCents: result.discountCents,
+          };
+        }
+        // El lock va antes del cálculo: una emisión simultánea ve los cargos de la primera.
+        await tx.$queryRaw`SELECT id FROM billing_periods WHERE id = ${periodId}::uuid AND organization_id = ${organizationId}::uuid FOR NO KEY UPDATE`;
+        const preview = await previewFees(tx, organizationId, periodId);
+        if (preview.categoriesWithoutPrice.length > 0) {
+          throw conflict(`Falta cargar el precio de: ${preview.categoriesWithoutPrice.join(', ')}`);
+        }
+        if (preview.items.length === 0) {
+          if (preview.alreadyIssuedCount === 0 && preview.deferredCount === 0) throw conflict('No hay socios activos con cuota para emitir');
+        } else if (preview.totalCents !== expectedTotalCents) {
+          throw conflict('El padrón o los precios cambiaron desde el resumen. Revisalo de nuevo antes de emitir');
+        }
+        const user = await userId(tx);
+        const result = await issueBillingPeriod(tx, organizationId, periodId, preview.items, user);
+        if (result.createdCount > 0) {
+          await audit(tx, organizationId, {
+            userId: user, entity: 'billing_period', entityId: periodId, action: 'issue',
+            after: { createdCount: result.createdCount, totalCents: preview.totalCents },
+          });
+        }
+        return {
+          billingPeriod: serializeBillingPeriod(result.period),
+          createdCount: result.createdCount,
+          skippedCount: preview.alreadyIssuedCount,
+          allocatedCount: result.allocatedCount,
+        };
+      }, { timeoutMs: ISSUE_TRANSACTION_TIMEOUT_MS });
     }),
   );
 
   router.get(
     '/accounts/:accountId/statement',
-    requireTenant,
-    requireCobranza,
-    asyncHandler(async (req: Request, res: Response) => {
-      const { organizationId, run } = getTenant(req);
+    tenantRoute(auth, 'finance.view', ({ req, organizationId, run }) => {
       const accountId = parseUuid(req.params.accountId, 'accountId');
-      const statement = await run((tx) =>
-        getAccountStatement(tx, organizationId, accountId),
-      );
-      res.json(serializeStatement(statement));
+      return run((tx) => getAccountStatement(tx, organizationId, accountId));
     }),
+  );
+
+  router.post(
+    '/accounts/:accountId/charges',
+    tenantRoute(
+      auth, 'billing.issue',
+      ({ req, organizationId, run, userId }) => {
+        const accountId = parseUuid(req.params.accountId, 'accountId');
+        const input = parseWith(newCharge, req.body);
+        return run(async (tx) => createCharge(tx, organizationId, { accountId, ...input }, await userId(tx)));
+      },
+      { status: 201 },
+    ),
+  );
+
+  router.get(
+    '/late-fees/review',
+    tenantRoute(auth, 'finance.view', ({ organizationId, run }) => run((tx) => listLateFeesToReview(tx, organizationId))),
+  );
+
+  router.post(
+    '/charges/:chargeId/adjustments',
+    tenantRoute(
+      auth, ['payments.void', 'discounts.manage'],
+      async ({ req, organizationId, run, userId, need }) => {
+        const chargeId = parseUuid(req.params.chargeId, 'chargeId');
+        const input = parseWith(adjustment, req.body);
+        // La ruta deja pasar con cualquiera de los dos; cada tipo exige el suyo (la base también lo controla).
+        await need(input.type === 'VOID' ? 'payments.void' : 'discounts.manage');
+        return run(async (tx) => adjustCharge(tx, organizationId, chargeId, input, await userId(tx)));
+      },
+      { status: 201 },
+    ),
   );
 
   return router;

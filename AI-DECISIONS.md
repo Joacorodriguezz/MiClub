@@ -25,6 +25,23 @@ El valor del log está en la auditoría, no en el registro.
 
 Convención de identificadores: `AID-NNN`, correlativo, nunca reutilizado.
 
+## Estado de las entradas (revisado el 2026-12-27)
+
+Lo que falta no se completó después: nadie puede reconstruir una revisión que no quedó registrada.
+
+| Qué falta | Entradas |
+|---|---|
+| Revisión humana: la sección de validación dice «pendiente» o «a completar» | 008, 010 a 018, 019, 020 a 024, 027 a 039, 042, 043, 051 |
+| Alguna parte de la validación sin completar o sin verificar | 006, 025, 026 |
+| Responsable no registrado | 007, 024 |
+
+**Numeración.** El log tuvo dos `AID-019` y dos `AID-023`. Quedó `AID-019` para el claim `exp` (se había
+anotado como «019 bis»), `AID-023` para la reversión de pagos y el ledger pasó a `AID-051`. Las entradas
+no están en orden numérico porque llegaron desde ramas distintas.
+
+**Entradas que llegan con otros PR.** `AID-045` y `046` vienen con el PR #40, `047` y `048` con el #43, `053`
+con los medios de cobro, `054` con las reglas de cobro y `055` con DNI y adelantos.
+
 ---
 
 ## AID-001 · Documentación del dominio y modelo de datos
@@ -222,7 +239,7 @@ tres contextos Platform/Organization/Portal + `shared/`), más `docs/architectur
 
 ## AID-007 · Documento cloud del checkpoint 01
 
-**Fecha:** 2026-09-28 · **Herramienta:** ChatGPT / Codex
+**Fecha:** 2026-09-28 · **Responsable:** no registrado · **Herramienta:** ChatGPT / Codex
 **Estado:** propuesta documentada; revisión humana del equipo pendiente en el PR.
 
 **Problema abordado**
@@ -391,7 +408,9 @@ Verificación hecha durante la sesión, contra Postgres 16 local:
   - Revisar que nombrar el código en inglés (en lugar del español del CLAUDE.md
     original) sea la decisión del equipo.
 
-## AID-023 · Ledger de cobranza: períodos, cargos, pagos y cuenta corriente
+## AID-051 · Ledger de cobranza: períodos, cargos, pagos y cuenta corriente
+
+> Antes `AID-019` y después `AID-023`: los dos números ya tenían dueño. Renumerada el 2026-12-27.
 
 **Fecha:** 2026-10-29 · **Responsable:** Joaquín · **Herramienta:** Claude Opus 5.5 vía Claude Code
 
@@ -829,9 +848,31 @@ Claude Code: resolver el conflicto de `backend/src/app.ts` con `development` y a
 
 ---
 
+## AID-023 · Reversión íntegra de pagos manuales
+
+**Fecha:** 2026-11-20 · **Responsable:** pendiente de revisión por el equipo
+
+**Problema abordado**
+
+Un pago manual cargado por error puede haber cubierto varias cuotas y dejado saldo a favor. La corrección debe poder reconstruirse y un reintento debe producir el mismo resultado.
+
+**Prompt / Herramienta**
+
+Codex recibió la instrucción de implementar la reversión íntegra de un pago manual inexistente y probar su aislamiento y auditoría.
+
+**Salida de la IA**
+
+Un asiento inmutable identifica al pago y compensa su importe completo y todas sus aplicaciones. Conserva el usuario del club, la fecha y el motivo. Los totales y los topes de aplicación consideran únicamente pagos vigentes. Al reabrirse deuda, el saldo de otros pagos se aplica por la regla FIFO existente. Una misma pareja pago/cargo puede recibir otra aplicación cuando queda saldo disponible por la reversión.
+
+**Validación y corrección humana**
+
+Pendiente. Las pruebas automatizadas en PostgreSQL 16 cubren la reversión concurrente, pagos aplicados a varios cargos, excedentes, redistribución de crédito, conservación de filas originales, aislamiento por club y rechazo de pagos de Mercado Pago.
+
+---
+
 ## AID-024 · Consulta administrativa de cuenta corriente
 
-**Fecha:** 2026-11-27
+**Fecha:** 2026-11-27 · **Responsable:** no registrado
 
 **Problema abordado.** Tesorería necesita ver deuda, vencimientos, crédito y movimientos de una cuenta mientras sigue abierta la relación del padrón con las cuentas (D4).
 
@@ -840,6 +881,130 @@ Claude Code: resolver el conflicto de `backend/src/app.ts` con `development` y a
 **Salida de la IA.** Tras el ingreso en `/ingresar`, la pantalla consulta por UUID de cuenta. Cada consulta usa el token de la sesión y el club validado por `/session` (`Authorization` + `X-Organization-Id`). El cliente valida la forma de la respuesta del servidor y muestra los importes en centavos enteros, sin float. Los totales, cargos y pagos provienen del ledger. La pantalla no establece el vínculo de la cuenta con socios o familias.
 
 **Validación y corrección humana.** Pendiente. Verificar con tesorería una cuenta con pagos parciales, una sin movimientos y el rechazo de acceso entre clubes.
+
+---
+
+## AID-028 · Cierre del MVP: padrón, cobro online, importador e interfaz
+
+**Fecha:** 2026-12-24 · **Responsable:** pendiente de revisión por el equipo
+
+**Problema abordado.** Faltaba casi todo el recorrido del doc 03: padrón, precios, emisión
+desde el padrón, Mercado Pago, importador, conciliación, panel y todas las pantallas.
+
+**Prompt / Herramienta.** Claude Code, con la instrucción de revisar el repositorio y sus ramas
+y completar lo que faltara del plan.
+
+**Salida de la IA.**
+- Migración `20261224000000_mvp`: RLS forzada en todas las tablas nuevas, importes y asientos
+  inmutables por trigger, y funciones `SECURITY DEFINER` acotadas para lo que ocurre antes de
+  tener club (alta, link público, webhook, cola).
+- Emisión con el precio vigente al vencimiento. Quien emite confirma el total que vio; si el
+  padrón cambió en el medio, se rechaza.
+- Webhook que solo encola: el pago se lee de la API de MP. Reconciliación cada tanto y a pedido.
+- IA-1 devuelve un plan de lectura, nunca datos; IA-2 ordena hasta cinco candidatos. Con la IA
+  apagada, sin presupuesto o con respuesta inválida sigue el flujo manual.
+- Frontend completo. La página de pago se descarga sin Supabase ni Sentry.
+
+**Correcciones durante la prueba en el navegador.**
+- Al volver de MP el botón de pagar seguía visible antes de acreditarse: invitaba a pagar dos veces.
+- Emitir un mes anterior al ingreso de los socios daba "0 cuotas" sin explicación.
+- Con la base caída, el mensaje era "Auth no configurada".
+- AID-021 descartaba a un candidato claro si había empate en el quinto lugar. Ahora descarta
+  solo el grupo empatado.
+
+**Validación y corrección humana.** Pendiente. Nadie del equipo lo revisó, y no se probó contra
+Mercado Pago ni Claude reales. Para la defensa, cada módulo necesita que su dueño lo lea y lo
+pueda explicar.
+
+---
+
+## AID-029 · El pipeline falla si no puede desplegar
+
+**Fecha:** 2026-12-24 · **Responsable:** pendiente de revisión por el equipo
+
+**Problema abordado.** Sin `MIGRATION_DATABASE_URL` el job avisaba y terminaba en verde. La API
+publicada quedó en la versión del Checkpoint 1 y nadie lo notó.
+
+**Prompt / Herramienta.** Claude Code, misma sesión que AID-028.
+
+**Salida de la IA.** El job `deploy-api` termina en rojo si falta un secret. Se agregó un
+Dockerfile, que CI construye, para no depender del runtime de un proveedor (doc 11).
+
+**Reemplazada por AID-033:** el dueño descartó Render y el job `deploy-api` se quitó del workflow.
+Queda el Dockerfile y su build en CI.
+
+**Validación y corrección humana.** Pendiente.
+
+---
+
+## AID-030 · Rediseño de la interfaz
+
+**Fecha:** 2026-12-24 · **Responsable:** pendiente de revisión por el equipo
+
+**Problema abordado.** La interfaz funcionaba pero se veía básica: tablas que se cortaban en el
+celular, formularios que empujaban la pantalla y un club nuevo sin un próximo paso claro.
+
+**Prompt / Herramienta.** Claude Code, con la instrucción de mejorar solo la UI y la UX del frontend,
+sin tocar la API ni las reglas de negocio.
+
+**Salida de la IA.**
+- Dirección visual basada en el talonario del club: cada cuota es un cupón y el color indica su
+  estado. Tokens en `index.css` y estilos del panel aparte, para no cargar la página de pago.
+- Tipografía Archivo recortada y servida por la app. Sin dependencias nuevas.
+- Navegación lateral en escritorio e inferior en el celular. Inicio con pendientes concretos o, en un
+  club nuevo, los pasos en orden.
+- Registrar un pago muestra cómo queda la cuenta antes de confirmar, y el botón lleva el importe. Es una
+  vista previa: el saldo sigue viniendo de la API.
+
+**Correcciones durante la prueba en el navegador.**
+- El panel no abría en Chrome reciente: `window.scrollTo` devuelve un valor y React lo tomaba como
+  función de limpieza del efecto.
+- Los filtros de socios pasaron a la dirección, así que cambiar de club ahora vuelve al inicio para no
+  arrastrar una categoría del club anterior.
+
+**Validación y corrección humana.** Pendiente.
+
+---
+
+## AID-031 · Confirmación de un pago parcial y dependencias
+
+**Fecha:** 2026-12-24 · **Responsable:** pendiente de revisión por el equipo
+
+**Problema abordado.** Quien pagaba solo algunas cuotas seguía viendo "Estamos confirmando tu pago"
+después de acreditarse: la página pública solo conocía la deuda. Además, con una sesión inválida el
+panel no ofrecía volver a ingresar, y `npm audit` marcaba avisos críticos en herramientas de test.
+
+**Prompt / Herramienta.** Claude Code, con la instrucción de seguir con las correcciones.
+
+**Salida de la IA.**
+- La dirección de vuelta lleva el id del intento de pago y la API pública informa su estado, solo si
+  es de la cuenta del link.
+- Sentry y Vitest actualizados. Quedan cuatro avisos, todos de la herramienta de línea de comandos de
+  Prisma 6: resolverlos exige pasar a Prisma 8, y se dejó para un cambio aparte.
+
+**Validación y corrección humana.** Pendiente.
+
+---
+
+## AID-032 · Color propio por club
+
+**Fecha:** 2026-12-24 · **Responsable:** pendiente de revisión por el equipo
+
+**Problema abordado.** Toda la interfaz era verde. Para un club cuyo rival histórico es verde, eso
+alcanza para rechazar el producto.
+
+**Prompt / Herramienta.** Claude Code, con el pedido de que cada club elija su color en la configuración.
+
+**Salida de la IA.**
+- El club guarda un solo color. El frontend calcula el resto: texto oscuro o claro encima, tono de los
+  links y fondos. Un test recorre 729 colores y exige contraste AA en los pares principales.
+- Se elige al crear el club, no solo después, para que nadie vea primero el color equivocado.
+- Los estados conservan verde, rosa y amarillo en todos los clubes: significan pagado, vencido y por hacer.
+- La marca MiClub (ingreso y clubes sin color) pasó de verde a un gris neutro, por el mismo motivo.
+- **Descartado:** oscurecer los colores claros para usar siempre texto blanco. Un amarillo oscurecido es
+  marrón y deja de ser el color del club.
+
+**Validación y corrección humana.** Pendiente.
 
 ---
 
@@ -894,6 +1059,477 @@ Claude Code: resolver el conflicto de `backend/src/app.ts` con `development` y a
 
 ---
 
+## AID-033 · Integración del MVP y el rediseño con `development`
+
+**Fecha:** 2026-12-26 · **Responsable:** pendiente de revisión por el equipo
+
+**Problema abordado.** Los PR #17 (MVP) y #18 (rediseño) y `development` (Prisma 7, `requireRole`,
+emisión en bloque, capas, ESLint, design system) avanzaron en paralelo y chocaban en unos 21 archivos.
+
+**Prompt / Herramienta.** Claude Code. Pedido: merge de `development` sobre `feat/ui-redesign`
+conservando toda la funcionalidad de #17/#18 y todas las correcciones de `development`.
+
+**Salida de la IA.**
+- Backend: Prisma 7 con adapter; `requireRole('OWNER','ADMIN')` en las rutas de dinero y
+  configuración de #17 (por defecto en `tenantRoute`); reparto en bloque que respeta contraasientos y
+  ajustes; timeout propio solo en emisión, confirmación de importación y seed.
+- Migraciones sin editar. Las de #17/#18 se aplican después de las de `development` y los miembros se
+  escriben por `app_add_member` (SECURITY DEFINER, solo OWNER), sin devolver `UPDATE ("role")`.
+- Frontend: base #18; se descartó el segundo sistema visual (tokens y componentes de #30) y se reescribió
+  el doc 16. Se rescataron las etiquetas de rol.
+- Numeración: los AID-025 a 029 de #17/#18 pasan a AID-028 a 032.
+- Por decisión del dueño (Render, y luego Supabase y Vercel, pasan a Azure en otros PR), se quitó del
+  workflow el job que migraba la base y desplegaba la API.
+
+**Validación y corrección humana.** Pendiente. La IA verificó con un Postgres 16 descartable
+(migraciones en base vacía y sobre una con las de `development`, drift, integración).
+
+---
+
+## AID-034 · Se sacan Vercel y Render del proyecto
+
+**Fecha:** 2026-12-26 · **Responsable:** pendiente de revisión por el equipo
+
+**Problema abordado.** El dueño descartó Vercel, Render y Supabase (todo pasa a Azure, ADR 0001). El repo
+seguía con su configuración y sus jobs de deploy.
+
+**Prompt / Herramienta.** Claude Code. Pedido: borrar la configuración de Vercel y Render y actualizar la
+documentación, sin reescribir historia y sin tocar el código de Supabase Auth.
+
+**Salida de la IA.**
+- Se borraron el job `deploy-frontend`, `infra/render.yaml`, `infra/verify-setup.sh` y `frontend/vercel.json`.
+  El `vercel.json` solo tenía build de Vite y el rewrite SPA: nada que frene deploys automáticos de Git
+  (el "Ignored Build Step" que se vio en el PR es un ajuste del panel de Vercel).
+- Los orígenes CORS salen solo de configuración; el test usa dominios de ejemplo.
+- Se actualizaron CLAUDE.md (D6), README, docs 05, 06 y 15, `infra/README.md` y `infra/environments.md`.
+  El checkpoint 01, ONE-PAGER y las entradas viejas de este log quedan, con nota de "reemplazado por el ADR 0001".
+
+**Validación y corrección humana.** Pendiente. Quedan por hacer desde los paneles: dar de baja los proyectos
+y rotar tokens (la IA no toca servicios remotos), y borrar los secrets de Actions que ya no se usan.
+
+## AID-035 · Login propio, cuenta del socio y entorno local con Docker
+
+**Fecha:** 2026-12-26 · **Responsable:** Joaquín (revisión pendiente)
+
+**Problema abordado**
+Sacar Supabase del código vivo y poder correr todo en local, sin ningún servicio externo. Implementar lo propuesto en el
+[ADR 0002](docs/architecture/adr/0002-autenticacion.md): identidad propia, invitaciones, cuenta del socio y un compose reproducible.
+
+**Prompt / Herramienta**
+Claude Code (agente implementador, modelo Sonnet 5.5), con el encargo del coordinador del proyecto: Better Auth en la API según el ADR y
+el spike, límites de intentos por IP real y por cuenta, invitaciones de un solo uso, cuenta del socio aislada por club y vínculo en la
+base, `docker compose` con seed, y recorrido en el navegador a 390 px.
+
+**Salida de la IA**
+- Better Auth 1.7.32 fijada, esquema `auth` aplicado con una migración versionada (`auth_identity`) y conexión `pg` propia del rol
+  `miclub_auth` (por eso no está en `schema.prisma` y el control de drift sigue en verde). ES256 + JWKS, JWT de 5 minutos, registro abierto cerrado.
+- **Más estricto que la opción A del ADR:** cada pedido comprueba que la sesión (`sid`) siga viva, así cerrar sesión o cambiar la contraseña
+  corta el acceso al instante en lugar de esperar los 5 minutos del JWT.
+- Límite de intentos en la base (`auth.hit_attempt`), por IP y por cuenta; la IP sale de `req.ip` según `TRUST_PROXY` y una cabecera interna,
+  no del `X-Forwarded-For` del cliente. El token de recuperación viaja en el fragmento del link y en el body del POST, nunca en una URL de la API.
+- Invitaciones con token de 256 bits, hasheado (SHA-256), un solo uso, 7 días; aceptar es una función `SECURITY DEFINER`. El vínculo cuenta ↔ persona
+  nace solo de aceptar una invitación. Rol `miclub_member` de solo lectura con políticas por club **y** vínculo, y columnas sensibles ocultas por permisos.
+- Transporte de mail `outbox` (solo desarrollo; la API se niega a arrancar en producción con él, con el secreto de desarrollo o con `PAYMENTS_PROVIDER=fake`).
+- Compose: Postgres 16 en UTC, dueño de tablas sin `BYPASSRLS`, roles de runtime e identidad, seed idempotente que se niega a correr en producción.
+- Además, los cinco arreglos pedidos por el coordinador (UTC, una sola lista de clubes, función de baja de miembro, borrar validadores muertos, sin «Reintentar» en link inválido).
+
+**Validación y corrección humana**
+- **Aceptado:** pendiente de revisión humana del PR. Verificado por la IA con tests de integración sobre Postgres real y un recorrido en navegador.
+- **Corregido durante el desarrollo (detectado por las pruebas):** ambigüedad de columnas en las funciones plpgsql de invitación
+  (`#variable_conflict`); el orden de inicialización de la identidad en `server.ts` (lo detectó el compose, no los tests unitarios);
+  el seed de la familia de la demo, que quedaba «al día» y no mostraba deuda.
+- **Descartado:** verificar el JWT contra el JWKS por HTTP a la propia API (se usan las claves locales); guardar el vínculo del socio en el JWT
+  (se resuelve en la base en cada pedido, para que revocarlo corte el acceso); simular la aprobación del pago en el cobro falso (no se registra ningún pago).
+- **Pendiente humano:** el ADR 0002 sigue «Propuesto»; pasarlo a Aceptado es del dueño. Un transporte de mail real y el alta de un club nuevo sin invitación
+  quedan fuera de este PR. Quedan por hacer desde los paneles la baja de Supabase/Render/Vercel y la rotación de claves (la IA no toca servicios remotos).
+
+---
+
+## AID-039 · Endurecimiento de la autenticación (revisión de seguridad)
+
+**Fecha:** 2026-12-26 · **Responsable:** Joaquín (revisión pendiente)
+
+**Problema abordado**
+Siete puntos de una revisión de seguridad de la identidad propia (AID-035): el límite de intentos permitía bloquear a un tercero a propósito, el JWT vivía
+en `localStorage`, faltaban CSP y encabezados, el rol del socio leía columnas internas de `payments`, el outbox de mails se activaba por falta de
+configuración, los contadores de intentos nunca se limpiaban y no estaba escrito cómo rotar el secreto.
+
+**Prompt / Herramienta**
+Claude Code (agente implementador, modelo Sonnet 5.5), con el encargo del coordinador: un commit por punto y, en cada uno, un test que falle antes y pase después.
+
+**Salida de la IA**
+- **Intentos:** se cuentan solo las fallas; el tope estricto es por cuenta + IP (10 en 10 min) y por IP, de modo que quien tipea mal el mail de otra persona se
+  bloquea a sí mismo y nada más. El tope por cuenta (alto, 100/h) demora en vez de bloquear; la respuesta no distingue cuentas que existen. Un ingreso correcto no suma.
+  La cuenta de costo del ataque distribuido y su límite honesto (una contraseña común sigue siendo débil) quedan en el README del módulo.
+- **Sesión:** cookie HttpOnly + SameSite=Lax (Secure fuera de development/test), JWT solo en memoria; web y API comparten origen por el proxy `/api` (nginx y Vite).
+  CSRF: todo pedido que cambia estado exige un `Origin` de confianza (sin `Origin` solo pasa si el navegador no declara `Sec-Fetch-Site: cross-site`).
+- **CSP y encabezados** en nginx (sin `unsafe-inline` en scripts, `frame-ancestors 'none'`, `base-uri 'none'`, nosniff, Referrer-Policy); el host de Sentry sale del DSN.
+  Qué repetir en Azure queda en `infra/README.md`.
+- **Base:** migración con permisos por columna: el socio ya no lee `notes`, `recorded_by_user_id` ni `request_id` de `payments`; su estado de cuenta pide columnas con `select`.
+- **Mails y entorno:** el outbox solo con `MAIL_TRANSPORT=outbox` explícito; sin transporte no se guarda ningún link y las invitaciones dan 503. Un `NODE_ENV` ausente
+  o mal escrito se trata como producción en todo lo que sea de seguridad.
+- **Revisión (cola y NAT):** el turno por cuenta pasó de memoria a la base (`auth.take_turn`): con la cola llena el que no ingresó bien antes recibe 429 en vez de esperar todos `maxWaitMs` juntos; el tope por IP no cuenta a quien ya ingresó bien desde esa IP o dispositivo (`auth.trusted_login`, solo hashes). Costo del rociado: ≈4 veces más intentos por IP (README de auth).
+- **Mantenimiento:** limpieza periódica de `auth.attempt_counter`; tests del 401/503 de `/me/organizations`; receta de rotación de `BETTER_AUTH_SECRET` con `BETTER_AUTH_SECRETS`, probada.
+
+**Validación y corrección humana**
+- **Aceptado:** pendiente de revisión humana del PR. Verificado por la IA con tests de integración sobre Postgres real, tests unitarios y un recorrido en navegador a 390 px.
+- **Corregido durante el desarrollo (detectado por las pruebas):** el límite propio de Better Auth (3 intentos cada 10 s) pisaba al nuestro; los intentos bloqueados
+  inflaban el contador por cuenta; el `.envsh` de nginx necesitaba permiso de ejecución y fin de línea LF.
+- **Descartado:** bloquear la cuenta tras N fallas (permite el bloqueo a terceros); guardar el JWT en `sessionStorage` (sigue legible por JavaScript).
+- **Pendiente humano:** repetir CSP, TRUST_PROXY y la rotación del secreto en Azure; revisar que el dominio final comparta origen entre web y API; elegir un transporte de mail real.
+  Las sesiones abiertas se cierran al rotar el secreto. El socio sigue leyendo otras columnas de `payment_reversals` (p. ej. el autor de una reversa): queda fuera de este PR.
+
+
+## AID-042 · Revisión de seguridad independiente del PR #37
+
+**Fecha:** 2026-12-26 · **Responsable:** Joaquín (revisión hecha por un asistente de IA distinto del que escribió el PR)
+
+**Problema abordado**
+Comprobar contra el compose real (proyecto y puertos propios) los límites de intentos, el origen de los pedidos, la CSP, los permisos por columna y la configuración del PR #37.
+
+**Prompt / Herramienta**
+Claude Code como revisor, sin haber escrito el código. Pruebas con curl, SQL como `miclub_member`, Playwright a 390 px y la suite de integración.
+
+**Salida de la IA**
+Tres arreglos chicos con prueba: IPv6 contado por /64, permisos por columna en `charge_adjustments`, `billing_periods` y `person_user_links`, y renovación de la sesión ante un 401 (cierre de sesión en otra pestaña).
+
+**Validación y corrección humana**
+- **Aceptado:** pendiente de revisión humana del PR.
+- **Pendiente humano:** `charges.created_by_user_id` y `payment_reversals.user_id` siguen legibles para el socio (requieren cambiar `finance`). El tope por cuenta demora, pero no frena la fuerza bruta en paralelo desde muchas IP.
+
+---
+
+
+---
+
+## AID-036 · Proveedor de IA intercambiable (DeepSeek / Claude) y evaluación comparativa
+
+**Fecha:** 2026-12-26 · **Responsable:** pendiente de revisión por el equipo
+
+**Problema abordado.** El dueño quiere probar primero un modelo barato (DeepSeek) y pasar a Claude solo si
+rinde mal (ADR 0001, R7). El módulo `ai` solo hablaba con Claude y no había forma de medir el acierto ni el costo.
+
+**Prompt / Herramienta.** Claude Code. Pedido: interfaz mínima con dos implementaciones elegibles por
+entorno, robustez igual para las dos, datos mínimos, y un conjunto de casos inventados con un comando que
+compare reglas, DeepSeek y Claude. Sin llamar a ninguna API paga y sin inventar resultados.
+
+**Salida de la IA.**
+- `provider.ts` pasa a `complete(pedido) → texto y tokens`; el reintento con la salida inválida, la validación
+  del esquema, el costo y el presupuesto salen de las implementaciones y quedan en un solo lugar (`generate.ts`,
+  `ai.service.ts`), para que la comparación sea justa.
+- Nombres de modelo, JSON, errores y precios tomados de la documentación oficial (URLs en el doc 09 y en
+  `pricing.ts`), no de memoria. `ai_calls` suma proveedor, costo en millonésimas de dólar (entero) e intentos.
+- DeepSeek queda apagado con `NODE_ENV=production` salvo `AI_ALLOW_DEEPSEEK_IN_PRODUCTION=true`.
+- 12 planillas y 60 transferencias inventadas (`eval/dataset`), con ambiguos y con instrucciones maliciosas.
+- Se extrajo `suggestFor` de `transfers.service.ts` para evaluar la conciliación con el mismo código de producción.
+
+**Validación y corrección humana.** Pendiente: nadie corrió la evaluación con claves, así que **no hay números
+de DeepSeek ni de Claude**; solo el piso de las reglas. Puntos a revisar:
+- Los datos de la evaluación los escribió la IA: la "respuesta correcta" de los casos ambiguos es criterio
+  suyo y conviene que la revise una persona del club antes de decidir con esos números.
+- La defensa contra instrucciones en la descripción (`looksLikeInstruction`) es tosca a propósito; la defensa
+  de fondo es validar la salida, elegir solo entre candidatas y exigir confirmación humana.
+- Según las tablas oficiales, `claude-haiku-5-5` cuesta menos que `deepseek-flash`: vale incluirlo en la corrida.
+- Los apellidos y nombres de la planilla viajan al proveedor (solo se ofuscan números y mails). Con DeepSeek,
+  únicamente datos inventados; usarlo con datos reales requiere antes la revisión legal (ADR 0001, R3 y R6).
+- La respuesta de `transfer-ranking` ya no se guarda como caché: puede nombrar a un socio.
+
+## AID-037 · Disciplinas, categorías por liga, precios y descuentos
+
+**Fecha:** 2026-12-26 · **Responsable:** Joaquín (dueño del producto); implementación asistida por IA
+
+**Problema abordado**
+El club cobra por disciplina, la categoría deportiva cambia por liga y por año, y hay descuentos (multidisciplina, hermano, becas).
+Hacía falta un modelo que derive la categoría, emita un cargo por inscripción sin duplicar y registre los descuentos sin tocar el precio base.
+
+**Prompt / Herramienta**
+Claude Code (agente implementador) con el encargo del doc 02 y las reglas de CLAUDE.md: modelo, emisión idempotente, descuentos, consulta de deudores, seed de 1.800 socios y tests contra Postgres 16 real.
+
+**Salida de la IA**
+Migración aditiva con 8 tablas (RLS y política del socio), triggers de inmutabilidad de equivalencias confirmadas y de fecha de nacimiento obligatoria, índices únicos parciales de cargos,
+servicios de sports/pricing/emisión/deudores, funciones puras de categorías y descuentos con tests, rutas, seed reproducible y script de medición.
+
+**Validación y corrección humana**
+- **Aceptado:** las decisiones del doc 02 tal cual; las de implementación que el doc no definía (listadas en el doc 02 y en el PR) como valores por defecto configurables.
+- **Corregido:** pendiente de revisión humana del PR (la IA eligió modo de emisión, redondeo, no prorrateo y precio cero = sin cargo; el dueño debe confirmarlos).
+- **Descartado:** un campo de categoría en el socio o la inscripción (se deriva); prorratear altas y bajas; que el descuento cambie el monto del cargo.
+
+---
+
+## AID-038 · Revisión del PR #36 (disciplinas): doble cobro, rendimiento sin estadísticas y nota de beca
+
+**Fecha:** 2026-12-26 · **Responsable:** revisión del PR #36 (asistida por IA)
+
+**Problema abordado**
+Revisar `feat/disciplinas` contra Postgres 16 real: plata (emisión, descuentos, pagos), cambio de modo, categorías, aislamiento y volumen.
+
+**Prompt / Herramienta**
+Claude Code como revisor, sin haber escrito el código. Casos adversariales en `disciplines.review.integration.test.ts`; mediciones con `npm run measure:large` con y sin estadísticas.
+
+**Salida de la IA**
+(1) Baja y re-alta de la misma disciplina en el mismo mes cobraba dos veces: ahora una cuota por socio, disciplina y mes. (2) Con las tablas sin estadísticas (después de importar, emitir o sembrar) el resumen tardaba 12 s con 1.800 socios y más de un minuto con 5.000: resumen armado en memoria desde dos consultas simples y consultas sin loops anidados (`SET LOCAL` dentro de la consulta), más `app_analyze_after_bulk()` (SECURITY DEFINER, lista fija de tablas) tras cargas masivas. (3) El socio veía la nota interna de una beca en su cuenta corriente: ahora ve solo "Beca total" o "Beca parcial (X %)".
+
+**Validación y corrección humana**
+- **Aceptado:** pendiente de revisión humana del PR.
+- **Corregido:** los tres puntos de arriba, cada uno con un test que falla sin el arreglo.
+- **Descartado:** subconsultas correlacionadas por cargo (robustas pero 10 veces más lentas con estadísticas al día: 670 ms con 5.000 socios) y un `ANALYZE` directo con el rol de runtime (no es dueño de las tablas).
+
+---
+
+## AID-040 · Permisos por persona asignados por el dueño del club
+
+**Fecha:** 2026-12-26 · **Responsable:** implementación asistida por IA, a revisar por una persona del equipo
+
+**Problema abordado**
+Hasta ahora había dos roles (`OWNER`, `ADMIN`) y todo administrativo podía cobrar, anular, emitir y tocar precios. El dueño decidió: cada persona entra con su cuenta, el dueño le asigna permisos, quien carga un pago puede anularlo si tiene el permiso, becas y descuentos los aplica un administrativo con permiso sin segunda aprobación, todo cambio de permisos queda auditado y no hay alcance por disciplina en esta fase.
+
+**Prompt / Herramienta**
+Claude Code (Sonnet 5.5) como implementador, con el pedido del dueño en el prompt: catálogo corto, tabla con RLS y auditoría, asignación solo por función de la base, plantillas editables, ruta sin permiso declarado = falla al arrancar, cambio inmediato, 403 que dice qué permiso falta, pantalla del dueño, seed con tesorero y cobrador, y tests de matriz, escalada y aislamiento.
+
+**Salida de la IA**
+Catálogo de 12 permisos en código y en la base; tabla `membership_permissions` (baja lógica, índice único parcial, RLS forzada, el rol de runtime solo lee); función `app_set_member_permissions` (SECURITY DEFINER; rechaza auto-asignación, tocar al dueño y permisos desconocidos; audita antes y después); lectura de permisos en cada pedido (`app_member_permissions`); cada ruta declara su acceso y `createApp` falla si falta alguna; invitaciones con permisos; triggers de dinero; pantalla del dueño y pantallas que ocultan o explican; migración aditiva con backfill (todo administrativo existente conserva lo que hacía, salvo configuración del club).
+
+**Validación y corrección humana**
+- **Aceptado:** el modelo «el dueño tiene todo sin filas, el administrativo solo lo asignado» y la lectura en cada pedido (más simple y más seguro que meter permisos en el token).
+- **Corregido:** un administrativo nuevo arranca con cero permisos (los tests existentes que daban por hecho lo contrario se corrigieron para que el dueño los asigne) y un test recorre la matriz completa ruta por permiso. Dos tests propios fallaban por el orden de los triggers existentes y por un literal bytea; se arreglaron en el test, no en el código.
+- **Descartado:** (1) permisos dentro del token (el cambio no sería inmediato); (2) fusionar los 13 permisos pedidos tal cual: «importar padrón» se unió con «editar padrón», porque nadie importa sin poder editar; (3) vender los triggers de dinero como defensa fuerte: el rol de runtime puede falsear el usuario, así que solo atajan errores de la API y está dicho en la migración y en el doc 02.
+
+---
+
+## AID-041 · Libreta anual, deudores por familia, avisos y promesas, e inicio del club
+
+**Fecha:** 2026-12-26 · **Responsable:** Joaquín (asistido por IA)
+
+**Problema abordado**
+Faltaba la API de la cobranza diaria del tesorero: qué debe cada socio mes por mes, qué familias llamar primero, a quién ya se avisó y quién prometió pagar, y un inicio que diga por dónde empezar. Más cuatro correcciones de la revisión del PR #36 y los permisos por columna que le quedaron pendientes a `miclub_member`.
+
+**Prompt / Herramienta**
+Claude Code (Sonnet 5.5) en un worktree propio, con el prototipo B2 y las reglas del CLAUDE.md como especificación.
+
+**Salida de la IA**
+Libreta (12 casilleros por cuota, estado derivado del ledger), deudores agrupados por cuenta con cursor estable, avisos y promesas append-only (trigger + RLS + auditoría; el estado de la promesa se deriva de los pagos), inicio del club en una llamada, orden fijo de imputación de pagos, modo de emisión "pegajoso" por período, avisos al confirmar una temporada y copia de excepciones. Migraciones aditivas: tablas nuevas y `REVOKE`/`GRANT` por columna sobre `charges` y `payment_reversals`.
+
+**Validación y corrección humana**
+- **Aceptado:** las reglas escritas (AVISADA = último aviso posterior al último vencimiento adeudado; promesa cumplida con pagos desde el día de la promesa, hora de Argentina; atípica = al menos 5 inscriptos, 150 % del atraso del club y 10 puntos de diferencia).
+- **Corregido:** con `enable_nestloop = off` un `LATERAL` disparaba el JIT de Postgres (~700 ms por consulta de 25 ms): se apaga también `jit` dentro de `withHashJoins`. El inicio hacía dos pasadas por el ledger y ahora hace una. La libreta sin estadísticas tardaba 500 ms con 1.800 socios: ahora corre sin loops anidados.
+- **Descartado:** guardar el estado de la promesa o de "avisado" (viola la regla 5), y copiar excepciones duplicando la inscripción (una inscripción tiene una sola excepción: se re-apunta y queda auditado).
+
+---
+
+## AID-043 · Revisión del PR #39 (libreta, deudores e inicio): arreglos
+
+**Fecha:** 2026-12-27 · **Responsable:** revisión independiente del PR #39 (asistida por IA)
+
+**Problema abordado**
+La revisión y el cierre del PR encontraron: (1) una familia que solo debía un cargo suelto no aparecía en deudores; (2) quién pagaba completo entre hermanos dependía del id; (3) el total de la libreta no coincidía con la cuenta corriente; (4) copiar excepciones re-apuntaba la única excepción de la inscripción y cambiaba la temporada vieja; (5) un pago anterior a la promesa, del mismo día, la daba por cumplida; (6) `RESET jit` no era local a la transacción; (7) `miclub_member` leía por SQL el motivo de la excepción y usuarios del club.
+
+**Prompt / Herramienta**
+Claude Code (Sonnet), un agente revisor y el agente autor cerrando los puntos.
+
+**Salida de la IA**
+(1) y (2) con test (commits del revisor). (3) Renglón «De la cuenta», saldo de otros años y `totals`. (4) Tabla aditiva `enrollment_season_exceptions` con RLS: copiar agrega, no re-apunta. (5) Con hora conocida cuenta el pago posterior a la promesa; con solo la fecha (transferencia o carga manual con fecha pasada, a las 12:00 de Argentina), el del mismo día cuenta. Además: quitar una excepción no toca temporadas anteriores, y el teléfono en el historial de avisos sigue el mismo permiso que en deudores. (6) Ajustes locales a la transacción, que restauran el valor anterior. (7) Permisos por columna en `enrollments` y `category_equivalences`. Además, permisos por ruta (#38) y teléfono solo con «Avisar deudores» o «Ver padrón».
+
+**Validación y corrección humana**
+- **Aceptado:** pendiente de revisión humana del PR.
+- **Corregido:** los puntos de arriba, con tests.
+- **Descartado:** comparar siempre por día (deja pasar el pago anterior con hora conocida) y comparar siempre por hora (una transferencia del mismo día, imputada al mediodía, figuraba incumplida). Límite aceptado: sin hora, un pago del mismo día cuenta aunque haya sido antes de prometer.
+
+---
+
+## AID-047 · Pendientes de seguridad de la base: rol dueño, pools, presupuesto de IA y emisión
+
+**Fecha:** 2026-12-27 · **Responsable:** pendiente de revisión por el equipo
+
+**Problema abordado**
+En Azure el rol que migra no es superusuario: 24 tablas con `FORCE ROW LEVEL SECURITY` no tenían lectura para él, así que un
+backup lógico salía con esas tablas vacías y una migración de datos no encontraba filas. Los pools de conexiones no tenían
+límite pensado para una base chica ni espera máxima. El presupuesto de IA por club se miraba antes de llamar, sin reservar:
+varios trabajos a la vez lo pasaban.
+
+**Prompt / Herramienta**
+Claude Code (Claude Sonnet 5.6): lista de pendientes de seguridad con la consigna de verificar cada punto contra el código,
+con tests que fallen antes y pasen después.
+
+**Salida de la IA**
+(1) Política `FOR SELECT` para el dueño en esas tablas; sin escritura: una migración de datos que la necesite crea y borra su
+propia política. Test que aplica las migraciones en una base descartable con un dueño sin `SUPERUSER` ni `BYPASSRLS`.
+El backup del dueño se hace con `pg_dump --enable-row-security`; como objetivo de copias quedó perder hasta un día en la demo
+y hasta una hora con clubes reales (lo segundo necesita recuperación a un punto en el tiempo del servicio, no un dump diario).
+(2) Pools por réplica de 8 (runtime), 3 (socios, ahora con pool propio) y 4 (identidad), con esperas explícitas, por entorno.
+(3) Tabla `ai_reservations`: con un lock por club se reserva el máximo que puede gastar la llamada y al terminar se registra lo
+real y se libera. (4) Emisión medida con 300, 1.500 y 5.000 cuentas (doc 12): peor caso 12 s; no se optimizó.
+(5) `shared/http` sigue dependiendo de `auth` y `memberships`: moverlo toca unos 17 archivos que el PR #40 también modifica.
+
+**Validación y corrección humana**
+- **Aceptado:** pendiente de revisión humana del PR.
+- **Corregido:** la suite de integración completa se corrió además con pools de 1 conexión para descartar que un pedido pida
+  una segunda conexión mientras retiene la primera.
+- **Descartado:** `FOR ALL` para el dueño (escritura que no usa); quitar `FORCE` (dejaba al dueño sin ninguna política); contar
+  una reserva vencida como gastada (una caída del proceso castigaría al club todo el mes).
+
+---
+
+## AID-048 · Segundo factor opcional (TOTP) con Better Auth
+
+**Fecha:** 2026-12-27 · **Responsable:** pendiente de revisión por el equipo
+
+**Problema abordado**
+Una contraseña robada alcanzaba para entrar a la administración de un club. El dueño del proyecto decidió que el segundo
+factor sea **siempre opcional**, también para los OWNER.
+
+**Prompt / Herramienta**
+Claude Code (Claude Sonnet 5.6): solo backend y API, sobre la identidad existente.
+
+**Salida de la IA**
+Plugin `twoFactor` (TOTP y códigos de recuperación cifrados), sin códigos por mail ni SMS. La IP y el dispositivo se anotan
+como conocidos recién con el segundo paso hecho; activar o desactivar cierra las demás sesiones; cambiar o recuperar la
+contraseña olvida los dispositivos de confianza; límite por IP además de los de la librería (5 por desafío, 10 por cuenta).
+`npm run auth:reencrypt` para que la rotación del secreto no deje sin ingreso a quien tiene 2FA. Endpoints documentados en
+el README de `auth`.
+
+**Validación y corrección humana**
+- **Aceptado:** pendiente de revisión humana del PR.
+- **Corregido (por los tests):** una primera versión vaciaba todo `token` de las respuestas y rompía `/token` (el JWT).
+  De paso, `/change-password` devolvía el token de sesión en el body: ya no.
+- **Descartado:** exigirlo por configuración a los OWNER (decisión del dueño). Límites aceptados:
+  perder teléfono y códigos se resuelve en la base, no hay pantalla.
+- **Corregido (revisión del PR #43):** los topes de la librería miran antes de verificar y cuentan después, y en paralelo
+  se salteaban (300 de 300 intentos evaluados). Ahora se cuenta antes, atómico y por cuenta. También: un código TOTP
+  sirve una sola vez, `/get-session` y `/list-sessions` no devuelven el token, el recifrado repite e informa pendientes,
+  tope a la contraseña con sesión abierta, auditoría en `auth.security_event` y activación apagada por entorno
+  (`AUTH_TWO_FACTOR_ENABLED`) hasta que la web maneje el segundo paso.
+
+---
+
+## AID-049 · CI, e2e, reconciliación programada y modo demo
+
+**Fecha:** 2026-12-27 · **Responsable:** pendiente de revisión por el equipo
+
+**Problema abordado**
+Los workflows usaban acciones por etiqueta, no había auditoría de dependencias ni e2e en CI, la reconciliación
+tenía un comando manual y la API no tenía forma de arrancar en una nube de demo (producción exige un envío de
+mails que no existe).
+
+**Prompt / Herramienta**
+Claude Code (Sonnet 5.6), un agente en su propio worktree, con una lista de tareas y límites (sin tocar
+frontend, specs de e2e, schema ni el módulo de autenticación).
+
+**Salida de la IA**
+Permisos mínimos y acciones fijadas por SHA; `scripts/audit-prod.mjs` con excepciones por aviso y con
+vencimiento; workflow de Playwright contra el compose; servicio `jobs` (`node dist/scheduler.js`); modo demo
+explícito (`NODE_ENV=staging` + `MAIL_TRANSPORT=outbox` + `PAYMENTS_PROVIDER=fake`). Tras la revisión del PR:
+en modo demo el seed restablece las cuentas de demo y, con la API y los trabajos, se niega ante una base con
+clubes ajenos (marca en `auth.verification`, sin migración).
+
+**Validación y corrección humana**
+- **Aceptado:** pendiente de revisión humana del PR. Verificado por la IA con tests unitarios, el compose local
+  (arranque en demo, negativa en `production`, cierre ordenado de `jobs`) y los e2e.
+- **Corregido (por la propia IA):** el pedido daba por hecho que la reconciliación solo corría a mano; el
+  worker de la API ya la corría una vez por hora. El servicio nuevo sirve para cuando la API no está encendida
+  o se quiere separar. Se evitó que un segundo compose pisara la imagen local (`BACKEND_IMAGE`).
+- **Descartado:** bajar el umbral de `npm audit`; forzar versiones con `overrides` para evitar las excepciones
+  (cambia dependencias y no se probó); permitir `outbox` o cobro simulado con `NODE_ENV=production`; reconocer
+  la base de demo por el dominio del mail o el nombre de cada club (rechazaría los creados durante la demo).
+
+---
+
+## AID-050 · Documentación a la realidad, guion de la muestra y borradores legales
+
+**Fecha:** 2026-12-27 · **Responsable:** pendiente de revisión por el equipo (las decisiones, del dueño del proyecto)
+
+**Problema abordado**
+Los docs seguían describiendo Vercel, Render y Supabase, el doc 10 no decía qué se cumple, no había guion de
+muestra ni borrador de privacidad y términos, y el dueño tomó decisiones el 27/12 que faltaba registrar.
+
+**Prompt / Herramienta**
+Claude Code (Sonnet 5.6), el mismo agente de AID-049 y un subagente de lectura web para la Ley 25.326.
+
+**Salida de la IA**
+Docs 03, 05, 06, 07, 10, 12, 14, 15, `docs/architecture` y ONE-PAGER actualizados; archivos de ejemplo en
+`docs/demo/`; borradores en `docs/legal/`. **Decisiones del dueño** (27/12), registradas en el doc 06: orden del
+guion; muestra en febrero de 2027 con congelamiento dos semanas antes; Azure con tope de US$ 60, una sola copia
+de la API, dirección gratuita y primera publicación una semana antes; copias (un día en la demo, una hora con
+clubes reales) y alertas a su mail; D2, D4, D5, D8, D9, D11; D7 sigue abierta; mails simulados en la muestra;
+segundo factor opcional.
+
+**Validación y corrección humana**
+- **Aceptado:** las decisiones de producto, tomadas por el dueño. La redacción está pendiente de revisión.
+- **Corregido:** en el doc 10 se marcó solo lo verificable en el repo; quedó escrito que los PR recientes se
+  mergearon sin revisión. El ejemplo del padrón tenía una categoría mal escrita que creaba una categoría de más:
+  se corrigió después de probarlo contra la app.
+- **Descartado:** completar datos de la empresa en los textos legales; citar de memoria la leyenda de la AAIP,
+  que no se pudo verificar.
+
+---
+
+## AID-053 · Medios de cobro intercambiables y pago simulado completo
+
+**Fecha:** 2026-12-27 · **Responsable:** pendiente de revisión humana (dueño del proyecto)
+
+**Problema abordado**
+El socio tiene que pagar desde la app con el medio que su club conecte, y el código estaba atado a
+Mercado Pago. Además, en la demo el pago simulado no registraba nada en la deuda.
+
+**Prompt / Herramienta**
+Claude Code (Sonnet): definir un contrato de proveedor, migrar Mercado Pago y el simulado sin
+cambiar su comportamiento, permitir cambiar de medio sin romper cobros en curso, y comprobar el
+contrato contra la documentación de Ualá Bis v2 sin implementarlo.
+
+**Salida de la IA**
+ADR 0003; contrato con adaptadores y registro; una conexión por club y proveedor con una activa;
+`provider` en intenciones, avisos, reconciliaciones y pagos; método `ONLINE`; rutas
+`/payment-methods`; simulador con `simulated_payments`, aviso firmado y el mismo camino que uno real.
+
+**Validación y corrección humana**
+- **Aceptado:** pendiente de revisión del PR.
+- **Corregido (por la propia IA con tests):** el link reusado tras cambiar de medio apuntaba al
+  proveedor anterior; el simulado nunca acreditaba; dos clubes no podían conectar el simulado.
+  Tras la revisión del PR: el link también se reusaba al cambiar de cuenta; los avisos se perdían
+  con la conexión rechazada; desconectar no avisaba de cobros abiertos; la clave del cobro simulado
+  quedaba en los logs; un «aprobado» viejo acreditaba un pago ya devuelto; la auditoría no guardaba
+  el valor anterior.
+- **Descartado:** un valor del enum por proveedor (cada alta pediría migración); reescribir los pagos
+  históricos para completar `provider` (el ledger es inmutable); un simulador sin estado (la
+  reconciliación habría informado diferencias falsas); implementar Ualá Bis ahora.
+
+---
+
+## AID-054 · Reglas de cobro por club: recargo por mora y alta a mitad de mes
+
+**Fecha:** 2026-12-27 · **Responsable:** Joaquín (asistido por IA)
+
+**Problema abordado**
+El doc 02 tenía abiertas dos reglas: qué pasa con quien paga tarde y cuánto paga quien ingresa a mitad de mes. El
+dueño decidió que las configura cada club (recargo apagado por defecto, fijo o porcentaje, una vez por cuota y no
+retroactivo; alta con mes completo, proporcional o desde el mes siguiente).
+
+**Prompt / Herramienta**
+Claude Code (Sonnet 5.6) en un worktree propio, con esas reglas y las del CLAUDE.md como especificación.
+
+**Salida de la IA**
+Tabla `collection_rules` (RLS), recargo como cargo `LATE_FEE` con `source_charge_id` e índice único por cuota, job
+`finance.late-fees` en la cola existente, prorrateo del precio base antes de descuentos y `GET/PUT /collection-rules`.
+Puntos que el pedido no definía: el vencimiento del recargo es el día teórico (no el de la corrida); una cuota emitida
+ya vencida cuenta los días desde su emisión; el monto fijo no se topa en el saldo; anular una cuota anula su recargo;
+el descuento fijo no se prorratea.
+
+**Validación y corrección humana**
+- **Aceptado:** pendiente de revisión humana del PR.
+- **Corregido:** la revisión del PR encontró que un solo atraso generaba recargo todos los meses (el pago siguiente
+  cubría primero el recargo), que el recargo no figuraba en el integrante ni el mes en la libreta, que contaba como
+  «mes que debe» y corría de mes en Inicio, un falso «pagó en término» con cuota bonificada, un deadlock entre emitir
+  las que faltan y el job (`FOR UPDATE` sobre el período) y que un recargo pago no se podía anular. Ahora los pagos
+  cubren primero las cuotas; anular un recargo pago lo desaplica con una fila en negativo y queda a favor. Una
+  segunda pasada encontró que el conteo de recargos a revisar del Inicio tardaba 17,8 s con 2.000 recargos (una
+  subconsulta por fila): ahora es una consulta por conjuntos, medida por debajo de 0,6 s con 12.000.
+- **Descartado:** anular solo el recargo al cargar un pago con fecha anterior (exige un contraasiento sin persona y
+  tocar el permiso de ajustes): queda marcado para que alguien decida. Guardar la configuración en `billing_settings`
+  (el job necesita una política nueva y no se tocan las de tablas existentes).
+
+---
+
+---
+
 ## Plantilla para nuevas entradas
 
 ```markdown
@@ -915,3 +1551,6 @@ Claude Code: resolver el conflicto de `backend/src/app.ts` con `development` y a
 - **Corregido:** <qué estaba mal: alucinación, ineficiencia, riesgo de seguridad>
 - **Descartado:** <qué se rechazó y con qué argumento>
 ```
+
+---
+

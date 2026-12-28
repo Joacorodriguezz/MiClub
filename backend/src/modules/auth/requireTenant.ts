@@ -1,10 +1,9 @@
-import type { PrismaClient } from '@prisma/client';
 import type { Request, RequestHandler, Response } from 'express';
-import type { JWTVerifyGetKey } from 'jose';
+import type { SessionAuth as SessionAuthConfig } from '../../shared/types/session-auth';
 import type { TenantTransaction, TenantTransactionOptions } from '../../infrastructure/database/tenant';
 import { assertRuntimeConnection, RuntimeRoleRejected } from '../../infrastructure/database/runtimeClient';
-import { readAuthConfig, verifyAccessToken } from './accessToken';
-import { AuthUnavailableError, BadRequestError, ForbiddenError, HttpError, UnauthorizedError } from './errors';
+import { authenticate, readBearerToken } from './authenticate';
+import { AuthUnavailableError, BadRequestError, ForbiddenError, HttpError } from './errors';
 import { findMembershipRole, type MembershipRoleName } from './membership';
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -33,9 +32,9 @@ declare global {
  * Valida el access token, comprueba la membresía y deja `req.withTenant`
  * atado a ese club y al cliente de runtime. No usa el cliente de migraciones.
  */
-export function requireTenant(runtimeClient: PrismaClient, keys?: JWTVerifyGetKey): RequestHandler {
+export function requireTenant(auth: SessionAuthConfig): RequestHandler {
   return (req, res, next) => {
-    attachTenant(req, runtimeClient, keys)
+    attachTenant(req, auth)
       .then(() => next())
       .catch((error: unknown) => sendAuthError(res, error));
   };
@@ -49,21 +48,9 @@ export function sendAuthError(res: Response, error: unknown): void {
   res.status(500).json({ error: 'Internal Server Error' });
 }
 
-async function attachTenant(
-  req: Request,
-  runtimeClient: PrismaClient,
-  keys: JWTVerifyGetKey | undefined,
-): Promise<void> {
-  const config = readAuthConfig(process.env, keys);
-  if (!config) {
-    throw new AuthUnavailableError();
-  }
-
-  const token = readBearerToken(req.header('authorization'));
-  if (!token) {
-    throw new UnauthorizedError();
-  }
-  const { authUserId } = await verifyAccessToken(token, config);
+async function attachTenant(req: Request, auth: SessionAuthConfig): Promise<void> {
+  const runtimeClient = auth.runtimeClient;
+  const { authUserId } = await authenticate(req, auth);
 
   const organizationId = req.get('X-Organization-Id')?.trim();
   if (!organizationId || !UUID_PATTERN.test(organizationId)) {
@@ -91,13 +78,4 @@ async function attachTenant(
   };
 }
 
-export function readBearerToken(header: string | undefined): string | null {
-  if (!header?.startsWith('Bearer ')) {
-    return null;
-  }
-  const token = header.slice('Bearer '.length).trim();
-  if (!token || /\s/.test(token)) {
-    return null;
-  }
-  return token;
-}
+export { readBearerToken };

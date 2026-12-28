@@ -1,5 +1,7 @@
 # MiClub — One-Pager
 
+> Actualizado el 2026-12-27: refleja lo construido. La versión entregada en la Clase 1 está en el historial de Git.
+
 **Trabajo Práctico Integrador — Ingeniería de Software en la Nube**
 UTN FRLP · Departamento de Ingeniería en Sistemas de Información · Ciclo lectivo 2026
 Hito: Clase 1 · Equipo: Rodriguez Joaquin, Legorburu Lucas, Devida Facundo y Giordani Luca
@@ -23,17 +25,15 @@ El dolor no es "no tener un sistema de socios". El dolor es **plata que no entra
 ## Propuesta de valor
 
 **Para el club:** cobrás más, antes y con menos trabajo.
-**Para el socio:** pagás la cuota en 30 segundos desde el celular, sin instalar nada
-ni crearte una cuenta.
+**Para el socio:** ves qué debés y pagás desde el celular, sin instalar nada.
 
-Cómo se logra:
+1. **Libreta por socio:** qué meses debe cada uno, calculado desde un registro auditable.
+2. **Deudores por familia** y aviso por WhatsApp con el mensaje ya escrito.
+3. **Pago en línea** con Mercado Pago, con link sin login o desde la cuenta del socio.
+4. **Importador** que lee el Excel del club como está.
+5. **Permisos por persona** para el equipo y **disciplinas** con categorías, precios, descuentos y becas.
 
-1. **Padrón vivo** con estado de deuda calculado sobre un ledger auditable, no anotado a mano.
-2. **Link de pago personal** por Mercado Pago, sin login, enviado por WhatsApp.
-3. **Cobro recurrente automático** que elimina la decisión mensual del socio.
-4. **Migración en 5 minutos**: el importador inteligente lee el Excel del club tal
-   como está y lo convierte en un padrón usable.
-5. **Consecuencia visible** (fase 2): si debe, no entra. Control de acceso por QR.
+El débito automático y el acceso por QR en portería quedan para después.
 
 ## Diferenciador con IA
 
@@ -52,29 +52,28 @@ ni se aplica un peso al ledger sin decisión de una persona.
 | Rol | Quién es | Qué hace en el sistema |
 |---|---|---|
 | **Tesorero / Admin** | Voluntario del club, poco técnico, usa el celular. Es quien compra. | Emite el mes, revisa morosos, registra pagos en efectivo, envía recordatorios |
-| **Socio** | Cualquiera, de 12 a 80 años. Determina si el producto funciona. | Abre un link, ve qué debe, paga. Sin login |
+| **Socio** | Cualquiera, de 12 a 80 años. Determina si el producto funciona. | Ve qué debe y paga, con un link o con su cuenta |
 | **Operador de portería** *(fase 2)* | Empleado o voluntario en la puerta | Escanea un QR y ve verde o rojo |
 
 **Mercado inicial:** clubes de barrio y asociaciones civiles de La Plata y Gran
 Buenos Aires, de 200 a 1500 socios. Multi-tenant desde el día uno.
 
-## Stack tentativo
+## Stack
 
-| Componente | Elección | Justificación |
+| Componente | Elección | Por qué |
 |---|---|---|
-| **Frontend** | Next.js (App Router) + TypeScript en **Vercel** | PaaS con CDN global y SSR: el portal de pago del socio debe cargar rápido en un celular de gama baja con 3G |
-| **Backend / API** | Route Handlers + **Vercel Functions** (serverless) | Carga muy estacional (picos los primeros días del mes). Escala a cero el resto |
-| **Persistencia** | **Supabase Postgres** (gestionado) | Multi-tenancy con **Row Level Security** en la base, no en el código. Transacciones serias para el ledger |
-| **Autenticación** | **Supabase Auth** | Servicio gestionado. Solo los administradores se loguean; el socio nunca |
-| **Storage / CDN** | Supabase Storage + CDN de Vercel | Comprobantes, logos y archivos de importación |
-| **Jobs asincrónicos** | Cola en Postgres + Vercel Cron | Emisión mensual, recordatorios, reconciliación con Mercado Pago y tareas de IA |
-| **IA** | **Claude API** (Anthropic) con salida estructurada | Importación inteligente y conciliación semántica, con límite de costo por club |
-| **Pagos** | **Mercado Pago** en modo marketplace (OAuth) | La plata cae en la cuenta de cada club: no custodiamos fondos de terceros |
-| **Observabilidad** | Sentry + logs estructurados con `club_id` | Trazabilidad por tenant de cada operación de dinero |
-| **CI/CD** | GitHub Actions + Preview Deployments de Vercel | Validación automática y despliegue continuo |
+| **Frontend** | React + Vite + TypeScript | SPA liviana, pensada para el celular |
+| **Backend / API** | Node + Express + Prisma, en contenedor | Un solo proceso portable |
+| **Persistencia** | PostgreSQL 16 con **Row Level Security** | El aislamiento entre clubes se aplica en la base |
+| **Autenticación** | Propia (Better Auth dentro de la API) | Sin servicios externos; permisos por persona |
+| **Jobs** | Cola en Postgres | Sin infraestructura extra |
+| **IA** | Proveedor intercambiable (DeepSeek o Claude), sin elegir | Costo por club acotado; sin IA funciona con reglas |
+| **Pagos** | Mercado Pago marketplace (OAuth) | La plata cae en la cuenta de cada club |
+| **Nube** | Azure (destino; hoy todo local con Docker) | [ADR 0001](docs/architecture/adr/0001-nube-demo-y-produccion.md) |
+| **CI** | GitHub Actions | Tests, aislamiento, e2e y auditoría de dependencias |
 
-La justificación ampliada de cada componente, con las alternativas evaluadas y sus
-trade-offs, está en [`docs/05-arquitectura.md`](docs/05-arquitectura.md).
+**Estado:** MVP implementado y probado con datos inventados y pagos simulados; sin desplegar y sin usar por un
+club. Detalle en [`docs/05-arquitectura.md`](docs/05-arquitectura.md).
 
 ## Decisión de arquitectura más relevante tomada hasta ahora
 

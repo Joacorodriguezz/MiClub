@@ -1,9 +1,12 @@
+import { randomBytes } from 'node:crypto';
 import http from 'node:http';
 import type { ErrorEvent } from '@sentry/core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { captureError, initSentry, moduleFromPath, readSentryDsn, scrubSentryEvent } from './sentry';
 
 const CLUB_ID = '22222222-2222-4222-8222-222222222222';
+
+const SECRET = randomBytes(9).toString('hex');
 
 describe('readSentryDsn', () => {
   it('rechaza vacío, http y el placeholder', () => {
@@ -39,7 +42,7 @@ describe('scrubSentryEvent', () => {
       user: { email: 'admin@test.local', username: 'Ada' },
       request: { headers: { Authorization: 'Bearer eyJ.secreto' }, data: { dni: '30111222' } },
       extra: { nombre: 'Ada' },
-      breadcrumbs: [{ message: 'admin@test.local', data: { password: 'local-test-password' } }],
+      breadcrumbs: [{ message: 'admin@test.local', data: { password: SECRET } }],
       server_name: 'api.internal',
       exception: {
         values: [
@@ -59,7 +62,7 @@ describe('scrubSentryEvent', () => {
     expect(line).not.toContain('secret');
     expect(line).not.toContain('30111222');
     expect(line).not.toContain('Ada');
-    expect(line).not.toContain('local-test-password');
+    expect(line).not.toContain(SECRET);
     expect(line).not.toContain('postgresql');
     expect(line).not.toContain('api.internal');
     expect(line).toContain(CLUB_ID);

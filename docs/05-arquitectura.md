@@ -1,5 +1,31 @@
 # 05 — Arquitectura
 
+## Arquitectura vigente (2026-12-27)
+
+```
+Navegador ──► web (nginx: SPA React) ──/api──► API (Express + Prisma, contenedor)
+                                               ├─ login propio (Better Auth, esquema auth)
+                                               ├─ permisos por persona y por club
+                                               ├─ worker de trabajos (cola en Postgres)
+                                               └─► PostgreSQL 16 con RLS
+                     jobs (misma imagen, opcional) ──► reconciliación programada
+Externos (opcionales): Mercado Pago · proveedor de IA · Sentry
+```
+
+| Pieza | Hoy (local, `docker compose`) | Destino (Azure, sin aprovisionar) |
+|---|---|---|
+| Web | nginx | Static Web Apps o contenedor ([ADR 0001](architecture/adr/0001-nube-demo-y-produccion.md)) |
+| API | contenedor | Container Apps, una copia en la demo |
+| Base | contenedor Postgres | Azure Database for PostgreSQL |
+| Trabajos | worker de la API y servicio `jobs` | worker de la API |
+| Login | Better Auth ([ADR 0002](architecture/adr/0002-autenticacion.md)) | igual |
+
+No se usan Vercel, Render ni Supabase. Módulos principales: `organizations`, `auth`, `memberships` (permisos),
+`people`, `sports` (disciplinas), `finance` (ledger, libreta, deudores), `payments`, `imports`, `ai`.
+
+**Lo que sigue es el análisis original** (agosto–septiembre de 2026). Los principios (multi-tenancy, dinero,
+fechas) siguen valiendo; el stack, el hosting y los nombres de carpetas, no.
+
 ## Multi-tenancy
 
 Tres modelos posibles:
@@ -13,7 +39,7 @@ Tres modelos posibles:
 **Decisión: base compartida con `club_id` en toda tabla + Row Level Security en Postgres.**
 
 El punto clave: **el aislamiento se hace cumplir en la base, no en el código**.
-Un `WHERE club_id = ?` olvidado en un endpoint filtra datos de otro club. Una
+Un `WHERE organization_id = ?` olvidado en un endpoint filtra datos de otro club. Una
 política RLS mal escrita se testea una vez y protege todos los endpoints.
 
 Regla operativa: existe un test automatizado que, para cada tabla, intenta leer
@@ -84,6 +110,11 @@ Es **RLS + pooling de conexiones**. Los tres pueden filtrar datos entre clubes s
 contexto de tenant se setea mal o se reusa una conexión sucia. Presupuestá tiempo
 para resolver eso bien, sea cual sea la elección.
 
+> **⚠️ Revisión (2026-12-26) — hosting.** Se descartan Vercel, Render y Supabase. El
+> desarrollo es local y el destino es **Azure**, según el
+> [ADR 0001](architecture/adr/0001-nube-demo-y-produccion.md). Lo que sigue sobre
+> Vercel y Supabase es registro histórico de la evaluación.
+>
 > **⚠️ Revisión (2026-09-18) — D6 cambiado.** La decisión original de esta sección
 > (Next.js + Vercel + Supabase) fue revertida. El stack vigente es **React + Vite +
 > TypeScript** en el frontend y **Node.js + Express + Prisma + PostgreSQL** en el
@@ -204,6 +235,18 @@ Esta separación tiene además una función académica: cada carpeta es el terri
 un módulo con dueño, lo que hace legible la contribución individual en el historial de
 Git. Ver [doc 10](10-entrega-academica.md).
 
+> **Cómo quedó construido (2026-12).** El diseño de arriba usa los nombres del stack original.
+> Hoy: `backend/src/modules/` (people, finance, payments, imports, ai, organizations, auth,
+> audit) y `backend/src/infrastructure/` (payments, jobs, crypto, database). Mercado Pago vive
+> solo en `infrastructure/payments/` y Claude solo en `modules/ai/`.
+>
+> - **Jobs:** tabla `jobs` en Postgres. Un worker dentro del proceso de la API los toma con
+>   `SKIP LOCKED`; `npm run jobs` los corre aparte. Tipos: `payments.sync`,
+>   `payments.reconcile`, `imports.analyze` y `transfers.suggest`.
+> - **Emisión:** es sincrónica, en una sola transacción. El test emite 502 cuentas.
+> - **Diferencias con la tabla de seguridad:** el link de pago va firmado pero no vence, para
+>   que el mensaje de WhatsApp viejo siga sirviendo; y no hay 2FA todavía.
+
 ## Dinero
 
 - Tipo `bigint` en centavos. Nunca `float`, nunca `decimal` de JS.
@@ -224,7 +267,7 @@ Git. Ver [doc 10](10-entrega-academica.md).
 |---|---|---|
 | Tokens de MP de cada club | Acceso total a su cuenta de cobro | Cifrado en reposo con clave gestionada, jamás en logs, rotación de refresh token |
 | Link de pago público | Enumerable → exponés el padrón | Token opaco aleatorio (no id secuencial), expirable, sin datos personales en la URL |
-| Panel admin | Toma de cuenta del tesorero | 2FA disponible; obligatorio para el rol `owner` |
+| Panel admin | Toma de cuenta del tesorero | Límite de intentos y cookie `HttpOnly`. 2FA: no implementado; cuando exista, opcional (decisión del 27/12) |
 | Import CSV | Inyección de fórmulas, PII en logs | Sanitizar, no loguear contenido de filas |
 | Webhooks | Falsificación de pagos | Validación de firma obligatoria; sin firma válida, descarte |
 | Multi-tenant | Fuga entre clubes | RLS + test de aislamiento en CI |

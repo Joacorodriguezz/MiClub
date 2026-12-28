@@ -1,6 +1,8 @@
 import type { BillingPeriod } from '@prisma/client';
+import { analyzeAfterBulk } from '../../infrastructure/database/stats';
 import type { TenantTransaction } from '../../infrastructure/database/tenant';
 import { conflict, isUniqueViolation, notFound } from '../../shared/errors/http-error';
+import { accountsWithCredit } from './balances.service';
 import { allocateOpenBalances } from './ledger.service';
 
 /**
@@ -77,8 +79,8 @@ export interface IssueResult {
  * tipo (índice único). Reintentar no duplica: los existentes se saltean, y se
  * puede volver a llamar para sumar cuentas que faltaron.
  *
- * El monto de cada cuota lo decide quien llama. Cuando exista el módulo de
- * padrón, va a salir de la categoría y el precio vigente de cada cuenta.
+ * El monto de cada cuota lo decide quien llama: la API lo calcula desde el padrón
+ * con `previewFees`.
  *
  * Al terminar, aplica el saldo a favor que tuvieran las cuentas.
  */
@@ -89,7 +91,7 @@ export async function issueBillingPeriod(
   items: ChargeToIssue[],
   issuedByUserId: string | null,
 ): Promise<IssueResult> {
-  await tx.$queryRaw`SELECT id FROM billing_periods WHERE id = ${periodId}::uuid AND organization_id = ${organizationId}::uuid FOR UPDATE`;
+  await tx.$queryRaw`SELECT id FROM billing_periods WHERE id = ${periodId}::uuid AND organization_id = ${organizationId}::uuid FOR NO KEY UPDATE`;
   const period = await tx.billingPeriod.findFirst({ where: { id: periodId, organizationId } });
   if (!period) {
     throw notFound('Período inexistente');
@@ -122,8 +124,14 @@ export async function issueBillingPeriod(
         })
       : period;
 
-  // Un bloque para todas las cuentas: no una ronda de consultas por cuenta.
-  const allocations = await allocateOpenBalances(tx, organizationId, accountIds);
+  // Una consulta para saber qué cuentas tienen dinero sin aplicar y un bloque para
+  // repartirlo: no una ronda de consultas por cuenta.
+  const allocations = await allocateOpenBalances(
+    tx,
+    organizationId,
+    await accountsWithCredit(tx, organizationId, accountIds),
+  );
+  await analyzeAfterBulk(tx, count);
 
   return {
     period: issuedPeriod,

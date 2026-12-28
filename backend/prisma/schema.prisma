@@ -30,34 +30,75 @@ model Organization {
   id        String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   name      String
   slug      String    @unique
+  /// Día del mes en que vencen las cuotas (1 a 28), por defecto del período.
+  dueDay    Int       @default(10) @map("due_day")
+  /// Color del club, `#rrggbb` en minúsculas. Null = el de MiClub.
+  color     String?
   createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
   deletedAt DateTime? @map("deleted_at") @db.Timestamptz(6)
 
-  memberships        OrganizationMembership[]
-  billingPeriods     BillingPeriod[]
-  charges            Charge[]
-  payments           Payment[]
-  paymentAllocations PaymentAllocation[]
+  memberships           OrganizationMembership[]
+  billingPeriods        BillingPeriod[]
+  charges               Charge[]
+  payments              Payment[]
+  paymentAllocations    PaymentAllocation[]
+  chargeAdjustments     ChargeAdjustment[]
+  categories            Category[]
+  accounts              Account[]
+  auditLogs             AuditLog[]
+  paymentIntegrations   PaymentIntegration[]
+  simulatedPayments     SimulatedPayment[]
+  webhookEvents         WebhookEvent[]
+  jobs                  Job[]
+  reconciliationRuns    ReconciliationRun[]
+  importBatches         ImportBatch[]
+  aiCalls               AiCall[]
+  aiReservations        AiReservation[]
+  membershipInvitations MembershipInvitation[]
+  membershipPermissions MembershipPermission[]
+  personInvitations     PersonInvitation[]
+  personUserLinks       PersonUserLink[]
+  disciplines           Discipline[]
+  leagues               League[]
+  seasons               Season[]
+  categoryEquivalences  CategoryEquivalence[]
+  enrollments           Enrollment[]
+  discountRules         DiscountRule[]
+  scholarships          Scholarship[]
+  billingSettings       BillingSettings?
+  collectionRules       CollectionRules?
+  collectionNotices     CollectionNotice[]
+  paymentPromises       PaymentPromise[]
+  seasonExceptions      EnrollmentSeasonException[]
 
   @@map("organizations")
 }
 
-/// Usuario de la plataforma (administrador de uno o más clubes).
-/// No es un socio: los socios no inician sesión en el MVP.
+/// Usuario de la plataforma. Una cuenta puede ser a la vez administrativa de uno o más
+/// clubes (OrganizationMembership) y socia vinculada a personas del padrón (PersonUserLink).
 model User {
   id         String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  /// Id del usuario en Supabase Auth (`auth.users.id`).
+  /// Id de la identidad en el esquema `auth` (`auth.user.id`, Better Auth). Mismo UUID.
   authUserId String    @unique @map("auth_user_id") @db.Uuid
   email      String    @unique
   createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt  DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
   deletedAt  DateTime? @map("deleted_at") @db.Timestamptz(6)
 
-  memberships          OrganizationMembership[]
-  issuedBillingPeriods BillingPeriod[]
-  createdCharges       Charge[]
-  recordedPayments     Payment[]
+  memberships             OrganizationMembership[]
+  issuedBillingPeriods    BillingPeriod[]
+  createdCharges          Charge[]
+  recordedPayments        Payment[]
+  chargeAdjustments       ChargeAdjustment[]
+  auditLogs               AuditLog[]
+  personLinks             PersonUserLink[]
+  collectionNotices       CollectionNotice[]
+  paymentPromises         PaymentPromise[]
+  grantedPermissions      MembershipPermission[]      @relation("PermissionGrantedBy")
+  revokedPermissions      MembershipPermission[]      @relation("PermissionRevokedBy")
+  seasonExceptionsCreated EnrollmentSeasonException[] @relation("SeasonExceptionCreatedBy")
+  seasonExceptionsRevoked EnrollmentSeasonException[] @relation("SeasonExceptionRevokedBy")
 
   @@map("users")
 }
@@ -75,9 +116,36 @@ model OrganizationMembership {
   organization Organization @relation(fields: [organizationId], references: [id])
   user         User         @relation(fields: [userId], references: [id])
 
+  paymentReversals PaymentReversal[]
+  permissions      MembershipPermission[]
+
   @@unique([organizationId, userId])
+  @@unique([id, organizationId])
   @@index([userId])
   @@map("organization_memberships")
+}
+
+/// Permiso que el OWNER le dio a una persona del equipo. El OWNER no tiene filas: lo tiene todo.
+/// Solo se escribe con `app_set_member_permissions` (el rol de runtime solo lee). Quitar un permiso
+/// lo revoca; la historia queda acá y en `audit_logs`. El catálogo está en `app_permission_catalog()`.
+model MembershipPermission {
+  id              String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId  String    @map("organization_id") @db.Uuid
+  membershipId    String    @map("membership_id") @db.Uuid
+  permission      String
+  grantedByUserId String?   @map("granted_by_user_id") @db.Uuid
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  revokedAt       DateTime? @map("revoked_at") @db.Timestamptz(6)
+  revokedByUserId String?   @map("revoked_by_user_id") @db.Uuid
+
+  organization Organization           @relation(fields: [organizationId], references: [id])
+  membership   OrganizationMembership @relation(fields: [membershipId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  grantedBy    User?                  @relation("PermissionGrantedBy", fields: [grantedByUserId], references: [id], onDelete: SetNull)
+  revokedBy    User?                  @relation("PermissionRevokedBy", fields: [revokedByUserId], references: [id], onDelete: SetNull)
+
+  @@index([membershipId])
+  @@index([organizationId])
+  @@map("membership_permissions")
 }
 
 // ---------------------------------------------------------------------------
@@ -91,9 +159,8 @@ model OrganizationMembership {
 // - Fechas de vencimiento como `DATE` en hora de Argentina
 //   (America/Argentina/Buenos_Aires), sin conversión de zona.
 //
-// `account_id` es la cuenta (unidad de facturación, ver doc 02). La tabla de
-// cuentas es del módulo de padrón y todavía no existe: la FK se agrega en la
-// migración que la cree.
+// `account_id` es la cuenta (unidad de facturación, ver doc 02), con FK compuesta
+// por club: un cargo o un pago no puede apuntar a la cuenta de otro club.
 // ---------------------------------------------------------------------------
 
 enum BillingPeriodStatus {
@@ -109,6 +176,10 @@ enum ChargeType {
   FEE
   /// Recargo por atraso.
   LATE_FEE
+  /// Matrícula de ingreso (cargo único).
+  REGISTRATION
+  /// Cuota extraordinaria u otro cargo suelto.
+  EXTRAORDINARY
 
   @@map("charge_type")
 }
@@ -117,6 +188,8 @@ enum PaymentMethod {
   CASH
   TRANSFER
   MERCADO_PAGO
+  /// Desde la app con un proveedor que no es Mercado Pago; cuál es va en `provider`.
+  ONLINE
   OTHER
 
   @@map("payment_method")
@@ -151,7 +224,8 @@ model Charge {
   id              String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   organizationId  String     @map("organization_id") @db.Uuid
   accountId       String     @map("account_id") @db.Uuid
-  billingPeriodId String     @map("billing_period_id") @db.Uuid
+  /// Null en los cargos sueltos, que no pertenecen a la emisión de un período.
+  billingPeriodId String?    @map("billing_period_id") @db.Uuid
   type            ChargeType
   concept         String
   amountCents     BigInt     @map("amount_cents")
@@ -159,16 +233,35 @@ model Charge {
   dueDate         DateTime   @map("due_date") @db.Date
   createdByUserId String?    @map("created_by_user_id") @db.Uuid
   createdAt       DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
+  /// Socio al que corresponde el cargo. Null en los cargos por cuenta (emisión anterior a las disciplinas).
+  personId        String?    @map("person_id") @db.Uuid
+  /// Disciplina de la cuota. Null en la cuota social y en los cargos sueltos.
+  disciplineId    String?    @map("discipline_id") @db.Uuid
+  /// Inscripción que originó la cuota. Null en la cuota social.
+  enrollmentId    String?    @map("enrollment_id") @db.Uuid
+  /// Solo en un recargo por mora (`LATE_FEE`): la cuota que lo origina. Una vez por cuota (índice único parcial).
+  sourceChargeId  String?    @map("source_charge_id") @db.Uuid
 
   organization  Organization        @relation(fields: [organizationId], references: [id])
-  billingPeriod BillingPeriod       @relation(fields: [organizationId, billingPeriodId], references: [organizationId, id])
+  account       Account             @relation(fields: [organizationId, accountId], references: [organizationId, id], onDelete: Restrict)
+  person        Person?             @relation(fields: [organizationId, personId], references: [organizationId, id], onDelete: Restrict)
+  discipline    Discipline?         @relation(fields: [organizationId, disciplineId], references: [organizationId, id], onDelete: Restrict)
+  enrollment    Enrollment?         @relation(fields: [organizationId, enrollmentId], references: [organizationId, id], onDelete: Restrict)
+  billingPeriod BillingPeriod?      @relation(fields: [organizationId, billingPeriodId], references: [organizationId, id], onDelete: Restrict)
   createdBy     User?               @relation(fields: [createdByUserId], references: [id])
   allocations   PaymentAllocation[]
+  adjustments   ChargeAdjustment[]
+  sourceCharge  Charge?             @relation("LateFeeSource", fields: [organizationId, sourceChargeId], references: [organizationId, id], onDelete: Restrict)
+  lateFees      Charge[]            @relation("LateFeeSource")
 
-  /// Emisión idempotente: un cargo por cuenta, período y tipo.
-  @@unique([organizationId, accountId, billingPeriodId, type])
+  @@unique([organizationId, id])
+  // La emisión idempotente la hacen tres índices únicos parciales (ver la migración `disciplines`):
+  // uno por cuenta, período y tipo para los cargos sin socio, uno por inscripción y período, y uno
+  // por socio y período para la cuota social. Prisma no representa índices parciales.
   @@index([organizationId, accountId])
   @@index([billingPeriodId])
+  @@index([organizationId, personId])
+  @@index([organizationId, disciplineId])
   @@map("charges")
 }
 
@@ -180,6 +273,9 @@ model Payment {
   amountCents       BigInt        @map("amount_cents")
   currency          String        @default("ARS") @db.Char(3)
   method            PaymentMethod
+  /// Proveedor del cobro por la app. Null en efectivo y transferencia (y en los de
+  /// Mercado Pago anteriores a ADR 0003, que se leen como 'mercado_pago').
+  provider          String?
   paidAt            DateTime      @map("paid_at") @db.Timestamptz(6)
   /// Referencia del medio de pago (id de Mercado Pago, n° de transferencia).
   /// Única por club: registrar dos veces el mismo pago falla.
@@ -190,9 +286,14 @@ model Payment {
   createdAt         DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
 
   organization Organization        @relation(fields: [organizationId], references: [id])
+  account      Account             @relation(fields: [organizationId, accountId], references: [organizationId, id], onDelete: Restrict)
   recordedBy   User?               @relation(fields: [recordedByUserId], references: [id])
   allocations  PaymentAllocation[]
+  transfer     Transfer?
 
+  reversal PaymentReversal?
+
+  @@unique([organizationId, id])
   @@unique([organizationId, requestId])
   @@unique([organizationId, externalReference])
   @@index([organizationId, accountId])
@@ -212,7 +313,922 @@ model PaymentAllocation {
   payment      Payment      @relation(fields: [paymentId], references: [id])
   charge       Charge       @relation(fields: [chargeId], references: [id])
 
-  @@unique([paymentId, chargeId])
+  @@index([paymentId, chargeId])
   @@index([chargeId])
   @@map("payment_allocations")
+}
+
+/// Contraasiento total del importe y las aplicaciones del pago original.
+model PaymentReversal {
+  paymentId      String   @id @map("payment_id") @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  /// Null solo si la devolución la informó Mercado Pago.
+  userId         String?  @map("user_id") @db.Uuid
+  reason         String
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  payment Payment                 @relation(fields: [organizationId, paymentId], references: [organizationId, id], onDelete: NoAction, onUpdate: NoAction)
+  actor   OrganizationMembership? @relation(fields: [organizationId, userId], references: [organizationId, userId], onDelete: NoAction, onUpdate: NoAction)
+
+  @@unique([organizationId, paymentId])
+  @@map("payment_reversals")
+}
+
+/// Origen de un descuento. Null en los ajustes manuales y en los anteriores a las disciplinas.
+enum AdjustmentKind {
+  MULTI_DISCIPLINE
+  SIBLING
+  SCHOLARSHIP
+
+  @@map("adjustment_kind")
+}
+
+enum ChargeAdjustmentType {
+  /// Error de emisión: cancela todo lo que falta pagar.
+  VOID
+  /// Bonificación autorizada, total o parcial.
+  DISCOUNT
+
+  @@map("charge_adjustment_type")
+}
+
+/// Contraasiento que baja lo que se debe de un cargo. Inmutable: el cargo original
+/// no se toca. El importe efectivo del cargo es `amount` menos sus ajustes.
+model ChargeAdjustment {
+  id             String               @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String               @map("organization_id") @db.Uuid
+  chargeId       String               @map("charge_id") @db.Uuid
+  type           ChargeAdjustmentType
+  amountCents    BigInt               @map("amount_cents")
+  reason         String
+  userId         String               @map("user_id") @db.Uuid
+  createdAt      DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+  kind           AdjustmentKind?
+  /// Regla que lo generó (multidisciplina, hermano). Null en becas y ajustes manuales.
+  discountRuleId String?              @map("discount_rule_id") @db.Uuid
+  scholarshipId  String?              @map("scholarship_id") @db.Uuid
+
+  organization Organization  @relation(fields: [organizationId], references: [id])
+  charge       Charge        @relation(fields: [organizationId, chargeId], references: [organizationId, id], onDelete: Restrict)
+  user         User          @relation(fields: [userId], references: [id])
+  discountRule DiscountRule? @relation(fields: [organizationId, discountRuleId], references: [organizationId, id], onDelete: Restrict)
+  scholarship  Scholarship?  @relation(fields: [organizationId, scholarshipId], references: [organizationId, id], onDelete: Restrict)
+
+  @@index([organizationId, chargeId])
+  @@map("charge_adjustments")
+}
+
+// ---------------------------------------------------------------------------
+// Padrón (módulo `people`): cuentas, socios, categorías y precios con vigencia.
+// ---------------------------------------------------------------------------
+
+/// Categoría de socio (activo, cadete, vitalicio). El precio vive en CategoryPrice.
+model Category {
+  id             String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String    @map("organization_id") @db.Uuid
+  name           String
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt      DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  organization Organization    @relation(fields: [organizationId], references: [id])
+  prices       CategoryPrice[]
+  people       Person[]
+
+  @@unique([organizationId, id])
+  @@map("categories")
+}
+
+/// Historial de precios. Inmutable: un aumento es una fila nueva con otra vigencia.
+model CategoryPrice {
+  id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId  String   @map("organization_id") @db.Uuid
+  categoryId      String   @map("category_id") @db.Uuid
+  /// 0 = categoría exenta (vitalicios) o disciplina gratuita.
+  amountCents     BigInt   @map("amount_cents")
+  validFrom       DateTime @map("valid_from") @db.Date
+  createdByUserId String   @map("created_by_user_id") @db.Uuid
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  /// Null = cuota social. Con valor, es el precio de esa disciplina para esa categoría de socio.
+  disciplineId    String?  @map("discipline_id") @db.Uuid
+  /// Meses (1 a 12) en los que se cobra este cargo. Null = todo el año.
+  billingMonths   Int[]    @map("billing_months") @db.SmallInt
+
+  category   Category    @relation(fields: [organizationId, categoryId], references: [organizationId, id], onDelete: Restrict)
+  discipline Discipline? @relation(fields: [organizationId, disciplineId], references: [organizationId, id], onDelete: Restrict)
+
+  @@index([organizationId, categoryId, validFrom])
+  @@index([organizationId, disciplineId, categoryId, validFrom])
+  @@map("category_prices")
+}
+
+/// Unidad de facturación: una persona o un grupo familiar.
+model Account {
+  id             String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String    @map("organization_id") @db.Uuid
+  name           String
+  phone          String?
+  email          String?
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt      DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  organization   Organization       @relation(fields: [organizationId], references: [id])
+  people         Person[]
+  charges        Charge[]
+  payments       Payment[]
+  paymentLinks   PaymentLink[]
+  paymentIntents PaymentIntent[]
+  payerAliases   PayerAlias[]
+  notices        CollectionNotice[]
+  promises       PaymentPromise[]
+
+  @@unique([organizationId, id])
+  @@map("accounts")
+}
+
+enum PersonStatus {
+  ACTIVE
+  SUSPENDED
+  /// Baja. Terminal: conserva la historia.
+  INACTIVE
+
+  @@map("person_status")
+}
+
+/// Socio. "Moroso" no es un estado de la persona: se deriva de su cuenta.
+model Person {
+  id             String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String       @map("organization_id") @db.Uuid
+  accountId      String       @map("account_id") @db.Uuid
+  categoryId     String       @map("category_id") @db.Uuid
+  firstName      String       @map("first_name")
+  lastName       String       @map("last_name")
+  /// Opcional (menores, socios históricos). Único por club entre los no dados de baja.
+  dni            String?
+  birthDate      DateTime?    @map("birth_date") @db.Date
+  status         PersonStatus @default(ACTIVE)
+  joinedOn       DateTime     @map("joined_on") @db.Date
+  leftOn         DateTime?    @map("left_on") @db.Date
+  createdAt      DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime     @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  account  Account  @relation(fields: [organizationId, accountId], references: [organizationId, id], onDelete: Restrict)
+  category Category @relation(fields: [organizationId, categoryId], references: [organizationId, id], onDelete: Restrict)
+
+  userLinks    PersonUserLink[]
+  invitations  PersonInvitation[]
+  enrollments  Enrollment[]
+  scholarships Scholarship[]
+  charges      Charge[]
+
+  @@unique([organizationId, id])
+  @@index([organizationId, accountId])
+  @@index([organizationId, lastName, firstName])
+  @@map("people")
+}
+
+/// Quién hizo qué y cuándo. Solo se inserta.
+model AuditLog {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  /// Null si lo hizo el sistema (jobs, webhooks).
+  userId         String?  @map("user_id") @db.Uuid
+  entity         String
+  entityId       String   @map("entity_id") @db.Uuid
+  action         String
+  before         Json?
+  after          Json?
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id])
+  user         User?        @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@index([organizationId, entity, entityId])
+  @@index([organizationId, createdAt])
+  @@map("audit_logs")
+}
+
+// ---------------------------------------------------------------------------
+// Cobro online (Mercado Pago), cola de trabajos y reconciliación.
+// ---------------------------------------------------------------------------
+
+enum IntegrationStatus {
+  CONNECTED
+  /// El token venció o el club revocó el acceso: hay que volver a conectar.
+  REVOKED
+
+  @@map("integration_status")
+}
+
+/// Cuenta del club en un proveedor de cobro. Los tokens van cifrados (AES-256-GCM).
+/// Un índice único parcial deja una sola activa por club.
+model PaymentIntegration {
+  organizationId    String            @map("organization_id") @db.Uuid
+  provider          String            @default("mercado_pago")
+  /// La que se usa para los cobros nuevos. Las otras siguen atendiendo sus avisos.
+  isActive          Boolean           @default(true) @map("is_active")
+  /// El proveedor rechazó las credenciales. Null si no pasó o si desconectó el dueño.
+  authFailedAt      DateTime?         @map("auth_failed_at") @db.Timestamptz(6)
+  providerUserId    String            @map("provider_user_id")
+  accessTokenEnc    String            @map("access_token_enc")
+  refreshTokenEnc   String?           @map("refresh_token_enc")
+  tokenExpiresAt    DateTime          @map("token_expires_at") @db.Timestamptz(6)
+  status            IntegrationStatus @default(CONNECTED)
+  connectedByUserId String            @map("connected_by_user_id") @db.Uuid
+  connectedAt       DateTime          @default(now()) @map("connected_at") @db.Timestamptz(6)
+  updatedAt         DateTime          @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id])
+
+  @@id([organizationId, provider])
+  @@map("payment_integrations")
+}
+
+/// Lo que "sabe" el proveedor simulado (demo y desarrollo) de cada intento de pago. No es el ledger.
+model SimulatedPayment {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  intentId       String   @map("intent_id") @db.Uuid
+  /// PENDING, APPROVED o REJECTED.
+  status         String
+  amountCents    BigInt   @map("amount_cents")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id])
+
+  @@index([organizationId, intentId])
+  @@map("simulated_payments")
+}
+
+/// Link público de pago de una cuenta. El token es el id firmado con HMAC: no se guarda.
+model PaymentLink {
+  id             String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String    @map("organization_id") @db.Uuid
+  accountId      String    @map("account_id") @db.Uuid
+  expiresAt      DateTime  @map("expires_at") @db.Timestamptz(6)
+  revokedAt      DateTime? @map("revoked_at") @db.Timestamptz(6)
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  account Account @relation(fields: [organizationId, accountId], references: [organizationId, id], onDelete: Restrict)
+
+  @@index([organizationId, accountId])
+  @@map("payment_links")
+}
+
+enum PaymentIntentStatus {
+  CREATED
+  PAID
+
+  @@map("payment_intent_status")
+}
+
+/// Entre "quiere pagar" y "el pago existe". Su id viaja como external_reference.
+model PaymentIntent {
+  id             String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String              @map("organization_id") @db.Uuid
+  accountId      String              @map("account_id") @db.Uuid
+  chargeIds      String[]            @map("charge_ids") @db.Uuid
+  /// Congelado al crearse.
+  amountCents    BigInt              @map("amount_cents")
+  provider       String              @default("mercado_pago")
+  /// Cuenta del club con la que se creó el checkout.
+  providerUserId String?             @map("provider_user_id")
+  /// Pagos informados como devueltos: no se vuelven a acreditar.
+  reversedReferences String[]        @default([]) @map("reversed_references")
+  /// Identificador del checkout en el proveedor.
+  preferenceId   String?             @map("preference_id")
+  checkoutUrl    String?             @map("checkout_url")
+  status         PaymentIntentStatus @default(CREATED)
+  expiresAt      DateTime            @map("expires_at") @db.Timestamptz(6)
+  createdAt      DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime            @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  account Account @relation(fields: [organizationId, accountId], references: [organizationId, id], onDelete: Restrict)
+
+  @@index([organizationId, accountId])
+  @@map("payment_intents")
+}
+
+/// Notificación recibida. El índice único la deduplica.
+model WebhookEvent {
+  id             String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String    @map("organization_id") @db.Uuid
+  provider       String    @default("mercado_pago")
+  eventKey       String    @map("event_key")
+  topic          String
+  resourceId     String    @map("resource_id")
+  receivedAt     DateTime  @default(now()) @map("received_at") @db.Timestamptz(6)
+  processedAt    DateTime? @map("processed_at") @db.Timestamptz(6)
+  outcome        String?
+
+  organization Organization @relation(fields: [organizationId], references: [id])
+
+  @@unique([organizationId, provider, eventKey])
+  @@index([organizationId, receivedAt])
+  @@map("webhook_events")
+}
+
+enum JobStatus {
+  PENDING
+  RUNNING
+  DONE
+  FAILED
+
+  @@map("job_status")
+}
+
+/// Cola de trabajos en Postgres. El worker la reclama con `app_claim_job`.
+model Job {
+  id             String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String    @map("organization_id") @db.Uuid
+  type           String
+  payload        Json
+  /// Clave de idempotencia: encolar dos veces lo mismo no duplica el trabajo.
+  dedupeKey      String    @map("dedupe_key")
+  status         JobStatus @default(PENDING)
+  attempts       Int       @default(0)
+  runAt          DateTime  @default(now()) @map("run_at") @db.Timestamptz(6)
+  lockedAt       DateTime? @map("locked_at") @db.Timestamptz(6)
+  lastError      String?   @map("last_error")
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  finishedAt     DateTime? @map("finished_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id])
+
+  @@unique([organizationId, dedupeKey])
+  @@index([status, runAt])
+  @@map("jobs")
+}
+
+/// Resultado de comparar los pagos de un proveedor con el ledger.
+model ReconciliationRun {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  provider       String   @default("mercado_pago")
+  checkedCount   Int      @map("checked_count")
+  createdCount   Int      @map("created_count")
+  /// Diferencias para revisión humana. Nunca se corrigen solas.
+  discrepancies  Json
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id])
+
+  @@index([organizationId, createdAt])
+  @@map("reconciliation_runs")
+}
+
+// ---------------------------------------------------------------------------
+// IA: importador de padrón (IA-1), conciliación (IA-2) y registro de uso.
+// ---------------------------------------------------------------------------
+
+enum ImportStatus {
+  /// Esperando el plan de la IA. El plan por reglas ya está disponible.
+  ANALYZING
+  READY
+  CONFIRMED
+
+  @@map("import_status")
+}
+
+model ImportBatch {
+  id              String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId  String       @map("organization_id") @db.Uuid
+  fileName        String       @map("file_name")
+  status          ImportStatus @default(ANALYZING)
+  /// Filas crudas. Se vacían al confirmar: son datos personales que ya no hacen falta.
+  rows            Json
+  plan            Json
+  planSource      String       @map("plan_source")
+  notice          String?
+  report          Json?
+  createdByUserId String       @map("created_by_user_id") @db.Uuid
+  createdAt       DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  confirmedAt     DateTime?    @map("confirmed_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id])
+
+  @@index([organizationId, createdAt])
+  @@map("import_batches")
+}
+
+enum TransferStatus {
+  PENDING
+  CONFIRMED
+  DISCARDED
+
+  @@map("transfer_status")
+}
+
+/// Transferencia recibida sin identificar. No es un pago hasta que alguien la confirma.
+model Transfer {
+  id                String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId    String         @map("organization_id") @db.Uuid
+  description       String
+  amountCents       BigInt         @map("amount_cents")
+  occurredOn        DateTime       @map("occurred_on") @db.Date
+  externalReference String         @map("external_reference")
+  status            TransferStatus @default(PENDING)
+  /// Propuesta de reglas o IA: candidatos, cuenta sugerida, confianza y motivo.
+  suggestion        Json?
+  paymentId         String?        @unique @map("payment_id") @db.Uuid
+  resolvedByUserId  String?        @map("resolved_by_user_id") @db.Uuid
+  resolvedAt        DateTime?      @map("resolved_at") @db.Timestamptz(6)
+  createdAt         DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  payment Payment? @relation(fields: [organizationId, paymentId], references: [organizationId, id], onDelete: Restrict)
+
+  @@unique([organizationId, externalReference])
+  @@unique([organizationId, paymentId])
+  @@index([organizationId, status])
+  @@map("transfers")
+}
+
+/// "Esta descripción es de esta cuenta", confirmado por una persona.
+model PayerAlias {
+  id                String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId    String   @map("organization_id") @db.Uuid
+  accountId         String   @map("account_id") @db.Uuid
+  alias             String
+  confirmedByUserId String   @map("confirmed_by_user_id") @db.Uuid
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  account Account @relation(fields: [organizationId, accountId], references: [organizationId, id], onDelete: Restrict)
+
+  @@unique([organizationId, alias, accountId])
+  @@map("payer_aliases")
+}
+
+/// Cada llamada al proveedor de IA: presupuesto, métricas y caché por hash.
+model AiCall {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  task           String
+  /// Proveedor que atendió la llamada: deepseek o claude.
+  provider       String   @default("claude")
+  model          String
+  inputHash      String   @map("input_hash")
+  /// OK, INVALID (no cumple el esquema) o ERROR.
+  outcome        String
+  inputTokens    Int      @map("input_tokens")
+  outputTokens   Int      @map("output_tokens")
+  /// Costo estimado en millonésimas de dólar (entero), por la tabla de precios del módulo ai.
+  costMicroUsd   Int      @default(0) @map("cost_micro_usd")
+  /// Pedidos al proveedor: 2 si hubo un reintento con la salida inválida.
+  attempts       Int      @default(1)
+  latencyMs      Int      @map("latency_ms")
+  /// Respuesta del modelo guardada como caché. No se guarda si pudiera nombrar a una persona.
+  result         Json?
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id])
+
+  @@index([organizationId, task, inputHash])
+  @@index([organizationId, createdAt])
+  @@map("ai_calls")
+}
+
+/// Lo que una llamada de IA en curso puede llegar a gastar. Se libera (no se borra) al terminar.
+model AiReservation {
+  id             String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String    @map("organization_id") @db.Uuid
+  task           String
+  tokens         Int
+  costMicroUsd   BigInt    @map("cost_micro_usd")
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  releasedAt     DateTime? @map("released_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id])
+
+  @@index([organizationId, createdAt])
+  @@map("ai_reservations")
+}
+
+// ---------------------------------------------------------------------------
+// Invitaciones y cuenta del socio (ADR 0002). Las filas las crean y las usan funciones
+// SECURITY DEFINER (ver la migración `member_accounts`): el rol de runtime solo las lee.
+// El token viaja en el link y acá se guarda su SHA-256; el link claro solo existe en el
+// outbox del entorno de desarrollo.
+// ---------------------------------------------------------------------------
+
+enum PersonRelation {
+  /// La propia persona.
+  TITULAR
+  FAMILIAR
+  /// Adulto responsable de un menor.
+  TUTOR
+
+  @@map("person_relation")
+}
+
+/// Invitación del dueño a una persona del personal administrativo. Un solo uso, vence.
+model MembershipInvitation {
+  id              String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId  String         @map("organization_id") @db.Uuid
+  /// Email invitado, en minúsculas. La cuenta que acepta tiene que ser esta.
+  email           String
+  role            MembershipRole @default(ADMIN)
+  /// Permisos que recibe quien acepta (claves del catálogo).
+  permissions     String[]       @default([])
+  tokenHash       Bytes          @unique @map("token_hash")
+  expiresAt       DateTime       @map("expires_at") @db.Timestamptz(6)
+  usedAt          DateTime?      @map("used_at") @db.Timestamptz(6)
+  usedByUserId    String?        @map("used_by_user_id") @db.Uuid
+  createdByUserId String         @map("created_by_user_id") @db.Uuid
+  createdAt       DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  revokedAt       DateTime?      @map("revoked_at") @db.Timestamptz(6)
+  revokedByUserId String?        @map("revoked_by_user_id") @db.Uuid
+
+  organization Organization @relation(fields: [organizationId], references: [id])
+
+  @@index([organizationId, createdAt])
+  @@map("membership_invitations")
+}
+
+/// Invitación del personal administrativo a una persona concreta del padrón.
+model PersonInvitation {
+  id              String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId  String         @map("organization_id") @db.Uuid
+  personId        String         @map("person_id") @db.Uuid
+  invitedEmail    String         @map("invited_email")
+  relation        PersonRelation @default(TITULAR)
+  tokenHash       Bytes          @unique @map("token_hash")
+  expiresAt       DateTime       @map("expires_at") @db.Timestamptz(6)
+  usedAt          DateTime?      @map("used_at") @db.Timestamptz(6)
+  createdByUserId String         @map("created_by_user_id") @db.Uuid
+  createdAt       DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  revokedAt       DateTime?      @map("revoked_at") @db.Timestamptz(6)
+  revokedByUserId String?        @map("revoked_by_user_id") @db.Uuid
+
+  organization Organization     @relation(fields: [organizationId], references: [id])
+  person       Person           @relation(fields: [organizationId, personId], references: [organizationId, id], onDelete: Restrict)
+  links        PersonUserLink[]
+
+  @@index([organizationId, personId])
+  @@map("person_invitations")
+}
+
+/// Vínculo de una cuenta de usuario con una persona del padrón. Único camino: aceptar una
+/// invitación. Nunca se crea por saber un DNI o un mail. Baja lógica (regla 6).
+model PersonUserLink {
+  id              String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId  String         @map("organization_id") @db.Uuid
+  personId        String         @map("person_id") @db.Uuid
+  userId          String         @map("user_id") @db.Uuid
+  relation        PersonRelation
+  invitationId    String?        @map("invitation_id") @db.Uuid
+  createdByUserId String?        @map("created_by_user_id") @db.Uuid
+  createdAt       DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  revokedAt       DateTime?      @map("revoked_at") @db.Timestamptz(6)
+  revokedByUserId String?        @map("revoked_by_user_id") @db.Uuid
+
+  organization Organization      @relation(fields: [organizationId], references: [id])
+  person       Person            @relation(fields: [organizationId, personId], references: [organizationId, id], onDelete: Restrict)
+  user         User              @relation(fields: [userId], references: [id])
+  invitation   PersonInvitation? @relation(fields: [invitationId], references: [id])
+
+  @@index([organizationId, personId])
+  @@index([userId, organizationId])
+  @@map("person_user_links")
+}
+
+// ---------------------------------------------------------------------------
+// Disciplinas (módulo `sports`, doc 02). Una disciplina es una actividad del club; la
+// categoría deportiva NO se guarda: se deriva de la fecha de nacimiento, la liga y la
+// temporada con la tabla de equivalencias. No confundir con `Category` (tipo de socio).
+// ---------------------------------------------------------------------------
+
+model Discipline {
+  id             String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String    @map("organization_id") @db.Uuid
+  name           String
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  /// Baja lógica: deja de ofrecerse, conserva inscripciones, cargos y precios.
+  deletedAt      DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  organization Organization    @relation(fields: [organizationId], references: [id])
+  leagues      League[]
+  enrollments  Enrollment[]
+  prices       CategoryPrice[]
+  charges      Charge[]
+  scholarships Scholarship[]
+
+  @@unique([organizationId, id])
+  @@map("disciplines")
+}
+
+/// Competencia donde juega el club en una disciplina. Define los nombres de las categorías.
+model League {
+  id             String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String    @map("organization_id") @db.Uuid
+  disciplineId   String    @map("discipline_id") @db.Uuid
+  name           String
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt      DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  organization Organization          @relation(fields: [organizationId], references: [id])
+  discipline   Discipline            @relation(fields: [organizationId, disciplineId], references: [organizationId, id], onDelete: Restrict)
+  equivalences CategoryEquivalence[]
+  enrollments  Enrollment[]
+
+  @@unique([organizationId, id])
+  @@unique([organizationId, disciplineId, id])
+  @@index([organizationId, disciplineId])
+  @@map("leagues")
+}
+
+/// Temporada del club: un año con fechas configurables (por defecto, de marzo a diciembre).
+model Season {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  year           Int
+  startsOn       DateTime @map("starts_on") @db.Date
+  endsOn         DateTime @map("ends_on") @db.Date
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization     Organization                @relation(fields: [organizationId], references: [id])
+  equivalences     CategoryEquivalence[]
+  seasonExceptions EnrollmentSeasonException[]
+
+  @@unique([organizationId, id])
+  @@unique([organizationId, year])
+  @@map("seasons")
+}
+
+enum EquivalenceStatus {
+  DRAFT
+  CONFIRMED
+
+  @@map("equivalence_status")
+}
+
+/// Una fila de la tabla de equivalencias: en esta liga y temporada, `name` son los nacidos
+/// entre `birthYearFrom` y `birthYearTo` (ambos inclusive). Se confirma la tabla entera.
+model CategoryEquivalence {
+  id                String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId    String            @map("organization_id") @db.Uuid
+  leagueId          String            @map("league_id") @db.Uuid
+  seasonId          String            @map("season_id") @db.Uuid
+  name              String
+  birthYearFrom     Int               @map("birth_year_from")
+  birthYearTo       Int               @map("birth_year_to")
+  status            EquivalenceStatus @default(DRAFT)
+  confirmedAt       DateTime?         @map("confirmed_at") @db.Timestamptz(6)
+  confirmedByUserId String?           @map("confirmed_by_user_id") @db.Uuid
+  createdAt         DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime          @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization     Organization                @relation(fields: [organizationId], references: [id])
+  league           League                      @relation(fields: [organizationId, leagueId], references: [organizationId, id], onDelete: Restrict)
+  season           Season                      @relation(fields: [organizationId, seasonId], references: [organizationId, id], onDelete: Restrict)
+  exceptions       Enrollment[]
+  seasonExceptions EnrollmentSeasonException[]
+
+  @@unique([organizationId, id])
+  @@unique([organizationId, leagueId, id])
+  @@unique([organizationId, leagueId, seasonId, name])
+  @@index([organizationId, leagueId, seasonId])
+  @@map("category_equivalences")
+}
+
+/// Vínculo socio ↔ disciplina y liga. La categoría deportiva se deriva; la excepción manual
+/// apunta a una fila de equivalencias (de una temporada) y exige motivo.
+model Enrollment {
+  id                     String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId         String    @map("organization_id") @db.Uuid
+  personId               String    @map("person_id") @db.Uuid
+  disciplineId           String    @map("discipline_id") @db.Uuid
+  leagueId               String    @map("league_id") @db.Uuid
+  startedOn              DateTime  @map("started_on") @db.Date
+  /// Último día inscripto. Null = vigente. La baja cierra la inscripción, no la borra.
+  endedOn                DateTime? @map("ended_on") @db.Date
+  exceptionEquivalenceId String?   @map("exception_equivalence_id") @db.Uuid
+  exceptionReason        String?   @map("exception_reason")
+  createdByUserId        String    @map("created_by_user_id") @db.Uuid
+  endedByUserId          String?   @map("ended_by_user_id") @db.Uuid
+  createdAt              DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt              DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization     Organization                @relation(fields: [organizationId], references: [id])
+  person           Person                      @relation(fields: [organizationId, personId], references: [organizationId, id], onDelete: Restrict)
+  discipline       Discipline                  @relation(fields: [organizationId, disciplineId], references: [organizationId, id], onDelete: Restrict)
+  league           League                      @relation(fields: [organizationId, disciplineId, leagueId], references: [organizationId, disciplineId, id], onDelete: Restrict)
+  exception        CategoryEquivalence?        @relation(fields: [organizationId, leagueId, exceptionEquivalenceId], references: [organizationId, leagueId, id], onDelete: Restrict)
+  charges          Charge[]
+  seasonExceptions EnrollmentSeasonException[]
+
+  @@unique([organizationId, id])
+  @@index([organizationId, personId])
+  @@index([organizationId, disciplineId, leagueId])
+  @@map("enrollments")
+}
+
+enum DiscountRuleKind {
+  /// Descuento por practicar dos o más disciplinas.
+  MULTI_DISCIPLINE
+  /// Precio hermano.
+  SIBLING
+
+  @@map("discount_rule_kind")
+}
+
+enum DiscountValueType {
+  PERCENT
+  FIXED
+
+  @@map("discount_value_type")
+}
+
+enum SiblingScope {
+  /// Toda la cuenta (familia), sin importar la disciplina.
+  FAMILY
+  /// Solo entre hermanos inscriptos en la misma disciplina.
+  SAME_DISCIPLINE
+
+  @@map("sibling_scope")
+}
+
+/// Regla de descuento del club (una por tipo). Su cambio no toca cargos ya emitidos.
+model DiscountRule {
+  id              String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId  String            @map("organization_id") @db.Uuid
+  kind            DiscountRuleKind
+  valueType       DiscountValueType @map("value_type")
+  /// Puntos básicos: 1000 = 10 %. Solo con `PERCENT`.
+  percentBp       Int?              @map("percent_bp")
+  /// Solo con `FIXED`.
+  fixedCents      BigInt?           @map("fixed_cents")
+  /// Solo con `SIBLING`.
+  siblingScope    SiblingScope?     @map("sibling_scope")
+  active          Boolean           @default(true)
+  updatedByUserId String            @map("updated_by_user_id") @db.Uuid
+  createdAt       DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime          @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization       @relation(fields: [organizationId], references: [id])
+  adjustments  ChargeAdjustment[]
+
+  @@unique([organizationId, id])
+  @@unique([organizationId, kind])
+  @@map("discount_rules")
+}
+
+/// Beca de un socio: total (100 %) o parcial. Sin `disciplineId` alcanza todos sus cargos.
+model Scholarship {
+  id              String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId  String            @map("organization_id") @db.Uuid
+  personId        String            @map("person_id") @db.Uuid
+  disciplineId    String?           @map("discipline_id") @db.Uuid
+  valueType       DiscountValueType @map("value_type")
+  percentBp       Int?              @map("percent_bp")
+  fixedCents      BigInt?           @map("fixed_cents")
+  validFrom       DateTime          @map("valid_from") @db.Date
+  /// Último día de la beca. Null = sin vencimiento.
+  validTo         DateTime?         @map("valid_to") @db.Date
+  reason          String
+  createdByUserId String            @map("created_by_user_id") @db.Uuid
+  createdAt       DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  revokedAt       DateTime?         @map("revoked_at") @db.Timestamptz(6)
+  revokedByUserId String?           @map("revoked_by_user_id") @db.Uuid
+
+  organization Organization       @relation(fields: [organizationId], references: [id])
+  person       Person             @relation(fields: [organizationId, personId], references: [organizationId, id], onDelete: Restrict)
+  discipline   Discipline?        @relation(fields: [organizationId, disciplineId], references: [organizationId, id], onDelete: Restrict)
+  adjustments  ChargeAdjustment[]
+
+  @@unique([organizationId, id])
+  @@index([organizationId, personId])
+  @@map("scholarships")
+}
+
+/// Configuración de cobranza del club. Sin fila, rigen los valores por defecto.
+model BillingSettings {
+  organizationId  String   @id @map("organization_id") @db.Uuid
+  /// Si los descuentos se suman. Por defecto no: se aplica el mayor.
+  stackDiscounts  Boolean  @default(false) @map("stack_discounts")
+  updatedByUserId String   @map("updated_by_user_id") @db.Uuid
+  updatedAt       DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id])
+
+  @@map("billing_settings")
+}
+
+// ---------------------------------------------------------------------------
+// Avisos de cobranza y promesas de pago. Solo se agregan (un trigger impide UPDATE y DELETE).
+// El estado (avisado, promesa cumplida o vencida) se deriva de los pagos y de la fecha; no se guarda.
+// ---------------------------------------------------------------------------
+
+enum NoticeChannel {
+  WHATSAPP
+  PHONE
+  EMAIL
+  IN_PERSON
+  OTHER
+
+  @@map("notice_channel")
+}
+
+/// "Se le avisó a esta cuenta": quién, cuándo y por qué canal. El envío es manual.
+model CollectionNotice {
+  id              String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId  String        @map("organization_id") @db.Uuid
+  accountId       String        @map("account_id") @db.Uuid
+  channel         NoticeChannel
+  note            String?
+  /// Clave de idempotencia: reenviar el mismo pedido no duplica el aviso.
+  requestId       String?       @map("request_id") @db.Uuid
+  createdByUserId String        @map("created_by_user_id") @db.Uuid
+  createdAt       DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id])
+  account      Account      @relation(fields: [organizationId, accountId], references: [organizationId, id], onDelete: Restrict)
+  createdBy    User         @relation(fields: [createdByUserId], references: [id])
+
+  @@index([organizationId, accountId, createdAt(sort: Desc)])
+  @@map("collection_notices")
+}
+
+/// Promesa de pago de una cuenta, con fecha. La vigente es la última; cumplida o vencida se deriva de los pagos.
+model PaymentPromise {
+  id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId  String   @map("organization_id") @db.Uuid
+  accountId       String   @map("account_id") @db.Uuid
+  promisedOn      DateTime @map("promised_on") @db.Date
+  amountCents     BigInt   @map("amount_cents")
+  note            String?
+  requestId       String?  @map("request_id") @db.Uuid
+  createdByUserId String   @map("created_by_user_id") @db.Uuid
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id])
+  account      Account      @relation(fields: [organizationId, accountId], references: [organizationId, id], onDelete: Restrict)
+  createdBy    User         @relation(fields: [createdByUserId], references: [id])
+
+  @@index([organizationId, accountId, createdAt(sort: Desc)])
+  @@map("payment_promises")
+}
+
+/// Excepción manual de categoría de una inscripción en una temporada distinta de la de `Enrollment.exceptionEquivalenceId`.
+/// No se borra: se revoca. El índice único parcial (una vigente por temporada) vive en la migración.
+model EnrollmentSeasonException {
+  id              String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId  String    @map("organization_id") @db.Uuid
+  enrollmentId    String    @map("enrollment_id") @db.Uuid
+  seasonId        String    @map("season_id") @db.Uuid
+  equivalenceId   String    @map("equivalence_id") @db.Uuid
+  reason          String
+  createdByUserId String    @map("created_by_user_id") @db.Uuid
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  revokedAt       DateTime? @map("revoked_at") @db.Timestamptz(6)
+  revokedByUserId String?   @map("revoked_by_user_id") @db.Uuid
+
+  organization Organization        @relation(fields: [organizationId], references: [id])
+  enrollment   Enrollment          @relation(fields: [organizationId, enrollmentId], references: [organizationId, id], onDelete: Restrict)
+  season       Season              @relation(fields: [organizationId, seasonId], references: [organizationId, id], onDelete: Restrict)
+  equivalence  CategoryEquivalence @relation(fields: [organizationId, equivalenceId], references: [organizationId, id], onDelete: Restrict)
+  createdBy    User                @relation("SeasonExceptionCreatedBy", fields: [createdByUserId], references: [id])
+  revokedBy    User?               @relation("SeasonExceptionRevokedBy", fields: [revokedByUserId], references: [id], onDelete: Restrict)
+
+  @@index([organizationId, enrollmentId])
+  @@map("enrollment_season_exceptions")
+}
+
+enum LateFeeKind {
+  FIXED
+  PERCENT
+
+  @@map("late_fee_kind")
+}
+
+/// Qué se cobra el mes del alta.
+enum JoinProration {
+  FULL_MONTH
+  PRORATED
+  NEXT_MONTH
+
+  @@map("join_proration")
+}
+
+/// Reglas de cobro del club: recargo por mora y alta a mitad de mes. Sin fila, apagado y mes completo.
+model CollectionRules {
+  organizationId   String        @id @map("organization_id") @db.Uuid
+  lateFeeEnabled   Boolean       @default(false) @map("late_fee_enabled")
+  lateFeeKind      LateFeeKind?  @map("late_fee_kind")
+  lateFeeFixedCents BigInt?      @map("late_fee_fixed_cents")
+  lateFeePercentBp Int?          @map("late_fee_percent_bp")
+  lateFeeDays      Int?          @map("late_fee_days")
+  /// Día en que se encendió: el recargo alcanza las cuotas que vencen desde ese día.
+  lateFeeEnabledOn DateTime?     @map("late_fee_enabled_on") @db.Date
+  joinProration    JoinProration @default(FULL_MONTH) @map("join_proration")
+  updatedByUserId  String        @map("updated_by_user_id") @db.Uuid
+  updatedAt        DateTime      @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id])
+
+  @@map("collection_rules")
 }

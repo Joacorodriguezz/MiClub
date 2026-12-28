@@ -1,0 +1,13 @@
+{
+  "name": "miclub-e2e",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Recorrido de punta a punta en el navegador, a 390 px, contra el docker compose local.",
+  "scripts": {
+    "test": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.59.1",
+    "@types/node": "^22.20.8"
+  }
+}
