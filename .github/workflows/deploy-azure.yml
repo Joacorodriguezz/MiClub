@@ -1,0 +1,155 @@
+name: Desplegar demo en Azure
+
+# SOLO manual. Dos llaves: escribir PUBLICAR al lanzarlo y aprobar el environment `azure-demo`.
+# Entra a Azure por OIDC: no hay claves guardadas. Antes hay que correr infra/azure/scripts/preparar.sh.
+# Si falta configuración, falla con el motivo; nunca termina en verde sin haber publicado.
+on:
+  workflow_dispatch:
+    inputs:
+      confirmar:
+        description: 'Escribí PUBLICAR para publicar en Azure (cuesta dinero)'
+        required: true
+        type: string
+      club_grande:
+        description: 'Cargar también el club grande inventado'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: azure-demo
+  cancel-in-progress: false
+
+jobs:
+  verificar:
+    name: Confirmación y aprobación obligatoria
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Comprobar la confirmación, la rama y que el environment exija aprobación
+        env:
+          CONFIRM: ${{ inputs.confirmar }}
+          REF: ${{ github.ref }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          fail() { echo "::error::$1"; exit 1; }
+          [ "$CONFIRM" = "PUBLICAR" ] || fail "No se publica: en 'confirmar' hay que escribir PUBLICAR."
+          case "$REF" in
+            refs/heads/development|refs/heads/main) ;;
+            *) fail "Solo se publica desde development o main (se pidió $REF)." ;;
+          esac
+          # Si el environment no existe, GitHub lo crearía solo y SIN aprobación: se corta acá.
+          reviewers="$(gh api "repos/$REPO/environments/azure-demo" \
+            --jq '[.protection_rules[] | select(.type == "required_reviewers")] | length')" \
+            || fail "No existe el environment azure-demo (Settings > Environments)."
+          [ "$reviewers" -gt 0 ] || fail "El environment azure-demo no exige aprobación: agregá Required reviewers."
+
+  desplegar:
+    name: Publicar
+    needs: verificar
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    environment: azure-demo
+    permissions:
+      contents: read
+      id-token: write # OIDC
+    env:
+      AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+      AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+      AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      RG: ${{ vars.AZURE_RESOURCE_GROUP }}
+      USE_AI: ${{ vars.MICLUB_USAR_IA || 'false' }}
+      SEED_LARGE: ${{ inputs.club_grande }}
+      TAG: ${{ github.sha }}
+    steps:
+      - name: Comprobar la configuración
+        run: |
+          missing=""
+          for name in AZURE_CLIENT_ID AZURE_TENANT_ID AZURE_SUBSCRIPTION_ID RG; do
+            [ -n "${!name}" ] || missing="$missing $name"
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::Faltan variables en el environment azure-demo:${missing/ RG/ AZURE_RESOURCE_GROUP}. Las imprime preparar.sh."
+            exit 1
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1
+        with:
+          client-id: ${{ env.AZURE_CLIENT_ID }}
+          tenant-id: ${{ env.AZURE_TENANT_ID }}
+          subscription-id: ${{ env.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Encender la base y ubicar el registro
+        run: |
+          az config set extension.use_dynamic_install=yes_without_prompt
+          server="$(az resource list -g "$RG" --resource-type Microsoft.DBforPostgreSQL/flexibleServers --query '[0].name' -o tsv)"
+          registry="$(az acr list -g "$RG" --query '[0].name' -o tsv)"
+          if [ -z "$server" ] || [ -z "$registry" ]; then
+            echo "::error::Falta la base o el registro en $RG: corré infra/azure/scripts/preparar.sh."
+            exit 1
+          fi
+          state="$(az postgres flexible-server show -g "$RG" -n "$server" --query state -o tsv)"
+          [ "$state" = "Ready" ] || az postgres flexible-server start -g "$RG" -n "$server" -o none
+          az acr login -n "$registry"
+          echo "REGISTRY=$(az acr show -n "$registry" --query loginServer -o tsv)" >> "$GITHUB_ENV"
+
+      - name: Construir y subir las imágenes
+        run: |
+          build() { # nombre, argumentos de docker build
+            local name="$1"; shift
+            docker build -t "$REGISTRY/$name:$TAG" "$@"
+            docker push "$REGISTRY/$name:$TAG"
+          }
+          build miclub-api backend
+          build miclub-migrate --target tools backend
+          build miclub-web frontend
+          build miclub-db-admin -f infra/azure/db/Dockerfile .
+
+      - name: Preparar el entorno y el trabajo de base de datos
+        run: |
+          az deployment group create -g "$RG" -n miclub-apps-base -f infra/azure/apps.bicep \
+            -p imageTag="$TAG" publishApp=false useAi="$USE_AI" seedLargeClub="$SEED_LARGE" -o none
+
+      - name: Migraciones, roles y datos de demo (y esperar el resultado)
+        run: |
+          job="$(az deployment group show -g "$RG" -n miclub-apps-base --query properties.outputs.dbJobName.value -o tsv)"
+          run="$(az containerapp job start -g "$RG" -n "$job" --query name -o tsv)"
+          [ -n "$run" ] || { echo "::error::No se pudo iniciar el trabajo de base de datos."; exit 1; }
+          for _ in $(seq 1 180); do
+            status="$(az containerapp job execution show -g "$RG" -n "$job" --job-execution-name "$run" --query properties.status -o tsv)"
+            case "$status" in
+              Succeeded) echo "Base lista."; exit 0 ;;
+              Failed|Degraded|Stopped) echo "::error::El trabajo $run terminó en $status. Ver los logs en Log Analytics."; exit 1 ;;
+            esac
+            sleep 10
+          done
+          echo "::error::El trabajo $run no terminó en 30 minutos."
+          exit 1
+
+      - name: Publicar la web y la API
+        run: |
+          app=ca-miclub-demo
+          az deployment group create -g "$RG" -n miclub-apps -f infra/azure/apps.bicep \
+            -p imageTag="$TAG" publishApp=true useAi="$USE_AI" seedLargeClub="$SEED_LARGE" -o none
+          # Si quedó pausada con operar.sh, se vuelve a encender.
+          id="https://management.azure.com/subscriptions/$AZURE_SUBSCRIPTION_ID/resourceGroups/$RG/providers/Microsoft.App/containerApps/$app"
+          state="$(az rest --method get --url "$id?api-version=2025-01-01" --query properties.runningStatus -o tsv)"
+          if [ "$state" = "Stopped" ]; then az rest --method post --url "$id/start?api-version=2025-01-01" -o none; fi
+          url="$(az deployment group show -g "$RG" -n miclub-apps --query properties.outputs.publicUrl.value -o tsv)"
+          echo "URL=$url" >> "$GITHUB_ENV"
+
+      - name: Comprobar que responde
+        run: |
+          curl -fsS --retry 30 --retry-delay 10 --retry-all-errors "$URL/api/ready"
+          curl -fsSI "$URL/" | grep -qi "content-security-policy: default-src 'self'" \
+            || { echo "::error::La web no trae la CSP esperada."; exit 1; }
+          echo "Demo publicada: $URL" >> "$GITHUB_STEP_SUMMARY"
+          echo "Cuando termines: bash infra/azure/scripts/operar.sh pausar (o apagar)" >> "$GITHUB_STEP_SUMMARY"

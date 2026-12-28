@@ -12,12 +12,13 @@ aprovisione Azure se registra acá (servicio, región, URL, responsable, fecha).
 | Ambiente | Propósito | Datos | Secretos |
 |---|---|---|---|
 | Local | Desarrollo y tests | PostgreSQL 16 del compose, datos inventados | `.env` / `.env.local` (gitignored) |
-| Azure (demo) | Demo educativa | _(a provisionar)_ | _(a definir en el ADR)_ |
+| Azure (demo) | Demo educativa | Inventados (modo demo) | Key Vault, lectura por secreto. **Todavía sin provisionar** ([guía](azure/README.md)) |
 
 ## GitHub Actions
 
-Los workflows no tienen secrets ni despliegan: solo verifican (lint, tipos, build, tests,
-migraciones en base efímera, drift, aislamiento, imagen). No hay `MIGRATION_DATABASE_URL`,
+Los workflows no usan secrets. Verifican (lint, tipos, build, tests, migraciones en base efímera, drift,
+aislamiento, imagen) y ninguno despliega solo. `deploy-azure.yml` es manual, entra por OIDC y exige aprobación
+en el environment `azure-demo` (variables, no secretos). No hay `MIGRATION_DATABASE_URL`,
 `RENDER_DEPLOY_HOOK_URL` ni `VERCEL_*` que cargar. Si existen en el repo de GitHub, ya no los usa nadie
 y conviene borrarlos desde la configuración del repo.
 

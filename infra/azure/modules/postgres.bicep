@@ -11,9 +11,8 @@
 param location string
 param tags object
 param serverName string
-param databaseName string
 
-@description('Usuario administrador. Solo lo usa el job de migraciones para crear los roles; la API nunca.')
+@description('Usuario administrador (no es superusuario). Solo lo usa el trabajo de base de datos; la API nunca.')
 param adminLogin string
 
 @secure()
@@ -42,7 +41,7 @@ param postgresVersion string = '16'
 
 @minValue(7)
 @maxValue(35)
-@description('Retención de backups automáticos, en días.')
+@description('Retención de backups automáticos, en días. Pérdida máxima aceptada en la demo: un día.')
 param backupRetentionDays int = 7
 
 resource zone 'Microsoft.Network/privateDnsZones@2020-06-01' = {
@@ -113,17 +112,7 @@ resource requireTls 'Microsoft.DBforPostgreSQL/flexibleServers/configurations@20
   }
 }
 
-resource database 'Microsoft.DBforPostgreSQL/flexibleServers/databases@2024-08-01' = {
-  parent: server
-  name: databaseName
-  properties: {
-    charset: 'UTF8'
-    collation: 'en_US.utf8'
-  }
-  dependsOn: [
-    requireTls
-  ]
-}
+// La base `miclub` no se declara acá: la crea db/admin.sql con `miclub_owner` como dueño.
 
 output serverName string = server.name
 output fqdn string = server.properties.fullyQualifiedDomainName
