@@ -4,11 +4,13 @@ import { badRequest, conflict, notFound } from '../../shared/errors/http-error';
 import { formatDateOnly } from '../../shared/utils/dates';
 import { audit } from '../audit/audit.service';
 import { requireAccount } from '../people/people.service';
-import { billsInMonth } from './billing-months';
+import { monthBounds } from './billing-months';
 import { type ChargeToIssue, defaultChargeConcept } from './billing-periods.service';
 import { getJoinProration } from './collection-rules.service';
+import { feePeople, feePrices } from './fee-sources';
+import { freshAccountFees } from './fresh-fees';
 import { allocateOpenBalance, lockAccount } from './ledger.service';
-import { chargeForJoin, prorationLabel } from './proration';
+import { prorationLabel } from './proration';
 
 export interface FeePreview {
   /** Cuotas nuevas que generaría la emisión. */
@@ -39,83 +41,26 @@ export async function previewFees(
 ): Promise<FeePreview> {
   const period = await tx.billingPeriod.findFirst({ where: { organizationId, id: periodId } });
   if (!period) throw notFound('Período inexistente');
-  const dueDate = formatDateOnly(period.dueDate);
-  const lastDay = new Date(Date.UTC(period.year, period.month, 0));
-
-  const [people, prices, issued, joinedLaterCount] = await Promise.all([
-    tx.person.findMany({
-      where: { organizationId, status: 'ACTIVE', joinedOn: { lte: lastDay }, account: { deletedAt: null } },
-      orderBy: [{ lastName: 'asc' }, { firstName: 'asc' }],
-      select: {
-        accountId: true, firstName: true, categoryId: true, joinedOn: true,
-        account: { select: { name: true } }, category: { select: { name: true } },
-      },
-    }),
-    // Solo la cuota social (sin disciplina): el precio de cada disciplina lo usa la emisión por disciplinas.
-    tx.$queryRaw<{ category_id: string; amount_cents: bigint; billing_months: number[] | null }[]>`
-      SELECT DISTINCT ON (category_id) category_id, amount_cents, billing_months FROM category_prices
-      WHERE organization_id = ${organizationId}::uuid AND discipline_id IS NULL
-      ORDER BY category_id, (valid_from <= ${dueDate}::date) DESC,
-               CASE WHEN valid_from <= ${dueDate}::date THEN valid_from END DESC,
-               valid_from ASC, created_at DESC`,
-    tx.charge.findMany({
-      where: { organizationId, billingPeriodId: periodId, type: 'FEE' },
-      select: { accountId: true },
-    }),
-    tx.person.count({
-      where: { organizationId, status: 'ACTIVE', joinedOn: { gt: lastDay }, account: { deletedAt: null } },
-    }),
+  const [people, prices, issued, rule] = await Promise.all([
+    feePeople(tx, organizationId),
+    feePrices(tx, organizationId, formatDateOnly(period.dueDate)),
+    tx.charge.findMany({ where: { organizationId, billingPeriodId: periodId, type: 'FEE' }, select: { accountId: true } }),
+    getJoinProration(tx, organizationId),
   ]);
-
-  // Un precio con meses de cobro que no incluyen este período no genera cuota (no es un precio faltante).
-  const priceOf = new Map(prices.map((p) => [p.category_id, billsInMonth(p.billing_months, period.month) ? p.amount_cents : 0n]));
-  const rule = await getJoinProration(tx, organizationId);
-  let deferredCount = 0;
-  const alreadyIssued = new Set(issued.map((c) => c.accountId));
-  const missing = new Set<string>();
-  const byAccount = new Map<string, {
-    accountName: string; names: string[]; amountCents: bigint; prorated: boolean; deferred: number;
-  }>();
-  for (const p of people) {
-    const amount = priceOf.get(p.categoryId);
-    if (amount === undefined) missing.add(p.category.name);
-    const entry = byAccount.get(p.accountId)
-      ?? { accountName: p.account.name, names: [], amountCents: 0n, prorated: false, deferred: 0 };
-    if (amount) {
-      const join = chargeForJoin(rule, amount, formatDateOnly(p.joinedOn), period.year, period.month);
-      if (join.deferred) {
-        entry.deferred += 1;
-      } else if (join.cents > 0n) {
-        entry.amountCents += join.cents;
-        entry.prorated ||= join.proration !== null;
-        entry.names.push(join.proration ? `${p.firstName}: ${prorationLabel(join.proration)}` : p.firstName);
-      }
-    }
-    byAccount.set(p.accountId, entry);
-  }
-
+  const { last } = monthBounds(period.year, period.month);
+  const { fees, ...counts } = freshAccountFees({ period, people, prices, issued, rule });
   const label = defaultChargeConcept(period);
-  const items: FeePreview['items'] = [];
-  let exemptCount = 0;
-  for (const [accountId, { accountName, names, amountCents, prorated, deferred }] of byAccount) {
-    if (alreadyIssued.has(accountId)) continue;
-    deferredCount += deferred;
-    if (amountCents === 0n) {
-      if (deferred === 0) exemptCount += 1;
-      continue;
-    }
-    const concept = names.length > 1 || prorated ? `${label} (${names.join(', ')})` : label;
-    items.push({ accountId, accountName, amountCents, concept });
-  }
+  const items = fees.map(({ members, cents, ...fee }) => {
+    const names = members.map((m) => (m.proration ? `${m.firstName}: ${prorationLabel(m.proration)}` : m.firstName));
+    const detailed = members.length > 1 || members.some((m) => m.proration);
+    return { ...fee, amountCents: cents, concept: detailed ? `${label} (${names.join(', ')})` : label };
+  });
   items.sort((a, b) => a.accountName.localeCompare(b.accountName, 'es'));
   return {
     items,
     totalCents: items.reduce((acc, item) => acc + item.amountCents, 0n),
-    alreadyIssuedCount: alreadyIssued.size,
-    exemptCount,
-    joinedLaterCount,
-    deferredCount,
-    categoriesWithoutPrice: [...missing].sort(),
+    ...counts,
+    joinedLaterCount: people.filter((p) => p.joinedOn > last).length,
   };
 }
 
@@ -164,7 +109,7 @@ export async function adjustCharge(
   const outstanding = (row?.outstanding ?? 0n) + releasedCents;
   if (outstanding <= 0n) throw conflict('El cargo ya no tiene saldo pendiente');
   const amountCents = input.type === 'VOID' ? outstanding : input.amountCents;
-  if (!amountCents) throw badRequest('amountCents: es obligatorio en una bonificación');
+  if (!amountCents) throw badRequest('Importe: es obligatorio en una bonificación');
   if (amountCents > outstanding) throw badRequest('La bonificación supera lo que falta pagar del cargo');
   const adjustment = await tx.chargeAdjustment.create({
     data: { organizationId, chargeId, type: input.type, amountCents, reason: releaseReason(input.reason, releasedCents), userId },

@@ -6,19 +6,21 @@ import { badRequest, HttpError, notFound } from '../../shared/errors/http-error'
 import { asyncHandler } from '../../shared/http/async-handler';
 import { tenantRoute } from '../../shared/http/routes';
 import { normalizeText } from '../../shared/utils/text';
-import { parseWith, text } from '../../shared/validation/body';
+import { parseWith, text, uuid } from '../../shared/validation/body';
 import { parseUuid } from '../../shared/validation/ids';
 import { audit } from '../audit/audit.service';
 import { getUser, requireUser } from '../auth/requireUser';
 import type { SessionAuth } from '../../shared/types/session-auth';
 import { PERMISSION_KEYS } from '../memberships/permissions';
+import { getTransferDetails, saveTransferDetails, transferDetailsBody } from './transfer-details';
 
 /** Registros del equipo y de la configuración: solo los ve quien tiene «Configuración del club». */
-const STAFF_AUDIT_ENTITIES = ['membership', 'membership_permissions', 'membership_invitation', 'organization', 'payment_integration'] as const;
+const STAFF_AUDIT_ENTITIES = ['membership', 'membership_permissions', 'membership_invitation', 'organization', 'payment_integration', 'transfer_details'] as const;
 
 const color = z.string().trim().toLowerCase().regex(/^#[0-9a-f]{6}$/, 'El color no es válido');
-const newOrganization = z.object({ name: text(120), color: color.optional() });
-const settings = z.object({ name: text(120).optional(), dueDay: z.number().int().min(1).max(28).optional(), color: color.optional() });
+const newOrganization = z.object({ name: text(120), color: color.optional(), secondaryColor: color.nullish() });
+const settings = z.object({ name: text(120).optional(), dueDay: z.number().int().min(1).max(28).optional(), color: color.optional(), secondaryColor: color.nullish(), cardValidWithDebt: z.boolean().optional() });
+const auditPage = z.object({ cursor: uuid.optional(), limit: z.coerce.number().int().min(1).max(200).default(100) });
 const newMember = z.object({ email: text(200), role: z.enum(['OWNER', 'ADMIN']).default('ADMIN') });
 
 const slugOf = (name: string) =>
@@ -35,7 +37,7 @@ export function createOrganizationsRouter(auth?: SessionAuth): Router {
       const client = auth!.runtimeClient;
       // Deja al usuario registrado: así un dueño puede sumarlo por email a su club.
       await client.$queryRaw`SELECT app_ensure_user(${authUserId}::uuid, ${email}) AS id`;
-      const organizations = await client.$queryRaw`SELECT id, name, role, color FROM app_my_organizations(${authUserId}::uuid)`;
+      const organizations = await client.$queryRaw`SELECT id, name, role, color, secondary_color AS "secondaryColor" FROM app_my_organizations(${authUserId}::uuid)`;
       res.json({ organizations });
     }),
   );
@@ -45,14 +47,14 @@ export function createOrganizationsRouter(auth?: SessionAuth): Router {
     requireUser(auth),
     asyncHandler(async (req, res) => {
       const { authUserId, email } = getUser(req);
-      const { name, color } = parseWith(newOrganization, req.body);
+      const { name, color, secondaryColor } = parseWith(newOrganization, req.body);
       const rows = await auth!.runtimeClient.$queryRaw<{ id: string }[]>`
         SELECT app_create_organization(${authUserId}::uuid, ${email}, ${name}, ${slugOf(name)}) AS id`;
       const id = rows[0]!.id;
-      if (color) {
-        await withTenant(id, (tx) => tx.organization.update({ where: { id }, data: { color } }), auth!.runtimeClient);
+      if (color || secondaryColor) {
+        await withTenant(id, (tx) => tx.organization.update({ where: { id }, data: { color, secondaryColor } }), auth!.runtimeClient);
       }
-      res.status(201).json({ id, name, role: 'OWNER', color: color ?? null });
+      res.status(201).json({ id, name, role: 'OWNER', color: color ?? null, secondaryColor: secondaryColor ?? null });
     }),
   );
 
@@ -62,7 +64,7 @@ export function createOrganizationsRouter(auth?: SessionAuth): Router {
       run((tx) =>
         tx.organization.findFirstOrThrow({
           where: { id: organizationId },
-          select: { id: true, name: true, dueDay: true, color: true },
+          select: { id: true, name: true, dueDay: true, color: true, secondaryColor: true, cardValidWithDebt: true },
         }),
       ),
     ),
@@ -75,7 +77,7 @@ export function createOrganizationsRouter(auth?: SessionAuth): Router {
       ({ req, organizationId, run, userId }) => {
         const data = parseWith(settings, req.body);
         return run(async (tx) => {
-          const select = { id: true, name: true, dueDay: true, color: true };
+          const select = { id: true, name: true, dueDay: true, color: true, secondaryColor: true, cardValidWithDebt: true };
           const before = await tx.organization.findFirstOrThrow({ where: { id: organizationId }, select });
           const after = await tx.organization.update({ where: { id: organizationId }, data, select });
           await audit(tx, organizationId, {
@@ -85,6 +87,19 @@ export function createOrganizationsRouter(auth?: SessionAuth): Router {
         });
       },
     ),
+  );
+
+  // A dónde transfieren los socios. Lo ve el equipo; lo cambia solo el dueño, porque define a dónde va la plata.
+  router.get(
+    '/transfer-details',
+    tenantRoute(auth, 'staff', async ({ organizationId, run }) => ({ transfer: await run((tx) => getTransferDetails(tx, organizationId)) })),
+  );
+  router.put(
+    '/transfer-details',
+    tenantRoute(auth, 'owner', async ({ req, organizationId, run, userId }) => {
+      const data = parseWith(transferDetailsBody, req.body);
+      return { transfer: await run(async (tx) => saveTransferDetails(tx, organizationId, await userId(tx), data)) };
+    }),
   );
 
   router.get(
@@ -153,24 +168,28 @@ export function createOrganizationsRouter(auth?: SessionAuth): Router {
 
   router.get(
     '/audit-logs',
-    tenantRoute(auth, ['club.settings', 'finance.view'], async ({ organizationId, run, can }) => {
+    tenantRoute(auth, ['club.settings', 'finance.view'], async ({ req, organizationId, run, can }) => {
+      const { cursor, limit } = parseWith(auditPage, req.query);
       // «Ver deudas y pagos» alcanza para la actividad, no para el detalle del equipo ni de los permisos:
       // sin «Configuración del club» no se listan esos registros ni los datos de antes y después.
       const full = await can('club.settings');
-      return {
-      entries: await run(async (tx) => {
+      return run(async (tx) => {
         const rows = await tx.auditLog.findMany({
           where: { organizationId, ...(full ? {} : { entity: { notIn: [...STAFF_AUDIT_ENTITIES] } }) },
-          orderBy: { createdAt: 'desc' },
-          take: 100,
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+          ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+          take: limit + 1,
           include: { user: { select: { email: true } } },
         });
-        return rows.map((r) => ({
-          id: r.id, at: r.createdAt, by: r.user?.email ?? null, entity: r.entity, entityId: r.entityId,
-          action: r.action, ...(full ? { before: r.before, after: r.after } : {}),
-        }));
-      }),
-      };
+        const page = rows.slice(0, limit);
+        return {
+          entries: page.map((r) => ({
+            id: r.id, at: r.createdAt, by: r.user?.email ?? null, entity: r.entity, entityId: r.entityId,
+            action: r.action, ...(full ? { before: r.before, after: r.after } : {}),
+          })),
+          nextCursor: rows.length > limit ? page.at(-1)!.id : null,
+        };
+      });
     }),
   );
 

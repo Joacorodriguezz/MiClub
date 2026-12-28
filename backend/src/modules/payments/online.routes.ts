@@ -181,7 +181,7 @@ export function createCollectionRouter(services: Services | undefined, auth?: Se
           messages: accounts.map((a) => {
             const link = links.get(a.id) ?? null;
             const message =
-              `Hola! Te escribimos de ${organization.name}. ${a.name} tiene un saldo pendiente de ` +
+              `¡Hola! Te escribimos de ${organization.name}. ${a.name} tiene un saldo pendiente de ` +
               `${pesos.format(Number(a.debtCents) / 100)}.` +
               (link ? ` Podés ver el detalle y pagar acá: ${link}` : '');
             const number = whatsappNumber(a.phone);

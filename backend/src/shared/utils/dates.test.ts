@@ -7,7 +7,7 @@ describe('fechas', () => {
   });
 
   it('rechaza formatos y fechas inexistentes', () => {
-    expect(() => parseDateOnly('10/11/2026', 'dueDate')).toThrow(/YYYY-MM-DD/);
+    expect(() => parseDateOnly('10/11/2026', 'dueDate')).toThrow(/Vencimiento: no es una fecha válida/);
     expect(() => parseDateOnly('2026-02-30', 'dueDate')).toThrow(/válida/);
   });
 

@@ -34,6 +34,10 @@ model Organization {
   dueDay    Int       @default(10) @map("due_day")
   /// Color del club, `#rrggbb` en minúsculas. Null = el de MiClub.
   color     String?
+  /// Segundo color, opcional. Null = la pantalla lo calcula a partir del principal.
+  secondaryColor String? @map("secondary_color")
+  /// Si el carnet vale aunque el socio tenga cuotas vencidas.
+  cardValidWithDebt Boolean @default(true) @map("card_valid_with_debt")
   createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
   deletedAt DateTime? @map("deleted_at") @db.Timestamptz(6)
@@ -68,6 +72,7 @@ model Organization {
   discountRules         DiscountRule[]
   scholarships          Scholarship[]
   billingSettings       BillingSettings?
+  transferDetails       TransferDetails?
   collectionRules       CollectionRules?
   collectionNotices     CollectionNotice[]
   paymentPromises       PaymentPromise[]
@@ -100,6 +105,7 @@ model User {
   revokedPermissions      MembershipPermission[]      @relation("PermissionRevokedBy")
   seasonExceptionsCreated EnrollmentSeasonException[] @relation("SeasonExceptionCreatedBy")
   seasonExceptionsRevoked EnrollmentSeasonException[] @relation("SeasonExceptionRevokedBy")
+  transferDetails TransferDetails[]
 
   @@map("users")
 }
@@ -477,6 +483,8 @@ model Person {
   status         PersonStatus @default(ACTIVE)
   joinedOn       DateTime     @map("joined_on") @db.Date
   leftOn         DateTime?    @map("left_on") @db.Date
+  /// Lo único que lleva el QR del carnet. Aleatorio: no dice nada por sí mismo.
+  cardCode       String       @unique @default(dbgenerated("gen_random_uuid()")) @map("card_code") @db.Uuid
   createdAt      DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt      DateTime     @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
@@ -1147,6 +1155,23 @@ model Scholarship {
 }
 
 /// Configuración de cobranza del club. Sin fila, rigen los valores por defecto.
+/// A dónde transfiere un socio por fuera de la app. Una fila por club; vacía si el club quitó los datos.
+model TransferDetails {
+  organizationId  String   @id @map("organization_id") @db.Uuid
+  alias           String?
+  /// CBU o CVU: 22 dígitos.
+  cbu             String?
+  holder          String?
+  notes           String?
+  updatedByUserId String   @map("updated_by_user_id") @db.Uuid
+  updatedAt       DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id])
+  updatedBy    User         @relation(fields: [updatedByUserId], references: [id])
+
+  @@map("transfer_details")
+}
+
 model BillingSettings {
   organizationId  String   @id @map("organization_id") @db.Uuid
   /// Si los descuentos se suman. Por defecto no: se aplica el mayor.

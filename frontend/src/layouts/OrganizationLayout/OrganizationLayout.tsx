@@ -1,29 +1,26 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { NavLink, Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { Link, Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { ClubProvider, useAuth, useClub, useRequest } from '../../features/auth/AuthContext';
+import { SignOut } from '../../features/auth/SignOut';
+import { ColorField, type ClubColors } from '../../features/organizations/ColorField';
 import { AccessProvider, useAccess } from '../../features/permissions/AccessContext';
-import { ColorField } from '../../features/organizations/ColorField';
-import { Dialog } from '../../shared/components/Dialog';
-import {
-  ChatIcon, ClubIcon, ExitIcon, HomeIcon, MoreIcon, PeopleIcon, TagIcon, TicketIcon, TransferIcon,
-} from '../../shared/components/icons';
-import { Crest, Field, Loading, Notice } from '../../shared/components/ui';
+import { ClubLine, Field, Loading, Notice } from '../../shared/components/ui';
+import { useBottomNav } from '../../shared/hooks/useBottomNav';
 import { useClubColor } from '../../shared/hooks/useClubColor';
 import { useAction } from '../../shared/hooks/useQuery';
 
-/** `needs`: lo que hay que poder hacer para que la opción aparezca. Sin `needs`, la ven todos. */
-interface NavItem { to: string; label: string; Icon: typeof HomeIcon; needs?: string }
-const DAILY: NavItem[] = [
-  { to: '/', label: 'Inicio', Icon: HomeIcon },
-  { to: '/cuentas', label: 'Socios', Icon: PeopleIcon, needs: 'members.view' },
-  { to: '/cuotas', label: 'Cuotas', Icon: TicketIcon, needs: 'billing.issue' },
-  { to: '/cobranza', label: 'Cobranza', Icon: ChatIcon, needs: 'debtors.notify' },
+interface Item { to: string; label: string; permission: string | null; also?: string[]; phone?: boolean }
+/** Los `phone` van también en la barra del celular; el resto se abre desde «Más». */
+const NAV: Item[] = [
+  { to: '/', label: 'Inicio', permission: 'finance.view', phone: true },
+  { to: '/deudores', label: 'Deudores', permission: 'finance.view', phone: true },
+  { to: '/cuentas', label: 'Socios', permission: 'members.view', phone: true },
+  { to: '/cuotas', label: 'Cuotas', permission: 'billing.issue' },
+  { to: '/transferencias', label: 'Transferencias', permission: 'transfers.reconcile' },
+  { to: '/disciplinas', label: 'Disciplinas', permission: 'members.view' },
+  { to: '/club', label: 'Configuración', permission: null, also: ['/categorias', '/descuentos', '/importar', '/mercado-pago'] },
 ];
-const TRANSFERS: NavItem = { to: '/transferencias', label: 'Transferencias', Icon: TransferIcon, needs: 'transfers.reconcile' };
-const SETUP: NavItem[] = [
-  { to: '/categorias', label: 'Categorías y precios', Icon: TagIcon, needs: 'members.view' },
-  { to: '/club', label: 'Configuración del club', Icon: ClubIcon },
-];
+const MORE: Item = { to: '/club', label: 'Más', permission: null, also: ['/cuotas', '/transferencias', '/disciplinas', '/categorias', '/descuentos', '/importar', '/mercado-pago'] };
 
 export function OrganizationLayout() {
   const { session } = useAuth();
@@ -34,7 +31,7 @@ export function OrganizationLayout() {
       empty={(created) => <main className="narrow"><NewClub created={created} /></main>}
       fallback={({ error, reload }) => (
         <main className="narrow">
-          {error ? <><h1>No pudimos abrir tu club</h1><Notice>{error}</Notice><button type="button" onClick={reload}>Reintentar</button><p><SignOut /></p></> : <Loading label="Cargando tus clubes…" />}
+          {error ? <><h1>No pudimos abrir tu club</h1><Notice>{error}</Notice><button type="button" onClick={reload}>Reintentar</button><div className="row"><SignOut /></div></> : <Loading label="Cargando tus clubes…" />}
         </main>
       )}
     >
@@ -45,99 +42,57 @@ export function OrganizationLayout() {
 
 function Shell() {
   const { club } = useClub();
-  useClubColor(club.color);
+  const { can, pendingTransfers } = useAccess();
+  useClubColor(club.color, club.secondaryColor);
   const { pathname } = useLocation();
-  // Al cambiar de pantalla se arranca desde arriba.
-  useEffect(() => { window.scrollTo(0, 0); }, [pathname]);
+  const screen = pathname.split('/')[1];
+  const nav = useBottomNav();
+  // Al cambiar de pantalla se arranca desde arriba. Entre la lista y su ficha, la posición la cuida `Split`.
+  useEffect(() => { window.scrollTo(0, 0); }, [screen]);
+  const current = ({ to, also = [] }: Item) => ([to, ...also].some((a) => (a === '/' ? pathname === a : pathname.startsWith(a))) ? 'page' as const : undefined);
   return (
-    <div className="shell">
+    <div className="app">
       <a className="skip" href="#contenido">Ir al contenido</a>
-      <div className="side">
+      <nav ref={nav} className="nav" aria-label="Principal">
         <ClubSwitch />
-        <nav aria-label="Principal"><Links items={[...DAILY, TRANSFERS]} /></nav>
-        <nav aria-label="Configuración"><Links items={SETUP} /></nav>
-        <div className="leave"><SignOut /></div>
-      </div>
-      <header className="bar"><ClubSwitch /></header>
+        {NAV.filter((n) => !n.permission || can(n.permission)).map((n) => (
+          <Link key={n.to} to={n.to} className={n.phone ? undefined : 'wide-item'} aria-current={current(n)}>
+            {n.label}{n.to === '/transferencias' && pendingTransfers > 0 && <span className="count"><span aria-hidden="true">{pendingTransfers}</span><span className="sr">, {pendingTransfers} sin identificar</span></span>}
+          </Link>
+        ))}
+        <Link to={MORE.to} className="narrow-item" aria-current={current(MORE)}>{MORE.label}</Link>
+        <SignOut className="leave" />
+      </nav>
       {/* Cambiar de club reinicia la pantalla: ningún dato queda del anterior. */}
-      <main id="contenido" className="page" tabIndex={-1} key={club.id}><Outlet /></main>
-      <Tabs />
+      <main id="contenido" tabIndex={-1} key={club.id}><Outlet /></main>
     </div>
   );
 }
 
-function Links({ items, onClick }: { items: NavItem[]; onClick?: () => void }) {
-  const { can } = useAccess();
-  return items.filter((item) => !item.needs || can(item.needs)).map(({ to, label, Icon }) => (
-    <NavLink key={to} to={to} end={to === '/'} onClick={onClick}><Icon />{label}</NavLink>
-  ));
-}
+/** Pantallas de una columna. Inicio, deudores y socios arman su propia estructura. */
+export const Page = () => <div className="page"><Outlet /></div>;
 
-function ClubSwitch() {
+export function ClubSwitch() {
   const { club, clubs, selectClub } = useClub();
   const navigate = useNavigate();
   return (
-    <div className="club">
-      <Crest name={club.name} />
-      {clubs.length > 1 ? (
-        <div className="club-switch">
-          <span className="club-name" aria-hidden="true">{club.name}</span>
-          <span className="club-change" aria-hidden="true">Cambiar de club</span>
-          {/* El selector queda encima del nombre: así se lee entero aunque sea largo. */}
-          <select aria-label="Club" value={club.id} onChange={(e) => {
-            // La dirección puede apuntar a una cuenta o a un filtro del club anterior.
-            navigate('/');
-            selectClub(e.target.value);
-          }}>
-            {clubs.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-          </select>
-        </div>
-      ) : <span className="club-name">{club.name}</span>}
-    </div>
-  );
-}
-
-function SignOut() {
-  const { signOut } = useAuth();
-  return <button type="button" className="link" onClick={() => void signOut()}><ExitIcon />Salir</button>;
-}
-
-/** Navegación del celular: lo de todos los días a mano y el resto en «Más». */
-function Tabs() {
-  const { pathname } = useLocation();
-  const [open, setOpen] = useState(false);
-  const { can } = useAccess();
-  const more = [TRANSFERS, ...SETUP].filter((item) => !item.needs || can(item.needs));
-  const close = () => setOpen(false);
-  return (
-    <>
-      <nav className="tabs" aria-label="Principal">
-        <Links items={DAILY} />
-        <button type="button" className={more.some((l) => pathname.startsWith(l.to)) ? 'active' : undefined} aria-haspopup="dialog" onClick={() => setOpen(true)}>
-          <MoreIcon />Más
-        </button>
-      </nav>
-      {open && (
-        <Dialog small title="Más opciones" onClose={close}>
-          <ul className="plain menu">
-            {more.map((item) => <li key={item.to}><Links items={[item]} onClick={close} /></li>)}
-            <li><SignOut /></li>
-          </ul>
-        </Dialog>
-      )}
-    </>
+    <ClubLine name={club.name} clubs={clubs} value={club.id} onChange={(id) => {
+      // La dirección puede apuntar a una cuenta o a un filtro del club anterior.
+      navigate('/');
+      selectClub(id);
+    }} />
   );
 }
 
 export function NewClub({ created }: { created: (id: string) => void }) {
   const request = useRequest(null);
   const [name, setName] = useState('');
-  const [color, setColor] = useState<string | null>(null);
+  const [colors, setColors] = useState<ClubColors>({ color: null, secondaryColor: null });
   const { run, busy, error } = useAction();
   function submit(event: FormEvent) {
     event.preventDefault();
     void run(async () => {
-      const response = await request('/organizations', { method: 'POST', body: { name, color: color ?? undefined } });
+      const response = await request('/organizations', { method: 'POST', body: { name, color: colors.color ?? undefined, secondaryColor: colors.secondaryColor ?? undefined } });
       created(((await response.json()) as { id: string }).id);
     });
   }
@@ -149,7 +104,7 @@ export function NewClub({ created }: { created: (id: string) => void }) {
         <Field label="Nombre del club" hint="Es el nombre que van a ver los socios cuando paguen.">
           <input required maxLength={120} value={name} onChange={(e) => setName(e.target.value)} />
         </Field>
-        <ColorField name={name} value={color} onChange={setColor} />
+        <ColorField name={name} value={colors} onChange={setColors} />
         <Notice>{error}</Notice>
         <button disabled={busy}>{busy ? 'Creando…' : 'Crear club'}</button>
       </form>
