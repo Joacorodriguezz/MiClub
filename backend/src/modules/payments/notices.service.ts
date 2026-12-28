@@ -3,14 +3,20 @@ import { type TenantTransaction, withTenant } from '../../infrastructure/databas
 import { enqueue } from '../../infrastructure/jobs/queue';
 import { providerName } from '../../infrastructure/payments/info';
 import type { PaymentProvider, ProviderPayment } from '../../infrastructure/payments/provider';
-import { HttpError, notFound } from '../../shared/errors/http-error';
+import { badRequest, HttpError, notFound } from '../../shared/errors/http-error';
 import { audit } from '../audit/audit.service';
 import { closeAccount } from './retired.service';
 
+export const NOTICE_REASONS = ['account-unavailable', 'not-found', 'provider-error', 'duplicate'] as const;
+
+/** Por qué un aviso pendiente necesita que lo mire alguien. */
+const noticeReason = ({ outcome }: { outcome: string | null }): (typeof NOTICE_REASONS)[number] =>
+  outcome === 'not-found' || outcome === 'provider-error' || outcome === 'duplicate' ? outcome : 'account-unavailable';
+
 /**
  * Avisos para que el dueño revise (ADR 0003): los de una cuenta sin credenciales usables (se procesan
- * cuando se vuelve a conectar), los de un pago que el proveedor siguió sin mostrar y los cobros
- * repetidos. El dueño puede cerrarlos. Los que están en la cola no cuentan.
+ * cuando se vuelve a conectar), los de un pago que el proveedor siguió sin mostrar o no dejó
+ * consultar, y los cobros repetidos. El dueño puede cerrarlos. Los que están en la cola no cuentan.
  */
 export async function stuckNotices(tx: TenantTransaction, organizationId: string, provider?: string) {
   const [events, connected, retired] = [
@@ -26,7 +32,7 @@ export async function stuckNotices(tx: TenantTransaction, organizationId: string
   ];
   return events.filter((event) => {
     // Se puede consultar, pero hay algo que solo puede resolver una persona.
-    if (event.outcome === 'not-found' || event.outcome === 'duplicate') return true;
+    if (noticeReason(event) !== 'account-unavailable') return true;
     // Sin cuenta anotada (anterior a guardarla): se consulta con la conectada.
     if (event.providerUserId === null) return !connected.some((c) => c.provider === event.provider);
     return ![...connected, ...retired].some((c) => c.provider === event.provider && c.providerUserId === event.providerUserId);
@@ -77,7 +83,7 @@ export async function listNotices(tx: TenantTransaction, organizationId: string,
       ?? { provider: n.provider, providerName: providerName(n.provider), providerAccountId: n.providerUserId, notices: [] };
     group.notices.push({
       id: n.id, resourceId: n.resourceId, topic: n.topic, receivedAt: n.receivedAt,
-      reason: n.outcome === 'not-found' || n.outcome === 'duplicate' ? n.outcome : 'account-unavailable',
+      reason: noticeReason(n),
       paymentStatus: n.paymentStatus, refundedCents: n.paymentStatus === 'PARTIAL_REFUND' ? n.amountCents : null,
       match: matches.get(n.id) ?? null,
     });
@@ -86,16 +92,22 @@ export async function listNotices(tx: TenantTransaction, organizationId: string,
   return [...groups.values()].map((g) => ({ ...g, count: g.notices.length }));
 }
 
-/** Cierra los avisos de una cuenta que no va a volver. No se borran. */
+/** Cierra los avisos de una cuenta: todos, los de un motivo o uno puntual. No se borran. */
 export async function dismissNotices(
   tx: TenantTransaction,
   organizationId: string,
   providers: readonly PaymentProvider[],
-  input: { provider: string; providerAccountId: string | null; reason: string; stopNotices: boolean; confirmed: boolean },
+  input: {
+    provider: string; providerAccountId: string | null; reason: string; stopNotices: boolean; confirmed: boolean;
+    noticeId?: string; onlyReason?: (typeof NOTICE_REASONS)[number];
+  },
   userId: string,
 ) {
-  const notices = (await stuckNotices(tx, organizationId, input.provider))
-    .filter((n) => n.providerUserId === input.providerAccountId);
+  const { noticeId, onlyReason } = input;
+  // Dejar de recibir los de la cuenta es de la cuenta entera: no va con una selección.
+  if (input.stopNotices && (noticeId || onlyReason)) throw badRequest('Para dejar de recibir sus avisos, cerrá los de toda la cuenta');
+  const notices = (await stuckNotices(tx, organizationId, input.provider)).filter((n) =>
+    n.providerUserId === input.providerAccountId && (!noticeId || n.id === noticeId) && (!onlyReason || noticeReason(n) === onlyReason));
   if (notices.length === 0) throw notFound('No hay avisos pendientes de esa cuenta');
   const matches = await matchNotices(tx, organizationId, notices, providers);
   const matched = [...matches.values()].filter(Boolean).length;
@@ -118,7 +130,7 @@ export async function dismissNotices(
   await audit(tx, organizationId, {
     userId, entity: 'payment_notices', entityId: organizationId, action: 'dismiss',
     after: {
-      provider: input.provider, providerAccountId: input.providerAccountId, ids: closed, count: closed.length, reason: input.reason, stopNotices,
+      provider: input.provider, providerAccountId: input.providerAccountId, noticeId, onlyReason, ids: closed, count: closed.length, reason: input.reason, stopNotices,
     },
   });
   return { dismissed: closed.length };
