@@ -49,13 +49,50 @@ Reglas:
 - **Un medio activo por club** (índice único parcial). Conectar otro lo activa y conserva la
   conexión anterior: sus avisos tardíos y su reconciliación siguen. Desconectar es explícito y
   corta también eso. Para cambiar de medio **no hay que desconectar primero**.
+- **La cuenta de una operación no cambia en el medio.** Un aviso se consulta, y se cierra, solo con
+  su cuenta (conectada o retenida); sin credenciales queda pendiente.
+- Un aviso cuyo pago «no existe» sigue pendiente; agotados los reintentos se le muestra al dueño.
+  También un **segundo pago del mismo link**, que se registra y puede devolverse. El dueño puede quitar
+  las credenciales de una cuenta anterior confirmando los cobros que quedarían sin seguimiento.
+- **Preparar un checkout** se registra (`preparing_until`, 2 minutos) y cuenta como cobro abierto. La
+  llamada al proveedor va sin transacción abierta; antes de entregar el link se revalida que la cuenta
+  siga siendo la activa, y si no, se responde 409.
+- **Renovar el acceso** toma un lock por club y cuenta y dura hasta 30 s: un token ya rotado se guarda
+  aunque el club cambie de cuenta mientras tanto.
+- Cada cobro en línea guarda **la intención** de la que salió (`payments.intent_id`); los anteriores
+  quedan sin vínculo.
 - **Desconectar a mano** con cobros abiertos (checkout creado, sin pagar y sin vencer) responde 409
-  con `openCheckouts` y pide `?confirm=true`. Los avisos posteriores se descartan.
+  con `openCheckouts` y pide `?confirm=true`. No se retienen credenciales: los avisos posteriores de
+  esos cobros se **guardan sin procesar** y quedan visibles en `pendingNotices`.
+- **Reconectar** el mismo proveedor con cobros abiertos pide la misma confirmación en
+  `.../connect`, antes de redirigir (recién al volver se sabe si eligió otra cuenta). En el
+  `callback` se vuelve a pedir solo si se abrió un cobro desde entonces, siempre **antes de canjear
+  el código** (sirve una sola vez): la misma llamada con `?confirm=true` funciona. Después del canje
+  ya no se rechaza.
+- **Cuenta reemplazada o desconectada:** queda siempre registrada en `payment_retired_accounts`, sin
+  vencimiento, para reconocer sus avisos (una devolución puede llegar meses después). Si al
+  reemplazarla tenía cobros abiertos conserva sus credenciales cifradas, para consultar y acreditar
+  lo que se pague con un link ya entregado; la reconciliación también la recorre, por separado. Se
+  borran cuando no quedan cobros abiertos (72 h después de vencer, o una hora después de pagado).
+- **Si esa cuenta pasa a otro club**, el cobro se reconoce por su referencia: al club que lo generó le
+  queda el aviso con familia y monto, y el otro no ve nada.
 - **Si el proveedor rechaza las credenciales**, la conexión queda `REVOKED` con `auth_failed_at`.
   Los avisos se responden 200, se **guardan sin procesar** y se consultan al reconectar. Se eligió
   guardar y no responder error porque los reintentos del proveedor son pocos (Ualá documenta tres) y
-  la reconciliación solo mira 72 h: el dueño puede tardar más en reconectar. `GET /payment-methods`
-  informa `reconnectRequired` y `pendingNotices`, también en un medio inactivo.
+  la reconciliación solo mira 72 h: el dueño puede tardar más en reconectar.
+- Cada aviso anota **de qué cuenta es**. Solo se consulta con las credenciales de esa cuenta; conectar
+  otra no lo reencola ni lo cierra, y sigue contando en `pendingNotices`.
+- **Avisos pendientes** (`GET /payment-methods/notices`): por cuenta, cruzados con el pago asentado o
+  el cobro iniciado. El dueño puede **registrar la devolución** de un cobro de la app (contraasiento
+  marcado `is_refund`, auditado, sin efecto si después la informa el proveedor) o **cerrar los avisos**
+  de una cuenta que no vuelve (`outcome='dismissed'`, con motivo, auditado, sin borrar; pide
+  confirmación si coinciden con un cobro).
+- Con `stopNotices` la cuenta queda **cerrada**: sus avisos sin coincidencia se registran como
+  ignorados. Uno que coincide con un cobro de MiClub (pago asentado, o referencia reconocida a través
+  de otro club) sigue apareciendo, y mientras quede un cobro sin acreditar de ella no se ignora nada.
+  Reconectarla la reabre.
+- **Límite:** sin credenciales no se sabe si un aviso es una devolución o un pago: lo decide el dueño
+  mirando su cuenta en el proveedor.
 - Un checkout solo se reutiliza si es de la misma cuenta del club.
 - Un pago que el proveedor informó devuelto no se acredita aunque después llegue como aprobado.
 - Cada intención, aviso, reconciliación y pago recuerda su proveedor. La referencia del ledger

@@ -65,13 +65,13 @@ Lo que falta no se completa después por deducción: nadie puede reconstruir una
 | 051 | Ledger de cobranza: períodos, cargos, pagos y cuenta corriente | **Pendiente de completar por el equipo** |
 | 053 | Medios de cobro intercambiables y pago simulado completo | **Pendiente de completar por el equipo** |
 | 054 | Reglas de cobro por club: recargo por mora y alta a mitad de mes | **Pendiente de completar por el equipo** |
+| 056 | Cambiar de cuenta de cobro sin perder pagos | **Pendiente de completar por el equipo** |
 | 058 | Infraestructura de la demo en Azure: identidades separadas, costo y publicación manual | **Pendiente de completar por el equipo** |
 | 059 | Límites entre capas, deuda medida en CI y documentación al día | **Pendiente de completar por el equipo** |
 
 **Numeración.** El log tuvo dos `AID-019` y dos `AID-023`: quedó `AID-019` para el claim `exp` (se había anotado
 como «019 bis»), `AID-023` para la reversión de pagos y el ledger pasó a `AID-051`. No hay números repetidos en esta
-rama. Los que faltan acá están en ramas sin integrar (`044` en el PR #41, `045` y `046` en el #40, `055` en el #45,
-`056` en el #46, `057` en el #47); `052` no se usó.
+rama. Los que faltan acá están en ramas sin integrar (`044` en el PR #41, `045` y `046` en el #40, `055` en el #45, `057` en el #47); `052` no se usó.
 
 ---
 
@@ -1177,9 +1177,6 @@ Tres arreglos chicos con prueba: IPv6 contado por /64, permisos por columna en `
 
 ---
 
-
----
-
 ## AID-036 · Proveedor de IA intercambiable (DeepSeek / Claude) y evaluación comparativa
 
 **Fecha:** 2026-12-26 · **Responsable:** pendiente de revisión por el equipo
@@ -1574,6 +1571,39 @@ el descuento fijo no se prorratea.
 - **Descartado:** anular solo el recargo al cargar un pago con fecha anterior (exige un contraasiento sin persona y
   tocar el permiso de ajustes): queda marcado para que alguien decida. Guardar la configuración en `billing_settings`
   (el job necesita una política nueva y no se tocan las de tablas existentes).
+
+---
+
+## AID-056 · Cambiar de cuenta de cobro sin perder pagos
+
+**Fecha:** 2026-12-27 · **Responsable:** pendiente de revisión humana (dueño del proyecto)
+
+**Problema abordado**
+Con un link ya entregado, cambiar la cuenta del club dejaba el pago sin acreditar y sin aviso.
+
+**Prompt / Herramienta**
+Claude Code (Sonnet), a partir de los hallazgos de la revisión del PR #44.
+
+**Salida de la IA**
+Confirmación antes de reconectar con cobros abiertos; credenciales de la cuenta reemplazada retenidas
+cifradas solo mientras haya cobros abiertos; cuenta anotada en cada aviso; `error_log` de nginx sin las
+rutas con clave.
+
+**Validación y corrección humana**
+- **Aceptado:** pendiente de revisión del PR.
+- **Corregido (por la propia IA):** un aviso de la cuenta vieja se habría dado por procesado al conectar
+  otra; la reconciliación habría marcado como faltantes los cobros de la cuenta anterior.
+- **Descartado:** retener credenciales cuando el dueño desconecta (pidió dejar de usar la cuenta: se
+  guardan solo los avisos); responder error al proveedor para que reintente.
+- **Tras la segunda revisión:** reconciliación por cuenta aislada; desconectar toma el lock; el club no
+  ve pagos ajenos de una cuenta compartida; la cuenta reemplazada se recuerda sin vencimiento; el dueño
+  registra devoluciones y cierra avisos. Una prueba existente frenó que el permiso de devolución
+  habilitara la anulación manual de un cobro de la app: se separó con `is_refund`. Al cerrar avisos se
+  puede cerrar la cuenta, para no recibir para siempre los de ventas ajenas a MiClub.
+- **Tras la auditoría externa (doc 17):** la cuenta esperada viaja con cada consulta y renovación; el
+  checkout se registra como «en preparación» y se revalida antes de entregar el link; la renovación
+  usa un lock propio y 30 s (el proveedor corta a los 10 s); cada cobro en línea guarda su intención.
+  Los históricos quedan sin vínculo: atribuirlos sería adivinar.
 
 ---
 
