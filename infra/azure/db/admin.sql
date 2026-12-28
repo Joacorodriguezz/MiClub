@@ -10,6 +10,8 @@
 SELECT format('CREATE ROLE miclub_owner LOGIN CREATEROLE PASSWORD %L', :'owner_password')
 WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'miclub_owner') \gexec
 SELECT format('ALTER ROLE miclub_owner PASSWORD %L', :'owner_password') \gexec
+-- Migraciones y roles usan una conexión por vez (los demás roles: limits.sql).
+ALTER ROLE miclub_owner CONNECTION LIMIT 3;
 
 -- PostgreSQL 16: para crear una base a nombre de otro rol hay que poder asumirlo.
 GRANT miclub_owner TO CURRENT_USER WITH INHERIT TRUE, SET TRUE;

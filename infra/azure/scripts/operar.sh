@@ -1,19 +1,17 @@
 #!/usr/bin/env bash
-# Encender, apagar y borrar la demo. Uso:  bash infra/azure/scripts/operar.sh <acción>
+# Encender, pausar y borrar la demo. Uso:  bash infra/azure/scripts/operar.sh <acción>
 #
-#   estado    qué hay y qué está corriendo
-#   pausar    detiene la app y la base; la dirección web se conserva (sigue costando ~US$ 1,15 por día)
+#   estado    qué hay, qué está corriendo y qué reglas de red tiene la base
+#   pausar    detiene la app y la base; la dirección web se conserva (~US$ 0,30 por día)
 #   reanudar  vuelve de una pausa
-#   apagar    además borra el entorno (balanceador e IPs): ~US$ 0,30 por día. La dirección CAMBIA
-#             y para volver se corre el workflow "Desplegar demo en Azure"
-#   borrar    elimina TODO, datos incluidos: US$ 0
+#   borrar    elimina TODO, datos incluidos: US$ 0. Pide escribir el nombre del grupo
+#
+# Si preparaste con otro grupo: MICLUB_RG=<grupo> bash infra/azure/scripts/operar.sh <acción>
 set -euo pipefail
 
 RG="${MICLUB_RG:-rg-miclub-demo}"
 APP=ca-miclub-demo
 CRON=caj-miclub-demo-jobs
-DB_JOB=caj-miclub-demo-db
-ENVIRONMENT=cae-miclub-demo
 SUB="$(az account show --query id -o tsv)"
 az config set extension.use_dynamic_install=yes_without_prompt -o none 2>/dev/null
 APP_URL="https://management.azure.com/subscriptions/$SUB/resourceGroups/$RG/providers/Microsoft.App/containerApps/$APP"
@@ -25,7 +23,7 @@ db_state() { az postgres flexible-server show -g "$RG" -n "$1" --query state -o 
 db_stop() {
   local server; server="$(db)"; [ -n "$server" ] || return 0
   [ "$(db_state "$server")" = "Stopped" ] || az postgres flexible-server stop -g "$RG" -n "$server" -o none
-  echo "Base detenida. Azure la vuelve a encender sola a los 7 días: volvé a apagarla o borrá todo."
+  echo "Base detenida. Azure la vuelve a encender sola a los 7 días: volvé a detenerla o borrá todo."
 }
 app_action() { # start | stop
   exists Microsoft.App/containerApps "$APP" || return 0
@@ -38,7 +36,12 @@ delete_job() {
 case "${1:-}" in
   estado)
     az resource list -g "$RG" --query '[].{nombre:name,tipo:type}' -o table
-    server="$(db)"; [ -z "$server" ] || echo "Base: $(db_state "$server")"
+    server="$(db)"
+    if [ -n "$server" ]; then
+      echo "Base: $(db_state "$server")"
+      echo "Reglas de red de la base (tiene que haber UNA, 0.0.0.0):"
+      az postgres flexible-server firewall-rule list -g "$RG" -n "$server" -o table
+    fi
     if exists Microsoft.App/containerApps "$APP"; then
       az rest --method get --url "$APP_URL?api-version=2025-01-01" \
         --query '{estado:properties.runningStatus,direccion:properties.configuration.ingress.fqdn}' -o table
@@ -51,30 +54,55 @@ case "${1:-}" in
     ;;
   reanudar)
     server="$(db)"
+    [ -n "$server" ] || { echo "No hay ninguna base en $RG: corré primero infra/azure/scripts/preparar.sh (con MICLUB_RG si usaste otro grupo)." >&2; exit 1; }
     [ "$(db_state "$server")" = "Ready" ] || az postgres flexible-server start -g "$RG" -n "$server" -o none
     app_action start
     exists Microsoft.App/containerApps "$APP" || echo "No hay app publicada: corré el workflow \"Desplegar demo en Azure\"."
     ;;
-  apagar)
-    if exists Microsoft.App/containerApps "$APP"; then az containerapp delete -g "$RG" -n "$APP" --yes -o none; fi
-    delete_job "$CRON"
-    delete_job "$DB_JOB"
-    if exists Microsoft.App/managedEnvironments "$ENVIRONMENT"; then
-      az containerapp env delete -g "$RG" -n "$ENVIRONMENT" --yes -o none
-    fi
-    db_stop
-    ;;
   borrar)
-    vault="$(first Microsoft.KeyVault/vaults)"
-    read -r -p "Se borra TODO ($RG), datos incluidos. Escribí el nombre del grupo para confirmar: " ok
-    [ "$ok" = "$RG" ] || { echo "Cancelado."; exit 1; }
-    az group delete -n "$RG" --yes
-    [ -z "$vault" ] || az keyvault purge -n "$vault" -o none
-    az rest --method delete --url "https://management.azure.com/subscriptions/$SUB/providers/Microsoft.Consumption/budgets/budget-miclub-demo?api-version=2023-11-01" -o none || true
-    echo "Borrado. Comprobá en el portal que no quede ningún grupo que empiece con ME_."
+    budget_url="https://management.azure.com/subscriptions/$SUB/providers/Microsoft.Consumption/budgets/budget-miclub-demo?api-version=2023-11-01"
+    confirm() {
+      read -r -p "$1 Escribí el nombre del grupo ($RG) para confirmar: " ok
+      [ "$ok" = "$RG" ] || { echo "Cancelado."; exit 1; }
+    }
+    deleted_vaults() {
+      az keyvault list-deleted --resource-type vault -o tsv \
+        --query "[?starts_with(name,'kv-miclub-') && contains(properties.vaultId,'/resourceGroups/$RG/')].name"
+    }
+    purge() { local v; for v in "$@"; do az keyvault purge -n "$v" -o none; echo "Bóveda $v purgada."; done; }
+    if [ "$(az group exists -n "$RG")" = "true" ]; then
+      [ "$(az group show -n "$RG" --query tags.proyecto -o tsv)" = "miclub" ] \
+        || { echo "El grupo $RG no tiene la etiqueta proyecto=miclub: no es de MiClub, no se borra." >&2; exit 1; }
+      echo "Se va a borrar el grupo $RG con todo esto, datos incluidos:"
+      az resource list -g "$RG" --query '[].{nombre:name,tipo:type}' -o table
+      echo "Además: el rol a medida, el presupuesto budget-miclub-demo y la bóveda borrada (purga)."
+      vaults="$(az resource list -g "$RG" --resource-type Microsoft.KeyVault/vaults --query "[?starts_with(name,'kv-miclub-')].name" -o tsv)"
+      confirm "No se puede deshacer."
+      scope="/subscriptions/$SUB/resourceGroups/$RG"
+      role="$(az role definition list --custom-role-only true --scope "$scope" --query "[?starts_with(roleName,'MiClub publicador ')].roleName | [0]" -o tsv)"
+      if [ -n "$role" ]; then
+        az role assignment delete --role "$role" --scope "$scope" -o none || true
+        az role definition delete --name "$role" --scope "$scope" -o none \
+          || echo "AVISO: borrá a mano el rol \"$role\" (Suscripción > Control de acceso > Roles)." >&2
+      fi
+      az group delete -n "$RG" --yes
+      # shellcheck disable=SC2086 # son nombres sin espacios, uno por palabra
+      purge $vaults
+    else
+      vaults="$(deleted_vaults)"
+      echo "El grupo $RG no existe. Bóvedas borradas sin purgar: ${vaults:-ninguna}."
+      echo "Se purgan y se borra el presupuesto budget-miclub-demo."
+      confirm "No se puede deshacer."
+      # shellcheck disable=SC2086
+      purge $vaults
+    fi
+    if az rest --method get --url "$budget_url" -o none 2>/dev/null; then
+      az rest --method delete --url "$budget_url" -o none
+    fi
+    echo "Borrado."
     ;;
   *)
-    sed -n '2,11p' "$0"
+    sed -n '2,9p' "$0"
     exit 1
     ;;
 esac

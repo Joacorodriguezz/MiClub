@@ -1,11 +1,12 @@
 // MiClub: base del entorno de DEMO en Azure (TPI, Ingeniería de Software en la Nube).
 //
 // La corre EL DUEÑO con scripts/preparar.sh, una vez. Crea lo que no cambia con cada publicación:
-// red, registro, bóveda, identidades con sus permisos y la base. La aplicación va en apps.bicep,
-// que es lo único que despliega GitHub Actions (así el pipeline no necesita poder dar permisos).
+// logs, registro, bóveda, entorno de Container Apps, identidades con sus permisos y la base. La
+// aplicación va en apps.bicep, que es lo único que despliega GitHub Actions (así el pipeline no
+// necesita poder dar permisos ni escribir en la base, la bóveda o las identidades).
 //
 // Dos pasadas, ambas en preparar.sh:
-//   1. withData=false  red, registro, bóveda, identidades.
+//   1. withData=false  logs, registro, bóveda, entorno, identidades.
 //   2. withData=true   PostgreSQL y permiso de lectura por secreto (los secretos ya tienen que existir).
 
 import { adminSecretNames, aiSecretName, apiSecretNames, jobsSecretNames, resourceNames } from 'modules/names.bicep'
@@ -24,8 +25,11 @@ param environmentName string = 'demo'
 @description('Object ID de la persona que carga los secretos (az ad signed-in-user show).')
 param ownerPrincipalId string
 
-@description('Repositorio de GitHub autorizado a publicar, como dueño/repo.')
-param githubRepository string = 'Joacorodriguezz/MiClub'
+// El repositorio usa el sujeto OIDC INMUTABLE (con los ids numéricos de dueño y repo): con el
+// formato `repo:dueño/repo` azure/login falla. Se comprueba con:
+//   gh api repos/<dueño>/<repo>/actions/oidc/customization/sub   (campo sub_claim_prefix)
+@description('Prefijo del sujeto OIDC del repositorio autorizado a publicar (sub_claim_prefix).')
+param githubSubjectPrefix string = 'repo:Joacorodriguezz@114432167/MiClub@1346090168'
 
 @description('Environment de GitHub con aprobación obligatoria. Solo ese puede publicar.')
 param githubEnvironment string = 'azure-demo'
@@ -57,7 +61,7 @@ var builtInRole = {
   acrPull: '7f951dda-4ed3-4680-a7ca-43fe172d538d' // AcrPull
   vaultRead: '4633458b-17de-408a-b874-0445c86b69e6' // Key Vault Secrets User
   vaultWrite: 'b86a8fe4-44ce-4948-aee5-eccb2c155cd7' // Key Vault Secrets Officer
-  contributor: 'b24988ac-6180-42a0-ab88-20f7382dd24c' // Contributor
+  identityOperator: 'f1a07417-d97a-45cb-824c-7a7467783830' // Managed Identity Operator
 }
 
 resource logs 'Microsoft.OperationalInsights/workspaces@2023-09-01' = {
@@ -75,44 +79,24 @@ resource logs 'Microsoft.OperationalInsights/workspaces@2023-09-01' = {
   }
 }
 
-// La base es privada: solo se llega desde la VNet. Ojo con el costo (README): un entorno de
-// Container Apps en VNet propia cobra un balanceador y dos IP públicas mientras EXISTE.
-resource vnet 'Microsoft.Network/virtualNetworks@2024-01-01' = {
-  name: names.vnet
+// Entorno SIN red propia: no hay balanceador ni IP públicas que pagar, y la dirección gratuita se
+// conserva mientras el entorno exista. Lo crea la dueña: así GitHub no necesita las claves de los logs.
+resource appEnv 'Microsoft.App/managedEnvironments@2025-01-01' = {
+  name: names.containerEnv
   location: location
   tags: tags
   properties: {
-    addressSpace: {
-      addressPrefixes: [ '10.20.0.0/16' ]
-    }
-    subnets: [
-      {
-        name: 'snet-aca'
-        properties: {
-          addressPrefix: '10.20.0.0/26'
-          delegations: [
-            {
-              name: 'aca'
-              properties: {
-                serviceName: 'Microsoft.App/environments'
-              }
-            }
-          ]
-        }
+    appLogsConfiguration: {
+      destination: 'log-analytics'
+      logAnalyticsConfiguration: {
+        customerId: logs.properties.customerId
+        sharedKey: logs.listKeys().primarySharedKey
       }
+    }
+    workloadProfiles: [
       {
-        name: 'snet-pg'
-        properties: {
-          addressPrefix: '10.20.1.0/27'
-          delegations: [
-            {
-              name: 'pg'
-              properties: {
-                serviceName: 'Microsoft.DBforPostgreSQL/flexibleServers'
-              }
-            }
-          ]
-        }
+        name: 'Consumption'
+        workloadProfileType: 'Consumption'
       }
     ]
   }
@@ -179,21 +163,93 @@ resource idDeploy 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' 
     name: 'github-environment'
     properties: {
       issuer: 'https://token.actions.githubusercontent.com'
-      subject: 'repo:${githubRepository}:environment:${githubEnvironment}'
+      subject: '${githubSubjectPrefix}:environment:${githubEnvironment}'
       audiences: [ 'api://AzureADTokenExchange' ]
     }
   }
 }
 
-// Contributor sobre ESTE grupo: publica imágenes y la aplicación, pero no puede dar permisos ni
-// leer secretos directamente. Igual puede publicar código que corra con las identidades de arriba:
-// por eso cada publicación exige la aprobación de una persona.
-resource deployContributor 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
-  name: guid(resourceGroup().id, names.identityDeploy, builtInRole.contributor)
+// ---------------------------------------------------------------- qué puede hacer GitHub Actions
+//
+// Rol a medida, no Contributor: subir imágenes, desplegar la app y los trabajos, iniciarlos y leer
+// lo necesario. NO escribe credenciales federadas, PostgreSQL, Key Vault, identidades ni permisos,
+// y no puede pedir los secretos (listSecrets) ni abrir una consola (exec) en un contenedor.
+// Lo que SÍ puede, y no se puede evitar: quien publica código decide qué corre con las identidades
+// de la API, de los trabajos y del trabajo de base de datos (las migraciones usan la clave del dueño
+// de las tablas). El control es la aprobación de una persona y las ramas protegidas.
+resource publisherRole 'Microsoft.Authorization/roleDefinitions@2022-04-01' = {
+  name: guid(resourceGroup().id, 'publicador')
+  properties: {
+    roleName: 'MiClub publicador ${suffix}'
+    description: 'Publicar la demo de MiClub: imagenes, app y trabajos. Sin Postgres, Key Vault ni permisos.'
+    type: 'CustomRole'
+    assignableScopes: [ resourceGroup().id ]
+    permissions: [
+      {
+        actions: [
+          'Microsoft.Resources/subscriptions/resourceGroups/read'
+          'Microsoft.Resources/subscriptions/resourceGroups/resources/read'
+          'Microsoft.Resources/deployments/read'
+          'Microsoft.Resources/deployments/write'
+          'Microsoft.Resources/deployments/validate/action'
+          'Microsoft.Resources/deployments/operations/read'
+          'Microsoft.Resources/deployments/operationstatuses/read'
+          'Microsoft.App/managedEnvironments/read'
+          'Microsoft.App/managedEnvironments/join/action'
+          'Microsoft.App/containerApps/read'
+          'Microsoft.App/containerApps/*/read'
+          'Microsoft.App/containerApps/write'
+          'Microsoft.App/containerApps/start/action'
+          'Microsoft.App/jobs/read'
+          'Microsoft.App/jobs/*/read'
+          'Microsoft.App/jobs/write'
+          'Microsoft.App/jobs/start/action'
+          'Microsoft.ContainerRegistry/registries/read'
+          'Microsoft.ContainerRegistry/registries/pull/read'
+          'Microsoft.ContainerRegistry/registries/push/write'
+          'Microsoft.DBforPostgreSQL/flexibleServers/read'
+          'Microsoft.ManagedIdentity/userAssignedIdentities/read'
+        ]
+      }
+    ]
+  }
+}
+
+resource deployPublisher 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  name: guid(resourceGroup().id, names.identityDeploy, 'publicador')
   properties: {
     principalId: idDeploy.properties.principalId
     principalType: 'ServicePrincipal'
-    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', builtInRole.contributor)
+    roleDefinitionId: publisherRole.id
+  }
+}
+
+// Usar (asignar a la app o a un trabajo) solo estas tres identidades, una por una; nunca id-deploy.
+resource deployUsesApi 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  name: guid(idApi.id, names.identityDeploy, builtInRole.identityOperator)
+  scope: idApi
+  properties: {
+    principalId: idDeploy.properties.principalId
+    principalType: 'ServicePrincipal'
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', builtInRole.identityOperator)
+  }
+}
+resource deployUsesJobs 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  name: guid(idJobs.id, names.identityDeploy, builtInRole.identityOperator)
+  scope: idJobs
+  properties: {
+    principalId: idDeploy.properties.principalId
+    principalType: 'ServicePrincipal'
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', builtInRole.identityOperator)
+  }
+}
+resource deployUsesAdmin 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  name: guid(idAdmin.id, names.identityDeploy, builtInRole.identityOperator)
+  scope: idAdmin
+  properties: {
+    principalId: idDeploy.properties.principalId
+    principalType: 'ServicePrincipal'
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', builtInRole.identityOperator)
   }
 }
 
@@ -266,9 +322,6 @@ module postgres 'modules/postgres.bicep' = if (withData) {
     serverName: names.postgres
     adminLogin: postgresAdminLogin
     adminPassword: postgresAdminPassword
-    delegatedSubnetId: '${vnet.id}/subnets/snet-pg'
-    vnetId: vnet.id
-    privateDnsZoneName: '${namePrefix}-${suffix}.private.postgres.database.azure.com'
   }
 }
 

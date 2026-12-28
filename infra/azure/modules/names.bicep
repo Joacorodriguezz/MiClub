@@ -7,7 +7,6 @@ func resourceNames(prefix string, env string, suffix string) object => {
   logs: 'log-${prefix}-${env}'
   registry: 'acr${prefix}${suffix}' // global, solo alfanumérico
   vault: 'kv-${prefix}-${suffix}' // global, 3 a 24
-  vnet: 'vnet-${prefix}-${env}'
   containerEnv: 'cae-${prefix}-${env}'
   app: 'ca-${prefix}-${env}'
   dbJob: 'caj-${prefix}-${env}-db'

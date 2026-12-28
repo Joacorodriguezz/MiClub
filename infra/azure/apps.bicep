@@ -1,7 +1,6 @@
-// MiClub: la aplicación. Es lo que despliega GitHub Actions (y lo que se borra para apagar).
+// MiClub: la aplicación. Es lo que despliega GitHub Actions (el entorno ya lo creó main.bicep).
 // Requiere que main.bicep ya se haya corrido entero (scripts/preparar.sh).
 //
-//   entorno de Container Apps
 //   caj-*-db    trabajo manual: admin -> migraciones -> roles -> datos de demo (identidad admin)
 //   ca-*        UNA copia: nginx (web, único puerto público) + API en la misma réplica
 //   caj-*-jobs  reconciliación programada (identidad de trabajos)
@@ -21,7 +20,7 @@ param environmentName string = 'demo'
 @description('Etiqueta de las cuatro imágenes (el SHA del commit).')
 param imageTag string
 
-@description('false = solo entorno y trabajo de base de datos (paso previo a publicar).')
+@description('false = solo trabajo de base de datos (paso previo a publicar).')
 param publishApp bool = true
 
 @description('IA con DeepSeek. Requiere deepseek-api-key en Key Vault y preparar.sh con MICLUB_USAR_IA=true.')
@@ -43,12 +42,6 @@ var tags = {
   proposito: 'demo-tpi'
 }
 
-resource logs 'Microsoft.OperationalInsights/workspaces@2023-09-01' existing = {
-  name: names.logs
-}
-resource vnet 'Microsoft.Network/virtualNetworks@2024-01-01' existing = {
-  name: names.vnet
-}
 resource registry 'Microsoft.ContainerRegistry/registries@2023-07-01' existing = {
   name: names.registry
 }
@@ -64,30 +57,8 @@ resource idJobs 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' ex
 resource idAdmin 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' existing = {
   name: names.identityAdmin
 }
-
-resource appEnv 'Microsoft.App/managedEnvironments@2025-01-01' = {
+resource appEnv 'Microsoft.App/managedEnvironments@2025-01-01' existing = {
   name: names.containerEnv
-  location: location
-  tags: tags
-  properties: {
-    appLogsConfiguration: {
-      destination: 'log-analytics'
-      logAnalyticsConfiguration: {
-        customerId: logs.properties.customerId
-        sharedKey: logs.listKeys().primarySharedKey
-      }
-    }
-    vnetConfiguration: {
-      infrastructureSubnetId: '${vnet.id}/subnets/snet-aca'
-      internal: false // la web es pública; la base no
-    }
-    workloadProfiles: [
-      {
-        name: 'Consumption'
-        workloadProfileType: 'Consumption'
-      }
-    ]
-  }
 }
 
 // Una sola dirección (la gratuita del entorno) para la web y la API: cookies y /api/auth sin CORS.
@@ -122,8 +93,8 @@ var aiEnv = useAi
     ]
   : [ { name: 'AI_PROVIDER', value: 'off' } ]
 
-// B1ms: 35 conexiones de usuario. Con una copia (dos mientras se reemplaza) entran:
-// 2 x (6+2+3) de la API + 3 de los trabajos + 6 del trabajo de base de datos = 31.
+// B1ms: 35 conexiones de usuario. Los límites por rol están en db/limits.sql; si cambia un pool
+// de acá, revisarlos.
 var apiEnv = concat(demoEnv, aiEnv, [
   { name: 'PORT', value: '3000' }
   // Dos saltos delante de la API: el ingress de Container Apps y nginx.
@@ -159,7 +130,9 @@ var adminSecrets = [for name in adminSecretNames: {
 
 var psqlEnv = [
   { name: 'PGHOST', value: postgres.properties.fullyQualifiedDomainName }
-  { name: 'PGSSLMODE', value: 'require' }
+  // Verifica el certificado y el nombre del servidor contra las autoridades del sistema.
+  { name: 'PGSSLMODE', value: 'verify-full' }
+  { name: 'PGSSLROOTCERT', value: 'system' }
 ]
 var small = {
   cpu: json('0.5')
@@ -221,7 +194,7 @@ resource dbJob 'Microsoft.App/jobs@2025-01-01' = {
           image: image.dbAdmin
           command: [ 'bash', '-ec' ]
           args: [
-            'psql -v ON_ERROR_STOP=1 -v runtime_password="$RUNTIME_PASSWORD" -v auth_password="$AUTH_PASSWORD" -f /sql/db-roles.sql'
+            'psql -v ON_ERROR_STOP=1 -v runtime_password="$RUNTIME_PASSWORD" -v auth_password="$AUTH_PASSWORD" -f /sql/db-roles.sql -f /sql/limits.sql'
           ]
           resources: small
           env: concat(psqlEnv, [
@@ -336,7 +309,7 @@ resource app 'Microsoft.App/containerApps@2025-01-01' = if (publishApp) {
           ]
         }
       ]
-      // Una copia fija. Para apagar: scripts/operar.sh (pausar o apagar).
+      // Una copia fija. Para apagar: scripts/operar.sh pausar.
       scale: {
         minReplicas: 1
         maxReplicas: 1

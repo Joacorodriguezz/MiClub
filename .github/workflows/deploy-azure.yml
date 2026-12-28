@@ -49,6 +49,8 @@ jobs:
             --jq '[.protection_rules[] | select(.type == "required_reviewers")] | length')" \
             || fail "No existe el environment azure-demo (Settings > Environments)."
           [ "$reviewers" -gt 0 ] || fail "El environment azure-demo no exige aprobación: agregá Required reviewers."
+          branches="$(gh api "repos/$REPO/environments/azure-demo" --jq '.deployment_branch_policy != null')"
+          [ "$branches" = "true" ] || fail "El environment azure-demo admite cualquier rama: limitá Deployment branches a development y main."
 
   desplegar:
     name: Publicar
@@ -87,17 +89,18 @@ jobs:
           tenant-id: ${{ env.AZURE_TENANT_ID }}
           subscription-id: ${{ env.AZURE_SUBSCRIPTION_ID }}
 
-      - name: Encender la base y ubicar el registro
+      # La identidad que publica no puede encender ni cambiar la base: se enciende con operar.sh.
+      - name: Comprobar la base y ubicar el registro
         run: |
-          az config set extension.use_dynamic_install=yes_without_prompt
           server="$(az resource list -g "$RG" --resource-type Microsoft.DBforPostgreSQL/flexibleServers --query '[0].name' -o tsv)"
-          registry="$(az acr list -g "$RG" --query '[0].name' -o tsv)"
+          registry="$(az resource list -g "$RG" --resource-type Microsoft.ContainerRegistry/registries --query '[0].name' -o tsv)"
           if [ -z "$server" ] || [ -z "$registry" ]; then
             echo "::error::Falta la base o el registro en $RG: corré infra/azure/scripts/preparar.sh."
             exit 1
           fi
+          az config set extension.use_dynamic_install=yes_without_prompt
           state="$(az postgres flexible-server show -g "$RG" -n "$server" --query state -o tsv)"
-          [ "$state" = "Ready" ] || az postgres flexible-server start -g "$RG" -n "$server" -o none
+          [ "$state" = "Ready" ] || { echo "::error::La base está en estado $state: encendela con 'bash infra/azure/scripts/operar.sh reanudar' y volvé a lanzar."; exit 1; }
           az acr login -n "$registry"
           echo "REGISTRY=$(az acr show -n "$registry" --query loginServer -o tsv)" >> "$GITHUB_ENV"
 
@@ -113,7 +116,7 @@ jobs:
           build miclub-web frontend
           build miclub-db-admin -f infra/azure/db/Dockerfile .
 
-      - name: Preparar el entorno y el trabajo de base de datos
+      - name: Preparar el trabajo de base de datos
         run: |
           az deployment group create -g "$RG" -n miclub-apps-base -f infra/azure/apps.bicep \
             -p imageTag="$TAG" publishApp=false useAi="$USE_AI" seedLargeClub="$SEED_LARGE" -o none
@@ -152,4 +155,4 @@ jobs:
           curl -fsSI "$URL/" | grep -qi "content-security-policy: default-src 'self'" \
             || { echo "::error::La web no trae la CSP esperada."; exit 1; }
           echo "Demo publicada: $URL" >> "$GITHUB_STEP_SUMMARY"
-          echo "Cuando termines: bash infra/azure/scripts/operar.sh pausar (o apagar)" >> "$GITHUB_STEP_SUMMARY"
+          echo "Cuando termines: bash infra/azure/scripts/operar.sh pausar" >> "$GITHUB_STEP_SUMMARY"

@@ -7,40 +7,101 @@ una sola copia, dirección gratuita de Azure, tope de **US$ 60** y encendido sol
 
 ## Guía para el dueño
 
-No hace falta instalar nada: los comandos van en **Azure Cloud Shell** (botón `>_` del portal, elegir *Bash*).
+No hace falta instalar nada: los comandos van en **Azure Cloud Shell**.
+
+### Cloud Shell, la primera vez y cada vez
+
+1. En el [portal](https://portal.azure.com), botón `>_` de la barra de arriba, elegí **Bash**. La primera vez pregunta
+   por almacenamiento: alcanza **No storage account required** (sesión temporal, sin costo), elegí tu suscripción y
+   *Apply*.
+2. Una sesión temporal **pierde los archivos** al cerrarse. En cada sesión nueva, antes de cualquier comando:
+   ```bash
+   [ -d MiClub ] || git clone https://github.com/Joacorodriguezz/MiClub
+   cd MiClub && git pull
+   ```
+   Todos los comandos de esta guía se corren desde esa carpeta.
 
 ### Antes (una sola vez)
 
 1. Activá [Azure for Students](https://azure.microsoft.com/free/students/) con el mail de la facultad y anotá en el
    portal **cuánto crédito** tenés y **cuándo vence**.
-2. En GitHub: *Settings → Environments → New environment* `azure-demo` → **Required reviewers**: agregate. Sin eso
-   el workflow se niega a publicar. En *Deployment branches* dejá `development` y `main`.
-3. Integrá este PR a `development` (el workflow manual solo aparece cuando está en la rama por defecto).
+2. En GitHub: *Settings → Environments → New environment* `azure-demo`:
+   - **Required reviewers**: agregate.
+   - **Deployment branches and tags**: *Selected branches*, `development` y `main`.
 
-### Ensayo corto (un par de horas, unas semanas antes)
+   El workflow se niega a publicar si falta cualquiera de las dos.
+3. Protegé las ramas desde las que se publica (hoy no lo están). *Settings → Rules → Rulesets → New branch ruleset*,
+   *Enforcement* **Active**, *Target branches* `development` y `main`, y marcá:
+   - **Restrict deletions** y **Block force pushes**;
+   - **Require a pull request before merging** (con otra persona disponible, 1 aprobación);
+   - **Require status checks to pass** con los jobs de CI.
+
+   Sin esto, cualquiera con permiso de escritura puede subir a `development` el código que después se publica.
+4. Integrá este PR a `development` (el workflow manual solo aparece cuando está en la rama por defecto).
+5. Comprobá que el repo sigue usando el sujeto OIDC que espera `main.bicep`
+   (`githubSubjectPrefix`); si se renombra o se transfiere el repo, cambia:
+   ```bash
+   gh api repos/Joacorodriguezz/MiClub/actions/oidc/customization/sub --jq .sub_claim_prefix
+   ```
+
+### Ensayo corto (una tarde, unas semanas antes; menos de US$ 1)
 
 1. En Cloud Shell:
    ```bash
-   git clone https://github.com/Joacorodriguezz/MiClub && cd MiClub
    MICLUB_ALERT_EMAIL=<tu mail> bash infra/azure/scripts/preparar.sh
    ```
-   Tarda unos 15 minutos y pide que escribas `SI`. Si la región rechaza PostgreSQL, repetí con
-   `MICLUB_LOCATION=<otra>` y `MICLUB_RG=<otro nombre>`.
+   Tarda unos 15 minutos y pide que escribas `SI`. Se puede repetir si algo se cortó. Si la región rechaza
+   PostgreSQL, repetí con `MICLUB_LOCATION=<otra>` y `MICLUB_RG=<otro nombre>`.
 2. Copiá las variables que imprime al final en el environment `azure-demo`.
 3. En GitHub: *Actions → Desplegar demo en Azure → Run workflow*, escribí `PUBLICAR` y después aprobá
    (*Review deployments*).
-4. La dirección aparece en el resumen del workflow. Entrá con `dueno.alerces@demo.miclub.test` y la contraseña que
-   se lee con el comando que imprimió `preparar.sh`. Probá: ingresar, ver deudores, importar un Excel, pagar desde
-   la cuenta del socio.
-5. Al terminar: `bash infra/azure/scripts/operar.sh borrar` (deja el gasto en cero).
+4. La dirección aparece en el resumen del workflow. Entrá con `dueno.alerces@demo.miclub.test`. Probá: la franja
+   «DEMO», ingresar, ver deudores, importar un Excel, pagar desde la cuenta del socio.
+5. Comprobá que **dos redes no compartan el límite de intentos** (`TRUST_PROXY`): en la PC, en «Olvidé mi
+   contraseña», pedí 6 veces seguidas en un minuto con mails inventados hasta que dé error. Enseguida, desde el
+   teléfono **con datos móviles** (no el mismo wifi), pedilo una vez: tiene que funcionar. Si también da error, no
+   publiques y avisá: la API está viendo a todos con la misma IP.
+6. En *Cost Management → Cost analysis*, agrupá por **Meter**: no tiene que aparecer **Environment Management**
+   (ver [Costo](#costo)).
+7. Ese mismo día: `bash infra/azure/scripts/operar.sh borrar` (deja el gasto en cero). Mirá el gasto de nuevo al
+   otro día: Azure lo informa con horas de atraso.
 
 ### La semana de la muestra
 
-1. **Ocho días antes**: repetí el ensayo sin el paso 5. Poné `MICLUB_USAR_IA=true MICLUB_DEEPSEEK_API_KEY=...` si
-   querés mostrar la IA.
-2. Dejalo **encendido** toda la semana. No uses `apagar`: cambiaría la dirección que ya repartiste.
+1. **Ocho días antes**: repetí los pasos 1 a 6. Si `borraste` después del ensayo, **reemplazá `AZURE_CLIENT_ID`** (y
+   revisá las otras variables) en el environment: la identidad de publicación es nueva. Para mostrar la IA:
+   `MICLUB_USAR_IA=true` delante de `preparar.sh`; la clave de DeepSeek **se pide por teclado** (no la escribas en el
+   comando).
+2. Dejalo **encendido** toda la semana.
 3. Mirá el gasto en *Cost Management* cada dos o tres días.
 4. **Al otro día de la muestra**: `bash infra/azure/scripts/operar.sh borrar`.
+
+### Cosas que vas a necesitar
+
+Si preparaste con otro grupo, poné `MICLUB_RG=<grupo>` delante de `preparar.sh` y de `operar.sh`, y usalo en vez de
+`rg-miclub-demo` abajo.
+
+**Volver a leer la contraseña de las cuentas de demo** (no la pegues en ningún chat):
+
+```bash
+VAULT=$(az keyvault list -g rg-miclub-demo --query '[0].name' -o tsv)
+az keyvault secret show --vault-name "$VAULT" -n demo-password --query value -o tsv
+```
+
+**Ver por qué falló el trabajo de base de datos** (los logs tardan unos minutos en aparecer):
+
+```bash
+az containerapp job execution list -g rg-miclub-demo -n caj-miclub-demo-db -o table
+WS=$(az monitor log-analytics workspace list -g rg-miclub-demo --query '[0].customerId' -o tsv)
+az monitor log-analytics query -w "$WS" -o table --analytics-query "ContainerAppConsoleLogs_CL | where ContainerGroupName_s startswith 'caj-miclub-demo-db' | order by TimeGenerated desc | take 50 | project TimeGenerated, ContainerName_s, Log_s"
+# Si no hay nada ahí (no bajó la imagen o no resolvió un secreto), mirar los del sistema:
+az monitor log-analytics query -w "$WS" -o table --analytics-query "ContainerAppSystemLogs_CL | where TimeGenerated > ago(2h) | order by TimeGenerated desc | take 50 | project TimeGenerated, Reason_s, Log_s"
+```
+
+Para los de la web y la API: el portal, en `ca-miclub-demo` → *Log stream*.
+
+Si Azure dijera que falta registrar un proveedor (`MissingSubscriptionRegistration`):
+`az provider register --namespace <el que nombre> --wait` y repetí `preparar.sh`.
 
 ## Encender, apagar y borrar
 
@@ -48,66 +109,84 @@ No hace falta instalar nada: los comandos van en **Azure Cloud Shell** (botón `
 
 | Acción | Qué hace | La dirección | Para volver |
 |---|---|---|---|
-| `estado` | Muestra qué hay | | |
+| `estado` | Muestra qué hay y las reglas de red de la base | | |
 | `pausar` | Detiene la app y la base | se conserva | `reanudar` |
-| `apagar` | Además borra el entorno (balanceador e IPs) y los trabajos | **cambia** | correr el workflow |
-| `borrar` | Borra el grupo, purga la bóveda y el presupuesto | se pierde | `preparar.sh` y workflow |
+| `borrar` | Muestra qué se va, pide escribir el nombre del grupo y borra grupo, rol, bóveda y presupuesto | se pierde | `preparar.sh`, cambiar `AZURE_CLIENT_ID` y workflow |
 
-La base detenida **se vuelve a encender sola a los 7 días**
+`borrar` solo toca un grupo con la etiqueta `proyecto=miclub`. Si el grupo ya no existe (lo borraste desde el
+portal), purga las bóvedas `kv-miclub-*` que quedaron borradas.
+
+Para publicar una versión nueva la base tiene que estar encendida (`reanudar`): la identidad de GitHub no puede
+encenderla. La base detenida **se vuelve a encender sola a los 7 días**
 ([doc](https://learn.microsoft.com/azure/postgresql/configure-maintain/how-to-stop-server)).
 
 ## Costo
 
 > **Una alerta de presupuesto NO corta el gasto.** Azure solo manda un mail, con horas de atraso
 > ([doc](https://learn.microsoft.com/azure/cost-management-billing/costs/tutorial-acm-create-budgets)). Si llega una,
-> hay que correr a mano `operar.sh apagar` o `operar.sh borrar`.
+> hay que correr a mano `operar.sh pausar` o `operar.sh borrar`.
 
 `preparar.sh` crea un presupuesto de US$ 60 sobre toda la suscripción, con avisos al 25, 50, 75 y 100 % gastado y
-otro cuando el pronóstico supera el 100 %. Va sobre la suscripción porque el balanceador y las IP quedan en un grupo
-aparte (`ME_...`) que un presupuesto del grupo no vería.
+otro cuando el pronóstico supera el 100 %.
 
 Precios de lista en dólares, región `eastus2`, sin impuestos, **consultados el 2026-12-28** en la
-[Azure Retail Prices API](https://prices.azure.com/api/retail/prices) (oficial). Un mes son 730 horas.
+[Azure Retail Prices API](https://prices.azure.com/api/retail/prices) (oficial). Son estimaciones: nunca se desplegó.
 
-| Recurso | Precio de lista | Encendido (mes) | Pausado (mes) | Apagado (mes) |
-|---|---|---:|---:|---:|
-| Balanceador estándar (lo crea el entorno en VNet propia) | 0,025/h | 18,25 | 18,25 | 0 |
-| Dos IP públicas estándar (ídem) | 0,005/h cada una | 7,30 | 7,30 | 0 |
-| PostgreSQL B1ms, cómputo | 0,017/h | 12,41 | 0 | 0 |
-| PostgreSQL, 32 GB de disco | 0,115/GB/mes | 3,68 | 3,68 | 3,68 |
-| Container Registry Basic | 0,1666/día | 5,00 | 5,00 | 5,00 |
-| Zona DNS privada | 0,50/mes | 0,50 | 0,50 | 0,50 |
-| Container Apps, 0,5 vCPU y 1 GiB siempre encendidos | vCPU 0,000024/s activa y 0,000003/s ociosa; GiB 0,000003/s | 10 a 34 | 0 | 0 |
-| Trabajos, Log Analytics (tope 0,1 GB/día), Key Vault, tráfico | dentro de lo gratuito o centavos | ~0 | ~0 | ~0 |
-| **Total por mes** | | **57 a 81** | **35** | **9** |
-| **Total por día** | | **1,55 a 2,85** | **1,15** | **0,30** |
+| Recurso | Precio de lista | Encendido (mes) | Pausado (mes) |
+|---|---|---:|---:|
+| PostgreSQL B1ms, cómputo | 0,017/h | 12,41 | 0 |
+| PostgreSQL, 32 GB de disco | 0,115/GB/mes | 3,68 | 3,68 |
+| Container Registry Basic | 0,1666/día | 5,00 | 5,00 |
+| Container Apps, 0,5 vCPU y 1 GiB siempre encendidos | vCPU 0,000024/s activa y 0,000003/s ociosa; GiB 0,000003/s | 10 a 34 | 0 |
+| Trabajos, Log Analytics (tope 0,1 GB/día), Key Vault, tráfico | dentro de lo gratuito o centavos | ~0 | ~0 |
+| **Total por mes** | | **31 a 55** | **9** |
 
-Las primeras 100 horas por mes de Container Apps caen en el cupo gratuito (180.000 vCPU-s y 360.000 GiB-s,
-[doc](https://learn.microsoft.com/azure/container-apps/billing)). El cargo de balanceador e IP está documentado en
-[redes propias](https://learn.microsoft.com/azure/container-apps/custom-virtual-networks#managed-resources). El
-medidor "Environment Management" (0,10/h) es de Dedicated, private endpoints y mantenimiento planificado, que acá no
-se usan.
+El rango de Container Apps va de ociosa a activa todo el tiempo. El cupo gratuito mensual (180.000 vCPU-s y 360.000
+GiB-s, [doc](https://learn.microsoft.com/azure/container-apps/billing)) cubre los primeros 4 días de cada mes.
 
-**Plan hasta la muestra:** ensayo de 2 días y borrar (~US$ 3) más 8 días encendido (~US$ 13 a 18) = **US$ 16 a 21**.
-Lo que rompe el tope es olvidarlo: encendido un mes entero son US$ 57 a 81, y pausado, US$ 35.
+| Escenario | Estimado |
+|---|---:|
+| **10 días** encendido | **US$ 9 a 15** |
+| **60 días** seguidos encendido | **US$ 62 a 109: supera los US$ 60** |
+| **Pausado**, por mes (por día, 0,29) | **US$ 9** |
+| Borrado | US$ 0 |
+
+**Plan hasta la muestra:** ensayo de una tarde y borrar (menos de US$ 1) más 8 días encendido (US$ 7 a 11) =
+**US$ 8 a 12**. Lo que rompe el tope es dejarlo encendido dos meses. Si en vez de borrar lo dejás pausado desde el
+ensayo, suma US$ 9 por mes (y hay que volver a pausar la base cada 7 días).
+
+**Medidor «Environment Management» (0,10/h, unos US$ 73/mes).** Según la
+[documentación de cobro](https://learn.microsoft.com/azure/container-apps/billing) es de planes Dedicated, private
+endpoints y mantenimiento planificado, que acá no se usan. Como con él no alcanza el tope, **miralo en el ensayo**; si
+aparece, `borrar` y avisar.
 
 ## Cómo está armado
 
 ```
-Internet ── HTTPS ── ingress de Container Apps
+Internet ── HTTPS ── ingress de Container Apps (entorno sin red propia)
                         └─ una réplica:  nginx (web, :80)  ──/api──  API (:3000, sin acceso desde afuera)
 Trabajos: caj-*-db (manual: admin → migraciones → roles → demo) · caj-*-jobs (cada 15 min)
-VNet ── PostgreSQL 16 Flexible Server B1ms, sin dirección pública
+PostgreSQL 16 Flexible Server B1ms: dirección pública, TLS obligatorio, firewall «servicios de Azure»
 Key Vault · Container Registry · Log Analytics
 ```
 
 | Archivo | Qué es | Quién lo corre |
 |---|---|---|
-| `main.bicep` + `modules/` | Red, registro, bóveda, identidades, permisos y base | El dueño (`preparar.sh`) |
+| `main.bicep` + `modules/` | Logs, registro, bóveda, entorno, identidades, permisos y base | El dueño (`preparar.sh`) |
 | `budget.bicep` | Presupuesto y alertas | El dueño (`preparar.sh`) |
-| `apps.bicep` | Entorno, web + API y trabajos | GitHub Actions, con aprobación |
-| `db/` | Imagen con `psql`, `admin.sql` y `backend/scripts/db-roles.sql` | El trabajo de base de datos |
+| `apps.bicep` | Web + API y trabajos | GitHub Actions, con aprobación |
+| `db/` | Imagen con `psql`, `admin.sql`, `db-roles.sql` y `limits.sql` | El trabajo de base de datos |
 | `scripts/ensayo-local.sh` | La misma secuencia en Docker | Cualquiera, y `infra-ci.yml` |
+
+### Red de la base: el riesgo
+
+La base tiene dirección pública con **una sola regla de firewall, «servicios de Azure» (`0.0.0.0`)**: ninguna otra IP
+de Internet puede conectarse, pero **esa regla admite conexiones desde cualquier recurso de Azure, también de
+suscripciones de otros clientes**. Lo que los frena es la contraseña (larga y generada), con TLS obligatorio y
+certificado verificado por todos los clientes, y un límite de conexiones por rol.
+
+**Vale solo para la demo con datos inventados. Con clubes reales, la base va en red privada** (lo que implica un
+balanceador y dos IP públicas, unos US$ 26 por mes). No agregues reglas desde el portal; `operar.sh estado` las lista.
 
 ### Identidades: quién lee qué
 
@@ -122,15 +201,25 @@ El permiso es **por secreto**, no por bóveda, y el código de los contenedores 
 | `better-auth-secret` | ✔ | | ✔ |
 | `deepseek-api-key` (solo con IA) | ✔ | ✔ | |
 
-La identidad de publicación (`*-deploy`, OIDC desde el environment `azure-demo`) es *Contributor* del grupo: no
-puede dar permisos ni leer la bóveda, pero **sí puede publicar código que corra con las identidades de arriba**. Esa
-es la razón de la aprobación humana. La persona dueña tiene *Key Vault Secrets Officer* para cargar los secretos.
-
-Verificar después de `preparar.sh` (no debe aparecer ninguna identidad `id-miclub-*` con alcance igual a la bóveda):
+La persona dueña tiene *Key Vault Secrets Officer* para cargar los secretos. Verificar después de `preparar.sh` (no
+debe aparecer ninguna identidad `id-miclub-*` con alcance igual a la bóveda):
 
 ```bash
 az role assignment list --all --query "[?contains(scope,'Microsoft.KeyVault')].{quien:principalName,rol:roleDefinitionName,alcance:scope}" -o table
 ```
+
+### Qué puede hacer GitHub Actions
+
+La identidad de publicación (`*-deploy`, OIDC solo desde el environment `azure-demo`) tiene un **rol a medida**
+(`MiClub publicador …`, en `main.bicep`) y *Managed Identity Operator* sobre las tres identidades de ejecución.
+
+- **Puede:** subir imágenes, desplegar la app y los trabajos, iniciarlos y leer el estado.
+- **No puede:** dar permisos, escribir credenciales federadas, identidades, PostgreSQL ni Key Vault, leer la bóveda,
+  pedir los secretos de la app o los trabajos (`listSecrets`) ni abrir una consola en un contenedor.
+- **Lo que no se puede evitar:** quien publica decide **qué código corre** con esas identidades, incluida
+  `id-admin`: las migraciones corren con la clave del dueño de las tablas y actualizar ese trabajo exige poder
+  asignarle la identidad. Con el mismo permiso podría crear otro trabajo que la use. Lo que protege es la aprobación
+  de una persona (revisar qué commit se publica) y las ramas protegidas.
 
 ### Roles de la base
 
@@ -138,9 +227,9 @@ az role assignment list --all --query "[?contains(scope,'Microsoft.KeyVault')].{
 `BYPASSRLS`) es dueño de las tablas y corre las migraciones y `db-roles.sql`, que crea `miclub_runtime` (miembro de
 `miclub_app` y `miclub_member`) y `miclub_auth`. La API solo recibe los dos últimos.
 
-Conexiones: B1ms admite 35 de usuario
-([doc](https://learn.microsoft.com/azure/postgresql/configure-maintain/concepts-limits)). La API usa 6 + 2 + 3; con
-dos réplicas durante un reemplazo (22), los trabajos (3) y el trabajo de base de datos (6) son 31.
+B1ms admite 35 conexiones de usuario
+([doc](https://learn.microsoft.com/azure/postgresql/configure-maintain/concepts-limits)). Límites por rol
+(`db/admin.sql` y `db/limits.sql`): `miclub_runtime` 22, `miclub_auth` 9, `miclub_owner` 3.
 
 ### Una sola dirección
 
@@ -149,6 +238,9 @@ nginx y la API van en la misma réplica y la web llama a `/api`. Sirve la direcc
 [`frontend/nginx.conf`](../../frontend/nginx.conf) (no hay una segunda copia que mantener) y no suma ningún recurso.
 Static Web Apps necesitaría el plan Standard, pago, para enlazar la API
 ([planes](https://learn.microsoft.com/azure/static-web-apps/plans)). `TRUST_PROXY=2` (ingress y nginx).
+
+La franja «DEMO: datos inventados, no se cobra nada» aparece en todas las pantallas solo si el servidor dice que está
+en modo demo (`demo` en `/api/health`).
 
 ### Copias
 
@@ -164,11 +256,14 @@ rotar: marcarlas como falso positivo en el panel (siguen en el historial).
 
 ## Qué se validó y qué no
 
-**Validado:** `bicep lint` y `build` (0.50.24) sin advertencias; `shellcheck`; y `ensayo-local.sh`: contra
-PostgreSQL 16 con un admin no superusuario y 35 conexiones, admin → migraciones → roles → demo dos veces, API +
-nginx en la misma red, encabezados y CSP, ingreso con cookie `HttpOnly` y `Secure`, y `dist/jobs.js`.
+**Validado en local:** `bicep lint` y `build` (0.50.24) sin advertencias; `shellcheck` y `actionlint`; y
+`ensayo-local.sh`: contra PostgreSQL 16 con un admin no superusuario, 35 conexiones y TLS obligatorio con una
+autoridad propia, admin → migraciones → roles → demo dos veces; Prisma, `psql` y node-postgres rechazan un
+certificado que no pueden verificar; límites por rol; API + nginx, encabezados y CSP, modo demo, ingreso con cookie
+`HttpOnly` y `Secure`, límite por IP separado entre dos visitantes, y `dist/jobs.js`. `preparar.sh` dos veces y los
+caminos de `operar.sh borrar` se recorrieron con un `az` de mentira.
 
 **Sin verificar hasta publicar:** regiones y cuotas de la suscripción de estudiante; que esa oferta admita
-presupuestos; permisos por secreto e `identitySettings` en Azure; la red privada y la zona DNS; TLS contra Azure; el
-`public` de un Azure real; la cadena `X-Forwarded-For` (si `TRUST_PROXY` estuviera mal, el límite de intentos
-contaría mal la IP); el ingreso OIDC; `stop`/`start` de la app; y los tiempos.
+presupuestos y roles a medida; **que el rol a medida alcance** para publicar (si falta una acción, el error la
+nombra); permisos por secreto e `identitySettings`; la regla de firewall y el certificado real de Azure; la cadena
+`X-Forwarded-For` del ingress real; el ingreso OIDC; `stop`/`start` de la app; los medidores de costo y los tiempos.

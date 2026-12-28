@@ -19,7 +19,7 @@ La propuesta del checkpoint 01 (Vercel + Render + Supabase) queda como registro 
 | [`docker-compose.yml`](../docker-compose.yml) | Entorno local completo: Postgres 16 (UTC, volumen), migraciones, roles, seed de demostración, API y frontend. Solo desarrollo |
 | [`backend/Dockerfile`](../backend/Dockerfile) | Imagen de la API y de los trabajos (`node dist/jobs.js`). Corre en cualquier plataforma de contenedores; el destino es Azure Container Apps |
 | [`.github/workflows/backend-ci.yml`](../.github/workflows/backend-ci.yml) | Lint, typecheck, build, tests, migraciones en base efímera, drift, aislamiento y build de la imagen. **No migra ni despliega ningún ambiente** |
-| [`azure/`](azure/README.md) | Bicep, scripts para encender/apagar/borrar y guía de la demo |
+| [`azure/`](azure/README.md) | Bicep, scripts para pausar/reanudar/borrar y guía de la demo |
 | [`.github/workflows/infra-ci.yml`](../.github/workflows/infra-ci.yml) | Lint y build del Bicep, shellcheck y ensayo local del despliegue. No inicia sesión en Azure |
 | [`.github/workflows/deploy-azure.yml`](../.github/workflows/deploy-azure.yml) | Publicación **manual** con aprobación y OIDC |
 | [`.github/workflows/frontend-ci.yml`](../.github/workflows/frontend-ci.yml) | Lint, tests y build del frontend. No publica |

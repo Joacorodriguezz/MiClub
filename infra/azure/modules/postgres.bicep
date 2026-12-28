@@ -1,12 +1,14 @@
-// PostgreSQL Flexible Server con acceso PRIVADO (integración con la red virtual).
+// PostgreSQL Flexible Server para la DEMO: acceso público con la regla «servicios de Azure».
 //
-// Por qué esta opción de red (README, "Decisiones"):
-//   - Sin endpoint público: el servidor solo responde dentro de la VNet, donde viven la
-//     API y los jobs de Container Apps. Nadie en Internet puede ni intentar conectarse.
-//   - La alternativa "acceso público + regla 0.0.0.0" deja entrar a cualquier recurso
-//     de cualquier cliente de Azure. Descartada.
-//   - Private Endpoint tiene un costo por hora y por dato; la integración con la VNet
-//     no agrega costo de red (solo la zona DNS privada, sin verificar el monto).
+// Qué protege: TLS obligatorio (y los clientes verifican el certificado), claves largas generadas,
+// límite de conexiones por rol y ninguna otra regla de firewall (nada de Internet fuera de Azure).
+//
+// RIESGO aceptado (ADR 0001 y README): la regla 0.0.0.0 deja ABRIR conexiones desde cualquier
+// recurso de Azure, también de suscripciones de otros clientes; lo que los frena es la clave.
+// Vale SOLO para la demo con datos inventados. Con clubes reales, red privada.
+//
+// Por qué no privada ahora: exige un entorno de Container Apps en red propia, que cobra un
+// balanceador y dos IP públicas mientras existe.
 
 param location string
 param tags object
@@ -17,15 +19,6 @@ param adminLogin string
 
 @secure()
 param adminPassword string
-
-@description('Id de la subred delegada a Microsoft.DBforPostgreSQL/flexibleServers.')
-param delegatedSubnetId string
-
-@description('Id de la VNet que resuelve la zona DNS privada.')
-param vnetId string
-
-@description('Zona DNS privada. Debe terminar en .postgres.database.azure.com.')
-param privateDnsZoneName string
 
 @description('SKU de cómputo. Standard_B1ms es el Burstable más chico.')
 param skuName string = 'Standard_B1ms'
@@ -43,25 +36,6 @@ param postgresVersion string = '16'
 @maxValue(35)
 @description('Retención de backups automáticos, en días. Pérdida máxima aceptada en la demo: un día.')
 param backupRetentionDays int = 7
-
-resource zone 'Microsoft.Network/privateDnsZones@2020-06-01' = {
-  name: privateDnsZoneName
-  location: 'global'
-  tags: tags
-}
-
-resource zoneLink 'Microsoft.Network/privateDnsZones/virtualNetworkLinks@2020-06-01' = {
-  parent: zone
-  name: 'link-vnet'
-  location: 'global'
-  tags: tags
-  properties: {
-    registrationEnabled: false
-    virtualNetwork: {
-      id: vnetId
-    }
-  }
-}
 
 resource server 'Microsoft.DBforPostgreSQL/flexibleServers@2024-08-01' = {
   name: serverName
@@ -91,14 +65,9 @@ resource server 'Microsoft.DBforPostgreSQL/flexibleServers@2024-08-01' = {
       mode: 'Disabled'
     }
     network: {
-      delegatedSubnetResourceId: delegatedSubnetId
-      privateDnsZoneArmResourceId: zone.id
-      publicNetworkAccess: 'Disabled'
+      publicNetworkAccess: 'Enabled'
     }
   }
-  dependsOn: [
-    zoneLink
-  ]
 }
 
 // TLS: Flexible Server exige conexión cifrada por defecto (require_secure_transport = on).
@@ -110,6 +79,18 @@ resource requireTls 'Microsoft.DBforPostgreSQL/flexibleServers/configurations@20
     value: 'on'
     source: 'user-override'
   }
+}
+
+// Única regla. 0.0.0.0-0.0.0.0 es la forma que tiene Azure de decir «servicios de Azure».
+// Después de la configuración: el servidor rechaza dos cambios a la vez.
+resource azureServices 'Microsoft.DBforPostgreSQL/flexibleServers/firewallRules@2024-08-01' = {
+  parent: server
+  name: 'AllowAllAzureServicesAndResourcesWithinAzureIps'
+  properties: {
+    startIpAddress: '0.0.0.0'
+    endIpAddress: '0.0.0.0'
+  }
+  dependsOn: [ requireTls ]
 }
 
 // La base `miclub` no se declara acá: la crea db/admin.sql con `miclub_owner` como dueño.

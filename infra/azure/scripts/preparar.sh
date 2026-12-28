@@ -5,7 +5,7 @@
 #   MICLUB_ALERT_EMAIL=<tu mail> bash infra/azure/scripts/preparar.sh
 #
 # Opcionales: MICLUB_RG (rg-miclub-demo), MICLUB_LOCATION (eastus2),
-#             MICLUB_USAR_IA=true con MICLUB_DEEPSEEK_API_KEY.
+#             MICLUB_USAR_IA=true (la clave de DeepSeek se pide sin mostrarla; nunca como argumento).
 # No imprime ni guarda secretos fuera de Key Vault.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -26,10 +26,16 @@ read -r -p "Esto CREA recursos que cuestan dinero. Escribí SI para seguir: " ok
 
 echo "== Registrando proveedores (la primera vez tarda unos minutos)"
 for p in Microsoft.App Microsoft.ContainerRegistry Microsoft.DBforPostgreSQL Microsoft.KeyVault \
-         Microsoft.ManagedIdentity Microsoft.Network Microsoft.OperationalInsights Microsoft.Consumption; do
+         Microsoft.ManagedIdentity Microsoft.OperationalInsights Microsoft.Consumption; do
   az provider register --namespace "$p" --wait -o none
 done
-az group create -n "$RG" -l "$MICLUB_LOCATION" -o none
+# Etiqueta proyecto=miclub: operar.sh solo borra grupos que la tengan. Un grupo ajeno no se toca.
+if [ "$(az group exists -n "$RG")" = "true" ]; then
+  [ "$(az group show -n "$RG" --query tags.proyecto -o tsv)" = "miclub" ] \
+    || { echo "El grupo $RG ya existe y no tiene la etiqueta proyecto=miclub: usá otro (MICLUB_RG)." >&2; exit 1; }
+else
+  az group create -n "$RG" -l "$MICLUB_LOCATION" --tags proyecto=miclub -o none
+fi
 
 # El presupuesto va primero: que las alertas existan antes que el gasto.
 budget_url="https://management.azure.com/subscriptions/$SUB/providers/Microsoft.Consumption/budgets/budget-miclub-demo?api-version=2023-11-01"
@@ -52,7 +58,7 @@ if [ -n "$server" ] && [ "$(az postgres flexible-server show -g "$RG" -n "$serve
   az postgres flexible-server start -g "$RG" -n "$server" -o none
 fi
 
-echo "== Red, registro, bóveda e identidades"
+echo "== Registro, bóveda, entorno e identidades"
 MICLUB_WITH_DATA=false az deployment group create -g "$RG" -n miclub-base -p main.bicepparam -o none
 output() { az deployment group show -g "$RG" -n "$1" --query "properties.outputs.$2.value" -o tsv; }
 VAULT="$(output miclub-base keyVaultName)"
@@ -82,13 +88,16 @@ put pg-auth-password "$(password)"
 put better-auth-secret "$(openssl rand -base64 48 | tr -d '\n')"
 put app-encryption-key "$(openssl rand -base64 32 | tr -d '\n')"
 put demo-password "$(password 8)"
-# sslmode=require para el CLI de Prisma; la API valida además el certificado.
-put owner-database-url "postgresql://miclub_owner:$(get pg-owner-password)@$PG_HOST:5432/miclub?sslmode=require"
+# Las tres verifican el certificado del servidor (el CLI de Prisma con sslaccept=strict).
+put owner-database-url "postgresql://miclub_owner:$(get pg-owner-password)@$PG_HOST:5432/miclub?sslmode=require&sslaccept=strict"
 put runtime-database-url "postgresql://miclub_runtime:$(get pg-runtime-password)@$PG_HOST:5432/miclub?sslmode=verify-full"
 put auth-database-url "postgresql://miclub_auth:$(get pg-auth-password)@$PG_HOST:5432/miclub?sslmode=verify-full"
 if [ "$MICLUB_USAR_IA" = "true" ] && ! has deepseek-api-key; then
-  : "${MICLUB_DEEPSEEK_API_KEY:?Con MICLUB_USAR_IA=true hace falta MICLUB_DEEPSEEK_API_KEY}"
-  put deepseek-api-key "$MICLUB_DEEPSEEK_API_KEY"
+  # Se pide por teclado: así no queda en el historial ni en la lista de procesos.
+  read -r -s -p "Clave de DeepSeek (no se muestra): " deepseek_key; echo
+  [ -n "$deepseek_key" ] || { echo "Sin clave no se puede encender la IA." >&2; exit 1; }
+  put deepseek-api-key "$deepseek_key"
+  unset deepseek_key
 fi
 
 echo "== PostgreSQL y permisos por secreto (unos 10 minutos)"
@@ -98,7 +107,8 @@ MICLUB_WITH_DATA=true MICLUB_PG_ADMIN_PASSWORD="$(get pg-admin-password)" \
 cat <<FIN
 
 Listo. En GitHub: Settings > Environments > azure-demo
-  1. Required reviewers: agregate (obligatorio: sin esto el workflow se niega a publicar).
+  1. Required reviewers: agregate. Deployment branches: solo development y main.
+     (Las dos cosas son obligatorias: sin ellas el workflow se niega a publicar.)
   2. Environment variables (no son secretos):
        AZURE_CLIENT_ID        = $(output miclub-datos deployClientId)
        AZURE_TENANT_ID        = $(az account show --query tenantId -o tsv)
