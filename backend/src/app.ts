@@ -2,6 +2,7 @@ import cors from 'cors';
 import { rateLimit } from 'express-rate-limit';
 import express, { type Express, type Request, type RequestHandler, type Response } from 'express';
 import { buildCorsOptions } from './config/cors';
+import { isDemoMode } from './config/demoMode';
 import { log } from './infrastructure/logging/logger';
 import { requestLogger } from './infrastructure/logging/requestLog';
 import { captureError } from './infrastructure/observability/sentry';
@@ -116,11 +117,13 @@ export function createApp(options?: {
   );
 
   // `/api/health` y `/api/ready`: el mismo estado por el camino que el navegador usa (proxy `/api`).
+  // `demo` es lo que la web consulta para mostrar la franja de demo, también antes de ingresar.
   app.get(['/health', '/api/health'], (_req: Request, res: Response) => {
     res.status(200).json({
       status: 'ok',
       uptime: process.uptime(),
       timestamp: new Date().toISOString(),
+      demo: isDemoMode(),
     });
   });
 

@@ -48,6 +48,7 @@ model Organization {
   accounts              Account[]
   auditLogs             AuditLog[]
   paymentIntegrations   PaymentIntegration[]
+  paymentRetiredAccounts PaymentRetiredAccount[]
   simulatedPayments     SimulatedPayment[]
   webhookEvents         WebhookEvent[]
   jobs                  Job[]
@@ -284,6 +285,8 @@ model Payment {
   /// Única por club: registrar dos veces el mismo pago falla.
   externalReference String?       @map("external_reference")
   requestId         String?       @map("request_id") @db.Uuid
+  /// Intención de la que salió un cobro en línea. Null en los manuales y en los anteriores.
+  intentId          String?       @map("intent_id") @db.Uuid
   notes             String?
   recordedByUserId  String?       @map("recorded_by_user_id") @db.Uuid
   createdAt         DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
@@ -297,6 +300,7 @@ model Payment {
   advances     PaymentAdvance[]
   review       PaymentReview?
   originalRequest PaymentRequest?
+  intent       PaymentIntent?      @relation(fields: [organizationId, intentId], references: [organizationId, id], onDelete: Restrict, onUpdate: NoAction)
 
   reversal PaymentReversal?
 
@@ -304,6 +308,7 @@ model Payment {
   @@unique([organizationId, requestId])
   @@unique([organizationId, externalReference])
   @@index([organizationId, accountId])
+  @@index([organizationId, intentId])
   @@map("payments")
 }
 
@@ -331,6 +336,8 @@ model PaymentReversal {
   organizationId String   @map("organization_id") @db.Uuid
   /// Null solo si la devolución la informó Mercado Pago.
   userId         String?  @map("user_id") @db.Uuid
+  /// El dueño registró la devolución de un cobro de la app.
+  isRefund       Boolean  @default(false) @map("is_refund")
   reason         String
   createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
 
@@ -554,6 +561,27 @@ model PaymentIntegration {
   @@map("payment_integrations")
 }
 
+/// Cuenta de cobro reemplazada o desconectada con cobros abiertos. Las credenciales se borran
+/// cuando ya no quedan.
+model PaymentRetiredAccount {
+  organizationId  String    @map("organization_id") @db.Uuid
+  provider        String
+  providerUserId  String    @map("provider_user_id")
+  accessTokenEnc  String?   @map("access_token_enc")
+  refreshTokenEnc String?   @map("refresh_token_enc")
+  tokenExpiresAt  DateTime? @map("token_expires_at") @db.Timestamptz(6)
+  keepUntil       DateTime  @map("keep_until") @db.Timestamptz(6)
+  retiredAt       DateTime  @default(now()) @map("retired_at") @db.Timestamptz(6)
+  /// El dueño no quiere más avisos ajenos a MiClub de esta cuenta. Reconectarla la reabre.
+  closedAt        DateTime? @map("closed_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id])
+
+  @@id([organizationId, provider, providerUserId])
+  @@index([provider, providerUserId])
+  @@map("payment_retired_accounts")
+}
+
 /// Lo que "sabe" el proveedor simulado (demo y desarrollo) de cada intento de pago. No es el ledger.
 model SimulatedPayment {
   id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
@@ -606,6 +634,8 @@ model PaymentIntent {
   providerUserId String?             @map("provider_user_id")
   /// Pagos informados como devueltos: no se vuelven a acreditar.
   reversedReferences String[]        @default([]) @map("reversed_references")
+  /// Mientras el proveedor arma el checkout: cuenta como abierto hasta este momento.
+  preparingUntil DateTime?           @map("preparing_until") @db.Timestamptz(6)
   /// Identificador del checkout en el proveedor.
   preferenceId   String?             @map("preference_id")
   checkoutUrl    String?             @map("checkout_url")
@@ -618,6 +648,9 @@ model PaymentIntent {
 
   account Account @relation(fields: [organizationId, accountId], references: [organizationId, id], onDelete: Restrict)
 
+  payments Payment[]
+
+  @@unique([organizationId, id])
   @@index([organizationId, accountId])
   @@map("payment_intents")
 }
@@ -628,12 +661,18 @@ model WebhookEvent {
   organizationId String    @map("organization_id") @db.Uuid
   provider       String    @default("mercado_pago")
   eventKey       String    @map("event_key")
+  /// Cuenta del club en el proveedor a la que pertenece el aviso.
+  providerUserId String?   @map("provider_user_id")
   topic          String
   resourceId     String    @map("resource_id")
   receivedAt     DateTime  @default(now()) @map("received_at") @db.Timestamptz(6)
   processedAt    DateTime? @map("processed_at") @db.Timestamptz(6)
   outcome        String?
 
+  /// Del cobro que no se pudo acreditar, cuando se sabe cuál es.
+  intentId       String?   @map("intent_id") @db.Uuid
+  amountCents    BigInt?   @map("amount_cents")
+  paymentStatus  String?   @map("payment_status")
   organization Organization @relation(fields: [organizationId], references: [id])
 
   @@unique([organizationId, provider, eventKey])

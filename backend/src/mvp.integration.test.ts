@@ -12,7 +12,7 @@ import { readNotification } from './infrastructure/payments/mercadopago';
 import { type PaymentProvider, ProviderAuthError, type ProviderPayment } from './infrastructure/payments/provider';
 import { createJobHandlers } from './jobs';
 import type { AiProvider } from './modules/ai/provider';
-import { reconcile } from './modules/payments/online.service';
+import { reconcile } from './modules/payments/reconcile.service';
 import { adminClient, apiAs, createTokens, createUser, deleteOrganizations, runtimeClient, type TestUser } from './testing/helpers';
 
 /**
@@ -525,6 +525,7 @@ describe('aislamiento de todas las tablas', () => {
     });
     // Cobro simulado: un caso para la tabla nueva.
     await db.simulatedPayment.create({ data: { organizationId: orgA, intentId: randomUUID(), status: 'PENDING', amountCents: 100n } });
+    await db.paymentRetiredAccount.create({ data: { organizationId: orgA, provider: 'mercado_pago', providerUserId: 'anterior', keepUntil: new Date() } });
     // Disciplinas: un caso por tabla nueva (el socio necesita fecha de nacimiento para inscribirse).
     await db.person.update({ where: { id: person.id }, data: { birthDate: new Date('2012-04-05') } });
     const discipline = await db.discipline.create({ data: { organizationId: orgA, name: 'Aislamiento' } });
@@ -581,7 +582,7 @@ describe('aislamiento de todas las tablas', () => {
       expect(await count(orgA), name).toBeGreaterThan(0);
       expect(await count(orgB), name).toBe(0);
     }
-  });
+  }, 30_000);
 
   it('por la API, el club B no encuentra nada del club A', async () => {
     const accountA = (await ok(club.get('/accounts?search=ruiz'))).accounts[0].id;

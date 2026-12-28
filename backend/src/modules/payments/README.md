@@ -22,7 +22,12 @@ Mercado Pago, pero el dominio NO se acopla al SDK: la integración vive en
 
 Un reintento de reversión devuelve el asiento original. La cuenta corriente conserva el pago y su motivo de reversión, descuenta el importe de los totales y vuelve a aplicar cualquier otro crédito disponible por orden FIFO.
 
-## Cobro online (`online.service.ts`, ADR 0003)
+## Cobro online (ADR 0003)
+
+Un archivo por caso de uso: `connection.service.ts` (conectar, elegir, desconectar),
+`access-token.ts` y `credentials.ts` (acceso y renovación), `checkout.service.ts` (iniciar un cobro),
+`sync.service.ts` (avisos y ledger), `reconcile.service.ts` (conciliación), `providers.ts` (registro)
+y `decisions.ts` (reglas puras).
 
 - Cada club conecta su cuenta en un proveedor; uno solo está activo para los cobros nuevos. Los
   tokens se guardan cifrados. Los adaptadores están en `infrastructure/payments/`.
@@ -39,9 +44,15 @@ Un reintento de reversión devuelve el asiento original. La cuenta corriente con
 | `GET /payment-methods` | `finance.view` | Medios disponibles: estado, activo, listo, `openCheckouts`, `reconnectRequired`, `pendingNotices`, última reconciliación |
 | `GET /payment-methods/active` | equipo | `{ paymentMethod: {id, name, ready} \| null }` |
 | `POST /payment-methods/:provider/connect` | dueño | `{ url }` de autorización |
+| `GET /payment-methods/notices` | dueño | Avisos que no se pueden consultar, por cuenta, con familia y monto si se conocen |
+| `POST /payment-methods/notices/dismiss` | dueño | `{provider, providerAccountId, reason, stopNotices?}`; 409 `{matchedNotices}` hasta `?confirm=true`. `stopNotices` cierra la cuenta |
+| `POST /accounts/:accountId/payments/:paymentId/refund` | dueño | `{reason}`: registra la devolución de un cobro de la app |
 | `POST /payment-methods/callback` | dueño | `{ code, state }` |
 | `PUT /payment-methods/active` | dueño | `{ provider }`: volver a uno ya conectado |
+| `DELETE /payment-methods/:provider/retained-accounts/:providerAccountId` | dueño | Quita las credenciales de una cuenta anterior. Con cobros abiertos, 409 `{error, openCheckouts}` hasta `?confirm=true` |
 | `DELETE /payment-methods/:provider` | dueño | Desconecta. Con cobros abiertos, 409 `{error, openCheckouts}` hasta `?confirm=true` |
+| `POST /payment-methods/:provider/connect` | dueño | Con cobros abiertos, 409 `{error, openCheckouts}` hasta `?confirm=true`; igual en `/mercado-pago/connect` |
+| `POST /payment-methods/callback` | dueño | 409 solo si se abrió un cobro desde el `connect`; se repite con `?confirm=true` y el mismo `code` y `state` |
 | `POST /payment-methods/reconcile` | `transfers.reconcile` | Encola la reconciliación |
 | `GET`/`POST /public/simulated-checkouts/:clave` | clave firmada | Solo con el proveedor simulado |
 
@@ -53,3 +64,11 @@ se registra recién cuando una persona confirma.
 ## Reintentos
 
 Para reintentar un pago manual sin referencia externa, el cliente genera un UUID por operación y envía el mismo valor en el header `Idempotency-Key`. Se guarda el pedido original (`payment_requests`): un reintento idéntico devuelve el pago ya registrado (200); cualquier diferencia, también el cargo prioritario o los adelantos, responde 409. En las claves anteriores a ese registro, un reintento que pide `chargeId` o `advance` responde 409 porque no se puede comprobar que sea el mismo. Dos pagos distintos en efectivo requieren claves distintas. La clave y la referencia son únicas dentro del club.
+
+
+## Cambiar de cuenta
+
+`intent-payments.ts` (`getIntentPayments`) devuelve los cobros de una intención y su estado.
+`retired.service.ts` guarda las credenciales de la cuenta reemplazada mientras tenga cobros abiertos.
+`pendingNotices` son los avisos guardados que hoy no se pueden consultar; se procesan al volver a
+conectar la cuenta a la que pertenecen. Detalle en el ADR 0003.

@@ -6,7 +6,8 @@ import { attachAdvances, checkAmountCovers, resolveAdvances } from '../finance/a
 import type { Allocation } from '../finance/allocation';
 import { requireAccount } from '../people/people.service';
 import { allocateOpenBalance, allocateToCharges, lockAccount } from '../finance/ledger.service';
-import { isAppPayment } from './entry';
+import { isAppPayment, providerOf } from './entry';
+import { audit } from '../audit/audit.service';
 import { normalizeRequest, type PaymentRequest, sameRequest } from './request';
 
 export interface NewManualPayment {
@@ -158,11 +159,53 @@ export async function reverseManualPayment(
   });
   if (!payment) throw notFound('Pago inexistente');
   if (isAppPayment(payment.method)) throw conflict('Se requiere un pago manual');
-  if (payment.reversal) return payment.reversal;
+  return payment.reversal ?? reverse(tx, organizationId, accountId, paymentId, userId, reason);
+}
 
+/** El contraasiento: el pago queda, y lo que cubría vuelve a deberse (o se cubre con saldo a favor). */
+async function reverse(
+  tx: TenantTransaction, organizationId: string, accountId: string, paymentId: string, userId: string, reason: string,
+  isRefund = false,
+) {
   const reversal = await tx.paymentReversal.create({
-    data: { organizationId, paymentId, userId, reason },
+    data: { organizationId, paymentId, userId, reason, isRefund },
   });
   await allocateOpenBalance(tx, organizationId, accountId);
+  return reversal;
+}
+
+/**
+ * El dueño registra que devolvió un cobro hecho por la app, cuando el proveedor no puede informarlo.
+ * Si ya estaba revertido (o el aviso llega después) no hace nada más. Cierra sus avisos pendientes.
+ */
+export async function recordAppRefund(
+  tx: TenantTransaction,
+  organizationId: string,
+  accountId: string,
+  paymentId: string,
+  userId: string,
+  reason: string,
+) {
+  await lockAccount(tx, accountId);
+  const payment = await tx.payment.findFirst({
+    where: { organizationId, accountId, id: paymentId },
+    include: { reversal: true },
+  });
+  if (!payment) throw notFound('Pago inexistente');
+  if (!isAppPayment(payment.method)) throw conflict('Es un pago cargado por el club: se anula, no se devuelve');
+  if (payment.reversal) return payment.reversal;
+
+  const reversal = await reverse(tx, organizationId, accountId, paymentId, userId, reason, true);
+  const resourceId = payment.externalReference?.slice(payment.externalReference.indexOf(':') + 1);
+  if (resourceId) {
+    await tx.webhookEvent.updateMany({
+      where: { organizationId, provider: providerOf(payment).provider ?? undefined, resourceId, processedAt: null },
+      data: { processedAt: new Date(), outcome: 'refund-recorded' },
+    });
+  }
+  await audit(tx, organizationId, {
+    userId, entity: 'payment', entityId: paymentId, action: 'refund-recorded',
+    after: { amountCents: payment.amountCents, reason },
+  });
   return reversal;
 }

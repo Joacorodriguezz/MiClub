@@ -1,0 +1,54 @@
+name: Infra CI
+
+# Verifica la infraestructura sin tocar Azure: no inicia sesión ni crea nada.
+on:
+  push:
+    branches: [main, development]
+    paths: &paths
+      - 'infra/**'
+      - 'backend/**'
+      - 'frontend/Dockerfile'
+      - 'frontend/nginx.conf'
+      - '.github/workflows/infra-ci.yml'
+      - '.github/workflows/deploy-azure.yml'
+  pull_request:
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: infra-ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/development' }}
+
+jobs:
+  bicep:
+    name: Bicep y scripts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      # Valores de relleno: solo para compilar los .bicepparam.
+      MICLUB_OWNER_OBJECT_ID: '00000000-0000-0000-0000-000000000000'
+      MICLUB_ALERT_EMAIL: 'alertas@ejemplo.invalid'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Lint y build (cualquier advertencia falla)
+        working-directory: infra/azure
+        run: |
+          az bicep install
+          out="$( { for f in main apps budget; do az bicep lint -f $f.bicep; az bicep build -f $f.bicep --stdout >/dev/null; done
+                    for f in main budget; do az bicep build-params -f $f.bicepparam --stdout >/dev/null; done; } 2>&1 )" \
+            || { echo "$out"; exit 1; }
+          echo "$out"
+          ! grep -Eq '(^|: )(Warning|Error) ' <<<"$out"
+      - name: shellcheck
+        run: shellcheck infra/azure/scripts/*.sh
+
+  ensayo:
+    name: Ensayo local (PostgreSQL 16 sin superusuario)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: bash infra/azure/scripts/ensayo-local.sh

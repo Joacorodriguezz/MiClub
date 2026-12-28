@@ -10,7 +10,8 @@ import type { PaymentProvider, ProviderPayment } from '../../infrastructure/paym
 import { MERCADO_PAGO } from '../../infrastructure/payments/info';
 import { parseDateOnly, todayInArgentina } from '../../shared/utils/dates';
 import { adminClient, apiAs, createTokens, createUser, deleteOrganizations, runtimeClient, type TestUser } from '../../testing/helpers';
-import { applyProviderPayment, paymentLinks, startAccountCheckout } from '../payments/online.service';
+import { paymentLinks, startAccountCheckout } from '../payments/checkout.service';
+import { applyProviderPayment } from '../payments/sync.service';
 import { recordManualPayment, reverseManualPayment } from '../payments/payments.service';
 import { createAccount, createCategory, setPrice, updatePerson } from '../people/people.service';
 import { type AdvanceSlot, listAdvances } from './advances';

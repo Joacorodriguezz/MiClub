@@ -3,7 +3,7 @@ import { type TenantTransaction, withTenant } from '../database/tenant';
 import { log } from '../logging/logger';
 import { captureError } from '../observability/sentry';
 
-const MAX_ATTEMPTS = 5;
+export const MAX_ATTEMPTS = 5;
 const POLL_MS = 5_000;
 const RECONCILE_CHECK_MS = 10 * 60_000;
 
