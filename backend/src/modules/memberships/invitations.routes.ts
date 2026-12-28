@@ -3,7 +3,7 @@ import { z } from 'zod';
 import type { Services } from '../../config/services';
 import { conflict, HttpError, notFound } from '../../shared/errors/http-error';
 import { asyncHandler } from '../../shared/http/async-handler';
-import { serialize, tenantRoute } from '../../shared/http/routes';
+import { serialize, tenantRoute } from '../../http/tenant-route';
 import type { SessionAuth } from '../../shared/types/session-auth';
 import type { TenantTransaction } from '../../infrastructure/database/tenant';
 import { parseWith } from '../../shared/validation/body';

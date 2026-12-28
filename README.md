@@ -51,7 +51,7 @@ Detalle en [docs/09-ia-en-el-producto.md](docs/09-ia-en-el-producto.md).
 | Auth | **Propia**: Better Auth dentro de la API (JWT ES256 de 5 minutos), tablas en el esquema `auth` ([ADR 0002](docs/architecture/adr/0002-autenticacion.md)) |
 | Nube (destino) | **Azure** ([ADR 0001](docs/architecture/adr/0001-nube-demo-y-produccion.md)). No se usan Vercel, Render ni Supabase |
 | Jobs | Cola en Postgres + worker en el proceso de la API, y reconciliación programada (servicio `jobs`) |
-| IA | Claude API con salida estructurada |
+| IA | Claude o DeepSeek, a elección, con salida estructurada. Apagada sin clave |
 | Pagos | Mercado Pago en modo marketplace (OAuth) |
 
 El desarrollo es local y el destino es Azure (ADR 0001). La propuesta del checkpoint 01
@@ -131,6 +131,7 @@ Empezar por [CLAUDE.md](CLAUDE.md): contexto del proyecto y **reglas no negociab
 | [09 · IA en el producto](docs/09-ia-en-el-producto.md) | Diseño de las funciones asistidas por IA |
 | [10 · Entrega académica](docs/10-entrega-academica.md) | Requisitos del TPI, hitos y estándares de ingeniería |
 | [11 · Migración a otra nube](docs/11-migracion-cloud.md) | Análisis previo de pasar a Google Cloud o Azure (histórico) |
+| [12 · Estrategia de testing](docs/12-estrategia-testing.md) | Propuesta de pruebas (partes históricas, marcadas) |
 | [14 · Muestra](docs/14-propuestas-y-muestra.md) | Guion, plan B y preguntas probables |
 | [15 · Roadmap a producción](docs/15-roadmap-a-produccion.md) | Qué falta para salir |
 | [Legal](docs/legal/README.md) | Borradores de privacidad y términos, sin revisión legal |
@@ -153,6 +154,8 @@ Resumidas; completas en [CLAUDE.md](CLAUDE.md). Si algo las contradice, es un bu
 Trabajo Práctico Integrador de *Ingeniería de Software en la Nube* — UTN FRLP,
 Departamento de Ingeniería en Sistemas de Información, ciclo lectivo 2026.
 
+Fechas originales de la cátedra. Las de 2026 ya pasaron: ver el estado en el [doc 10](docs/10-entrega-academica.md).
+
 | Hito | Fecha | Entregable |
 |---|---|---|
 | Clase 1 | 24/08/2026 | [One-Pager](ONE-PAGER.md) ✅ |
@@ -162,8 +165,8 @@ Departamento de Ingeniería en Sistemas de Información, ciclo lectivo 2026.
 
 ## Cómo contribuir
 
-- **Conventional Commits**, con el módulo del dominio como scope:
-  `feat(socios):`, `fix(cobranza):`, `docs(ia):`
+- **Conventional Commits**, con el módulo del código como scope:
+  `feat(memberships):`, `fix(finance):`, `ci(backend):`
 - **Nadie mergea su propio PR.** Revisión cruzada obligatoria
 - **Límite de WIP:** una tarea en curso por persona
 - Si un asistente de IA participó en una decisión de diseño o en código que llega a

@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { withTenant } from '../../infrastructure/database/tenant';
 import { badRequest, HttpError, notFound } from '../../shared/errors/http-error';
 import { asyncHandler } from '../../shared/http/async-handler';
-import { tenantRoute } from '../../shared/http/routes';
+import { tenantRoute } from '../../http/tenant-route';
 import { normalizeText } from '../../shared/utils/text';
 import { parseWith, text } from '../../shared/validation/body';
 import { parseUuid } from '../../shared/validation/ids';

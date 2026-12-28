@@ -22,7 +22,7 @@ API de la libreta; todo corre en local y en CI, **nada está desplegado** y ning
 
 | Sigue | Cuándo |
 |---|---|
-| Pantalla de la libreta (PR #40) y reglas de cobro (mora, alta a mitad de mes) | enero 2027 |
+| Pantalla de la libreta (PR #40). Las reglas de cobro (mora, alta a mitad de mes) ya están en `development` (PR #42) | enero 2027 |
 | Elegir proveedor de IA; Mercado Pago en sandbox | enero 2027 |
 | Congelar funciones | dos semanas antes de la muestra |
 | Publicar en Azure (demo) | una semana antes |

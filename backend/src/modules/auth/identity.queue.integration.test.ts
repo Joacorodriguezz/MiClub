@@ -1,7 +1,7 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { Express } from 'express';
 import request from 'supertest';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../../app';
 import { readAuthEnv } from '../../config/auth';
 import { adminClient, runtimeClient, TEST_AUTH_SECRET, randomSecret } from '../../testing/helpers';
@@ -10,7 +10,12 @@ import { createIdentity, readLimitOverrides, type Identity } from './identity';
 /**
  * El tope por cuenta (demora) bajo carga en paralelo y desde muchas IP, y el tope por IP detrás de un NAT
  * (el wifi de la facultad). Contra Postgres real y con dos "réplicas" de la API.
+ *
+ * Ninguna comprobación depende de la velocidad de la máquina: las ráfagas se acotan con el tiempo medido, la cola
+ * llena se deja llena a mano (`hold`) y la espera por una conexión del pool no corta (ver `beforeAll`).
  */
+// Cada prueba hace decenas de ingresos, con el costo real de verificar contraseñas: 5 s no alcanzan en una máquina cargada.
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 const db = adminClient();
 const runtime = runtimeClient();
 const PASSWORD = randomSecret();
@@ -29,6 +34,16 @@ const LIMITS = {
 
 /** Réplica con una cola larga: los tests de la dueña llenan la cola a mano y tienen segundos para comprobar. */
 const SLOW = { ...LIMITS, signInPerAccount: { ...LIMITS.signInPerAccount, spacingMs: 1000, maxWaitMs: 5000 } };
+/**
+ * Réplicas para las ráfagas. Con un turno cada 2 s, lo que se admite casi no depende de cuánto tarde la ráfaga:
+ * aun si tardara 60 s entrarían unas 34 de 1.000 (con un turno cada 120 ms serían 500).
+ */
+const BURST_SPACING_MS = 2000;
+const BURST_MAX_WAIT_MS = 6000;
+const BURST_TURNS = { spacingMs: BURST_SPACING_MS, maxWaitMs: BURST_MAX_WAIT_MS };
+const BURST = { ...LIMITS, signInPerAccount: { ...LIMITS.signInPerAccount, ...BURST_TURNS }, signInPerIpOverflow: BURST_TURNS };
+/** Máximo de intentos que la cola puede admitir en `elapsed` ms: uno por turno, más los que ya entran en la cola. */
+const admissible = (elapsed: number) => Math.floor(elapsed / BURST_SPACING_MS) + BURST_MAX_WAIT_MS / BURST_SPACING_MS + 1;
 const sha = (value: string) => createHash('sha256').update(value).digest('hex');
 const identities: Identity[] = [];
 const apps: Express[] = [];
@@ -72,6 +87,10 @@ beforeAll(async () => {
   process.env.AUTH_BASE_URL = 'http://127.0.0.1:3100';
   process.env.AUTH_DATABASE_URL ??= 'postgresql://miclub_auth@localhost:55460/miclub_test';
   process.env.BETTER_AUTH_SECRET = TEST_AUTH_SECRET;
+  // Cada réplica tiene 4 conexiones y una ráfaga de 1.000 pedidos hace cola por ellas. Con los 5 s por defecto, en una
+  // máquina lenta algunos vencían («timeout exceeded when trying to connect») y respondían 500. Acá se prueba el tope de
+  // intentos; el vencimiento del pool tiene su prueba en `infrastructure/database/pool.integration.test.ts`.
+  process.env.DB_CONNECTION_TIMEOUT_MS = '120000';
   replica();
   replica();
 });
@@ -86,6 +105,20 @@ afterAll(async () => {
   await runtime.$disconnect();
 });
 
+/** Fija hasta cuándo está ocupada la cola de una cuenta: el próximo turno libre es dentro de `ms`. */
+const hold = (email: string, ms: number) =>
+  identities[0]!.pool.query("UPDATE auth.account_turn SET next_at = clock_timestamp() + make_interval(secs => $2) WHERE key = $1", [
+    `acct:${sha(email.trim().toLowerCase())}`,
+    ms / 1000,
+  ]);
+/** El próximo turno de una cola (`acct:…` o `ip:…`). Sirve para saber si un ingreso pasó o no por ella. */
+const nextTurn = async (key: string): Promise<string | null> => {
+  const { rows } = await identities[0]!.pool.query('SELECT next_at::text AS at FROM auth.account_turn WHERE key = $1', [key]);
+  return rows[0]?.at ?? null;
+};
+/** Más que cualquier prueba: la cola no se libera sola mientras dure. */
+const ATTACK_MS = 3_600_000;
+
 /** Deja la cola de la cuenta llena y su contador por encima del tope, como si la estuvieran atacando desde muchas IP. */
 async function saturate(email: string) {
   const account = sha(email.trim().toLowerCase());
@@ -95,7 +128,10 @@ async function saturate(email: string) {
   );
   for (let i = 0; i < 20; i++) {
     const { rows } = await identities[0]!.pool.query('SELECT auth.take_turn($1, 1000, 5000) AS ms', [`acct:${account}`]);
-    if (rows[0].ms === -1) return;
+    if (rows[0].ms === -1) {
+      await hold(email, ATTACK_MS);
+      return;
+    }
   }
   throw new Error('la cola no se llenó');
 }
@@ -106,8 +142,8 @@ async function overloadAccount(app: Express, email: string) {
 }
 
 describe('tope por cuenta con la cola llena', () => {
-  it('1.000 pedidos en paralelo desde IP distintas respetan el ritmo por cuenta: solo caben los de la cola y el resto recibe 429 enseguida', async () => {
-    const [a, b] = apps as [Express, Express];
+  it('1.000 pedidos en paralelo desde IP distintas respetan el ritmo por cuenta: solo caben los de la cola y el resto recibe 429', async () => {
+    const [a, b] = [replica(BURST), replica(BURST)];
     const email = await newUser('cola');
     await overloadAccount(a, email);
 
@@ -118,15 +154,14 @@ describe('tope por cuenta con la cola llena', () => {
     const elapsed = Date.now() - started;
     const counts = statuses(responses).reduce<Record<number, number>>((acc, s) => ({ ...acc, [s]: (acc[s] ?? 0) + 1 }), {});
 
-    // Entran a lo sumo MAX_WAIT/SPACING turnos (entre las dos réplicas: la cola está en la base) y el resto se rechaza.
+    // En total, nunca más de un intento por turno desde que empezó (más los de la cola), por muchos que lleguen y desde
+    // donde lleguen. La cola está en la base: vale para las dos réplicas juntas.
     expect(counts[401] ?? 0).toBeGreaterThanOrEqual(1);
-    // En total, nunca más de un intento por turno desde que empezó (más los de la cola), por muchos que lleguen y desde donde lleguen.
-    expect(counts[401] ?? 0).toBeLessThanOrEqual(elapsed / SPACING_MS + MAX_WAIT_MS / SPACING_MS + 1);
+    expect(counts[401] ?? 0).toBeLessThanOrEqual(admissible(elapsed));
     expect((counts[401] ?? 0) + (counts[429] ?? 0)).toBe(1000);
-    // Con la cola llena el resto no espera: la mayoría recibe 429 y el ritmo es el del turno, no 66 por segundo.
+    // Con la cola llena el resto se rechaza: la gran mayoría recibe 429.
     expect(counts[429] ?? 0).toBeGreaterThan(850);
-    expect((counts[401] ?? 0) / (elapsed / 1000)).toBeLessThan(1000 / SPACING_MS + 1);
-  }, 60_000);
+  }, 180_000);
 
   it('no revela si la cuenta existe: una cuenta inventada se comporta igual', async () => {
     const [a] = apps as [Express];
@@ -151,22 +186,24 @@ describe('tope por cuenta con la cola llena', () => {
     // Alguien ataca la cuenta desde muchas IP y llena la cola.
     await saturate(email);
 
-    const started = Date.now();
+    const queue = `acct:${sha(email)}`;
+    const busyUntil = await nextTurn(queue);
     const fromHome = await signIn(a, email, home);
     expect(fromHome.status, 'misma IP').toBe(200);
-    expect(Date.now() - started).toBeLessThan(900);
 
     const otherPlace = await signIn(b, email, freshIp(), PASSWORD, device);
     expect(otherPlace.status, 'mismo dispositivo desde otra IP').toBe(200);
+    expect(await nextTurn(queue), 'la dueña no pasa por la cola: no reserva turno').toBe(busyUntil);
 
     const stranger = await signIn(b, email, freshIp());
     expect(stranger.status, 'IP y dispositivo desconocidos con la cola llena').toBe(429);
 
-    // Pasado el ataque, la cola se libera y la dueña entra desde cualquier lado.
+    // Pasado el ataque, la cola se libera sola (le quedan los 5 s que deja la última tanda) y la dueña entra desde cualquier lado.
+    await hold(email, 5000);
     await new Promise((resolve) => setTimeout(resolve, 5100));
     const last = await signIn(a, email, freshIp());
     expect(last.status, JSON.stringify(last.body)).toBe(200);
-  }, 30_000);
+  });
 
   it('un dispositivo ajeno no sirve para otra cuenta', async () => {
     const a = slowApp();
@@ -204,7 +241,7 @@ describe('dispositivo de confianza', () => {
       "SELECT kind, count(*)::int AS n FROM auth.trusted_login WHERE account_key = $1 GROUP BY kind", [sha(email)],
     );
     for (const row of rows) expect(row.n, row.kind).toBeLessThanOrEqual(20);
-  }, 60_000);
+  });
 });
 
 describe('tope por IP detrás de un NAT', () => {
@@ -232,10 +269,12 @@ describe('tope por IP detrás de un NAT', () => {
     for (let i = 0; i < 6; i++) await signIn(a, await newUser(`rociado${i}`), nat, wrong());
 
     const fresh = await newUser('recien-llegada');
-    const started = Date.now();
+    const queue = `ip:${sha(nat)}`;
+    const before = await nextTurn(queue);
     const ok = await signIn(a, fresh, nat);
     expect(ok.status, JSON.stringify(ok.body)).toBe(200);
-    expect(Date.now() - started).toBeGreaterThanOrEqual(SPACING_MS - 20);
+    // «Con demora» = pasó por la cola de la IP y reservó su turno. Cuánto espera depende de cuándo llega.
+    expect(await nextTurn(queue), 'reservó un turno en la cola de la IP').not.toBe(before);
 
     const sprayed = await newUser('con-fallas');
     await signIn(a, sprayed, freshIp(), wrong());
@@ -244,7 +283,7 @@ describe('tope por IP detrás de un NAT', () => {
   });
 
   it('con el tope superado, probar muchas cuentas sin fallas desde la misma IP sigue acotado a la cola', async () => {
-    const [a, b] = apps as [Express, Express];
+    const [a, b] = [replica(BURST), replica(BURST)];
     const nat = freshIp();
     for (let i = 0; i < 6; i++) await signIn(a, await newUser(`base${i}`), nat, wrong());
     const targets = await Promise.all(Array.from({ length: 60 }, (_, i) => newUser(`objetivo${i}`)));
@@ -253,9 +292,9 @@ describe('tope por IP detrás de un NAT', () => {
     const elapsed = Date.now() - started;
     const counts = statuses(responses);
     // Un intento por turno desde que empezó, más los de la cola; el resto, 429.
-    expect(counts.filter((s) => s === 401).length).toBeLessThanOrEqual(elapsed / SPACING_MS + MAX_WAIT_MS / SPACING_MS + 1);
+    expect(counts.filter((s) => s === 401).length).toBeLessThanOrEqual(admissible(elapsed));
     expect(counts.filter((s) => s === 429).length).toBeGreaterThanOrEqual(30);
-  }, 30_000);
+  }, 120_000);
 });
 
 describe('mantenimiento y configuración', () => {

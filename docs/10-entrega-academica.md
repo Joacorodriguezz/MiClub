@@ -48,7 +48,7 @@ marcar = no está hecho, o no se puede verificar desde el repo. **Nada está des
 - [x] RLS con test de aislamiento en CI (`backend/src/infrastructure/database/tenant.integration.test.ts`, `backend/src/mvp.integration.test.ts`, `backend-ci.yml`; PR #7)
 - [x] Pipeline de GitHub Actions en verde (corridas de `development`, PR #39)
 - [ ] Tablero en uso. No se puede verificar desde el repo
-- [x] [AI-DECISIONS.md](../AI-DECISIONS.md) con entradas. Muchas sin revisión humana (ver su encabezado)
+- [x] [AI-DECISIONS.md](../AI-DECISIONS.md) con entradas. Muchas sin revisión humana (ver su índice)
 
 ### Checkpoint 2
 
@@ -79,10 +79,12 @@ que hace que el historial de Git sea legible como evidencia de contribución.
 
 | Módulo | Alcance | Carpetas |
 |---|---|---|
-| **M1 · Plataforma** | Auth, clubes, roles, RLS, CI/CD, observabilidad, despliegue | `clubes/`, `compartido/`, `.github/` |
-| **M2 · Padrón** | Socios, cuentas, categorías, precios, importador **+ IA-1** | `socios/`, `ia/importador/` |
-| **M3 · Cobranza** | Períodos, emisión, ledger, aplicación de pagos, **+ IA-2** | `cuotas/`, `cobranza/`, `ia/conciliacion/` |
-| **M4 · Pagos** | OAuth de MP, checkout, webhooks, reconciliación | `pagos-mp/` |
+| **M1 · Plataforma** | Auth, clubes, roles, RLS, CI/CD, observabilidad, despliegue | `modules/{auth,organizations,memberships,audit}`, `shared/`, `http/`, `infrastructure/`, `.github/` |
+| **M2 · Padrón** | Socios, cuentas, categorías, precios, importador **+ IA-1** | `modules/{people,sports,imports}`, `modules/ai` |
+| **M3 · Cobranza** | Períodos, emisión, ledger, aplicación de pagos, **+ IA-2** | `modules/finance`, `modules/ai` |
+| **M4 · Pagos** | OAuth de MP, checkout, webhooks, reconciliación | `modules/payments`, `infrastructure/payments/` |
+
+Las carpetas son las de `backend/src/`; el frontend está en `frontend/src/`.
 
 **Si son 3 integrantes:** M4 se reparte — OAuth y checkout van a M1, webhooks y
 reconciliación a M3, que es donde vive el ledger.
@@ -90,7 +92,7 @@ reconciliación a M3, que es donde vive el ledger.
 Reglas de convivencia:
 
 - Cada módulo tiene **un dueño**. Puede recibir ayuda, pero responde por él en la defensa.
-- Cambios al esquema compartido (`compartido/`, migraciones) requieren PR con dos revisores.
+- Cambios al esquema compartido (`shared/`, `prisma/`) requieren PR con dos revisores.
 - **Todos deben poder defender la arquitectura completa**, no solo su módulo. Ver la
   sección de preparación al final.
 
@@ -99,10 +101,10 @@ Reglas de convivencia:
 **Conventional Commits, obligatorio.** El scope es el módulo del dominio:
 
 ```
-feat(socios): importar padron desde CSV con mapeo asistido
-fix(cobranza): evitar cargos duplicados al reemitir un periodo
-refactor(pagos-mp): aislar el cliente de MP detras de la interfaz
-test(clubes): agregar test de aislamiento multi-tenant
+feat(imports): importar padron desde CSV con mapeo asistido
+fix(finance): evitar cargos duplicados al reemitir un periodo
+refactor(payments): aislar el cliente de MP detras de la interfaz
+test(organizations): agregar test de aislamiento multi-tenant
 docs(ia): documentar el presupuesto de tokens por club
 chore(ci): agregar typecheck al pipeline
 ```
@@ -111,16 +113,16 @@ Tipos: `feat`, `fix`, `docs`, `refactor`, `test`, `chore`, `ci`.
 
 | ❌ Evitar | ✅ Preferir |
 |---|---|
-| `cambios` | `feat(socios): agregar baja logica de socio` |
-| `arreglos varios` | `fix(cuotas): corregir vencimiento con zona horaria` |
-| `avance TP` | `feat(cobranza): aplicar pago a cargos mas antiguos primero` |
+| `cambios` | `feat(people): agregar baja logica de socio` |
+| `arreglos varios` | `fix(finance): corregir vencimiento con zona horaria` |
+| `avance TP` | `feat(finance): aplicar pago a cargos mas antiguos primero` |
 | Un commit de 40 archivos el 28/09 | Commits chicos, a lo largo de las 5 semanas |
 
 El enunciado dice explícitamente que **no se aceptan "grandes commits" de último
 momento**. Un historial con actividad concentrada en los días previos a cada
 checkpoint es peor que uno con menos volumen pero sostenido.
 
-Ramas: `tipo/modulo-descripcion-corta` → `feat/socios-importador-csv`.
+Ramas: `tipo/modulo-descripcion-corta` → `feat/imports-importador-csv`.
 
 ## Pull Requests
 
@@ -146,7 +148,7 @@ Plantilla sugerida (`.github/pull_request_template.md`):
 
 ## Checklist
 - [ ] Respeta las reglas no negociables del CLAUDE.md
-- [ ] Todo query nuevo filtra por club_id / pasa por RLS
+- [ ] Todo query nuevo filtra por organization_id / pasa por RLS
 - [ ] Montos manejados en enteros
 - [ ] Tests agregados o actualizados
 - [ ] Si hubo IA involucrada en el diseño, entrada en AI-DECISIONS.md

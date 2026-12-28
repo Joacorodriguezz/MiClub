@@ -1,5 +1,5 @@
 import type { Express } from 'express';
-import { type Access, accessOf } from '../../modules/memberships/access';
+import { type Access, accessOf } from '../modules/memberships/access';
 
 export interface DeclaredRoute {
   method: string;

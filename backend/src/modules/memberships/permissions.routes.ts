@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { badRequest, HttpError, notFound } from '../../shared/errors/http-error';
-import { tenantRoute } from '../../shared/http/routes';
+import { tenantRoute } from '../../http/tenant-route';
 import type { SessionAuth } from '../../shared/types/session-auth';
 import { parseWith } from '../../shared/validation/body';
 import { parseUuid } from '../../shared/validation/ids';
