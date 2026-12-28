@@ -34,9 +34,12 @@ src/http  (armado de rutas con permisos)  →  modules  →  shared, infrastruct
 - Las reglas puras nuevas van en `modules/<módulo>/domain/`: reciben los datos (incluida la fecha), usan centavos
   enteros y devuelven una decisión. No importan Prisma, Express, infraestructura, configuración ni `http-error`.
   Las anteriores a la convención están listadas en `backend/eslint.config.mjs` (`PURE_RULE_FILES`).
-- La deuda que ya existe (servicios que importan infraestructura o `http-error`, rutas que consultan con `tx`,
-  módulos que se importan en los dos sentidos) está en `backend/architecture-baseline.json`. `npm test` falla si
-  sube, y también si baja sin actualizar el archivo (`npm run arch:baseline`).
+- La deuda que ya existe está en `backend/architecture-baseline.json`, contada por módulo: archivos que importan
+  infraestructura o `http-error`, consultas con `tx` en las rutas y módulos que se importan en los dos sentidos.
+  `npm test` falla si sube, y también si baja sin actualizar el archivo.
+- Para regenerarla (por ejemplo, después de integrar una rama): `cd backend && npm run arch:baseline`, revisar el
+  diff y commitearlo, explicando en el PR lo que haya subido. Si el archivo tiene conflictos, no hace falta
+  resolverlos a mano: el comando lo reescribe.
 
 **Lo que sigue es el análisis original** (agosto–septiembre de 2026). Los principios (multi-tenancy, dinero,
 fechas) siguen valiendo; el stack, el hosting y los nombres de carpetas, no.

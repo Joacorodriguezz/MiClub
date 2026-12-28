@@ -4,16 +4,18 @@ import ts from 'typescript';
 
 /**
  * Deuda de arquitectura contada sobre el código (no entra en el build). La compara con
- * `architecture-baseline.json` la prueba `src/architecture.test.ts`. Las rutas son siempre relativas
- * a `src/` y con `/`, para que dé lo mismo en Windows y en Linux.
+ * `architecture-baseline.json` la prueba `src/architecture.test.ts`.
+ *
+ * Se cuenta **por módulo**, no por archivo: renombrar o partir archivos no cambia el resultado mientras no haya
+ * más archivos acoplados ni más consultas. Se mira todo archivo del módulo, se llame como se llame.
  */
 export interface ArchitectureDebt {
-  /** `*.service.ts` que importan `infrastructure/`. */
-  servicesImportingInfrastructure: string[];
-  /** `*.service.ts` que importan `shared/errors/http-error`. */
-  servicesImportingHttpError: string[];
-  /** `*.routes.ts` que consultan la base ellas mismas: cuántos `tx.algo` tiene cada una. */
-  routesWithDirectTx: Record<string, number>;
+  /** Archivos (salvo `*.routes.ts`) que importan `infrastructure/`. */
+  filesImportingInfrastructure: Record<string, number>;
+  /** Archivos (salvo `*.routes.ts`) que importan `shared/errors/http-error`. */
+  filesImportingHttpError: Record<string, number>;
+  /** Cuántos `tx.algo` hay en las `*.routes.ts`: las rutas que consultan la base ellas mismas. */
+  directTxInRoutes: Record<string, number>;
   /** Pares de módulos que se importan en los dos sentidos. */
   mutualModuleDependencies: string[];
 }
@@ -48,22 +50,28 @@ function inspect(file: ts.SourceFile): { imports: string[]; txAccesses: number }
   return { imports, txAccesses };
 }
 
+const add = (counts: Record<string, number>, module: string, n = 1) => {
+  if (n > 0) counts[module] = (counts[module] ?? 0) + n;
+};
+
 export function measureDebt(srcDir: string): ArchitectureDebt {
-  const infrastructure: string[] = [];
-  const httpError: string[] = [];
+  const infrastructure: Record<string, number> = {};
+  const httpError: Record<string, number> = {};
   const routes: Record<string, number> = {};
   const edges = new Set<string>();
 
+  // Ordenados: así las claves del archivo salen siempre en el mismo orden.
   for (const file of sources(srcDir).filter((f) => f.startsWith('modules/')).sort()) {
     const parsed = ts.createSourceFile(file, readFileSync(path.join(srcDir, file), 'utf8'), ts.ScriptTarget.Latest, true);
     const { imports, txAccesses } = inspect(parsed);
     const targets = imports.filter((s) => s.startsWith('.')).map((s) => path.posix.join(path.posix.dirname(file), s));
-    if (file.endsWith('.service.ts')) {
-      if (targets.some((t) => t.startsWith('infrastructure/'))) infrastructure.push(file);
-      if (targets.includes('shared/errors/http-error')) httpError.push(file);
-    }
-    if (file.endsWith('.routes.ts') && txAccesses > 0) routes[file] = txAccesses;
     const from = file.split('/')[1]!;
+    if (file.endsWith('.routes.ts')) {
+      add(routes, from, txAccesses);
+    } else {
+      if (targets.some((t) => t.startsWith('infrastructure/'))) add(infrastructure, from);
+      if (targets.includes('shared/errors/http-error')) add(httpError, from);
+    }
     for (const target of targets) {
       const [root, to] = target.split('/');
       if (root === 'modules' && to && to !== from) edges.add(`${from} ${to}`);
@@ -77,9 +85,9 @@ export function measureDebt(srcDir: string): ArchitectureDebt {
     .sort();
 
   return {
-    servicesImportingInfrastructure: infrastructure,
-    servicesImportingHttpError: httpError,
-    routesWithDirectTx: routes,
+    filesImportingInfrastructure: infrastructure,
+    filesImportingHttpError: httpError,
+    directTxInRoutes: routes,
     mutualModuleDependencies: mutual,
   };
 }
@@ -88,16 +96,16 @@ export function measureDebt(srcDir: string): ArchitectureDebt {
 export function compareDebt(baseline: ArchitectureDebt, current: ArchitectureDebt): { worse: string[]; better: string[] } {
   const worse: string[] = [];
   const better: string[] = [];
-  for (const key of ['servicesImportingInfrastructure', 'servicesImportingHttpError', 'mutualModuleDependencies'] as const) {
-    for (const item of current[key]) if (!baseline[key].includes(item)) worse.push(`${key}: ${item}`);
-    for (const item of baseline[key]) if (!current[key].includes(item)) better.push(`${key}: ${item}`);
+  for (const key of ['filesImportingInfrastructure', 'filesImportingHttpError', 'directTxInRoutes'] as const) {
+    for (const module of [...new Set([...Object.keys(baseline[key]), ...Object.keys(current[key])])].sort()) {
+      const before = baseline[key][module] ?? 0;
+      const now = current[key][module] ?? 0;
+      const line = `${key}: ${module} (${before} → ${now})`;
+      if (now > before) worse.push(line);
+      if (now < before) better.push(line);
+    }
   }
-  const files = new Set([...Object.keys(baseline.routesWithDirectTx), ...Object.keys(current.routesWithDirectTx)]);
-  for (const file of [...files].sort()) {
-    const before = baseline.routesWithDirectTx[file] ?? 0;
-    const now = current.routesWithDirectTx[file] ?? 0;
-    if (now > before) worse.push(`routesWithDirectTx: ${file} (${before} → ${now})`);
-    if (now < before) better.push(`routesWithDirectTx: ${file} (${before} → ${now})`);
-  }
+  for (const pair of current.mutualModuleDependencies) if (!baseline.mutualModuleDependencies.includes(pair)) worse.push(`mutualModuleDependencies: ${pair}`);
+  for (const pair of baseline.mutualModuleDependencies) if (!current.mutualModuleDependencies.includes(pair)) better.push(`mutualModuleDependencies: ${pair}`);
   return { worse, better };
 }

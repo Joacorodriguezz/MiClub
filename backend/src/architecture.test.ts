@@ -36,15 +36,27 @@ describe('el conteo detecta deuda nueva', () => {
   });
   afterAll(() => rmSync(src, { recursive: true, force: true }));
 
+  it('renombrar o mover consultas dentro de un módulo no cambia el conteo; un archivo acoplado más, sí', () => {
+    const coupled = "import type { T } from '../../infrastructure/database/tenant';\n";
+    write('modules/c/c.service.ts', coupled);
+    const before = measureDebt(src);
+    rmSync(path.join(src, 'modules/c/c.service.ts'));
+    write('modules/c/checkout.ts', coupled);
+    expect(measureDebt(src)).toEqual(before);
+    write('modules/c/access-token.ts', coupled);
+    expect(compareDebt(before, measureDebt(src)).worse).toEqual(['filesImportingInfrastructure: c (1 → 2)']);
+    rmSync(path.join(src, 'modules/c'), { recursive: true });
+  });
+
   it('falla con cada tipo de deuda y avisa cuando baja', () => {
     write('modules/a/a.service.ts', 'export const a = 1;\r\n');
     write('modules/a/a.routes.ts', 'export const r = (tx: any) => tx.user.findMany();\r\n');
     write('modules/b/b.ts', "import { a } from '../a/a.service';\nexport const b = a;\n");
     const before = measureDebt(src);
     expect(before).toEqual({
-      servicesImportingInfrastructure: [],
-      servicesImportingHttpError: [],
-      routesWithDirectTx: { 'modules/a/a.routes.ts': 1 },
+      filesImportingInfrastructure: {},
+      filesImportingHttpError: {},
+      directTxInRoutes: { a: 1 },
       mutualModuleDependencies: [],
     });
 
@@ -58,10 +70,10 @@ describe('el conteo detecta deuda nueva', () => {
     const after = measureDebt(src);
 
     expect(compareDebt(before, after).worse).toEqual([
-      'servicesImportingInfrastructure: modules/a/a.service.ts',
-      'servicesImportingHttpError: modules/a/a.service.ts',
+      'filesImportingInfrastructure: a (0 → 1)',
+      'filesImportingHttpError: a (0 → 1)',
+      'directTxInRoutes: a (1 → 2)',
       'mutualModuleDependencies: a <-> b',
-      'routesWithDirectTx: modules/a/a.routes.ts (1 → 2)',
     ]);
     expect(compareDebt(after, before)).toEqual({ worse: [], better: expect.arrayContaining(['mutualModuleDependencies: a <-> b']) });
   });
