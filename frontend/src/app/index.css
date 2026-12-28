@@ -50,7 +50,7 @@
 * { box-sizing: border-box; }
 body { margin: 0; font: 400 1rem/1.45 Chivo, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; font-variant-numeric: tabular-nums lining-nums; -webkit-font-smoothing: antialiased; }
 h1, h2, h3 { margin: 0; font-weight: 650; line-height: 1.25; text-wrap: balance; overflow-wrap: anywhere; }
-h1 { font-size: 1.375rem; }
+h1 { font-size: min(1.375rem, 10vw); }
 h2 { font-size: 1.0625rem; }
 h3 { font-size: 1rem; }
 h1:focus { outline: none; }
@@ -72,14 +72,17 @@ dl, dd { margin: 0; }
 
 .money { white-space: nowrap; }
 .money.strong { font-weight: 650; }
-.money.big { font-size: 1.875rem; font-weight: 650; line-height: 1.15; letter-spacing: -0.015em; }
+.money.big { font-size: min(1.875rem, 13vw); font-weight: 650; line-height: 1.15; letter-spacing: -0.015em; }
 
 /* Botones: uno principal por pantalla. El resto, con borde o como link. */
 button, .button {
   display: inline-flex; align-items: center; justify-content: center; gap: var(--e2);
   min-height: var(--toque); padding: 0.4rem 1rem; border: 1px solid var(--fuerte); border-radius: 6px;
-  background: var(--fuerte); color: #fff; font: inherit; font-weight: 600; line-height: 1.2; text-align: center; text-decoration: none; white-space: nowrap; cursor: pointer;
+  background: var(--fuerte); color: #fff; font: inherit; font-weight: 600; line-height: 1.2; text-align: center; text-decoration: none; overflow-wrap: anywhere; cursor: pointer;
 }
+/* Link suelto en un texto: el renglón entero se puede tocar. */
+.tap { display: inline-flex; align-items: center; min-width: 44px; min-height: 44px; }
+
 button:hover:not(:disabled), .button:hover { filter: brightness(0.9); }
 button:disabled { border-color: #5e636b; background: #5e636b; color: #fff; cursor: not-allowed; }
 button.secondary, .button.secondary { border-color: var(--linea-fuerte); background: #fff; color: var(--tinta); }
@@ -117,17 +120,17 @@ label.due { cursor: pointer; }
 .pay-page > .club-line { margin-bottom: var(--e5); }
 .pay-page > h1 { margin-bottom: var(--e2); }
 .pay-foot { position: sticky; bottom: 0; margin: auto calc(-1 * var(--lado)) 0; padding: 12px var(--lado) 14px; border-top: 1px solid var(--linea-fuerte); background: #fff; }
-.pay-foot > p { display: flex; justify-content: space-between; align-items: baseline; max-width: none; margin: 0 0 10px; }
+.pay-foot > p { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; max-width: none; margin: 0 0 10px; }
 .pay-foot small { margin-top: 8px; text-align: center; }
 .pay-total { padding: var(--e3) 0 var(--e5); }
-.pay-total p { display: flex; justify-content: space-between; align-items: baseline; max-width: none; margin: 0; }
+.pay-total p { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; max-width: none; margin: 0; }
 .other-ways { margin: var(--e4) 0; }
 .offline h3 { margin-top: var(--e4); }
-.offline dl div { display: grid; grid-template-columns: 1fr auto; gap: 0 var(--e3); align-items: center; padding: 8px 0; border-bottom: 1px solid var(--linea); }
-.offline dt { grid-column: 1; font-size: 0.875rem; color: var(--gris); }
-.offline dd { grid-column: 1; }
-.offline dl button { grid-column: 2; grid-row: 1 / 3; }
-.offline dd { min-width: 0; font-weight: 500; overflow-wrap: anywhere; }
+.offline dl div { padding: 8px 0; border-bottom: 1px solid var(--linea); }
+.offline dt { font-size: 0.875rem; color: var(--gris); }
+.offline dd { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0 var(--e3); font-weight: 500; }
+.offline dd span { min-width: 0; overflow-wrap: anywhere; }
+.offline dd button { margin-top: -10px; }
 .pay-result { padding: var(--e4) 0 var(--e5); }
 .pay-result .wide { margin-top: var(--e3); }
 /* Recibo: también se ve desde el link de pago, que no carga la hoja de administración. */
@@ -136,11 +139,23 @@ details > summary { min-height: 44px; padding: 0.6rem 0; cursor: pointer; font-w
 .receipt > header p { margin: 0; color: var(--gris); }
 .receipt .paid { margin: var(--e4) 0; }
 .receipt h2 { margin: var(--e5) 0 var(--e2); }
-.receipt dl div { display: flex; justify-content: space-between; gap: var(--e4); padding: 8px 0; border-top: 1px solid var(--linea); }
+.receipt dl div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--e4); padding: 8px 0; border-top: 1px solid var(--linea); }
 .receipt dd { min-width: 0; font-weight: 500; text-align: right; overflow-wrap: anywhere; }
 .receipt > small { margin-top: var(--e5); overflow-wrap: anywhere; }
 .receipt-actions { margin-top: var(--e5); }
 .settled { margin: var(--e5) 0; }
+
+/* Texto agrandado: lo que va lado a lado pasa a ir uno abajo del otro. En una consulta de contenedor `rem` es el tamaño
+   real de la letra, así que esto se activa por texto grande y no por una pantalla chica con letra normal. */
+main { container-type: inline-size; }
+@container (max-width: 15rem) {
+  .due { grid-template-columns: 18px minmax(0, 1fr); }
+  .due.plain { grid-template-columns: minmax(0, 1fr); }
+  .due > .money { grid-column: -2; }
+  .receipt dl div { display: block; }
+  .receipt dd { text-align: left; }
+  button:not(.link), .button { padding-inline: 0.5rem; }
+}
 
 /* Espera */
 .skeleton { display: grid; gap: var(--e3); margin: var(--e5) 0; }

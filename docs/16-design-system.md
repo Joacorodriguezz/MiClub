@@ -82,12 +82,16 @@ abre algo lleva `row-link` y un solo link o botón `open`, que ocupa todo el ren
    aparte. Un mes con la cuota paga y el recargo sin pagar dice cuánto falta de «recargo»: el tilde solo no alcanza.
    Una regla que cambia lo que se cobra muestra un ejemplo en pesos antes de guardar.
 3. Un botón principal por pantalla. Sin tarjetas apiladas, sellos, bloques negros ni íconos que no agreguen información.
-4. Celular primero: 390 y 360 px sin desborde y 44 px para lo que se toca.
+4. Celular primero: 390 y 360 px sin desborde y 44 px para lo que se toca (`tap` en un link suelto dentro de un texto).
+   Con la letra al 200 % no se corta nada: `@container (max-width: 15rem)` pone uno abajo del otro lo que iba lado a lado,
+   y la barra del pie crece (`useBottomNav` guarda su alto en `--pie`).
 5. AA, foco visible, teclado, `<dialog>` con título y `prefers-reduced-motion`. Ningún estado se dice solo con color.
 6. Los filtros van detrás de un botón, y los activos quedan a la vista para quitarlos.
 7. Lo que la persona no puede hacer no aparece. Una pantalla sin permiso dice cuál falta y a quién pedirlo.
 8. Toda pantalla tiene su estado de carga, vacío y error, y el vacío dice qué hacer.
-9. El nombre del medio de cobro viene de la API. «Acreditado» lo dice solo la API, cuando el pago está en la cuenta. En el
+9. El nombre del medio de cobro viene de la API. «Acreditado» lo dice solo la API, cuando el pago está en la cuenta; si se
+   devolvió, se dice, y sin saber cuál es el recibo no se muestra uno. Dos cuentas con el mismo nombre se distinguen por
+   teléfono y final del DNI (`sameName.ts`). Un error nombra el campo como en la pantalla (`labels.ts` en la API). En el
    club, cada pago dice por dónde entró: app, efectivo o transferencia.
 10. Preparar un aviso no es avisar: se anota recién al abrir WhatsApp, y lo manda la persona.
 11. El QR del carnet abre `/c/<código>`, con un código opaco. El equipo del club ve nombre, tipo de socio, disciplina con

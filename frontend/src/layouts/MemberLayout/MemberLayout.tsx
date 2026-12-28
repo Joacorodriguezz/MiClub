@@ -4,6 +4,7 @@ import { useAuth, useRequest } from '../../features/auth/AuthContext';
 import { SignOut } from '../../features/auth/SignOut';
 import { MemberProvider, useMember } from '../../features/auth/MemberContext';
 import { Loading, Notice } from '../../shared/components/ui';
+import { useBottomNav } from '../../shared/hooks/useBottomNav';
 import { useClubColor } from '../../shared/hooks/useClubColor';
 import { useQuery } from '../../shared/hooks/useQuery';
 
@@ -39,11 +40,12 @@ function MemberEmpty() {
 function Shell() {
   const { club } = useMember();
   useClubColor(club.color, club.secondaryColor);
+  const nav = useBottomNav();
   const { pathname } = useLocation();
   useEffect(() => { window.scrollTo(0, 0); }, [pathname]);
   return (
     <div className="app member">
-      <nav className="nav" aria-label="Principal">
+      <nav ref={nav} className="nav" aria-label="Principal">
         <NavLink to="/socio" end aria-current={pathname === '/socio/pagar' ? 'page' : undefined}>Inicio</NavLink>
         <NavLink to="/socio/recibos">Recibos</NavLink>
         <NavLink to="/socio/carnet">Carnet</NavLink>

@@ -115,35 +115,35 @@ function Disciplines({ home: h }: { home: ClubHome }) {
   const outlier = (leagueId: string, category: string | null) => h.outliers.find((o) => o.leagueId === leagueId && o.category === category);
   return (
     <Section title="Por disciplina">
-      <div className="table">
-        <table>
+      <div className="table fit">
+        <table className="stack" aria-label="Por disciplina">
           <thead><tr><th scope="col">Disciplina</th><th scope="col" className="num">Cobrado en {shortMonth(h.month.month)}.</th><th scope="col" className="num">Socios que deben</th><th scope="col" className="num">Deuda vencida</th></tr></thead>
           <tbody>
             {rows.map((r) => (
               <Fragment key={r.name}>
                 <tr className={r.id ? 'row-link' : undefined}>
-                  <th scope="row" className={r.id ? undefined : 'no-detail'}>{r.id ? <button type="button" className="expand" aria-expanded={open === r.id} onClick={() => setOpen(open === r.id ? null : r.id)}><ChevronIcon size={16} />{r.name}</button> : r.name}</th>
-                  <td className="num">{r.percent === null ? <span className="muted">Sin cuota este mes</span> : `${r.percent} %`}</td>
-                  <td className="num">{r.debtors}</td>
-                  <td className="num"><Money cents={r.cents} strong /></td>
+                  <th scope="row" className={r.id ? 'name' : 'name no-detail'}>{r.id ? <button type="button" className="expand" aria-expanded={open === r.id} onClick={() => setOpen(open === r.id ? null : r.id)}><ChevronIcon size={16} />{r.name}</button> : r.name}</th>
+                  <td className="num under">{r.percent === null ? <span className="muted">Sin cuota este mes</span> : <>{r.percent} %<span className="unit"> cobrado en {shortMonth(h.month.month)}.</span></>}</td>
+                  <td className="num side">{r.debtors}<span className="unit"> {r.debtors.startsWith('1 ') || r.debtors === '1' ? 'debe' : 'deben'}</span></td>
+                  <td className="num main"><Money cents={r.cents} strong /></td>
                 </tr>
                 {r.id !== null && open === r.id && (summary.data ? summary.data.categories.filter((c) => c.disciplineId === r.id && c.enrolled > 0).sort((a, b) => b.debtors / b.enrolled - a.debtors / a.enrolled).map((c) => {
                   const high = outlier(c.leagueId, c.category);
                   return (
                     <tr key={`${c.leagueId}${c.category}`} className="detail row-link">
-                      <th scope="row" colSpan={2}>
+                      <th scope="row" colSpan={2} className="name">
                         <Link className="open" to={categoryLink(c.disciplineId, c.leagueId, c.category)}>{c.category ?? 'Sin categoría'}</Link>
                         <small>{c.leagueName}{high && `. Debe más que el resto: ${Math.round(high.overdueRatioBp / 100)} % de lo vencido, contra ${Math.round(high.clubRatioBp / 100)} % en el club`}</small>
                       </th>
-                      <td className="num">{`${c.debtors}\u00a0de\u00a0${c.enrolled}`}</td>
-                      <td className="num"><Money cents={c.overdueCents} /></td>
+                      <td className="num side">{`${c.debtors}\u00a0de\u00a0${c.enrolled}`}<span className="unit"> {c.enrolled === 1 ? 'debe' : 'deben'}</span></td>
+                      <td className="num main"><Money cents={c.overdueCents} /></td>
                     </tr>
                   );
-                }) : <tr className="detail"><td colSpan={4}>{summary.error || 'Cargando…'}</td></tr>)}
+                }) : <tr className="detail"><td colSpan={4} className="full">{summary.error || 'Cargando…'}</td></tr>)}
               </Fragment>
             ))}
           </tbody>
-          <tfoot><tr><th scope="row" colSpan={3} className="no-detail">Total</th><td className="num"><Money cents={rows.reduce((sum, r) => sum + r.cents, 0)} /></td></tr></tfoot>
+          <tfoot><tr><th scope="row" colSpan={3} className="name no-detail">Total<span className="unit"> de deuda vencida</span></th><td className="num main"><Money cents={rows.reduce((sum, r) => sum + r.cents, 0)} /></td></tr></tfoot>
         </table>
       </div>
     </Section>

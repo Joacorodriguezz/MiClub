@@ -54,6 +54,17 @@ export interface BalanceFilter {
   offset?: number;
 }
 
+/** De estas cuentas, las que tienen el mismo nombre que otra del club (sin distinguir mayúsculas ni acentos). */
+export async function accountsSharingName(tx: TenantTransaction, organizationId: string, accountIds: string[]): Promise<Set<string>> {
+  if (accountIds.length === 0) return new Set();
+  const rows = await tx.$queryRaw<{ id: string }[]>`
+    SELECT id FROM (
+      SELECT id, count(*) OVER (PARTITION BY translate(lower(trim(name)), 'áéíóúüñ', 'aeiouun')) AS same
+      FROM accounts WHERE organization_id = ${organizationId}::uuid AND deleted_at IS NULL
+    ) named WHERE same > 1 AND id = ANY(${accountIds}::uuid[])`;
+  return new Set(rows.map((r) => r.id));
+}
+
 /** Saldos de las cuentas del club, con filtros y paginado. */
 export async function listBalances(
   tx: TenantTransaction,

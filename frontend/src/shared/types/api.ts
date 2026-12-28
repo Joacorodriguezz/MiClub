@@ -4,6 +4,7 @@ export interface Club { id: string; name: string; role: Role; color: string | nu
 
 export interface AccountRow {
   id: string; name: string; phone: string | null; debtCents: number; overdueCents: number; creditCents: number;
+  /** Otra cuenta del club se llama igual. */ sharedName: boolean;
   oldestDueDate: string | null; peopleCount: number; peopleNames: string;
   people: { firstName: string; dni: string | null }[];
 }
@@ -113,7 +114,10 @@ export interface Transfer {
   id: string; description: string; amountCents: number; occurredOn: string;
   suggestion: {
     source: 'alias' | 'ai' | 'rules' | 'manual'; accountId: string | null; confidence: 'high' | 'medium' | 'low' | null;
-    reason: string; candidates: { accountId: string; name: string; members: string[]; debtCents: number; exactDebt: boolean }[];
+    reason: string; candidates: {
+      accountId: string; name: string; members: string[]; debtCents: number; exactDebt: boolean;
+      sharedName: boolean; phone: string | null; dniEnding: string | null;
+    }[];
   } | null;
 }
 export interface ImportPlan {

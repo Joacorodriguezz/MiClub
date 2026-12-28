@@ -766,6 +766,55 @@ test.describe('club grande', () => {
     await expect(page.getByRole('region', { name: 'Ficha' }).locator('header.top')).toContainText('prometió pagar el');
   });
 
+  test('con la letra al 200 % no se corta nada: el menú entero, los importes y el botón de pagar', async ({ page, browser }) => {
+    /** Textos y controles que quedan fuera del ancho de la pantalla, salvo dentro de una tabla que se desplaza. */
+    const cut = async (target: Page) => {
+      await target.evaluate(() => { document.documentElement.style.fontSize = '200%'; });
+      await target.waitForTimeout(200);
+      return target.evaluate(() => [...document.querySelectorAll<HTMLElement>('#root :is(a, button, h1, h2, dt, dd, small, .money, td, th)')]
+        .filter((e) => !e.closest('.sr, .skip, .table.scroll'))
+        .filter((e) => { const box = e.getBoundingClientRect(); return box.width > 0 && (box.right > document.documentElement.clientWidth + 1 || box.left < -1); })
+        .map((e) => e.textContent?.trim().slice(0, 40)));
+    };
+    /** Cambia de pantalla sin recargar: cada carga completa gasta del tope de pedidos por minuto del ingreso. */
+    const open = async (target: Page, path: string) => {
+      await target.evaluate((to) => { history.pushState(null, '', to); window.dispatchEvent(new PopStateEvent('popstate')); }, path);
+      await expect(target.getByRole('heading', { level: 1 })).toBeVisible();
+      await expect(target.locator('.skeleton')).toHaveCount(0);
+    };
+    const context = await browser.newContext({ viewport: { width: 360, height: 740 }, locale: 'es-AR' });
+    try {
+      const member = await context.newPage();
+      await login(member, 'familia.gransur@demo.miclub.test');
+      await expect(member).toHaveURL(/\/socio$/);
+      for (const path of ['/socio', '/socio/pagar', '/socio/recibos', '/socio/ayuda']) {
+        await open(member, path);
+        expect(await cut(member), path).toEqual([]);
+        await expectNoHorizontalScroll(member);
+        await expect(member.getByRole('navigation', { name: 'Principal' }).getByRole('link', { name: 'Ayuda' })).toBeInViewport({ ratio: 1 });
+      }
+    } finally {
+      await context.close();
+    }
+    await page.setViewportSize({ width: 360, height: 740 });
+    await login(page, 'dueno.gransur@demo.miclub.test');
+    await expect(page.getByRole('heading', { name: 'Pendientes' })).toBeVisible();
+    for (const path of ['/', '/deudores', '/cuentas', '/cuotas', '/transferencias', '/disciplinas', '/club/cobro', '/club/actividad']) {
+      await open(page, path);
+      expect(await cut(page), path).toEqual([]);
+      await expectNoHorizontalScroll(page);
+      await expect(page.getByRole('navigation', { name: 'Principal' }).getByRole('link', { name: 'Más' })).toBeInViewport({ ratio: 1 });
+    }
+
+    // Tres familias con el mismo nombre: lo que las distingue está en la sugerencia y en el buscador.
+    await open(page, '/transferencias');
+    await page.getByRole('button', { name: /GOMEZ/ }).first().click();
+    const dialog = page.getByRole('dialog', { name: '¿De quién es?' });
+    await expect(dialog.getByRole('radio', { name: /Familia Gómez.*DNI terminado en \d{3}/ }).first()).toBeVisible();
+    await dialog.getByRole('searchbox').fill('gomez');
+    await expect(dialog.locator('.results button').filter({ hasText: /DNI terminado en \d{3}/ }).first()).toBeVisible();
+  });
+
   test('la familia mira lo que debe o pagó cada hijo, sus recibos y el carnet', async ({ page }) => {
     await login(page, BIG_FAMILY);
     await expect(page.getByTestId('people')).toContainText(', ');
@@ -787,7 +836,7 @@ test.describe('club grande', () => {
     await expect(total).not.toHaveText(all!);
 
     await page.getByRole('link', { name: 'Recibos' }).click();
-    await page.getByRole('link', { name: /^Ver/ }).first().click();
+    await page.getByRole('link', { name: /^Recibo del/ }).first().click();
     await expect(page).toHaveURL(/\/socio\/recibos\/.+/);
     await expectNoHorizontalScroll(page);
 

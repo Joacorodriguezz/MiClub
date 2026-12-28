@@ -68,7 +68,7 @@ function Pay({ checkout, back }: { checkout: string; back: string }) {
               </div>
             )}
           {!c.expired && <Notice>{error}</Notice>}
-          {(!c.expired || c.status === 'APPROVED') && <p><a href={c.status === 'APPROVED' ? ending('approved') : ending('null')}>{c.status === 'APPROVED' ? 'Volver al club' : 'Volver sin pagar'}</a></p>}
+          {(!c.expired || c.status === 'APPROVED') && <p><a className="tap" href={c.status === 'APPROVED' ? ending('approved') : ending('null')}>{c.status === 'APPROVED' ? 'Volver al club' : 'Volver sin pagar'}</a></p>}
         </>
       )}
     </Loaded>

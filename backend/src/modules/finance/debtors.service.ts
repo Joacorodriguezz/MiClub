@@ -100,7 +100,7 @@ export function decodeCursor(raw: string): Cursor {
   } catch {
     // cae al error de abajo
   }
-  throw badRequest('cursor inválido');
+  throw badRequest('No se pudo seguir la lista. Volvé a cargarla');
 }
 
 export const encodeCursor = (c: Cursor) => Buffer.from(JSON.stringify(c)).toString('base64url');

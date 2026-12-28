@@ -8,8 +8,8 @@ export function TransferData({ transfer: t }: { transfer: TransferDetails }) {
   return (
     <div className="offline">
       <dl>
-        {t.alias && <div><dt>Alias</dt><dd>{t.alias}</dd><CopyButton value={t.alias} label="el alias" /></div>}
-        {t.cbu && <div><dt>{kind}</dt><dd>{t.cbu}</dd><CopyButton value={t.cbu} label={`el ${kind}`} /></div>}
+        {t.alias && <div><dt>Alias</dt><dd><span>{t.alias}</span><CopyButton value={t.alias} label="el alias" /></dd></div>}
+        {t.cbu && <div><dt>{kind}</dt><dd><span>{t.cbu}</span><CopyButton value={t.cbu} label={`el ${kind}`} /></dd></div>}
         <div><dt>Titular</dt><dd>{t.holder}</dd></div>
       </dl>
       {t.notes && <p>{t.notes}</p>}
