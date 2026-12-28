@@ -160,7 +160,8 @@ describe('matriz de rutas por permiso', { timeout: 30_000 }, () => {
     const failures: string[] = [];
     for (const [key] of entries) {
       const asSocio = await send(as(app, 'socio'), key);
-      if (asSocio.status !== 403 || JSON.stringify(asSocio.body).includes('permission')) failures.push(`socio ${key}: ${asSocio.status}`);
+      // El carnet contesta «no existe» a quien no es del equipo: no confirma que el código sea de alguien.
+      if (asSocio.status !== (key === 'GET /cards/:code' ? 404 : 403) || JSON.stringify(asSocio.body).includes('permission')) failures.push(`socio ${key}: ${asSocio.status}`);
       const anonymous = await send(apiAs(app, { ...people.socio!, token: 'no-es-un-token' }, orgs.a), key);
       if (anonymous.status !== 401) failures.push(`sin sesión ${key}: ${anonymous.status}`);
     }
@@ -182,7 +183,8 @@ describe('quitar un permiso con la sesión abierta', () => {
     expect(denied.body).toMatchObject({ permission: 'payments.record', error: expect.stringContaining('Cargar pagos') });
     // Lo demás sigue.
     expect((await as(app, 'admin').get('/accounts')).status).toBe(200);
-    expect((await as(app, 'admin').get('/access')).body).toMatchObject({ role: 'ADMIN', permissions: ['finance.view', 'members.view'] });
+    expect((await as(app, 'admin').get('/access')).body).toMatchObject({ role: 'ADMIN', permissions: ['finance.view', 'members.view'], pendingTransfers: null });
+    expect((await as(app, 'ownerA').get('/access')).body.pendingTransfers).toBe(0);
   });
 
   it('quien carga un pago lo anula si tiene el permiso de anular; sin él, no', async () => {
@@ -398,6 +400,44 @@ describe('control de las acciones de dinero en la base', () => {
     await expect(charge()).resolves.toBeTruthy();
     await expect(adjust('DISCOUNT')).resolves.toBeTruthy();
     await expect(tenant((tx) => tx.paymentReversal.create({ data: { organizationId: orgs.a, paymentId: paid.id, userId: rows.admin!.userId, reason: 'x' } }))).resolves.toBeTruthy();
+  });
+});
+
+describe('cuentas con el mismo nombre', () => {
+  it('se distinguen por teléfono y final del DNI, solo para quien puede ver el padrón', async () => {
+    const app = newApp();
+    const twin = async (name: string, dni: string | null, phone: string | null) => {
+      const { id } = await db.account.create({ data: { organizationId: orgs.a, name, phone } });
+      await db.person.create({ data: { organizationId: orgs.a, accountId: id, categoryId, firstName: 'Juan', lastName: 'Gómez', dni, joinedOn: new Date('2026-01-01') } });
+      return id;
+    };
+    const first = await twin('Familia Gómez', '27111222', '221 555-0101');
+    const second = await twin('familia gomez', '28333444', null);
+    const candidate = (id: string, name: string) => ({ accountId: id, name, debtCents: 0, exactDebt: false });
+    await db.transfer.create({
+      data: {
+        organizationId: orgs.a, description: 'TRANSF GOMEZ', externalReference: 'homonimas-1', amountCents: 100n, occurredOn: new Date('2026-06-10'),
+        suggestion: { source: 'rules', accountId: null, confidence: null, reason: 'x', candidates: [candidate(first, 'Familia Gómez'), candidate(second, 'familia gomez'), candidate(accountId, 'Familia Permisos')] },
+      },
+    });
+    const seen = async () => {
+      const res = await as(app, 'admin').get('/transfers');
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+      expect(JSON.stringify(res.body)).not.toMatch(/27111222|28333444/);
+      return res.body.transfers[0].suggestion.candidates;
+    };
+    await setPermissions('admin', ['members.view', 'transfers.reconcile']);
+    expect(await seen()).toMatchObject([
+      { members: ['Juan'], sharedName: true, phone: '221 555-0101', dniEnding: '222' },
+      { members: ['Juan'], sharedName: true, phone: null, dniEnding: '444' },
+      { sharedName: false },
+    ]);
+    const { accounts } = (await as(app, 'admin').get('/accounts?search=gomez')).body as { accounts: { sharedName: boolean }[] };
+    expect(accounts.map((a) => a.sharedName)).toEqual([true, true]);
+    expect((await as(app, 'admin').get('/accounts?search=permisos')).body.accounts[0].sharedName).toBe(false);
+
+    await setPermissions('admin', ['transfers.reconcile']);
+    expect(await seen()).toMatchObject([{ sharedName: true, phone: null, dniEnding: null }, { sharedName: true, phone: null, dniEnding: null }, { phone: null, dniEnding: null }]);
   });
 });
 

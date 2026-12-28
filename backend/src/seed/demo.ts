@@ -44,6 +44,8 @@ export function readDemoPassword(env: NodeJS.ProcessEnv = process.env): string {
 const DOMAIN = 'demo.miclub.test';
 const mail = (name: string) => `${name}@${DOMAIN}`;
 
+/** Socio del club grande: solo existe con `SEED_LARGE=1`. */
+const LARGE_FAMILY = { email: mail('familia.gransur'), name: 'Familia de Gran Sur' };
 export const DEMO_USERS = {
   ownerAlerces: { email: mail('dueno.alerces'), name: 'Rosa Quiroga' },
   adminAlerces: { email: mail('tesoreria.alerces'), name: 'Martín Paz' },
@@ -89,7 +91,7 @@ async function ensureAccount(deps: Deps, user: { email: string; name: string }):
   return { authUserId, userId: row!.id };
 }
 
-async function ensureClub(deps: Deps, owner: { authUserId: string; email: string }, club: { name: string; color: string }): Promise<string> {
+async function ensureClub(deps: Deps, owner: { authUserId: string; email: string }, club: { name: string; color: string; secondaryColor?: string }): Promise<string> {
   const mine = await deps.runtime.$queryRaw<{ id: string; name: string }[]>`SELECT id, name FROM app_my_organizations(${owner.authUserId}::uuid)`;
   const existing = mine.find((o) => o.name === club.name);
   if (existing) return existing.id;
@@ -97,7 +99,7 @@ async function ensureClub(deps: Deps, owner: { authUserId: string; email: string
   const [row] = await deps.runtime.$queryRaw<{ id: string }[]>`
     SELECT app_create_organization(${owner.authUserId}::uuid, ${owner.email}, ${club.name}, ${slug}) AS id`;
   const id = row!.id;
-  await withTenant(id, (tx) => tx.organization.update({ where: { id }, data: { color: club.color } }), deps.runtime);
+  await withTenant(id, (tx) => tx.organization.update({ where: { id }, data: { color: club.color, secondaryColor: club.secondaryColor ?? null } }), deps.runtime);
   return id;
 }
 
@@ -236,22 +238,9 @@ async function seedClubContent(
         }
       }, deps.runtime, { timeoutMs: SEED_TX_MS });
     }
-
-    // Cobro simulado: el club queda "conectado" al proveedor falso del entorno local.
-    const crypto = createCrypto(deps.encryptionKey);
-    if (crypto) {
-      await withTenant(organizationId, async (tx) => {
-        if (await tx.paymentIntegration.findFirst({ where: { organizationId } })) return;
-        await tx.paymentIntegration.create({
-          data: {
-            organizationId, provider: SIMULATED.id, providerUserId: `demo-${organizationId}`,
-            accessTokenEnc: crypto.encrypt('demo', organizationId), tokenExpiresAt: day(year + 10, 1, 1),
-            connectedByUserId: actorUserId,
-          },
-        });
-      }, deps.runtime);
-    }
   }
+  // También en una base ya cargada: no pisa lo que haya.
+  await connectFakePayments(deps, organizationId, actorUserId);
 
   // Referencias a las personas (también cuando el contenido ya existía).
   const found = await withTenant(organizationId, (tx) => tx.person.findMany({ where: { organizationId }, select: { id: true, firstName: true, lastName: true } }), deps.runtime);
@@ -263,13 +252,39 @@ async function seedClubContent(
   return { id: organizationId, people };
 }
 
+/** Cobro simulado: el club queda "conectado" al proveedor falso del entorno local. */
+async function connectFakePayments(deps: Deps, organizationId: string, actorUserId: string): Promise<void> {
+  const crypto = createCrypto(deps.encryptionKey);
+  if (!crypto) return;
+  await withTenant(organizationId, async (tx) => {
+    if (await tx.paymentIntegration.findFirst({ where: { organizationId } })) return;
+    await tx.paymentIntegration.create({
+      data: {
+        organizationId, provider: SIMULATED.id, providerUserId: `demo-${organizationId}`,
+        accessTokenEnc: crypto.encrypt('demo', organizationId), tokenExpiresAt: day(new Date().getUTCFullYear() + 10, 1, 1),
+        connectedByUserId: actorUserId,
+      },
+    });
+  }, deps.runtime);
+  // A dónde transferir por fuera de la app. Inventados: no son de nadie.
+  await withTenant(organizationId, (tx) =>
+    tx.transferDetails.upsert({
+      where: { organizationId },
+      create: {
+        organizationId, alias: 'demo.miclub.cuotas', cbu: '0000003100010000000009', holder: 'Datos de ejemplo',
+        notes: 'Es una demostración: no transfieras.', updatedByUserId: actorUserId,
+      },
+      update: {},
+    }), deps.runtime);
+}
+
 /**
  * Solo en modo demo: las cuentas de demo (y ninguna otra) vuelven a la contraseña recibida y se cierran
  * sus sesiones. Si un visitante la cambió, volver a correr el seed recupera la demo.
  */
 async function restoreDemoAccounts(deps: Deps): Promise<void> {
   const hash = await hashPassword(deps.password);
-  for (const { email } of [...Object.values(DEMO_USERS), LARGE_OWNER]) {
+  for (const { email } of [...Object.values(DEMO_USERS), LARGE_OWNER, LARGE_FAMILY]) {
     const authUserId = await deps.identity.findUserIdByEmail(email);
     if (!authUserId) continue;
     await deps.identity.pool.query(
@@ -333,8 +348,27 @@ export async function seedDemo(deps: Deps): Promise<void> {
 export async function seedLargeDemo(deps: Deps): Promise<void> {
   assertNotProduction();
   const owner = await ensureAccount(deps, LARGE_OWNER);
-  const id = await ensureClub(deps, { ...owner, email: LARGE_OWNER.email }, { name: DEMO_SEED_CLUBS.granSur.name, color: '#7a2e1d' });
-  const result = await seedLargeClub(deps.runtime, id, owner.userId);
+  const id = await ensureClub(deps, { ...owner, email: LARGE_OWNER.email }, { name: DEMO_SEED_CLUBS.granSur.name, color: '#1638a8', secondaryColor: '#d81f2a' });
+  const result = await seedLargeClub(deps.runtime, id, owner.userId, { months: 10 });
+  await connectFakePayments(deps, id, owner.userId);
+
+  // Una familia de tres con deuda, para recorrer la cuenta del socio con disciplinas.
+  const family = await ensureAccount(deps, LARGE_FAMILY);
+  const people = await withTenant(id, async (tx) => {
+    if (await tx.personUserLink.count({ where: { organizationId: id, userId: family.userId } }) > 0) return [];
+    const [row] = await tx.$queryRaw<{ account_id: string }[]>`
+      SELECT p.account_id FROM people p
+      JOIN enrollments e ON e.organization_id = p.organization_id AND e.person_id = p.id
+      WHERE p.organization_id = ${id}::uuid
+        AND EXISTS (SELECT 1 FROM charges c WHERE c.account_id = p.account_id AND app_charge_outstanding(c.organization_id, c.id) > 0)
+      GROUP BY p.account_id HAVING count(DISTINCT p.id) = 2
+        AND (SELECT count(*) FROM people f WHERE f.account_id = p.account_id) = 3
+      ORDER BY count(*) DESC, p.account_id LIMIT 1`;
+    return row ? tx.person.findMany({ where: { accountId: row.account_id }, orderBy: { birthDate: 'asc' }, select: { id: true } }) : [];
+  }, deps.runtime);
+  for (const [i, person] of people.entries()) {
+    await ensureLink(deps, { id, actorAuthUserId: owner.authUserId }, person.id, { ...family, email: LARGE_FAMILY.email }, i === 0 ? 'TITULAR' : 'TUTOR');
+  }
   log({ level: 'info', msg: result.skipped ? 'El club grande ya tenía datos' : `Club grande listo: ${result.members} socios, ${result.charges} cargos` });
 }
 

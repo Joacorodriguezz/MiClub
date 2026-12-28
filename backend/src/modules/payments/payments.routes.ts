@@ -8,6 +8,7 @@ import { requireAccess } from '../memberships/access';
 import { currentUserId, getTenant } from '../../shared/http/tenant-context';
 import { centsToNumber, parseAmountCents } from '../../shared/utils/money';
 import { parseUuid } from '../../shared/validation/ids';
+import { fieldError } from '../../shared/validation/labels';
 import { providerOf } from './entry';
 import { receiptCredit, receiptLines } from './receipt';
 import { type NewManualPayment, recordManualPayment, reverseManualPayment } from './payments.service';
@@ -19,7 +20,7 @@ const ISO_WITH_OFFSET = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\
 function optionalText(value: unknown, field: string, max: number): string | null {
   if (value === undefined || value === null || value === '') return null;
   if (typeof value !== 'string' || value.length > max) {
-    throw badRequest(`${field} tiene que ser un texto de hasta ${max} caracteres`);
+    throw badRequest(fieldError(field, `hasta ${max} caracteres`));
   }
   return value.trim() || null;
 }
@@ -27,17 +28,17 @@ function optionalText(value: unknown, field: string, max: number): string | null
 function parseManualPayment(accountId: string, raw: Record<string, unknown>): NewManualPayment {
   const method = raw.method;
   if (typeof method !== 'string' || !(MANUAL_METHODS as readonly string[]).includes(method)) {
-    throw badRequest(`method tiene que ser uno de: ${MANUAL_METHODS.join(', ')}`);
+    throw badRequest('Medio de pago: elegí una de las opciones');
   }
 
   let paidAt: Date | null = null;
   if (raw.paidAt !== undefined) {
     if (typeof raw.paidAt !== 'string' || !ISO_WITH_OFFSET.test(raw.paidAt)) {
-      throw badRequest('paidAt tiene que ser una fecha y hora ISO 8601 con zona horaria');
+      throw badRequest('Fecha del pago: no es una fecha válida');
     }
     paidAt = new Date(raw.paidAt);
     if (Number.isNaN(paidAt.getTime())) {
-      throw badRequest('paidAt no es una fecha válida');
+      throw badRequest('Fecha del pago: no es una fecha válida');
     }
   }
 

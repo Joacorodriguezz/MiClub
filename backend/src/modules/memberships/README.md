@@ -17,6 +17,7 @@ Invitaciones y cuenta del socio (ADR 0002):
 - `member.routes.ts`: `/api/v1/me/...`, solo lectura de lo propio (personas, cuentas, cuotas, pagos) y el inicio de
   un pago. El aislamiento lo hace la base: rol `miclub_member` y políticas por club **y** vínculo (`withMember`).
 - El vínculo cuenta ↔ persona sale **solo** de aceptar una invitación; nunca de conocer un DNI o un mail.
+- El carnet lo verifica cualquiera del equipo (`GET /cards/:code`, `staff`): nombre, tipo de socio y si está al día. Fuera del equipo, la respuesta es la misma que con un código inexistente.
 
 Pendiente:
 - permisos por rol (el dueño asigna permisos a tesorero y cobradores)

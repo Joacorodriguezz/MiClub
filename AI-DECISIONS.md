@@ -1336,6 +1336,93 @@ Claude Code (Sonnet), un agente revisor y el agente autor cerrando los puntos.
 
 ---
 
+## AID-045 · La libreta como interfaz de MiClub (pasos 1 a 4 y parte del 5)
+
+**Fecha:** 2026-12-27 · **Responsable:** Joaquín (dirección elegida por el dueño del proyecto)
+
+**Problema abordado**
+La interfaz era un panel genérico: no mostraba qué meses debe cada socio, no escalaba a un club de 1.500 personas y el socio no tenía recibos ni carnet.
+
+**Prompt / Herramienta**
+Claude Code (Opus). Primero tres direcciones prototipadas; elegida la B2 («La libreta»), la instrucción fue implementarla sobre datos reales, celular primero, sin métricas en fila ni tarjetas apiladas, y mostrando cada acción solo a quien tiene permiso.
+
+**Salida de la IA**
+Base visual nueva con uno o dos colores por club, inicio del club, deudores por familia con filtros y selección, ficha con libreta, avisos de a uno, promesas, y para el socio inicio, pago, recibos y carnet con QR. En el backend: segundo color del club, código opaco del carnet, total por integrante en la libreta y un seed de 1.800 socios.
+
+**Validación y corrección humana**
+- **Aceptado:** la dirección B2, elegida por el dueño. La implementación está pendiente de su revisión en el PR.
+- **Corregido:** al probar en el navegador aparecieron dos filtros seguidos que se pisaban, el sello animado que ensanchaba la página y un cierre de sesión que se daba por hecho antes de que respondiera el servidor (con una navegación enseguida, la cookie seguía viva). Cada uno quedó con su recorrido e2e.
+- **Descartado:** sumar la deuda en el navegador (la calcula la API), marcar la deuda en rojo (hay clubes rojos) y poner datos del socio en el QR.
+
+**Ampliación (paso 4 y verificación del carnet)**
+- **Salida:** pantallas de disciplinas, categorías por edad, precios, descuentos y becas; actividad en castellano y por tramos; `GET /cards/:code` y su pantalla `/c/<código>`.
+- **Decidido por el dueño:** el carnet lo verifica cualquiera del equipo, sin permiso puntual (`staff`), y solo muestra nombre, tipo de socio y si está al día.
+- **Corregido:** la primera versión respondía 500 a quien no es del equipo y 404 a un código inexistente, así que se distinguían; lo detectó el test de integración. Ahora los dos casos salen por el mismo manejador.
+- **En revisión:** el dueño vio la app y pidió reorganizar la información, porque lo visual tapa los datos. El resto del paso 5 queda frenado hasta tener esa dirección.
+
+---
+
+## AID-046 · La información primero: organización nueva de la interfaz
+
+**Fecha:** 2026-12-27 · **Responsable:** Joaquín Rodríguez
+
+**Problema abordado**
+El dueño vio la libreta funcionando (AID-045) y sintió que los elementos visuales tapaban los datos: casilleros, sellos,
+bloques negros y cabeceras de color ocupaban el lugar de los números.
+
+**Prompt / Herramienta**
+Claude Code. Un agente armó una maqueta de Inicio, Deudores y Ficha centrada en la información; el dueño la aprobó
+(`docs/design/direcciones/informacion/`) y otro agente la llevó a la aplicación.
+
+**Salida de la IA**
+Menú lateral de texto (en el celular Inicio, Deudores, Socios y Más), tablas con el nombre primero y los números a la
+derecha, pestañas por meses que debe con totales que calcula la API, ficha a página completa con una sola tabla de la
+familia y, en el celular, la lista «Qué debe». El color del club queda en el ítem activo, los links y el botón principal.
+
+**Validación y corrección humana**
+- **Aceptado:** la maqueta completa y la regla de mostrar cada dato una sola vez.
+- **Corregido por el dueño:** Inicio lleva dos números con nombres distintos, lo cobrado de la cuota del mes y la plata que entró en el mes; pagar desde la app es la acción principal del socio, y el pago en el club o por transferencia tiene que ser igual de cómodo; el DNI se muestra en Socios.
+- **Corregido sobre la maqueta:** el total de deudores estaba arriba y en la pestaña «Todas», quedó en la pestaña; quien solo debe un cargo sin mes no entraba en ninguna pestaña, y ahora aparece en «Otros cargos» para que la suma cierre.
+- **Descartado:** los diez casilleros de avance, los sellos, la miniatura de meses en la lista y la ficha al lado de la lista.
+- **Falta:** ajustar una por una las pantallas que solo heredaron los estilos nuevos.
+
+**Ampliación (pago del socio y carnet)**
+- **Salida:** pago desde la app con el medio que conectó el club (AID-053), resultado acreditado, pendiente o rechazado, y recibo; pantalla «Medio de cobro»; datos para transferir por club (`transfer_details`); carnet por socio con su categoría deportiva.
+- **Regla:** «acreditado» lo dice solo la API, cuando el pago está en el ledger. Rechazado y pendiente salen de la dirección con la que vuelve el medio de cobro y no cambian nada.
+- **Datos para transferir:** los cambia solo el dueño porque definen a dónde va la plata; se valida el dígito verificador del CBU o CVU y cada cambio queda auditado con el valor anterior y el nuevo.
+- **Decidido por el dueño:** «al día» se mira por socio y no por familia; el carnet con deuda vale y avisa, salvo que el club elija lo contrario.
+- **Deuda de la cuenta que no es de una persona:** cuenta para quien figura como titular (el vínculo «Es el titular» de su acceso) y, si no hay, para el adulto de más edad. Un menor nunca carga con ella, aunque figure como titular, porque es la opción que viene elegida al invitar. Si no se puede saber, no marca a nadie y quien verifica el carnet lee «La familia tiene un cargo sin pagar».
+- **Corregido al probar:** abrir una ficha apenas se terminaba de escribir en el buscador devolvía a la lista.
+
+**Ampliación (gestión del club en tablas)**
+- **Salida:** Cuotas, Transferencias, Disciplinas, Tipos de socio, Descuentos y becas, Equipo, Actividad e Importar en tablas; en el celular cada fila se reacomoda. `GET /billing-periods` suma emitido, cobrado y falta por mes desde el ledger.
+- **«Emitir las que faltan» solo si faltan:** se calcula con el mismo plan que usa la emisión, para los últimos 12 meses emitidos, en un pedido aparte (`GET /billing-periods/incomplete`) porque recorre el padrón mes por mes.
+- **Descartado:** los pasos numerados y el ícono del importador, y las transferencias en bloques con todas las opciones abiertas: ahora se elige de a una.
+- **Corregido al probar:** las cuentas sugeridas para una transferencia no se distinguían entre familias con el mismo apellido, y sin sugerencia no se podía identificar a mano.
+
+**Ampliación (cobros abiertos y conexión perdida)**
+- **Salida:** desconectar con cobros abiertos dice cuántos hay y pide confirmar; el paso (`useOpenCheckouts`) sirve para cualquier pedido que la API frene por lo mismo. Si el medio de cobro rechaza el acceso, el dueño lo ve en Pendientes y en «Medio de cobro», con los avisos en espera. Un cobro vencido ofrece empezar de nuevo.
+- **Corregido al probar:** «Volver sin pagar» dejaba al socio en una pantalla vacía.
+
+**Ampliación (un solo número por mes, ingreso y ayuda)**
+- **Decidido:** «la cuota del mes» son las cuotas del período, venzan cuando venzan, en Inicio y en Cuotas. Los cargos sueltos del mes figuran aparte. Un test compara las dos pantallas con los mismos datos.
+- **Salida:** ingreso e invitación con el nombre del club, contraseña que se puede mostrar y qué hacer si el link no sirve; guías cortas de cobrar, avisar, importar e identificar transferencias, y cómo pagar para el socio. Sin chat ni IA. docs/16 reescrito.
+
+**Ampliación (reglas de cobro de AID-054 en pantalla)**
+- **Decidido:** el recargo va siempre en su renglón, con su nombre, y no cuenta como otro mes que se debe. Un mes con la cuota paga y el recargo sin pagar no se muestra solo con un tilde. Activarlo muestra un ejemplo con la cuota más común del club y aclara que no es para atrás.
+- **Corregido al integrar:** el Inicio de #42 contaba por vencimiento; quedó por período, como Cuotas. La miniatura de deudores tomaba el recargo de un integrante como un cargo de la cuenta.
+- **Validación:** el e2e activa el recargo, corre el trabajo real que lo aplica y lo mira del lado del socio; para no esperar días, retrasa en la base la fecha de emisión de una sola familia de ejemplo.
+
+**Ampliación (correcciones de la revisión final del PR #40)**
+- **Recibo al volver de pagar:** se elegía el pago más reciente que compartía una cuota, y con una devolución de por medio mostraba el recibo de otro pago. Ahora sale del vínculo guardado entre el pago y el intento (#46): cada intento muestra el suyo, y si se devolvió lo dice. Los pagos anteriores a ese vínculo informan el estado sin recibo.
+- **Cuentas homónimas:** al identificar una transferencia se ven el teléfono y los últimos tres números del DNI cuando el nombre se repite en el club. La API los manda solo a quien puede ver el padrón, y nunca el DNI completo en esa pantalla.
+- **Meses incompletos:** la decisión de a quién le falta una cuota pasó a funciones puras (`fresh-fees.ts`) que comparten la emisión y la consulta, y la consulta lee el padrón una sola vez. Con 2.027 cuentas y 10 meses, 471 ms contra 2.064 ms de calcular mes por mes en la misma base (`MEASURE_MONTHS=10 npm run measure:large -- 3850`, que además compara los dos resultados).
+- **Errores de validación:** nombran el campo en castellano y ningún nombre interno llega a la pantalla.
+- **Letra al 200 %:** nada se corta a 360 y 390 px.
+- **Aviso de la demo:** va en el flujo, pegado arriba, y publica su alto en `--franja`. Con alto fijo y en un solo renglón se cortaba al agrandar la letra.
+
+---
+
 ## AID-047 · Pendientes de seguridad de la base: rol dueño, pools, presupuesto de IA y emisión
 
 **Fecha:** 2026-12-27 · **Responsable:** pendiente de revisión por el equipo

@@ -642,6 +642,12 @@ describe('API HTTP', () => {
     expect(issued.createdCount).toBe(3);
     expect((await ok(api.post(`/billing-periods/${period.id}/issue`, { expectedTotalCents: preview.totalCents }))).createdCount).toBe(0);
 
+    // La lista de meses suma desde el ledger, y no ofrece completar un mes en el que no falta nadie.
+    const month = async () => (await ok(api.get('/billing-periods'))).billingPeriods.find((p: { id: string }) => p.id === period.id);
+    const net = preview.netCents;
+    expect(await month()).toMatchObject({ status: 'ISSUED', feeCount: 3, issuedCents: net, collectedCents: 0, outstandingCents: net });
+    expect((await ok(api.get('/billing-periods/incomplete'))).incomplete).toEqual([]);
+
     const debtors = await ok(api.get('/debtors?disciplineId=' + futbol + '&category=Sub%2012&limit=5'));
     expect(debtors.debtors).toHaveLength(1);
     expect(debtors.debtors[0]).toMatchObject({ name: 'Paz, Ana', monthsOwed: 1, debtCents: 20000 });

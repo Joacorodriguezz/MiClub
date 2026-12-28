@@ -1,40 +1,31 @@
-/* Base común: la descargan todas las pantallas, también la de pago. Lo que solo usa la
-   administración va en admin.css.
+/* Base común: la descargan todas las pantallas, también la de pago. Lo que solo usan la administración y la cuenta
+   del socio va en admin.css. Las reglas de uso están en docs/16-design-system.md.
 
-   La idea visual es el talonario del club: cada cuota es un cupón con su talón. Los colores
-   son los de las copias: blanco el original, verde lo cobrado, rosa lo vencido, amarillo lo
-   que está por hacer. El color del club tiñe el menú, las acciones y el escudo. */
+   Primero el dato: texto, líneas finas y blanco. El color del club va en tres lugares: el ítem activo del menú, los
+   links y el botón principal. La única pantalla con su color de fondo es el carnet. */
 @font-face {
-  font-family: 'Archivo Titulares';
-  src: url('../assets/fonts/archivo-titulares.woff2') format('woff2');
-  font-weight: 700;
+  font-family: 'Chivo';
+  src: url('../assets/fonts/chivo.woff2') format('woff2');
+  font-weight: 400 900;
   font-display: swap;
 }
 
 :root {
-  /* Marca MiClub: neutra a propósito, para no llevar el color del rival de nadie. El color
-     del club la reemplaza (shared/utils/theme.ts). */
-  --cancha: #24282d;
-  --sobre: #ffffff;
-  --boton: #24282d;
-  --boton-oscuro: #4b4f53;
-  --boton-borde: transparent;
-  --accion: #24282d;
-  --tinte: #e5e5e6;
-  --suave: #e6e7e8;
-  --cal: #f0f0f0;
-  --hoja: #fff;
-  --tinta: #1c1d1f;
-  --gris: #54575b;
-  --linea: #dcdddf;
-  --borde: #7b7f84;
-  --verde: #dcf0e2;
-  --verde-tinta: #0b5536;
-  --rosa: #fbdfe2;
-  --rosa-tinta: #9c1430;
-  --amarillo: #ffefb8;
-  --amarillo-tinta: #654700;
-  --banderin: #b2b4b6;
+  /* Lo que cambia con el club (shared/utils/theme.ts). Sin club va clubTheme('#24282d'), neutro a propósito. */
+  --club: #24282d;
+  --sobre-club: #ffffff;
+  --segundo: #121417;
+  --fuerte: #24282d;
+  --tenue: #eeeeef;
+
+  --tinta: #171b22;
+  --gris: #5a6270;
+  --linea: #e3e6eb;
+  --linea-fuerte: #c5cbd4;
+  --suelo: #f6f7f9;
+  /* Borde de lo que se completa: 3:1 contra el blanco. */
+  --control: #868e9a;
+  --error: #a3122a;
 
   --e1: 0.25rem;
   --e2: 0.5rem;
@@ -42,135 +33,142 @@
   --e4: 1rem;
   --e5: 1.5rem;
   --e6: 2.25rem;
-  --e7: 3.5rem;
+  /* Aire a los costados. Lo que va de borde a borde lo descuenta con un margen negativo. */
+  --lado: 1rem;
+  /* Alto de la navegación al pie en el celular. */
+  --pie: calc(60px + env(safe-area-inset-bottom));
+  /* Alto del aviso de la demo, si está (DemoBanner.tsx). */
+  --franja: 0px;
+  /* Alto de lo que se toca. Con mouse alcanza con menos. */
+  --toque: 2.75rem;
 
-  --r-control: 0.5rem;
-  --r-hoja: 0.875rem;
-
-  --sistema: 'Segoe UI', system-ui, -apple-system, Roboto, sans-serif;
-  --texto: var(--sistema);
-  --titulares: 'Archivo Titulares', var(--sistema);
-
-  font-size: 106.25%;
   color: var(--tinta);
-  background: var(--cal);
-  accent-color: var(--accion);
+  background: #fff;
+  accent-color: var(--fuerte);
+  scroll-padding: calc(60px + var(--franja)) 0 140px;
   -webkit-text-size-adjust: 100%;
 }
 
 * { box-sizing: border-box; }
-body { margin: 0; font-family: var(--texto); line-height: 1.5; }
-h1, h2, h3 { margin: 0; font-family: var(--titulares); font-weight: 700; line-height: 1.2; text-wrap: balance; overflow-wrap: anywhere; }
-h1 { font-size: 1.75rem; letter-spacing: -0.015em; }
-h2 { font-size: 1.15rem; }
+body { margin: 0; font: 400 1rem/1.45 Chivo, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; font-variant-numeric: tabular-nums lining-nums; -webkit-font-smoothing: antialiased; }
+h1, h2, h3 { margin: 0; font-weight: 650; line-height: 1.25; text-wrap: balance; overflow-wrap: anywhere; }
+h1 { font-size: min(1.375rem, 10vw); }
+h2 { font-size: 1.0625rem; }
 h3 { font-size: 1rem; }
+h1:focus { outline: none; }
 p { margin: var(--e2) 0; max-width: 65ch; }
-small { display: block; color: var(--gris); font-size: 0.875rem; font-weight: 400; }
+b, strong { font-weight: 650; }
+small { display: block; font-size: 0.875rem; font-weight: 400; line-height: 1.35; color: var(--gris); }
+i { font-style: normal; }
 code { font-family: ui-monospace, monospace; font-size: 0.92em; overflow-wrap: anywhere; }
-a { color: var(--accion); text-underline-offset: 0.2em; }
+a { color: var(--fuerte); text-underline-offset: 0.2em; }
 svg { display: block; flex: none; }
-:focus-visible { outline: 3px solid var(--tinta); outline-offset: 2px; box-shadow: 0 0 0 2px var(--banderin); }
+ol, ul { margin: 0; padding: 0; list-style: none; }
+dl, dd { margin: 0; }
+:focus-visible { outline: 2px solid var(--tinta); outline-offset: 2px; border-radius: 4px; }
+.card-face :focus-visible { outline-color: var(--sobre-club); }
 .muted { color: var(--gris); }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.plain { margin: 0; padding: 0; list-style: none; }
-.row { display: flex; flex-wrap: wrap; gap: var(--e2) var(--e3); align-items: center; }
-.narrow { max-width: 31rem; margin: 0 auto; padding: var(--e6) var(--e4) var(--e7); }
+.row { display: flex; flex-wrap: wrap; gap: var(--e2) var(--e4); align-items: center; }
+.narrow { max-width: 31rem; margin: 0 auto; padding: var(--e6) var(--lado); }
 
-/* Importes */
-.money { font-variant-numeric: tabular-nums; white-space: nowrap; }
-.money.strong { font-weight: 700; }
-.money.big { font-family: var(--titulares); font-weight: 700; font-size: clamp(1.9rem, 8vw, 2.6rem); line-height: 1.1; letter-spacing: -0.02em; }
-.money.big .cents { font-size: 0.55em; letter-spacing: 0; }
+.money { white-space: nowrap; }
+.money.strong { font-weight: 650; }
+.money.big { font-size: min(1.875rem, 13vw); font-weight: 650; line-height: 1.15; letter-spacing: -0.015em; }
 
-/* Botones */
+/* Botones: uno principal por pantalla. El resto, con borde o como link. */
 button, .button {
   display: inline-flex; align-items: center; justify-content: center; gap: var(--e2);
-  min-height: 2.75rem; padding: 0.5rem 1.1rem; border: 1px solid var(--boton-borde); border-radius: var(--r-control);
-  background: var(--boton); color: var(--sobre); font: inherit; font-weight: 600; line-height: 1.25; text-align: center; text-decoration: none; cursor: pointer;
+  min-height: var(--toque); padding: 0.4rem 1rem; border: 1px solid var(--fuerte); border-radius: 6px;
+  background: var(--fuerte); color: #fff; font: inherit; font-weight: 600; line-height: 1.2; text-align: center; text-decoration: none; overflow-wrap: anywhere; cursor: pointer;
 }
-button:hover:not(:disabled), .button:hover { background: var(--boton-oscuro); }
-button:disabled { border-color: transparent; background: var(--suave); color: var(--gris); cursor: not-allowed; }
-button.secondary, .button.secondary { background: var(--hoja); border-color: var(--borde); color: var(--tinta); }
-button.secondary:hover:not(:disabled), .button.secondary:hover { background: var(--tinte); border-color: var(--accion); }
-button.danger { border-color: transparent; background: var(--rosa-tinta); color: #fff; }
-button.danger:hover:not(:disabled) { background: #7c0d24; }
-button.link { min-height: 2.75rem; padding: 0; border-color: transparent; background: none; color: var(--accion); text-decoration: underline; text-underline-offset: 0.2em; }
-button.link:hover:not(:disabled) { background: none; text-decoration-thickness: 2px; }
-button.link:disabled { background: none; color: var(--gris); }
-button.wide, .button.wide { width: 100%; min-height: 3.5rem; font-size: 1.1rem; }
+/* Link suelto en un texto: el renglón entero se puede tocar. */
+.tap { display: inline-flex; align-items: center; min-width: 44px; min-height: 44px; }
 
-/* Avisos */
-.notice { display: flex; gap: var(--e3); margin: var(--e4) 0; padding: var(--e3) var(--e4); border-radius: var(--r-control); background: var(--amarillo); color: var(--amarillo-tinta); }
-.notice > svg { margin-top: 0.15rem; }
+button:hover:not(:disabled), .button:hover { filter: brightness(0.9); }
+button:disabled { border-color: #5e636b; background: #5e636b; color: #fff; cursor: not-allowed; }
+button.secondary, .button.secondary { border-color: var(--linea-fuerte); background: #fff; color: var(--tinta); }
+button.secondary:hover:not(:disabled), .button.secondary:hover { background: var(--suelo); filter: none; }
+button.secondary:disabled { color: #5e636b; }
+button.danger { border-color: var(--error); background: var(--error); }
+button.link { padding: 0; white-space: normal; border: 0; border-radius: 4px; background: none; color: var(--fuerte); font-weight: 500; text-decoration: underline; text-underline-offset: 3px; text-align: left; }
+button.link:disabled { color: var(--gris); }
+button.wide, .button.wide { width: 100%; min-height: 3rem; font-size: 1.0625rem; }
+
+/* Avisos: el ícono y el texto dicen de qué se trata, no el color. */
+.notice { display: flex; gap: var(--e3); margin: var(--e4) 0; padding: var(--e3) var(--e4); border: 1px solid var(--linea-fuerte); border-radius: 6px; background: var(--suelo); }
 .notice > div { min-width: 0; overflow-wrap: anywhere; }
-.notice.ok { background: var(--verde); color: var(--verde-tinta); }
-.notice.bad { background: var(--rosa); color: var(--rosa-tinta); }
-.notice a, .notice button.link { min-height: 0; padding: 0; color: inherit; font-weight: 600; }
+.notice.bad { border-color: var(--error); background: #fff; color: var(--error); font-weight: 500; }
+.notice a, .notice button.link { min-height: 0; color: inherit; font-weight: 600; }
 
-/* Etiquetas de estado */
-.tag { display: inline-block; padding: 0.1rem 0.55rem; border-radius: 0.3rem; background: var(--suave); color: var(--tinta); font-size: 0.875rem; font-weight: 600; line-height: 1.5; white-space: nowrap; }
-.tag.ok { background: var(--verde); color: var(--verde-tinta); }
-.tag.bad { background: var(--rosa); color: var(--rosa-tinta); }
-.tag.wait { background: var(--amarillo); color: var(--amarillo-tinta); }
+.club-line { margin: 0; font-weight: 650; line-height: 1.3; }
 
-/* Cupón: talón a la izquierda, troquel y cuerpo */
-.ticket { --talon: 6.25rem; display: grid; grid-template-columns: var(--talon) minmax(0, 1fr); overflow: hidden; border-radius: var(--r-hoja); background: var(--hoja); box-shadow: inset 0 0 0 1px var(--linea); }
-.stub { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: var(--e3) var(--e2); border-right: 2px dashed #fff; background: var(--suave); color: var(--tinta); text-align: center; line-height: 1.15; }
-.stub::before, .stub::after { content: ''; position: absolute; right: -0.55rem; width: 1rem; height: 1rem; border: 1px solid var(--linea); border-radius: 50%; background: var(--fondo-cupon, var(--cal)); }
-.stub::before { top: -0.55rem; }
-.stub::after { bottom: -0.55rem; }
-.stub b { font-family: var(--titulares); font-size: 1.35rem; }
-.stub span { font-size: 0.875rem; }
-.stub.ok { background: var(--verde); color: var(--verde-tinta); }
-.stub.bad { background: var(--rosa); color: var(--rosa-tinta); }
-.stub.wait { background: var(--amarillo); color: var(--amarillo-tinta); }
-.stub.solid { background: var(--cancha); color: var(--sobre); }
-.ticket-body { min-width: 0; padding: var(--e4) var(--e5); }
+/* Casilla propia, para que se vea igual en todos lados. El input real queda encima, invisible. */
+.box { display: grid; flex: none; place-items: center; width: 18px; height: 18px; border: 1px solid var(--control); border-radius: 4px; background: #fff; color: transparent; }
+.check { position: relative; }
+.check input { position: absolute; width: 18px; height: 18px; margin: 0; opacity: 0; cursor: pointer; }
+.check input:checked + .box { border-color: var(--tinta); background: var(--tinta); color: #fff; }
+.check input:focus-visible + .box { outline: 2px solid var(--tinta); outline-offset: 2px; }
 
-/* Sello de goma */
-.stamp { display: inline-block; padding: 0.15rem 0.8rem; border: 3px solid currentcolor; border-radius: 0.4rem; color: var(--verde-tinta); font-family: var(--titulares); font-size: 1.35rem; line-height: 1.3; transform: rotate(-5deg); }
-.stamp.bad { color: var(--rosa-tinta); }
+/* Cuotas para elegir y pagar */
+.dues { margin-top: var(--e4); }
+.dues ul { border-top: 1px solid var(--linea); }
+.dues h2 { margin-bottom: 6px; }
+.dues li { border-bottom: 1px solid var(--linea); }
+.due { display: grid; grid-template-columns: 18px 1fr auto; gap: 14px; align-items: center; min-height: 60px; padding: 8px 0; }
+label.due { cursor: pointer; }
+.due.plain { grid-template-columns: 1fr auto; }
+.pay-page { display: flex; flex-direction: column; min-height: calc(100dvh - var(--franja)); max-width: 560px; margin: 0 auto; padding: 18px var(--lado) 0; }
+.pay-page > .club-line { margin-bottom: var(--e5); }
+.pay-page > h1 { margin-bottom: var(--e2); }
+.pay-foot { position: sticky; bottom: 0; margin: auto calc(-1 * var(--lado)) 0; padding: 12px var(--lado) 14px; border-top: 1px solid var(--linea-fuerte); background: #fff; }
+.pay-foot > p { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; max-width: none; margin: 0 0 10px; }
+.pay-foot small { margin-top: 8px; text-align: center; }
+.pay-total { padding: var(--e3) 0 var(--e5); }
+.pay-total p { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; max-width: none; margin: 0; }
+.other-ways { margin: var(--e4) 0; }
+.offline h3 { margin-top: var(--e4); }
+.offline dl div { padding: 8px 0; border-bottom: 1px solid var(--linea); }
+.offline dt { font-size: 0.875rem; color: var(--gris); }
+.offline dd { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0 var(--e3); font-weight: 500; }
+.offline dd span { min-width: 0; overflow-wrap: anywhere; }
+.offline dd button { margin-top: -10px; }
+.pay-result { padding: var(--e4) 0 var(--e5); }
+.pay-result .wide { margin-top: var(--e3); }
+/* Recibo: también se ve desde el link de pago, que no carga la hoja de administración. */
+details > summary { min-height: 44px; padding: 0.6rem 0; cursor: pointer; font-weight: 500; }
+.receipt { max-width: 38rem; padding-top: var(--e4); }
+.receipt > header p { margin: 0; color: var(--gris); }
+.receipt .paid { margin: var(--e4) 0; }
+.receipt h2 { margin: var(--e5) 0 var(--e2); }
+.receipt dl div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--e4); padding: 8px 0; border-top: 1px solid var(--linea); }
+.receipt dd { min-width: 0; font-weight: 500; text-align: right; overflow-wrap: anywhere; }
+.receipt > small { margin-top: var(--e5); overflow-wrap: anywhere; }
+.receipt-actions { margin-top: var(--e5); }
+.settled { margin: var(--e5) 0; }
 
-/* Escudo del club */
-.crest text { font-family: var(--titulares); font-weight: 700; font-size: 15px; }
-
-/* Casillas y opciones */
-input[type='checkbox'], input[type='radio'] { width: 1.35rem; height: 1.35rem; margin: 0.1rem 0 0; flex: none; }
+/* Texto agrandado: lo que va lado a lado pasa a ir uno abajo del otro. En una consulta de contenedor `rem` es el tamaño
+   real de la letra, así que esto se activa por texto grande y no por una pantalla chica con letra normal. */
+main { container-type: inline-size; }
+@container (max-width: 15rem) {
+  .due { grid-template-columns: 18px minmax(0, 1fr); }
+  .due.plain { grid-template-columns: minmax(0, 1fr); }
+  .due > .money { grid-column: -2; }
+  .receipt dl div { display: block; }
+  .receipt dd { text-align: left; }
+  button:not(.link), .button { padding-inline: 0.5rem; }
+}
 
 /* Espera */
 .skeleton { display: grid; gap: var(--e3); margin: var(--e5) 0; }
-.skeleton i { height: 3.75rem; border-radius: var(--r-hoja); background: var(--suave); animation: pulso 1.4s ease-in-out infinite alternate; }
-.skeleton i:first-child { height: 7rem; }
+.skeleton i { height: 2.4rem; border-radius: 4px; background: var(--suelo); animation: pulso 1.2s ease-in-out infinite alternate; }
 @keyframes pulso { to { opacity: 0.45; } }
 
-/* Página de pago */
-.pay { max-width: 31rem; min-height: 100vh; min-height: 100dvh; margin: 0 auto; padding: 0 var(--e4) var(--e5); display: flex; flex-direction: column; }
-.pay-club { display: flex; align-items: center; gap: var(--e3); margin: 0 calc(-1 * var(--e4)) var(--e5); padding: var(--e4); background: var(--cancha); color: var(--sobre); font-weight: 600; line-height: 1.3; }
-.pay-club p { margin: 0; }
-.pay .ticket { --talon: 3.6rem; }
-.pay .stub { gap: var(--e1); font-weight: 600; }
-.pay .ticket-body { padding: var(--e3) var(--e4); }
-.coupons { display: grid; gap: var(--e3); margin: var(--e4) 0; padding: 0; list-style: none; }
-.coupon { cursor: pointer; }
-.coupon .ticket-body { display: grid; grid-template-columns: 1fr auto; gap: 0 var(--e3); align-items: center; }
-.coupon .money { font-weight: 700; font-size: 1.1rem; }
-.coupon:has(:focus-visible) { outline: 3px solid var(--tinta); outline-offset: 2px; }
-.coupon.off .stub, .coupon.off .ticket-body > span { opacity: 0.6; }
-.coupon.off .money { text-decoration: line-through; }
-.pay-total { position: sticky; bottom: 0; margin: auto calc(-1 * var(--e4)) 0; padding: var(--e4); border-top: 1px solid var(--linea); background: var(--hoja); }
-.pay-total > p { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 0 var(--e3); margin: 0 0 var(--e3); }
-.pay-total small { margin-top: var(--e3); text-align: center; }
-.pay-done { margin: var(--e5) 0; padding: var(--e6) var(--e4); border-radius: var(--r-hoja); background: var(--hoja); box-shadow: inset 0 0 0 1px var(--linea); text-align: center; }
-.pay-done p { margin: var(--e4) auto 0; }
-@media (max-width: 30rem) {
-  .pay .ticket-body { padding: var(--e3); }
-  .coupon .ticket-body > span:first-child { display: contents; }
-  .coupon small { grid-row: 2; grid-column: 1 / -1; }
+@media (min-width: 1000px) {
+  :root { --pie: 0px; }
+  body { font-size: 0.9375rem; }
 }
-@media (min-width: 40rem) {
-  .pay-club { margin-inline: 0; border-radius: 0 0 var(--r-hoja) var(--r-hoja); }
-  .pay-total { position: static; margin: var(--e4) 0 0; border: 1px solid var(--linea); border-radius: var(--r-hoja); }
-}
+@media (min-width: 1000px) and (pointer: fine) { :root { --toque: 2.375rem; } }
 
 @media (prefers-reduced-motion: reduce) {
   *, ::before, ::after { animation: none !important; transition: none !important; }

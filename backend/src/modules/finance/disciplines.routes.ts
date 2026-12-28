@@ -66,7 +66,7 @@ export function createDisciplineBillingRouter(auth?: SessionAuth): Router {
 
   router.put('/discounts/rules/:kind', tenantRoute(auth, 'pricing.manage', ({ req, organizationId, run, userId }) => {
     const { kind } = parseWith(
-      z.object({ kind: z.enum(['MULTI_DISCIPLINE', 'SIBLING'], 'tiene que ser multi-discipline o sibling') }),
+      z.object({ kind: z.enum(['MULTI_DISCIPLINE', 'SIBLING']) }),
       { kind: req.params.kind?.toUpperCase().replace(/-/g, '_') },
     );
     const input = parseWith(rule, req.body);

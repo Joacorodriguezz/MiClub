@@ -1,4 +1,5 @@
 import { badRequest } from '../errors/http-error';
+import { fieldError } from '../validation/labels';
 
 /**
  * Montos de dinero: siempre enteros en centavos (`bigint`), nunca float.
@@ -11,7 +12,7 @@ const MAX_SAFE = BigInt(Number.MAX_SAFE_INTEGER);
 /** Valida un monto recibido por la API: entero positivo de centavos. */
 export function parseAmountCents(value: unknown, field = 'amountCents'): bigint {
   if (typeof value !== 'number' || !Number.isSafeInteger(value) || value <= 0) {
-    throw badRequest(`${field} tiene que ser un número entero positivo, en centavos`);
+    throw badRequest(fieldError(field, 'tiene que ser un número entero positivo, en centavos'));
   }
   return BigInt(value);
 }

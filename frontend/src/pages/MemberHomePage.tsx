@@ -1,110 +1,69 @@
-import { useEffect, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { type ReactNode } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { WithAccount } from '../features/auth/MemberAccounts';
 import { useMember, useMemberQuery } from '../features/auth/MemberContext';
-import { Empty } from '../shared/components/layout';
-import { Loaded, Money, Notice } from '../shared/components/ui';
-import { useAction } from '../shared/hooks/useQuery';
-import type { MemberAccount, MemberCharge } from '../shared/types/api';
-import { day, shortMonth } from '../shared/utils/format';
-
-/** Selector de cuenta: una persona puede tener a su cargo más de una familia. */
-export function useSelectedAccount(accounts: MemberAccount[]) {
-  const [chosen, setChosen] = useState<string | null>(null);
-  const account = accounts.find((a) => a.id === chosen) ?? accounts[0] ?? null;
-  return { account, choose: setChosen };
-}
+import type { Libreta } from '../features/libreta/libreta';
+import { OwedList, YearTable } from '../features/libreta/LibretaView';
+import { type Returned, returnedAs } from '../features/payments/checkout';
+import { PaymentReturn } from '../features/payments/PaymentReturn';
+import { OwnLinks } from '../layouts/MemberLayout/MemberLayout';
+import { useTitle } from '../shared/components/layout';
+import { ClubLine, Loaded, Money, Section } from '../shared/components/ui';
+import type { MemberAccount, PaymentOptions, PaymentResult } from '../shared/types/api';
+import { pesos } from '../shared/utils/format';
 
 export function MemberHomePage() {
-  const accounts = useMemberQuery<{ accounts: MemberAccount[] }>('/me/accounts');
+  useTitle('Mis cuotas');
+  return <WithAccount>{(account, picker, reload) => <Home key={account.id} account={account} picker={picker} reload={reload} />}</WithAccount>;
+}
+
+function Home({ account, picker, reload }: { account: MemberAccount; picker: ReactNode; reload: () => void }) {
+  const [params, setParams] = useSearchParams();
+  const intent = params.get('volver');
+  const returned = returnedAs(params);
+  // Volvió sin pagar: no hay nada que contarle.
+  if (!intent || returned === 'abandoned') return <Dues account={account} picker={picker} />;
+  return <Back account={account} intent={intent} returned={returned} leave={() => { reload(); setParams({}, { replace: true }); }} />;
+}
+
+/** La vuelta del medio online: antes que nada, cómo terminó el pago. */
+function Back({ account, intent, returned, leave }: { account: MemberAccount; intent: string; returned: Returned; leave: () => void }) {
+  const { club } = useMember();
+  const navigate = useNavigate();
+  const query = useMemberQuery<PaymentResult>(`/me/accounts/${account.id}/checkout/${encodeURIComponent(intent)}`);
   return (
-    <>
-      <Loaded query={accounts}>
-        {({ accounts: list }) => list.length === 0
-          ? <Empty title="No hay cuentas para mostrar">Cuando el club te vincule con un socio, vas a ver acá sus cuotas.</Empty>
-          : <Home accounts={list} />}
-      </Loaded>
-    </>
+    <div className="page">
+      <ClubLine name={club.name} />
+      <PaymentReturn result={query.data} error={query.error} returned={returned} reload={query.reload} leave={leave}
+        retry={() => void navigate('/socio/pagar')} organizationName={club.name} accountName={account.name}>
+        <button type="button" className="wide" onClick={leave}>Ver mis cuotas</button>
+      </PaymentReturn>
+    </div>
   );
 }
 
-function Home({ accounts }: { accounts: MemberAccount[] }) {
-  const { account, choose } = useSelectedAccount(accounts);
-  const [params] = useSearchParams();
-  const returning = params.get('volver') !== null;
-  if (!account) return null;
+function Dues({ account, picker }: { account: MemberAccount; picker: ReactNode }) {
+  const { club, clubs, selectClub } = useMember();
+  const query = useMemberQuery<Libreta>(`/me/accounts/${account.id}/libreta`);
+  const options = useMemberQuery<PaymentOptions>('/me/payment-options');
+  const { debtCents, overdueCents, creditCents } = account;
   return (
-    <>
-      <h1>{account.name}</h1>
-      {accounts.length > 1 && (
-        <label className="field">
-          <span>Cuenta</span>
-          <select value={account.id} onChange={(e) => choose(e.target.value)}>
-            {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
-          </select>
-        </label>
-      )}
-      <p className="muted" data-testid="people">{account.people.map((p) => p.firstName).join(', ')}</p>
-      {returning && <Notice kind="info">Si ya pagaste, el club lo ve apenas Mercado Pago lo confirma. Recargá en un momento.</Notice>}
-      <Account key={account.id} account={account} />
-    </>
-  );
-}
-
-function Account({ account }: { account: MemberAccount }) {
-  const { api } = useMember();
-  const charges = useMemberQuery<{ charges: MemberCharge[] }>(`/me/accounts/${account.id}/charges`);
-  const [skipped, setSkipped] = useState<ReadonlySet<string>>(new Set());
-  const { run, busy, error } = useAction();
-  useEffect(() => { setSkipped(new Set()); }, [account.id]);
-  return (
-    <Loaded query={charges}>
-      {({ charges: all }) => {
-        const open = all.filter((c) => c.outstandingCents > 0);
-        const chosen = open.filter((c) => !skipped.has(c.id));
-        const total = chosen.reduce((sum, c) => sum + c.outstandingCents, 0);
-        if (open.length === 0) {
-          return (
-            <div className="pay-done" role="status">
-              <span className="stamp">Al día</span>
-              <p><strong>No tenés nada pendiente. ¡Gracias!</strong></p>
-            </div>
-          );
-        }
-        return (
-          <>
-            <p className="muted">Elegí qué cuotas querés pagar ahora.</p>
-            <ul className="coupons">
-              {open.map((c) => (
-                <li key={c.id}>
-                  <label className={skipped.has(c.id) ? 'ticket coupon off' : 'ticket coupon'}>
-                    <span className={`stub ${c.overdue ? 'bad' : 'wait'}`}>
-                      <input type="checkbox" checked={!skipped.has(c.id)} disabled={busy} onChange={() => {
-                        const next = new Set(skipped);
-                        if (!next.delete(c.id)) next.add(c.id);
-                        setSkipped(next);
-                      }} />
-                      <span>{shortMonth(Number(c.dueDate.slice(5, 7)))}</span>
-                    </span>
-                    <span className="ticket-body">
-                      <span><strong>{c.concept}</strong><small>{c.overdue ? 'Venció' : 'Vence'} el {day(c.dueDate)}{c.status === 'PARTIAL' ? ', pagada en parte' : ''}</small></span>
-                      <Money cents={c.outstandingCents} />
-                    </span>
-                  </label>
-                </li>
-              ))}
-            </ul>
-            <div className="pay-total">
-              <p><strong>Total</strong><Money cents={total} big /></p>
-              <Notice>{error}</Notice>
-              <button type="button" className="wide" disabled={busy || chosen.length === 0} onClick={() => void run(async () => {
-                const { url } = await api<{ url: string }>(`/me/accounts/${account.id}/checkout`, { method: 'POST', body: { chargeIds: chosen.map((c) => c.id) } });
-                window.location.assign(url);
-              })}>{busy ? 'Abriendo el pago…' : chosen.length === 0 ? 'Elegí al menos una cuota' : 'Pagar con Mercado Pago'}</button>
-              <small>Pagás en el sitio de Mercado Pago y la plata va directo a la cuenta del club.</small>
-            </div>
-          </>
-        );
-      }}
-    </Loaded>
+    <div className="page">
+      <ClubLine name={club.name} clubs={clubs} value={club.id} onChange={selectClub} />
+      <header><h1>{account.name}</h1><p className="muted" data-testid="people">{account.people.filter((p) => p.status !== 'INACTIVE').map((p) => p.firstName).join(', ')}</p></header>
+      {picker}
+      <div className="owes" role="group" aria-label="Deuda">
+        <p><Money cents={debtCents} big /></p>
+        <p>{debtCents === 0 ? 'Al día' : overdueCents === 0 ? 'Todavía no venció' : overdueCents < debtCents ? `${pesos(overdueCents)} ya venció` : 'Vencido'}{creditCents > 0 && `. Pagaste ${pesos(creditCents)} por adelantado: se descuentan de la próxima cuota`}</p>
+        {debtCents > 0 && <Link className="button wide" to="/socio/pagar">{options.data && !options.data.paymentMethod?.ready ? 'Cómo pagar' : 'Pagar'}</Link>}
+      </div>
+      <Loaded query={query}>{(l) => (
+        <>
+          {debtCents > 0 && <Section title="Qué debés"><OwedList libreta={l} /></Section>}
+          <Section title={`Cuotas ${l.year}`}><details open={debtCents === 0 || undefined}><summary>Mes por mes</summary><YearTable libreta={l} /></details></Section>
+        </>
+      )}</Loaded>
+      <OwnLinks />
+    </div>
   );
 }

@@ -26,7 +26,15 @@ export function createPermissionsRouter(auth?: SessionAuth): Router {
     '/access',
     tenantRoute(auth, 'staff', async ({ req, organizationId, authUserId, run }) => ({
       role: req.auth!.role,
-      permissions: await run((tx) => readPermissions(tx, authUserId, organizationId)),
+      ...(await run(async (tx) => {
+        const permissions = await readPermissions(tx, authUserId, organizationId);
+        return {
+          permissions,
+          // Cantidad para el menú. Null para quien no las concilia.
+          pendingTransfers: permissions.includes('transfers.reconcile')
+            ? await tx.transfer.count({ where: { organizationId, status: 'PENDING' } }) : null,
+        };
+      })),
       // Para decir qué permiso falta con su nombre, sin repetir el catálogo en la pantalla.
       labels: PERMISSION_LABELS,
     })),

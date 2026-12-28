@@ -6,7 +6,7 @@ export function PersonFields({ categories, person }: { categories: Category[]; p
     <div className="grid">
       <Field label="Apellido"><input name="lastName" required maxLength={100} defaultValue={person?.lastName} /></Field>
       <Field label="Nombre"><input name="firstName" required maxLength={100} defaultValue={person?.firstName} /></Field>
-      <Field label="Categoría">
+      <Field label="Tipo de socio">
         <select name="categoryId" required defaultValue={person?.categoryId}>
           {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
         </select>

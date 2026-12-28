@@ -74,7 +74,7 @@ export async function applyLateFees(
   await tx.charge.createMany({
     data: fees.map(({ source, id, amountCents, dueDate }) => ({
       id, organizationId, accountId: source.account_id, billingPeriodId: source.billing_period_id, type: 'LATE_FEE' as const,
-      concept: `Recargo por mora · ${source.concept}`, amountCents, dueDate: new Date(`${dueDate}T00:00:00.000Z`),
+      concept: `Recargo por mora: ${source.concept}`, amountCents, dueDate: new Date(`${dueDate}T00:00:00.000Z`),
       personId: source.person_id, disciplineId: source.discipline_id, enrollmentId: source.enrollment_id,
       sourceChargeId: source.id,
     })),

@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { afterPayment, day, initials, parsePesos, parseTransfers, pesos, today } from './format.ts';
+import { afterPayment, day, parsePesos, parseTransfers, pesos, today, paidThrough } from './format.ts';
 
 test('muestra centavos exactos y saldos negativos', () => {
-  assert.equal(pesos(1), '$ 0,01');
-  assert.equal(pesos(-1_500_050), '-$ 15.000,50');
-  assert.equal(pesos(Number.MAX_SAFE_INTEGER), '$ 90.071.992.547.409,91');
+  assert.equal(pesos(1), '$\u00a00,01');
+  assert.equal(pesos(-1_500_050), '-$\u00a015.000,50');
+  assert.equal(pesos(1_500_000), '$\u00a015.000');
+  assert.equal(pesos(Number.MAX_SAFE_INTEGER), '$\u00a090.071.992.547.409,91');
 });
 
 test('lee montos en formato argentino y rechaza los ambiguos', () => {
@@ -30,15 +31,16 @@ test('lee movimientos pegados e informa las líneas que no entiende', () => {
   });
 });
 
-test('las iniciales del escudo saltean las palabras comunes', () => {
-  assert.equal(initials('Club Social y Deportivo Villa Elvira'), 'VE');
-  assert.equal(initials('Club Atlético Ñandubay'), 'Ñ');
-  assert.equal(initials('Club Social y Deportivo'), 'CS');
-  assert.equal(initials('  '), 'MC');
-});
-
 test('la vista previa de un pago separa lo que falta de lo que sobra', () => {
   assert.deepEqual(afterPayment(4_500_000, 0, 1_500_000), { debtCents: 3_000_000, creditCents: 0 });
   assert.deepEqual(afterPayment(1_500_000, 0, 1_500_000), { debtCents: 0, creditCents: 0 });
   assert.deepEqual(afterPayment(1_000_000, 50_000, 1_500_000), { debtCents: 0, creditCents: 550_000 });
+});
+
+test('dice por dónde entró un pago con el nombre del medio que manda la API', () => {
+  assert.equal(paidThrough({ method: 'CASH', providerName: null }), 'Efectivo');
+  assert.equal(paidThrough({ method: 'TRANSFER', providerName: null }), 'Transferencia');
+  assert.equal(paidThrough({ method: 'MERCADO_PAGO', providerName: 'Mercado Pago' }), 'App, con Mercado Pago');
+  assert.equal(paidThrough({ method: 'ONLINE', providerName: 'Otra billetera' }), 'App, con Otra billetera');
+  assert.equal(paidThrough({ method: 'ONLINE', providerName: null }), 'App');
 });
