@@ -13,6 +13,8 @@ export interface TwoFactorGuardDeps {
   hit(key: string, windowSeconds: number, max: number): Promise<boolean>;
   /** Devuelve un intento que salió bien. */
   refund(key: string, windowSeconds: number): Promise<void>;
+  /** Segundos que le quedan a la ventana de un contador, para el `Retry-After`. */
+  retryAfter(key: string, windowSeconds: number): Promise<number>;
   /** Borra un contador (libera un código que no llegó a usarse). */
   forget(key: string): Promise<void>;
 }
@@ -36,9 +38,11 @@ type HookContext = Parameters<typeof getSessionFromCtx>[0] & {
 
 interface Taken { counter?: string; claim?: string }
 
-const tooMany = () => new APIError('TOO_MANY_REQUESTS', {
-  code: 'ACCOUNT_TEMPORARILY_LOCKED', message: 'Demasiados intentos. Esperá unos minutos y probá de nuevo.',
-});
+const tooMany = (retryAfter: number) => new APIError(
+  'TOO_MANY_REQUESTS',
+  { code: 'ACCOUNT_TEMPORARILY_LOCKED', message: 'Demasiados intentos. Esperá unos minutos y probá de nuevo.' },
+  { 'Retry-After': String(retryAfter) },
+);
 const unavailable = () => new APIError('FORBIDDEN', {
   code: 'TWO_FACTOR_NOT_AVAILABLE', message: 'El segundo factor todavía no está disponible.',
 });
@@ -54,7 +58,9 @@ async function challengedUser(ctx: HookContext): Promise<string | null> {
 export function twoFactorGuards(deps: TwoFactorGuardDeps) {
   const taken = new WeakMap<object, Taken>();
   const take = async (key: string): Promise<void> => {
-    if (!(await deps.hit(key, ACCOUNT_ATTEMPTS.window, ACCOUNT_ATTEMPTS.max))) throw tooMany();
+    if (!(await deps.hit(key, ACCOUNT_ATTEMPTS.window, ACCOUNT_ATTEMPTS.max))) {
+      throw tooMany(await deps.retryAfter(key, ACCOUNT_ATTEMPTS.window));
+    }
   };
 
   return {

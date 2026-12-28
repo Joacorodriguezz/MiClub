@@ -1,3 +1,4 @@
+import { BUSY_RETRY_SECONDS } from './poolExhaustion';
 import type { Request, RequestHandler, Response } from 'express';
 import type { SessionAuth as SessionAuthConfig } from '../../shared/types/session-auth';
 import type { TenantTransaction, TenantTransactionOptions } from '../../infrastructure/database/tenant';
@@ -42,6 +43,7 @@ export function requireTenant(auth: SessionAuthConfig): RequestHandler {
 
 export function sendAuthError(res: Response, error: unknown): void {
   if (error instanceof HttpError) {
+    if (error.status === 503) res.set('Retry-After', String(BUSY_RETRY_SECONDS));
     res.status(error.status).json({ error: error.message });
     return;
   }
