@@ -49,8 +49,24 @@ jobs:
             --jq '[.protection_rules[] | select(.type == "required_reviewers")] | length')" \
             || fail "No existe el environment azure-demo (Settings > Environments)."
           [ "$reviewers" -gt 0 ] || fail "El environment azure-demo no exige aprobación: agregá Required reviewers."
-          branches="$(gh api "repos/$REPO/environments/azure-demo" --jq '.deployment_branch_policy != null')"
-          [ "$branches" = "true" ] || fail "El environment azure-demo admite cualquier rama: limitá Deployment branches a development y main."
+          # Y que no admita cualquier rama: solo development, o solo ramas protegidas.
+          mode="$(gh api "repos/$REPO/environments/azure-demo" --jq \
+            'if .deployment_branch_policy == null then "cualquiera" elif .deployment_branch_policy.protected_branches then "protegidas" else "lista" end')"
+          case "$mode" in
+            lista)
+              allowed="$(gh api "repos/$REPO/environments/azure-demo/deployment-branch-policies" \
+                --jq '[.branch_policies[] | "\(.type // "branch"):\(.name)"] | join(" ")')" \
+                || fail "No se pudo leer qué ramas admite el environment azure-demo."
+              [ "$allowed" = "branch:development" ] \
+                || fail "El environment azure-demo tiene que admitir solo development (admite: ${allowed:-nada})."
+              ;;
+            protegidas)
+              # Si ninguna rama está protegida, GitHub deja publicar desde cualquiera: se comprueba esta.
+              protected="$(gh api "repos/$REPO/branches/${REF#refs/heads/}" --jq .protected)"
+              [ "$protected" = "true" ] || fail "La rama ${REF#refs/heads/} no está protegida."
+              ;;
+            *) fail "El environment azure-demo admite cualquier rama: en Deployment branches dejá solo development." ;;
+          esac
 
   desplegar:
     name: Publicar

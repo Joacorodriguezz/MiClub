@@ -70,6 +70,22 @@ case "${1:-}" in
         --query "[?starts_with(name,'kv-miclub-') && contains(properties.vaultId,'/resourceGroups/$RG/')].name"
     }
     purge() { local v; for v in "$@"; do az keyvault purge -n "$v" -o none; echo "Bóveda $v purgada."; done; }
+    # Roles a medida que quedaron de un grupo borrado a mano. Son nuestros solo si coinciden el nombre,
+    # la descripción y que su ÚNICO alcance sea este grupo.
+    orphan_roles() {
+      local scope="/subscriptions/$SUB/resourceGroups/$RG"
+      az rest --method get \
+        --url "https://management.azure.com/subscriptions/$SUB/providers/Microsoft.Authorization/roleDefinitions?api-version=2022-04-01&\$filter=atScopeAndBelow()" \
+        --query "value[?properties.type=='CustomRole' && starts_with(properties.roleName,'MiClub publicador ') && starts_with(properties.description,'Publicar la demo de MiClub') && length(properties.assignableScopes)==\`1\` && properties.assignableScopes[0]=='$scope'].name" \
+        -o tsv
+    }
+    delete_orphan_role() { # guid
+      local path="providers/Microsoft.Authorization/roleDefinitions/$1?api-version=2022-04-01"
+      az rest --method delete --url "https://management.azure.com/subscriptions/$SUB/resourceGroups/$RG/$path" -o none \
+        || az rest --method delete --url "https://management.azure.com/subscriptions/$SUB/$path" -o none \
+        || { echo "AVISO: borrá a mano el rol \"MiClub publicador\" (Suscripción > Control de acceso > Roles)." >&2; return 0; }
+      echo "Rol a medida $1 eliminado."
+    }
     if [ "$(az group exists -n "$RG")" = "true" ]; then
       [ "$(az group show -n "$RG" --query tags.proyecto -o tsv)" = "miclub" ] \
         || { echo "El grupo $RG no tiene la etiqueta proyecto=miclub: no es de MiClub, no se borra." >&2; exit 1; }
@@ -91,10 +107,13 @@ case "${1:-}" in
     else
       vaults="$(deleted_vaults)"
       echo "El grupo $RG no existe. Bóvedas borradas sin purgar: ${vaults:-ninguna}."
-      echo "Se purgan y se borra el presupuesto budget-miclub-demo."
+      roles="$(orphan_roles)"
+      echo "Roles a medida de MiClub que quedaron de ese grupo: ${roles:-ninguno}."
+      echo "Se purgan las bóvedas y se borran esos roles y el presupuesto budget-miclub-demo."
       confirm "No se puede deshacer."
       # shellcheck disable=SC2086
       purge $vaults
+      for role in $roles; do delete_orphan_role "$role"; done
     fi
     if az rest --method get --url "$budget_url" -o none 2>/dev/null; then
       az rest --method delete --url "$budget_url" -o none

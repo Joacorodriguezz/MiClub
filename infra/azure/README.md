@@ -27,9 +27,10 @@ No hace falta instalar nada: los comandos van en **Azure Cloud Shell**.
    portal **cuánto crédito** tenés y **cuándo vence**.
 2. En GitHub: *Settings → Environments → New environment* `azure-demo`:
    - **Required reviewers**: agregate.
-   - **Deployment branches and tags**: *Selected branches*, `development` y `main`.
+   - **Deployment branches and tags**: *Selected branches*, solo `development`.
 
-   El workflow se niega a publicar si falta cualquiera de las dos.
+   El workflow se niega a publicar si falta la aprobación o si el environment admite otra rama. (La alternativa
+   *Protected branches only* también vale, siempre que la rama desde la que se publica esté protegida.)
 3. Protegé las ramas desde las que se publica (hoy no lo están). *Settings → Rules → Rulesets → New branch ruleset*,
    *Enforcement* **Active**, *Target branches* `development` y `main`, y marcá:
    - **Restrict deletions** y **Block force pushes**;
@@ -114,7 +115,7 @@ Si Azure dijera que falta registrar un proveedor (`MissingSubscriptionRegistrati
 | `borrar` | Muestra qué se va, pide escribir el nombre del grupo y borra grupo, rol, bóveda y presupuesto | se pierde | `preparar.sh`, cambiar `AZURE_CLIENT_ID` y workflow |
 
 `borrar` solo toca un grupo con la etiqueta `proyecto=miclub`. Si el grupo ya no existe (lo borraste desde el
-portal), purga las bóvedas `kv-miclub-*` que quedaron borradas.
+portal), purga las bóvedas `kv-miclub-*` que quedaron borradas y elimina el rol `MiClub publicador …` de ese grupo.
 
 Para publicar una versión nueva la base tiene que estar encendida (`reanudar`): la identidad de GitHub no puede
 encenderla. La base detenida **se vuelve a encender sola a los 7 días**
@@ -214,12 +215,28 @@ La identidad de publicación (`*-deploy`, OIDC solo desde el environment `azure-
 (`MiClub publicador …`, en `main.bicep`) y *Managed Identity Operator* sobre las tres identidades de ejecución.
 
 - **Puede:** subir imágenes, desplegar la app y los trabajos, iniciarlos y leer el estado.
-- **No puede:** dar permisos, escribir credenciales federadas, identidades, PostgreSQL ni Key Vault, leer la bóveda,
-  pedir los secretos de la app o los trabajos (`listSecrets`) ni abrir una consola en un contenedor.
-- **Lo que no se puede evitar:** quien publica decide **qué código corre** con esas identidades, incluida
-  `id-admin`: las migraciones corren con la clave del dueño de las tablas y actualizar ese trabajo exige poder
-  asignarle la identidad. Con el mismo permiso podría crear otro trabajo que la use. Lo que protege es la aprobación
-  de una persona (revisar qué commit se publica) y las ramas protegidas.
+- **No puede de forma directa:** dar permisos, escribir credenciales federadas, identidades, PostgreSQL ni Key Vault,
+  leer la bóveda, pedir los secretos de la app o los trabajos (`listSecrets`) ni abrir una consola en un contenedor.
+- **Sí puede de forma indirecta, y no se puede evitar:** quien publica puede **crear un trabajo o una app con
+  `id-admin`** (o `id-api`, `id-jobs`), y el código que corra ahí **lee sus secretos, incluida la clave de
+  administración de la base**. Puede sacarlos fuera de Azure y **dejar algo corriendo después** de la aprobación. El
+  motivo: las migraciones corren con la clave del dueño de las tablas y publicar ese trabajo exige poder asignarle la
+  identidad. Por eso lo que de verdad protege es la aprobación de una persona y las ramas protegidas.
+
+#### Antes de aprobar una publicación
+
+- El commit que muestra la ejecución es el de `development` que esperás, entró por PR revisado y tiene el CI verde.
+- Mirá qué cambió desde la última publicación, sobre todo `.github/workflows/`, `infra/azure/`, los `Dockerfile`,
+  `package.json` y `package-lock.json` (dependencias y scripts de instalación), `backend/prisma/` y `backend/src/seed/`.
+- Nada que mande datos o variables de entorno a una dirección externa, ni recursos o trabajos nuevos.
+- Si no lanzaste vos la ejecución y no sabés por qué está, rechazala.
+
+Después de publicar, `operar.sh estado` solo debería listar `ca-miclub-demo`, `caj-miclub-demo-db` y
+`caj-miclub-demo-jobs` como aplicaciones y trabajos.
+
+**Después de la muestra, `operar.sh borrar`**: elimina la base, la bóveda, las identidades y todo lo que haya quedado
+corriendo, así que las claves copiadas dejan de servir. **La de DeepSeek no**: es de otro servicio; revocala también
+en su panel.
 
 ### Roles de la base
 

@@ -107,7 +107,7 @@ MICLUB_WITH_DATA=true MICLUB_PG_ADMIN_PASSWORD="$(get pg-admin-password)" \
 cat <<FIN
 
 Listo. En GitHub: Settings > Environments > azure-demo
-  1. Required reviewers: agregate. Deployment branches: solo development y main.
+  1. Required reviewers: agregate. Deployment branches: solo development.
      (Las dos cosas son obligatorias: sin ellas el workflow se niega a publicar.)
   2. Environment variables (no son secretos):
        AZURE_CLIENT_ID        = $(output miclub-datos deployClientId)
