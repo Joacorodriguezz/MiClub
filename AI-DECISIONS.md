@@ -1419,6 +1419,7 @@ familia y, en el celular, la lista «Qué debe». El color del club queda en el 
 - **Meses incompletos:** la decisión de a quién le falta una cuota pasó a funciones puras (`fresh-fees.ts`) que comparten la emisión y la consulta, y la consulta lee el padrón una sola vez. Con 2.027 cuentas y 10 meses, 471 ms contra 2.064 ms de calcular mes por mes en la misma base (`MEASURE_MONTHS=10 npm run measure:large -- 3850`, que además compara los dos resultados).
 - **Errores de validación:** nombran el campo en castellano y ningún nombre interno llega a la pantalla.
 - **Letra al 200 %:** nada se corta a 360 y 390 px.
+- **Aviso de la demo:** va en el flujo, pegado arriba, y publica su alto en `--franja`. Con alto fijo y en un solo renglón se cortaba al agrandar la letra.
 
 ---
 

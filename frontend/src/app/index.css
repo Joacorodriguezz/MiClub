@@ -37,13 +37,15 @@
   --lado: 1rem;
   /* Alto de la navegación al pie en el celular. */
   --pie: calc(60px + env(safe-area-inset-bottom));
+  /* Alto del aviso de la demo, si está (DemoBanner.tsx). */
+  --franja: 0px;
   /* Alto de lo que se toca. Con mouse alcanza con menos. */
   --toque: 2.75rem;
 
   color: var(--tinta);
   background: #fff;
   accent-color: var(--fuerte);
-  scroll-padding: 60px 0 140px;
+  scroll-padding: calc(60px + var(--franja)) 0 140px;
   -webkit-text-size-adjust: 100%;
 }
 
@@ -116,7 +118,7 @@ button.wide, .button.wide { width: 100%; min-height: 3rem; font-size: 1.0625rem;
 .due { display: grid; grid-template-columns: 18px 1fr auto; gap: 14px; align-items: center; min-height: 60px; padding: 8px 0; }
 label.due { cursor: pointer; }
 .due.plain { grid-template-columns: 1fr auto; }
-.pay-page { display: flex; flex-direction: column; min-height: 100dvh; max-width: 560px; margin: 0 auto; padding: 18px var(--lado) 0; }
+.pay-page { display: flex; flex-direction: column; min-height: calc(100dvh - var(--franja)); max-width: 560px; margin: 0 auto; padding: 18px var(--lado) 0; }
 .pay-page > .club-line { margin-bottom: var(--e5); }
 .pay-page > h1 { margin-bottom: var(--e2); }
 .pay-foot { position: sticky; bottom: 0; margin: auto calc(-1 * var(--lado)) 0; padding: 12px var(--lado) 14px; border-top: 1px solid var(--linea-fuerte); background: #fff; }
