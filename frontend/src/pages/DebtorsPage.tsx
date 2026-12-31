@@ -1,20 +1,23 @@
-import { memo, useState, type ReactNode } from 'react';
+import { memo, useState } from 'react';
 import { Link, useMatch } from 'react-router-dom';
 import { ListContext } from '../features/accounts/ListContext';
 import { useClub, useClubQuery } from '../features/auth/AuthContext';
-import { contactState, debtorQuery, type FilterName, FILTERS, firstNames, MONTHS_OWED, NOTICES, shortName, SORTS, UNCATEGORIZED } from '../features/debtors/debtors';
+import { contactState, debtorLabel, debtorQuery, type FilterName, FILTERS, MONTHS_OWED, NOTICES, SORTS } from '../features/debtors/debtors';
 import { NoticeFlow } from '../features/debtors/NoticeFlow';
+import { PERSON_STATUS } from '../features/people/person';
 import { Needs, useAccess } from '../features/permissions/AccessContext';
+import { SportPickers } from '../features/sports/SportPickers';
+import { sportFilter } from '../features/sports/sportFilter';
 import { Dialog } from '../shared/components/Dialog';
 import { CheckIcon } from '../shared/components/icons';
 import { Empty, PageHeader } from '../shared/components/layout';
-import { Chips, SearchBar } from '../shared/components/lists';
+import { Chips, Pick, SearchBar } from '../shared/components/lists';
 import { Split } from '../shared/components/Split';
-import { Field, Loading, Money, Notice } from '../shared/components/ui';
+import { Loading, Money, Notice } from '../shared/components/ui';
 import { useFilters, useListKeys, useNearEnd } from '../shared/hooks/useList';
 import { usePages } from '../shared/hooks/usePages';
 import { useAction } from '../shared/hooks/useQuery';
-import type { DebtorFamily, DebtorPage, DisciplinesSummary, FamilyTabs } from '../shared/types/api';
+import type { Category, DebtorFamily, DebtorPage, DisciplinesSummary, FamilyTabs, SportInUse } from '../shared/types/api';
 import { saveFile } from '../shared/utils/download';
 import { pesos, plural, shortDay, today } from '../shared/utils/format';
 
@@ -24,8 +27,10 @@ export function DebtorsPage() {
 
 type Chosen = ReadonlyMap<string, number>;
 const NOBODY: Chosen = new Map();
-/** Los filtros que se eligen en la ventana. Los meses van en las pestañas. */
-const HIDDEN = FILTERS.filter((f) => f !== 'meses');
+const SITUATIONS = [['ACTIVE', PERSON_STATUS.ACTIVE], ['SUSPENDED', PERSON_STATUS.SUSPENDED], ['INACTIVE', PERSON_STATUS.INACTIVE]] as const;
+const CONTACT = Object.entries(NOTICES).map(([value, [, text]]) => [value, text] as const);
+const ORDERS = Object.entries(SORTS).filter(([value]) => value !== 'deuda').map(([value, [, text]]) => [value, text] as const);
+const YEARS = Array.from({ length: 90 }, (_, i) => String(Number(today().slice(0, 4)) - 2 - i)).map((year) => [year, year] as const);
 
 function Debtors() {
   const { club, api, raw } = useClub();
@@ -43,7 +48,11 @@ function Debtors() {
   // Las páginas siguientes no traen los totales: quedan los de la primera.
   const [tabs, setTabs] = useState<FamilyTabs | null>(null);
   if (page?.tabs && page.tabs !== tabs) setTabs(page.tabs);
-  const summary = useClubQuery<DisciplinesSummary>('/disciplines-summary');
+  const summary = useClubQuery<DisciplinesSummary>('/disciplines-summary').data;
+  const types = useClubQuery<{ categories: Category[] }>(can('members.view') ? '/categories' : null).data?.categories ?? [];
+  const names = new Map(summary?.disciplines.map((d) => [d.disciplineId, d.disciplineName]));
+  const inUse: SportInUse[] = summary?.categories.map((c) => ({ ...c, disciplineName: names.get(c.disciplineId) ?? '' })) ?? [];
+  const { leagues, league } = sportFilter(params, inUse);
 
   // Lo elegido sobrevive a cambiar de filtro: se puede juntar gente de varias categorías.
   const [chosen, setChosen] = useState<Chosen>(NOBODY);
@@ -71,8 +80,15 @@ function Debtors() {
   const chosenCents = [...chosen.values()].reduce((sum, cents) => sum + cents, 0);
 
   const end = useNearEnd(list.hasMore, list.more);
-  const chips = activeFilters(params, summary.data);
-  const filtered = chips.length > 0 || params.has('buscar') || params.has('meses');
+  const value = (name: FilterName) => params.get(name) ?? '';
+  const chips = ([
+    ['liga', leagues.get(league)],
+    ['tipo', types.find((t) => t.id === value('tipo'))?.name],
+    ['situacion', SITUATIONS.find(([v]) => v === value('situacion'))?.[1]],
+    ['nacio', value('nacio') && `Nacidos en ${value('nacio')}`],
+    ['aviso', CONTACT.find(([v]) => v === value('aviso'))?.[1]],
+  ] as const).flatMap(([name, text]) => (text ? [{ text, remove: () => set({ [name]: '' }) }] : []));
+  const filtered = debtorQuery(new URLSearchParams([...params].filter(([name]) => name !== 'orden'))).size > 0;
   const clear = () => { setSearch(''); set({ buscar: '', ...Object.fromEntries(FILTERS.map((f) => [f, ''])) }); };
   const kept = params.toString();
 
@@ -84,26 +100,27 @@ function Debtors() {
             saveFile(await (await raw('/accounts/export.csv?status=IN_ARREARS')).blob(), 'deudores.csv'))}>Exportar</button>
         )} />
         <SearchBar value={search} onChange={setSearch} onFilters={() => setFiltering(true)}>
-          <Chips chips={chips.map(([name, text]) => ({ text, remove: () => set(name === 'disciplina' ? { disciplina: '', categoria: '' } : { [name]: '' }) }))} />
+          <SportPickers params={params} set={set} inUse={inUse} />
+          <Chips chips={chips} />
         </SearchBar>
         <Notice>{all.error || exporting.error}</Notice>
         {list.error && <Notice>{list.error} <button type="button" className="link" onClick={list.reload}>Reintentar</button></Notice>}
-        {page && <p className="sr" role="status">{plural(page.total, 'familia debe', 'familias deben')} {pesos(page.totalOverdueCents)}</p>}
+        {page && <p className="sr" role="status">{plural(page.totalPeople, 'socio debe', 'socios deben')} {pesos(page.totalOverdueCents)}</p>}
         {tabs && (tabs.all.families > 0 || params.has('meses')) && <Tabs tabs={tabs} value={params.get('meses') ?? ''} choose={(meses) => set({ meses })} />}
         {!page && !list.error && <Loading label="Buscando deudores…" />}
         {page?.total === 0 && (filtered ? (
           <Empty title="Nadie coincide con esa búsqueda" actions={<button type="button" className="secondary" onClick={clear}>Quitar filtros</button>}>Probá solo con el apellido o quitá algún filtro.</Empty>
-        ) : <Empty settled title="Nadie tiene cuotas vencidas">Cuando una cuota pase su vencimiento sin pagarse, la familia aparece acá.</Empty>)}
+        ) : <Empty settled title="Nadie tiene cuotas vencidas">Cuando una cuota pase su vencimiento sin pagarse, el socio aparece acá.</Empty>)}
         {page !== null && page.total > 0 && (
           <table className={`stack${selectable ? ' pick' : ''}${stale ? ' stale' : ''}`} aria-busy={stale}>
             <thead>
               <tr>
                 {selectable && <th className="ck"><label className="check">
                   <input type="checkbox" checked={everyone} disabled={all.busy || stale} onChange={() => (everyone ? setChosen(NOBODY) : chooseAll())} /><span className="box"><CheckIcon size={14} /></span>
-                  <span className="sr">{all.busy ? 'Eligiendo…' : page.total === 1 ? 'Elegir a la familia' : `Elegir las ${page.total.toLocaleString('es-AR')} familias`}</span>
+                  <span className="sr">{all.busy ? 'Eligiendo…' : 'Elegir a todos'}</span>
                 </label></th>}
-                <SortHead by="nombre" params={params} set={set}>Familia</SortHead>
-                <th scope="col" className="num">Socios</th>
+                <SortHead by="nombre" params={params} set={set}>Socio</SortHead>
+                <th scope="col">Disciplina y categoría</th>
                 <SortHead by="meses" num params={params} set={set}>Meses que debe</SortHead>
                 <SortHead by="antigua" params={params} set={set}>Debe desde</SortHead>
                 <th scope="col">Contacto</th>
@@ -117,8 +134,8 @@ function Debtors() {
         )}
         {list.hasMore && <div className="more" ref={end}><button type="button" className="secondary" onClick={list.more}>Mostrar más, quedan {(page!.total - rows.length).toLocaleString('es-AR')}</button></div>}
         {chosen.size > 0 && (
-          <div className="selection" role="region" aria-label="Familias elegidas">
-            <p role="status"><b>{plural(chosen.size, 'familia', 'familias')}</b><small>{pesos(chosenCents)}</small></p>
+          <div className="selection" role="region" aria-label="Elegidos para avisar">
+            <p role="status"><b>{plural(chosen.size, 'elegido', 'elegidos')}</b><small>{pesos(chosenCents)}</small></p>
             <button type="button" className="link" onClick={() => setChosen(NOBODY)}>Quitar</button>
             <button type="button" onClick={() => setNoticing([...chosen.keys()])}>Avisar</button>
           </div>
@@ -128,8 +145,13 @@ function Debtors() {
       {filtering && (
         <Dialog title="Filtros" onClose={() => setFiltering(false)}>
           <div className="form">
-            <FilterFields params={params} set={set} summary={summary.data} />
-            <button type="button" className="wide" onClick={() => setFiltering(false)}>{stale || !page ? 'Ver resultados' : `Ver ${plural(page.total, 'familia', 'familias')}`}</button>
+            {leagues.size > 1 && <Pick label="Liga" all="Todas" value={league} options={[...leagues]} onChange={(liga) => set({ liga, categoria: '' })} />}
+            {types.length > 0 && <Pick label="Tipo de socio" value={value('tipo')} options={types.map((t) => [t.id, t.name] as const)} onChange={(tipo) => set({ tipo })} />}
+            <Pick label="Situación" all="Todas" value={value('situacion')} options={SITUATIONS} onChange={(situacion) => set({ situacion })} />
+            <Pick label="Año de nacimiento" value={value('nacio')} options={YEARS} onChange={(nacio) => set({ nacio })} />
+            <Pick label="Contacto" all="Cualquiera" value={value('aviso')} options={CONTACT} onChange={(aviso) => set({ aviso })} />
+            <Pick label="Orden" all={SORTS.deuda[1]} value={value('orden')} options={ORDERS} onChange={(orden) => set({ orden })} />
+            <button type="button" className="wide" onClick={() => setFiltering(false)}>{stale || !page ? 'Ver resultados' : `Ver ${plural(page.totalPeople, 'socio', 'socios')}`}</button>
           </div>
         </Dialog>
       )}
@@ -138,13 +160,13 @@ function Debtors() {
 }
 
 function Tabs({ tabs, value, choose }: { tabs: FamilyTabs; value: string; choose: (months: string) => void }) {
-  const total = (months: string) => tabs.byMonths.find((t) => String(t.months) === months) ?? { families: 0, overdueCents: 0 };
-  const items = [['', 'Todas', tabs.all] as const, ...['1', '2', '3', '4', '0'].map((m) => [m, MONTHS_OWED[m as unknown as keyof typeof MONTHS_OWED], total(m)] as const)];
+  const total = (months: string) => tabs.byMonths.find((t) => String(t.months) === months) ?? { people: 0, overdueCents: 0 };
+  const items = [['', 'Todos', tabs.all] as const, ...['1', '2', '3', '4', '0'].map((m) => [m, MONTHS_OWED[m as unknown as keyof typeof MONTHS_OWED], total(m)] as const)];
   return (
     <div className="tabs" role="group" aria-label="Meses que debe">
       {/* «Otros cargos» solo si alguien debe algo que no es de un mes. */}
-      {items.filter(([m, , t]) => m !== '0' || t.families > 0 || value === '0').map(([m, label, t]) => (
-        <button key={m} type="button" aria-pressed={value === m} onClick={() => choose(m)}><b>{label}</b><small>{t.families.toLocaleString('es-AR')}, {pesos(t.overdueCents)}</small></button>
+      {items.filter(([m, , t]) => m !== '0' || t.people > 0 || value === '0').map(([m, label, t]) => (
+        <button key={m} type="button" aria-pressed={value === m} onClick={() => choose(m)}><b>{label}</b><small>{t.people.toLocaleString('es-AR')}, {pesos(t.overdueCents)}</small></button>
       ))}
     </div>
   );
@@ -161,18 +183,19 @@ function SortHead({ by, num, params, set, children }: { by: keyof typeof SORTS; 
   );
 }
 
-/** Memorizada: marcar una familia no vuelve a dibujar las otras. */
+/** Un socio, o quienes comparten una cuenta. Memorizado: marcar uno no vuelve a dibujar los otros. */
 const Family = memo(function Family({ family: f, search, chosen, onToggle }: { family: DebtorFamily; search: string; chosen: boolean; onToggle?: (family: DebtorFamily) => void }) {
+  const { name, names, sports } = debtorLabel(f);
   return (
     <tr className={chosen ? 'row-link entry on' : 'row-link entry'}>
       {onToggle && (
         <td className="ck"><label className="check">
           <input type="checkbox" checked={chosen} onChange={() => onToggle(f)} /><span className="box"><CheckIcon size={14} /></span>
-          <span className="sr">Elegir a {f.name}</span>
+          <span className="sr">Elegir a {names ? `${name} (${names})` : name}</span>
         </label></td>
       )}
-      <th scope="row" className="name"><Link className="open" to={{ pathname: `/deudores/${f.accountId}`, search }} data-id={f.accountId}>{shortName(f.name)}</Link><small>{firstNames(f.members)}</small></th>
-      <td className="num off-phone">{f.members.length}</td>
+      <th scope="row" className="name"><Link className="open" to={{ pathname: `/deudores/${f.accountId}`, search }} data-id={f.accountId}>{name}</Link>{names && <small>{names}</small>}</th>
+      <td className="under">{sports}</td>
       <td className="num side">{f.monthsOwed > 0 ? f.monthsOwed : '–'}{f.monthsOwed > 0 && <span className="unit"> {f.monthsOwed === 1 ? 'mes' : 'meses'}</span>}</td>
       <td className="off-phone">{f.oldestDueDate && shortDay(f.oldestDueDate)}</td>
       <td className="under">{contactState(f)}</td>
@@ -182,44 +205,3 @@ const Family = memo(function Family({ family: f, search, chosen, onToggle }: { f
 }, (a, b) => a.family === b.family && a.search === b.search && a.chosen === b.chosen && Boolean(a.onToggle) === Boolean(b.onToggle));
 
 type SetFilters = (changes: Partial<Record<FilterName, string>>) => void;
-
-function activeFilters(params: URLSearchParams, summary: DisciplinesSummary | null): [FilterName, string][] {
-  const get = (name: FilterName) => params.get(name) ?? '';
-  const text: Partial<Record<FilterName, string | undefined>> = {
-    disciplina: summary?.disciplines.find((d) => d.disciplineId === get('disciplina'))?.disciplineName,
-    categoria: get('categoria') === UNCATEGORIZED ? 'Sin categoría' : get('categoria').slice(37),
-    nacio: get('nacio') && `Nacidos en ${get('nacio')}`,
-    aviso: get('aviso') in NOTICES ? NOTICES[get('aviso') as keyof typeof NOTICES][1] : undefined,
-  };
-  return HIDDEN.flatMap((name) => (text[name] ? [[name, text[name]] as [FilterName, string]] : []));
-}
-
-const YEARS = Array.from({ length: 90 }, (_, i) => String(Number(today().slice(0, 4)) - 2 - i));
-
-function FilterFields({ params, set, summary }: { params: URLSearchParams; set: SetFilters; summary: DisciplinesSummary | null }) {
-  const discipline = params.get('disciplina') ?? '';
-  const select = (name: FilterName, label: string, any: string | null, options: ReactNode, changes: (value: string) => Parameters<SetFilters>[0] = (value) => ({ [name]: value })) => (
-    <Field label={label}><select value={params.get(name) ?? ''} onChange={(e) => set(changes(e.target.value))}>{any !== null && <option value="">{any}</option>}{options}</select></Field>
-  );
-  const groups = summary?.disciplines.filter((d) => !discipline || d.disciplineId === discipline) ?? [];
-  const has = (summary?.disciplines.length ?? 0) > 0;
-  return (
-    <>
-      {has && select('disciplina', 'Disciplina', 'Todas', summary!.disciplines.map((d) => <option key={d.disciplineId} value={d.disciplineId}>{d.disciplineName}</option>), (value) => ({ disciplina: value, categoria: '' }))}
-      {has && select('categoria', 'Categoría', 'Todas', <>
-        <option value={UNCATEGORIZED}>Sin categoría</option>
-        {groups.flatMap((d) => {
-          const own = summary!.categories.filter((c) => c.disciplineId === d.disciplineId && c.category !== null);
-          return [...new Map(own.map((c) => [c.leagueId, c.leagueName]))].map(([leagueId, leagueName]) => (
-            <optgroup key={leagueId} label={`${d.disciplineName}, ${leagueName}`}>
-              {own.filter((c) => c.leagueId === leagueId).map((c) => <option key={c.category} value={`${leagueId}|${c.category}`}>{c.category}</option>)}
-            </optgroup>
-          ));
-        })}
-      </>)}
-      {select('nacio', 'Año de nacimiento', 'Todos', YEARS.map((y) => <option key={y}>{y}</option>))}
-      {select('aviso', 'Contacto', 'Cualquiera', Object.entries(NOTICES).map(([v, [, t]]) => <option key={v} value={v}>{t}</option>))}
-      {select('orden', 'Orden', null, Object.entries(SORTS).map(([v, [api, t]]) => <option key={v} value={api === 'debt' ? '' : v}>{t}</option>))}
-    </>
-  );
-}

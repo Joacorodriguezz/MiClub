@@ -28,7 +28,7 @@ export function DiscountsPage() {
   return (
     <>
       <PageHeader title="Descuentos y becas" back={SETTINGS}>
-        <p>Se aplican solos al emitir la cuota y quedan escritos en la cuenta de cada familia. No cambian lo que ya se emitió. La cuota social solo se descuenta con una beca.</p>
+        <p>Se aplican solos al emitir la cuota y quedan escritos en la cuenta de cada socio. No cambian lo que ya se emitió. La cuota social solo se descuenta con una beca.</p>
       </PageHeader>
       <Done>{done}</Done>
       <Loaded query={query}>

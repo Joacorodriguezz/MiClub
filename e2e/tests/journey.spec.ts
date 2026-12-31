@@ -75,7 +75,7 @@ test('el socio ve su deuda y paga: rechazado, reintento y pendiente', async ({ p
   await expect(page.getByRole('link', { name: 'Pagar' })).toBeInViewport({ ratio: 1 });
   await page.getByRole('link', { name: 'Pagar' }).click();
   await expect(page.getByText('Total')).toBeVisible();
-  await expect(page.getByRole('region', { name: 'De la familia' }).getByRole('checkbox').first()).toBeChecked();
+  await expect(page.getByRole('region', { name: 'De la cuenta' }).getByRole('checkbox').first()).toBeChecked();
   // El nombre del medio es el del que conectó el club: lo dice la API.
   await expect(page.getByRole('button', { name: PAY })).toBeInViewport({ ratio: 1 });
   await expectNoHorizontalScroll(page);
@@ -547,6 +547,11 @@ test('importar con DNI faltante y adelantar cuotas: el link de pago, la caja, lo
       await club.getByRole('button', { name: 'Guardar el DNI de Carla Duda' }).click();
       await expect(club.getByText('Carla Duda ya entra.')).toBeVisible();
       await expect(club.getByText('1 queda afuera por el DNI')).toBeVisible();
+      // Cada fila es un socio. Compartir la cuenta es opcional, y hay que marcarlo.
+      await club.getByText('Compartir cuenta (opcional)').click();
+      await expect(club.getByRole('checkbox', { name: /^Juntar a/ })).not.toBeChecked();
+      await club.locator('label', { hasText: 'Juntar a Ana, Bruno' }).click();
+      await expect(club.getByText(/3 socios, 1 cuenta compartida/)).toBeVisible();
       await club.getByRole('button', { name: 'Importar 3 socios' }).click();
       await expect(club.getByText(/Se importaron 3 socios/)).toBeVisible();
       await expect(club.getByRole('heading', { name: 'Quedaron afuera por el DNI: 1' })).toBeVisible();
@@ -784,12 +789,12 @@ test('los avisos de pago sin procesar: el dueño registra una devolución, cierr
   await expectNoHorizontalScroll(page);
 
   const dialog = page.getByRole('dialog');
-  // Cerrar uno que coincide con un pago de una familia avisa y pide confirmar.
+  // Cerrar uno que coincide con el pago de un socio avisa y pide confirmar.
   const repeated = section.getByRole('row').filter({ hasText: '00000000-0000-4000-8000-0000000000a2' });
   await repeated.getByRole('button', { name: 'Cerrar aviso' }).click();
   await dialog.getByLabel('Por qué lo cerrás').fill('Lo dejo para después');
   await dialog.getByRole('button', { name: 'Cerrar aviso' }).click();
-  await expect(dialog.getByRole('alert')).toContainText('Un aviso coincide con un cobro de una familia');
+  await expect(dialog.getByRole('alert')).toContainText('Un aviso coincide con el cobro de un socio');
   await expect(dialog.getByRole('button', { name: 'Cerrar igual' })).toBeVisible();
   await dialog.getByRole('button', { name: 'Cerrar', exact: true }).click();
   await expect(repeated).toHaveCount(1);
@@ -927,7 +932,7 @@ test.describe('club grande', () => {
   const BIG_OWNER = 'dueno.gransur@demo.miclub.test';
   const BIG_FAMILY = 'familia.gransur@demo.miclub.test';
 
-  test('del inicio a los deudores: filtra, elige y avisa de a una familia', async ({ page, context }) => {
+  test('del inicio a los deudores: filtra, elige y avisa de a uno', async ({ page, context }) => {
     // WhatsApp no se abre de verdad: alcanza con saber a dónde iba.
     const opened: string[] = [];
     await context.route(/wa\.me|whatsapp\.com/, (route) => { opened.push(route.request().url()); return route.fulfill({ body: 'ok' }); });
@@ -937,23 +942,26 @@ test.describe('club grande', () => {
     // Dos números distintos: lo cobrado de la cuota del mes y la plata que entró en el mes.
     await expect(page.locator('.kpi')).toContainText(/Cuota de \w+ cobrada/);
     await expect(page.locator('.kpi')).toContainText(/Plata que entró en \w+/);
-    await page.getByRole('link', { name: /no fueron avisadas/ }).click();
+    await page.getByRole('link', { name: /nadie les avisó/ }).click();
     await expect(page).toHaveURL(/\/deudores\?aviso=sin/);
 
+    // Los mismos filtros que Socios, siempre a la vista.
+    await page.getByRole('combobox', { name: 'Disciplina' }).selectOption({ label: 'Fútbol' });
+    await expect(page.locator('table:not(.stale) tbody tr').first()).toContainText('Fútbol');
+    await expect(page.locator('main')).not.toContainText(/famili/i);
     await page.getByRole('button', { name: /^Filtros/ }).click();
     const filters = page.getByRole('dialog');
-    await filters.getByLabel('Disciplina').selectOption({ label: 'Fútbol' });
     await filters.getByLabel('Orden').selectOption({ label: 'Apellido' });
-    await filters.getByRole('button', { name: /^Ver \d+ familia/ }).click();
+    await filters.getByRole('button', { name: /^Ver [\d.]+ socio/ }).click();
     // Dos filtros seguidos no se pisan.
     await expect(page).toHaveURL(/disciplina=.*orden=nombre/);
-    await expect(page.getByRole('button', { name: 'Quitar filtro Fútbol' })).toBeVisible();
-    // La pestaña dice cuántas familias trae: la lista tiene esa cantidad.
+    await expect(page.getByRole('button', { name: 'Quitar filtro Sin avisar' })).toBeVisible();
+    // La pestaña dice cuántos socios trae: la lista tiene esa cantidad.
     const tab = page.getByRole('group', { name: 'Meses que debe' }).getByRole('button', { name: /^2 meses/ });
     const count = /meses\s*([\d.]+),/.exec((await tab.textContent())!)![1]!;
     await tab.click();
     await expect(page).toHaveURL(/meses=2/);
-    await expect(page.getByRole('status').filter({ hasText: /deben? \$/ })).toContainText(new RegExp(`^${count} familias? `));
+    await expect(page.getByRole('status').filter({ hasText: /deben? \$/ })).toContainText(new RegExp(`^${count} socios? `));
 
     await page.locator('tbody .check').nth(0).click();
     await page.locator('tbody .check').nth(1).click();
@@ -969,7 +977,7 @@ test.describe('club grande', () => {
     await expect(tab).toHaveAttribute('aria-pressed', 'true');
     await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThanOrEqual(top);
     await expect(third).toBeInViewport();
-    await expect(page.getByRole('region', { name: 'Familias elegidas' })).toContainText('2 familias');
+    await expect(page.getByRole('region', { name: 'Elegidos para avisar' })).toContainText('2 elegidos');
     await expectNoHorizontalScroll(page);
     await page.getByRole('button', { name: 'Avisar', exact: true }).click();
     const dialog = page.getByRole('dialog');
@@ -981,11 +989,11 @@ test.describe('club grande', () => {
     await expect(dialog.getByText('2 de 2')).toBeVisible();
     await dialog.getByRole('button', { name: 'Saltear' }).click();
     // Preparar no es avisar: solo cuenta la que se abrió.
-    await expect(dialog.getByText('Quedó anotado el aviso a 1 familia.')).toBeVisible();
+    await expect(dialog.getByText('Quedó anotado 1 aviso.')).toBeVisible();
     expect(opened).toHaveLength(1);
   });
 
-  test('el inicio suma lo mismo que deben las familias, y la actividad llega de a tramos', async ({ page }) => {
+  test('el inicio suma lo mismo que Deudores y lleva a la ficha, y la actividad llega de a tramos', async ({ page }) => {
     await login(page, BIG_OWNER);
     const list = page.getByRole('region', { name: 'Por disciplina' });
     await expect(list.getByText('Cuota social')).toBeVisible();
@@ -995,6 +1003,18 @@ test.describe('club grande', () => {
     expect(rows.reduce((sum, r) => sum + cents(r), 0)).toBeCloseTo(cents(total!), 2);
     await page.goto('/deudores');
     await expect(page.getByRole('status').filter({ hasText: /deben? \$/ })).toContainText(total!);
+
+    // El Inicio cuenta los mismos socios que Deudores, y de quien más debe se llega a la ficha.
+    const everyone = /todos\s*([\d.]+),/i.exec((await page.getByRole('group', { name: 'Meses que debe' }).getByRole('button').first().textContent())!)![1]!;
+    await page.goto('/');
+    await expect(page.getByRole('link', { name: `Ver los ${everyone} que deben` })).toBeVisible();
+    await expect(page.locator('main')).not.toContainText(/famili/i);
+    const top = page.getByRole('table', { name: 'Quiénes deben más' }).locator('tbody tr').first();
+    const surname = (await top.locator('.open').textContent())!.split(',')[0]!;
+    await top.getByRole('link').click();
+    const record = page.getByRole('region', { name: 'Ficha' });
+    await expect(record.getByRole('heading', { level: 1 })).toContainText(surname);
+    await expect(record.getByRole('group', { name: 'Deuda' })).toContainText(/Debe/);
 
     // La cuota del mes es el mismo número en Inicio y en Cuotas.
     await page.goto('/');
@@ -1012,7 +1032,7 @@ test.describe('club grande', () => {
     await expect.poll(() => entries.count()).toBeGreaterThan(30);
   });
 
-  test('dice de quién es una transferencia, sin confundir familias con el mismo apellido', async ({ page }) => {
+  test('dice de quién es una transferencia, sin confundir cuentas con el mismo apellido', async ({ page }) => {
     await login(page, BIG_OWNER);
     await expect(page.getByRole('heading', { name: 'Pendientes' })).toBeVisible();
     await page.goto('/transferencias');

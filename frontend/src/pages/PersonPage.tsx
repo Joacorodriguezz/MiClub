@@ -210,8 +210,8 @@ function Dues({ person: p, statement, collection, actions }: { person: PersonDet
     <div>
       {money && (
         <div className="owes" role="group" aria-label="Deuda">
-          <p><Money cents={p.debtCents!} big /></p>
-          <p>
+          {p.debtCents! > 0 && <p><Money cents={p.debtCents!} big /></p>}
+          <p className={p.debtCents === 0 ? 'settled' : undefined}>
             {duesSince(p)}
             {p.overdueCents! > 0 && notDue > 0 && `. ${pesos(notDue)} todavía no venció`}
             {shared && p.accountLevelCents! > 0 && `. ${pesos(p.accountLevelCents!)} son de la cuenta`}
@@ -223,7 +223,7 @@ function Dues({ person: p, statement, collection, actions }: { person: PersonDet
       {shared && (
         <div className="shares">
           <p>Comparte cuenta con {p.sharesWith.map((o, i) => <span key={o.id}>{i > 0 && (i === p.sharesWith.length - 1 ? ' y ' : ', ')}<Link to={`/socios/${o.id}`}>{o.firstName} {o.lastName}</Link>{o.status === 'INACTIVE' && ' (baja)'}</span>)}.</p>
-          <p>{money && <>La cuenta debe <Money cents={p.accountDebtCents!} strong /> en total{p.unassignedDebtCents! > 0 && `, ${pesos(p.unassignedDebtCents!)} sin persona`}.</>}</p>
+          {money && p.accountDebtCents! > 0 && <p>La cuenta debe <Money cents={p.accountDebtCents!} strong /> en total{p.unassignedDebtCents! > 0 && `, ${pesos(p.unassignedDebtCents!)} sin persona`}.</p>}
         </div>
       )}
       <div className="row">{shared && <Link className="tap" to={`/cuentas/${p.accountId}`}>Ver la cuenta</Link>}{actions}</div>

@@ -107,8 +107,8 @@ function Balance({ statement: { totals, charges } }: { statement: Statement }) {
   const months = new Set(overdue.filter((c) => !c.lateFee).flatMap((c) => (c.period ? [`${c.period.year}-${c.period.month}`] : []))).size;
   return (
     <div className="owes" role="group" aria-label="Deuda">
-      <p><Money cents={debtCents} big /></p>
-      <p>
+      {debtCents > 0 && <p><Money cents={debtCents} big /></p>}
+      <p className={debtCents === 0 ? 'settled' : undefined}>
         {debtCents === 0 ? 'Al día' : overdue.length === 0 ? `Vence el ${shortDay(first!)}`
           : months > 0 ? `Debe ${plural(months, 'mes', 'meses')}, desde el ${shortDay(first!)}` : overdue.every((c) => c.lateFee) ? 'Debe solo recargos por mora' : `Debe desde el ${shortDay(first!)}`}
         {overdueCents > 0 && overdueCents < debtCents && `. ${pesos(debtCents - overdueCents)} todavía no venció`}

@@ -4,12 +4,14 @@ import { ListContext } from '../features/accounts/ListContext';
 import { useClub, useClubQuery } from '../features/auth/AuthContext';
 import { NewPerson } from '../features/people/NewPerson';
 import { dniText, duesText, PERSON_STATUS, sportsText } from '../features/people/person';
+import { SportPickers } from '../features/sports/SportPickers';
+import { NONE, sportFilter } from '../features/sports/sportFilter';
 import { Needs, useAccess } from '../features/permissions/AccessContext';
 import { Dialog } from '../shared/components/Dialog';
 import { Empty, PageHeader } from '../shared/components/layout';
-import { Chips, SearchBar } from '../shared/components/lists';
+import { Chips, Pick, SearchBar } from '../shared/components/lists';
 import { Split } from '../shared/components/Split';
-import { Field, Loading, Money, Notice } from '../shared/components/ui';
+import { Loading, Money, Notice } from '../shared/components/ui';
 import { useFilters, useListKeys, useNearEnd } from '../shared/hooks/useList';
 import { usePages } from '../shared/hooks/usePages';
 import { useAction } from '../shared/hooks/useQuery';
@@ -19,8 +21,6 @@ import { plural } from '../shared/utils/format';
 
 const DUES = [['UP_TO_DATE', 'Al día'], ['WITH_DEBT', 'Con deuda'], ['IN_ARREARS', 'Con cuotas vencidas']] as const;
 const SITUATIONS = [['ACTIVE', PERSON_STATUS.ACTIVE], ['SUSPENDED', PERSON_STATUS.SUSPENDED], ['INACTIVE', PERSON_STATUS.INACTIVE]] as const;
-/** Valor de «sin disciplina» o «sin categoría» en la dirección. No puede ser el nombre de una categoría. */
-const NONE = '-';
 
 export function PeoplePage() {
   return <Needs permission="members.view"><People /></Needs>;
@@ -46,14 +46,9 @@ function People() {
   useListKeys();
 
   const value = (name: string) => params.get(name) ?? '';
-  const discipline = value('disciplina');
-  const category = discipline === NONE ? '' : value('categoria');
+  const { discipline, category, leagues, league } = sportFilter(params, inUse);
   const dues = money && DUES.find(([v]) => v === value('estado'));
   const situation = SITUATIONS.find(([v]) => v === value('situacion'));
-  const played = inUse.filter((s) => !discipline || s.disciplineId === discipline);
-  const leagues = discipline ? new Map(played.map((s) => [s.leagueId, s.leagueName])) : new Map<string, string>();
-  const league = leagues.has(value('liga')) ? value('liga') : '';
-  const names = [...new Set(played.filter((s) => !league || s.leagueId === league).flatMap((s) => s.category ?? []))].sort((a, b) => a.localeCompare(b, 'es', { numeric: true }));
 
   const filters = new URLSearchParams();
   if (value('buscar').trim()) filters.set('search', value('buscar').trim());
@@ -92,20 +87,7 @@ function People() {
           {page && page.total > 0 && dni > 0 && <p><Link className="tap" to="/socios/dni">Revisar el DNI de {plural(dni, 'socio', 'socios')}</Link></p>}
         </PageHeader>
         <SearchBar value={search} onChange={setSearch} onFilters={() => setFiltering(true)}>
-          {inUse.length > 0 && (
-            <div className="pickers">
-              <select aria-label="Disciplina" value={discipline} onChange={(e) => set({ disciplina: e.target.value, liga: '', categoria: '' })}>
-                <option value="">Toda disciplina</option>
-                {[...new Map(inUse.map((s) => [s.disciplineId, s.disciplineName]))].map(([id, name]) => <option key={id} value={id}>{name}</option>)}
-                <option value={NONE}>Sin disciplina</option>
-              </select>
-              <select aria-label="Categoría" value={category} disabled={discipline === NONE} onChange={(e) => set({ categoria: e.target.value })}>
-                <option value="">Toda categoría</option>
-                {names.map((name) => <option key={name} value={name}>{name}</option>)}
-                <option value={NONE}>Sin categoría</option>
-              </select>
-            </div>
-          )}
+          <SportPickers params={params} set={set} inUse={inUse} />
           <Chips chips={chips} />
         </SearchBar>
         <Notice>{exporting.error}</Notice>
@@ -157,7 +139,3 @@ function People() {
     </ListContext.Provider>
   );
 }
-
-const Pick = ({ label, all = 'Todos', value, options, onChange }: { label: string; all?: string; value: string; options: readonly (readonly [string, string])[]; onChange: (value: string) => void }) => (
-  <Field label={label}><select value={value} onChange={(e) => onChange(e.target.value)}><option value="">{all}</option>{options.map(([v, text]) => <option key={v} value={v}>{text}</option>)}</select></Field>
-);

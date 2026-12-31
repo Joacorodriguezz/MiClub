@@ -1972,8 +1972,17 @@ hallazgo, con el motivo en AID-061. No reemplaza la revisión de otra persona de
 - **La deuda de cada uno:** es la de sus cargos. Lo que se cobró a la cuenta y no a una persona se atribuye con el criterio
   del carnet (la única persona, el titular adulto o el adulto de más edad). Si no se puede saber, no se le carga a nadie y
   se dice en la ficha. La suma de las personas más lo no atribuido da la deuda de las cuentas.
+- **Deudores e Inicio:** un renglón por socio y uno solo por cuenta compartida, con los nombres, porque el aviso y el link son
+  de la cuenta. Se cuentan socios (los que deben, con la misma atribución) y se suman cuentas, así nada se duplica. Filtrar
+  por disciplina muestra a quien debe algo de esa disciplina, igual que el número de Inicio.
+- **El aviso** le habla al socio; si comparten la cuenta, al adulto responsable y nombra a todos. A un menor solo no se le
+  reclama: se saluda sin nombre y se dice de quién es la deuda.
+- **Nombre de la cuenta:** con una sola persona es el de esa persona. Se corrige al quedar solo o al cambiarle el nombre, y
+  una migración arregla las que ya decían «Familia…», con su renglón de auditoría.
+- **Importación:** cada fila entra como un socio con su cuenta. Antes se juntaba solo por apellido y teléfono; ahora es una
+  sugerencia plegada que hay que marcar.
 - **Descartado:** repartir los cargos de la cuenta en partes iguales (nadie debe eso) y mostrar a cada uno el total del
   grupo (se cuenta varias veces). También dejar lugares vacíos para datos que todavía no se piden.
-- **Verificación:** pruebas de integración de la suma contra las cuentas, los filtros, el aislamiento entre clubes y los
+- **Verificación:** pruebas de integración de la suma contra las cuentas y el ledger en Socios, Deudores e Inicio, los filtros, el aislamiento entre clubes y los
   permisos; recorrido en el navegador del alta y de la cuenta compartida.
 - **Asistente:** Claude, sobre el pedido textual del dueño del producto.

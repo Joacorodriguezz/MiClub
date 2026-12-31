@@ -67,10 +67,10 @@ function NoticesOf({ account, close, refund }: { account: NoticeAccount; close: 
         <div key={g.reason}>
           <h4>{g.title}</h4>
           <p>{g.help}</p>
-          <Table stack caption={g.title} head={['Familia', 'Qué informó', 'Recibido', { label: 'Importe', money: true }, '']}>
+          <Table stack caption={g.title} head={['Socio', 'Qué informó', 'Recibido', { label: 'Importe', money: true }, '']}>
             {g.notices.map((n) => (
               <tr key={n.id}>
-                <th scope="row" className="name">{n.match ? <Link to={`/cuentas/${n.match.family.id}`}>{n.match.family.name}</Link> : 'Sin familia conocida'}</th>
+                <th scope="row" className="name">{n.match ? <Link to={`/cuentas/${n.match.family.id}`}>{n.match.family.name}</Link> : 'No se sabe de quién es'}</th>
                 <td className="under full">{whatHappened(n)}{n.paymentStatus === 'PARTIAL_REFUND' && <small>MiClub registra solo devoluciones enteras.</small>}<small>Número {n.resourceId}{n.match?.paidAt && `, pagado el ${moment(n.match.paidAt)}`}</small>
                   {n.reason === 'duplicate' && canRefund(n) && <small>Este es el pago a devolver.</small>}
                   {otherGone(n) && <small>El otro pago de este cobro se devolvió, entero o en parte, y ya no cubre la cuota. No devuelvas este.</small>}</td>

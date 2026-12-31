@@ -129,7 +129,8 @@ tfoot :is(th, td) { border-top: 2px solid var(--fuerte); border-bottom: 0; font-
 /* Ficha */
 .owes { margin-top: var(--e4); }
 .owes p { margin: 0; color: var(--gris); }
-.owes .money.big { color: var(--tinta); }
+.owes .money.big, .owes .settled { color: var(--tinta); }
+.owes .settled { font-weight: 600; }
 .year-table { font-size: 0.875rem; }
 .year-table table { min-width: 100%; width: max-content; }
 .year-table th:first-child { position: sticky; left: 0; min-width: 9.5rem; background: var(--papel); font-size: 0.9375rem; font-weight: 400; }

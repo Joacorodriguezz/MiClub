@@ -12,7 +12,7 @@ const TITLES: Record<NoticeReason, string> = {
 
 /** Qué pasó y qué hacer, en palabras de quien cobra. `name` es el medio de cobro. */
 const HELP: Record<NoticeReason, (name: string) => string> = {
-  duplicate: (name) => `La familia pagó dos veces el mismo cobro, y los dos pagos están cargados. Devolvé desde ${name} el pago que indica cada línea y registralo acá. Si prefiere dejarlo para sus próximas cuotas, cerrá el aviso.`,
+  duplicate: (name) => `El mismo cobro se pagó dos veces, y los dos pagos están cargados. Devolvé desde ${name} el pago que indica cada línea y registralo acá. Si quien pagó prefiere dejarlo para sus próximas cuotas, cerrá el aviso.`,
   'account-unavailable': (name) => `${name} avisó de estos pagos, pero MiClub ya no tiene acceso a esa cuenta para ver los datos. Volvé a conectarla y se revisan solos.`,
   'provider-error': (name) => `${name} avisó de estos pagos y no contestó cuando los fuimos a buscar. Fijate en tu cuenta de ${name} si entraron.`,
   'not-found': (name) => `${name} avisó de estos pagos, pero al buscarlos dice que no existen. Fijate en tu cuenta de ${name}. Si no están, podés cerrar los avisos.`,

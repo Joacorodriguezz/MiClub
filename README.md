@@ -21,7 +21,7 @@ Eso define todo el producto: cada feature se justifica por su impacto en cobrabi
 
 - **Padrón vivo** con estado de deuda derivado de un ledger auditable, no anotado a mano
 - **Link de pago** por Mercado Pago, sin login ni app para el socio
-- **Emisión mensual** idempotente de cuotas, con grupos familiares como unidad de cobro
+- **Emisión mensual** idempotente de cuotas, por socio o por cuenta compartida
 - **Pagos manuales** (efectivo y transferencia) como ciudadanos de primera clase
 - **Importador inteligente** que lee el Excel del club tal como está
 - **Conciliación semántica** de transferencias sin referencia
@@ -33,7 +33,7 @@ fracasar la adopción:
 
 | Función | Qué resuelve |
 |---|---|
-| **Importador inteligente de padrón** | Un LLM interpreta el Excel real —columnas arbitrarias, nombre y apellido en una celda, DNI mal tipeado, categorías con typos— y propone mapeo, normalización y grupos familiares. Convierte 2 horas de carga manual en 5 minutos |
+| **Importador inteligente de padrón** | Un LLM interpreta el Excel real —columnas arbitrarias, nombre y apellido en una celda, DNI mal tipeado, categorías con typos— y propone mapeo, normalización y quiénes podrían compartir cuenta. Convierte 2 horas de carga manual en 5 minutos |
 | **Conciliación semántica de pagos** | Ante una transferencia que dice `TRANSF JUAN P` por $15.000, propone a qué socio corresponde, con score y justificación |
 
 En ambos casos **la IA propone y una persona confirma**. Y si el proveedor de IA falla,

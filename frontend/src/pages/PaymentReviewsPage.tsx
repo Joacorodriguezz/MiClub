@@ -34,7 +34,7 @@ function Reviews() {
           <>
             {excess.length > 0 && (
               <Section title="Sobró, faltó o se devolvió">
-                <Table stack caption="Pagos con diferencias" head={['Familia', 'Qué pasó', 'Fecha', { label: 'Pagó', money: true }, '']}>
+                <Table stack caption="Pagos con diferencias" head={['Socio', 'Qué pasó', 'Fecha', { label: 'Pagó', money: true }, '']}>
                   {excess.map((r) => (
                     <tr key={r.paymentId}>
                       <th scope="row" className="name"><Link to={`/cuentas/${r.accountId}`}>{r.accountName}</Link></th>
@@ -49,7 +49,7 @@ function Reviews() {
             )}
             {advances.length > 0 && (
               <Section title="Adelantos que no se usaron">
-                <Table stack caption="Adelantos que no se usaron" head={['Familia', 'Cuota', 'Qué pasó', { label: 'Sobra', money: true }, '']}>
+                <Table stack caption="Adelantos que no se usaron" head={['Socio', 'Cuota', 'Qué pasó', { label: 'Sobra', money: true }, '']}>
                   {advances.map((a) => {
                     const { month, fee } = advancedLabel(a);
                     return (

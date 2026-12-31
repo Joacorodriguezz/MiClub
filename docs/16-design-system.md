@@ -126,7 +126,7 @@ abre algo lleva `row-link` y un solo link o botón `open`, que ocupa todo el ren
 11. El QR del carnet abre `/c/<código>`, con un código opaco. El equipo del club ve nombre, tipo de socio, disciplina con
     su categoría y si está al día; cualquier otra persona, lo mismo que con un código inexistente. «Al día» es de cada
     socio, no de la familia. Lo que es de la cuenta cuenta para quien figura como titular o, si no hay, para el adulto de
-    más edad, nunca para un menor; si no se puede saber, no marca a nadie y el equipo ve «La familia tiene un cargo sin
+    más edad, nunca para un menor; si no se puede saber, no marca a nadie y el equipo ve «La cuenta tiene un cargo sin
     pagar». Con cuotas vencidas el carnet vale y avisa, salvo que el club elija lo contrario.
 12. Se escribe en rioplatense con «vos», en frases llanas. Se dice «recibo», nunca «factura», y «por adelantado» o «a
     favor para la próxima cuota», nunca «saldo a favor». Los roles van en castellano (`roles.ts`): ADMIN no equivale a tesorero.
@@ -134,6 +134,10 @@ abre algo lleva `row-link` y un solo link o botón `open`, que ocupa todo el ren
     qué categoría, qué se puede hacer y qué debe. Las otras personas de la cuenta aparecen solo si las hay («Comparte cuenta
     con…»): con una sola no se habla de familia ni de grupo. Cada uno muestra lo suyo; el total de la cuenta va aparte, y lo que
     se le cobró a la cuenta es de quien figura como responsable, así nada se suma dos veces.
+    Deudores se filtra igual que Socios (`SportPickers`) y tiene un renglón por socio, o uno solo por cuenta compartida, con
+    los nombres. Las cantidades son siempre de socios, en Inicio y en Deudores, y los importes de las dos suman lo mismo.
+    El aviso le habla al socio o al adulto responsable; a un menor no se le reclama. «Familia» queda para lo que es de un
+    grupo, como el descuento por hermano.
     Dónde va lo que falta cargar: contacto propio y de emergencia, en `Facts`; la posición, en el renglón de cada disciplina
     (`.plays`), porque es de la inscripción; la foto, en el encabezado, y la carga el socio; el apto médico, en `Facts`, solo
     «vigente» o «vencido» salvo para quien tenga su permiso. Sin el dato no se muestra nada.
