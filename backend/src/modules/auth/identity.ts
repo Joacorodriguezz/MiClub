@@ -18,7 +18,7 @@ import { CLIENT_IP_HEADER, stampClientIp } from './clientIp';
 import { AUTH_BASE_PATH, JWT_AUDIENCE, JWT_LIFETIME } from './identityConstants';
 import { PASSWORD_MAX, PASSWORD_MIN, passwordProblem } from './password';
 import { BUSY_RETRY_SECONDS, trackExhaustion, undoIfBusy, undoPending, watchConnections } from './poolExhaustion';
-import { limitRequest, secondsLeft, type Limit } from './requestLimit';
+import { limitRequest, operationOf, secondsLeft, type Limit, type Rejection } from './requestLimit';
 import { twoFactorGuards } from './twoFactorGuards';
 import { newDeviceId, sessionRules } from './twoFactorSession';
 
@@ -47,6 +47,12 @@ export interface IdentityLimits {
   requestsPerIp: Limit;
   /** Lecturas y renovaciones de UNA sesión válida: no comparten cupo con el resto de la red. */
   requestsPerSession: Limit;
+  /**
+   * Pasado `requestsPerIp`, el ingreso de alguien ya conocido (dispositivo de esa cuenta, o cuenta que ya entró desde esa
+   * IP) tiene su propio cupo por cuenta e IP: quien llene el tope de una red compartida no deja afuera a los demás.
+   * Los rechazos de ingreso tardan `minResponseMs`, sean de una cuenta conocida o no.
+   */
+  signInOverCap: Limit & { minResponseMs: number };
   signInPerAccountAndIp: Limit;
   signInPerIp: Limit;
   signInPerAccount: SoftLimit;
@@ -67,6 +73,7 @@ export interface IdentityLimits {
 export const DEFAULT_LIMITS: IdentityLimits = {
   requestsPerIp: { window: 60, max: 120 },
   requestsPerSession: { window: 60, max: 120 },
+  signInOverCap: { window: 60, max: 10, minResponseMs: 1000 },
   signInPerAccountAndIp: { window: 600, max: 10 },
   signInPerIp: { window: 600, max: 100 },
   signInPerAccount: { window: 3600, max: 100, spacingMs: 3000, maxWaitMs: 15_000 },
@@ -127,6 +134,16 @@ export interface IdentityOptions {
 }
 
 const sha = (value: string) => createHash('sha256').update(value).digest('hex');
+
+function cookieOf(request: Request, name: string): string | null {
+  const found = request.headers.get('cookie')?.split(';').map((c) => c.trim()).find((c) => c.startsWith(`${name}=`));
+  if (!found) return null;
+  try {
+    return decodeURIComponent(found.slice(name.length + 1));
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Better Auth con las tablas en el esquema `auth` (conexión `pg` propia del rol
@@ -453,6 +470,65 @@ export function createIdentity({ env, limits: overrides, mailer: makeMailer, sec
     ],
   });
 
+  /** Rechazos retenidos en esta réplica, para que no se note por el tiempo si la cuenta es conocida. */
+  let held = 0;
+  const holdUntil = async (deadline: number): Promise<void> => {
+    if (held >= limits.signInMaxPending) return;
+    held++;
+    try {
+      await new Promise<void>((resolve) => setTimeout(resolve, Math.max(0, deadline - performance.now())));
+    } finally {
+      held--;
+    }
+  };
+  /** ¿Este ingreso es de alguien conocido y le queda cupo propio? Los desconocidos no crean ningún contador. */
+  const knownSignIn = async (request: Request): Promise<boolean> => {
+    // Pasado el tope solo se lee un cuerpo chico: el de un ingreso.
+    const length = Number(request.headers.get('content-length'));
+    if (!(length > 0 && length <= 4096)) return false;
+    const body = await request.clone().json().catch(() => null) as Record<string, unknown> | null;
+    const email = emailOf(body ?? {});
+    if (!email) return false;
+    const ip = ipOf(request);
+    const device = readDevice({ getCookie: (name) => cookieOf(request, name) });
+    if (!(await trustedBefore(sha(email), sha(ip), device))) return false;
+    const { window, max } = limits.signInOverCap;
+    return hit(`rl:known:${sha(`${email}|${ip}`)}`, window, max);
+  };
+  /** El segundo paso de quien ya puso bien la contraseña: un desafío vigente, que solo emite el ingreso. */
+  const pendingSecondStep = async (request: Request): Promise<boolean> => {
+    const signed = cookieOf(request, 'better-auth.two_factor') ?? cookieOf(request, '__Secure-better-auth.two_factor');
+    const challenge = signed?.slice(0, signed.lastIndexOf('.'));
+    if (!challenge) return false;
+    const { window, max } = limits.signInOverCap;
+    const { rows } = await pool.query<{ ok: boolean }>(
+      `SELECT auth.hit_attempt('rl:known2:' || value || ':' || $2, $3, $4) AS ok
+       FROM auth.verification WHERE identifier = $1 AND "expiresAt" > now() LIMIT 1`,
+      [challenge, sha(ipOf(request)), window, max],
+    );
+    return rows[0]?.ok === true;
+  };
+  /** Pasado el tope general: deja terminar el ingreso a quien ya es conocido. El resto recibe el 429. */
+  const overCap = async (request: Request, rejected: Rejection): Promise<Response> => {
+    const reject = () => Response.json(
+      { code: 'RATE_LIMITED', message: rejected.message },
+      { status: 429, headers: { 'Retry-After': String(rejected.retryAfter) } },
+    );
+    const operation = operationOf(new URL(request.url).pathname.slice(AUTH_BASE_PATH.length));
+    if (operation === '/sign-in/email') {
+      const deadline = performance.now() + limits.signInOverCap.minResponseMs;
+      if (await knownSignIn(request)) {
+        const response = await auth.handler(request);
+        // Una clave mala se responde igual que una cuenta desconocida: el 401 delataría que la cuenta existe.
+        if (response.ok) return response;
+      }
+      await holdUntil(deadline);
+      return reject();
+    }
+    const secondStep = operation === '/two-factor/verify-totp' || operation === '/two-factor/verify-backup-code';
+    return secondStep && await pendingSecondStep(request) ? auth.handler(request) : reject();
+  };
+
   const busy = () => {
     undoPending();
     return Response.json(
@@ -468,13 +544,7 @@ export function createIdentity({ env, limits: overrides, mailer: makeMailer, sec
         cookies: request.headers.get('cookie') ?? undefined,
         ip: ipOf(request),
       });
-      if (rejected) {
-        return Response.json(
-          { code: 'RATE_LIMITED', message: rejected.message },
-          { status: 429, headers: { 'Retry-After': String(rejected.retryAfter) } },
-        );
-      }
-      const response = await auth.handler(request);
+      const response = rejected ? await overCap(request, rejected) : await auth.handler(request);
       return exhausted() && response.status >= 400 && response.status !== 429 ? busy() : response;
     } catch (error) {
       if (exhausted()) return busy();

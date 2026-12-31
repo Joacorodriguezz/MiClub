@@ -1737,6 +1737,11 @@ marca por pedido cuando no se consigue conexión, para responder `503`.
 
 ---
 
+**Revisión posterior**
+El tope genérico por IP actuaba antes que la exención de conocidos: alguien en el wifi del club podía llenarlo con
+direcciones inventadas y dejar a todos sin ingresar. Pasado el tope, los ingresos de quien ya es conocido pasan con un
+cupo propio; solo un ingreso correcto se distingue del 429.
+
 ## Plantilla para nuevas entradas
 
 ```markdown

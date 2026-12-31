@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, createHmac, randomUUID } from 'node:crypto';
 import type { Express } from 'express';
 import request from 'supertest';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -200,5 +200,62 @@ describe('el resto de los topes por IP, con ventana fija por minuto', () => {
     expect(blocked.body.message).toMatch(/Demasiados pedidos/);
     await advance(61);
     expect((await post(path, ip, body)).status).not.toBe(429);
+  }, 60_000);
+});
+
+describe('con el tope por IP lleno, quien ya es conocido igual ingresa', () => {
+  const signIn = (ip: string, email: string, password = PASSWORD, cookie?: string) => {
+    const req = request(apps[0]!).post('/api/auth/sign-in/email').set('Origin', ORIGIN).set('X-Forwarded-For', ip);
+    if (cookie) req.set('Cookie', cookie);
+    return req.send({ email, password });
+  };
+  const flood = (ip: string) => burst(150, () => signIn(ip, `nadie-${randomUUID()}@test.local`, 'mala'));
+  const account = async () => {
+    const email = `limite-${randomUUID().slice(0, 8)}@test.local`;
+    emails.push(email);
+    await identities[0]!.createUser({ email, password: PASSWORD, name: 'Persona' });
+    return email;
+  };
+  const counters = async () => (await db.$queryRaw<{ n: number }[]>`
+    SELECT count(*)::int AS n FROM auth.attempt_counter WHERE key LIKE 'rl:known%'`)[0]!.n;
+  const answer = (r: request.Response) => ({ status: r.status, body: r.body as unknown, cookie: r.headers['set-cookie'] });
+
+  it('tras 150 intentos a direcciones inventadas entran la cuenta que ya usó esa IP y la de un dispositivo conocido', async () => {
+    const ip = freshIp();
+    const [here, elsewhere, stranger] = [await account(), await account(), await account()];
+    expect((await signIn(ip, here)).status).toBe(200);
+    const away = await signIn(freshIp(), elsewhere);
+    const device = (away.headers['set-cookie'] as unknown as string[]).map((c) => c.split(';')[0]!).find((c) => c.startsWith('miclub_device='))!;
+    const before = await counters();
+    const flooded = tally((await flood(ip)).map((r) => r.status));
+    expect(flooded[429]).toBeGreaterThanOrEqual(30);
+    expect(await counters()).toBe(before);
+
+    expect((await signIn(ip, here)).status).toBe(200);
+    expect((await signIn(ip, elsewhere, PASSWORD, device)).status).toBe(200);
+    // Clave mala de una cuenta conocida, cuenta real desconocida acá, inventada y cookie inventada: la misma respuesta.
+    const forged = `miclub_device=${'a'.repeat(43)}.${createHmac('sha256', 'otro').update('x').digest('base64url')}`;
+    const rejected: request.Response[] = [];
+    const took: number[] = [];
+    for (const [email, password, cookie] of [
+      [here, 'mala'], [stranger, PASSWORD], [`nadie-${randomUUID()}@test.local`, PASSWORD],
+      [stranger, PASSWORD, forged], [stranger, PASSWORD, device],
+    ] as [string, string, string?][]) {
+      const started = performance.now();
+      rejected.push(await signIn(ip, email, password, cookie));
+      took.push(performance.now() - started);
+    }
+    // Ningún rechazo vuelve antes del piso, sea la cuenta conocida o no.
+    expect(Math.min(...took)).toBeGreaterThanOrEqual(DEFAULT_LIMITS.signInOverCap.minResponseMs - 50);
+    for (const r of rejected) expect(answer(r)).toEqual(answer(rejected[2]!));
+    expect(rejected[0]!.status).toBe(429);
+    // Solo las dos conocidas tienen contador.
+    expect(await counters()).toBe(before + 2);
+
+    // El cupo propio también es acotado.
+    const { max } = DEFAULT_LIMITS.signInOverCap;
+    const own: number[] = [];
+    for (let i = 0; i < max; i++) own.push((await signIn(ip, here)).status);
+    expect(tally(own)).toEqual({ 200: max - 2, 429: 2 });
   }, 60_000);
 });
