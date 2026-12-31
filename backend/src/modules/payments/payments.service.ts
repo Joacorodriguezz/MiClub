@@ -7,6 +7,7 @@ import type { Allocation } from '../finance/allocation';
 import { requireAccount } from '../people/people.service';
 import { allocateOpenBalance, allocateToCharges, lockAccount } from '../finance/ledger.service';
 import { isAppPayment, providerOf } from './entry';
+import { passAdvances } from './pass-advances';
 import { closeSettledDuplicates, getIntentPayments, isSurplus } from './intent-payments';
 import { partialRefund } from './refund-check';
 import { audit } from '../audit/audit.service';
@@ -161,6 +162,7 @@ async function reverse(
   const reversal = await tx.paymentReversal.create({
     data: { organizationId, paymentId, userId, reason, isRefund },
   });
+  await passAdvances(tx, organizationId, paymentId);
   await allocateOpenBalance(tx, organizationId, accountId);
   return reversal;
 }

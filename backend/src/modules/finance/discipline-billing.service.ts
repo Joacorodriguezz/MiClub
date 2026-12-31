@@ -148,9 +148,13 @@ export async function planDisciplineFees(
     feeEnrollments(tx, organizationId, first, last, accountId),
     feePrices(tx, organizationId, dueDate),
     tx.charge.findMany({
-      where: { organizationId, ...onlyAccount, billingPeriodId: periodId, type: 'FEE', id: { notIn: skipCharges } },
+      where: {
+        organizationId, billingPeriodId: periodId, type: 'FEE', id: { notIn: skipCharges },
+        // Una cuota por cuenta de otra cuenta puede cubrir a quien hoy está en esta.
+        ...(accountId ? { OR: [onlyAccount, { personId: null }] } : {}),
+      },
       select: {
-        personId: true, enrollmentId: true, disciplineId: true, accountId: true, amountCents: true,
+        personId: true, enrollmentId: true, disciplineId: true, accountId: true, amountCents: true, memberIds: true,
         adjustments: { where: { type: 'VOID' }, select: { id: true } },
       },
     }),

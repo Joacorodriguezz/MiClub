@@ -1,6 +1,6 @@
 import type { PrismaClient } from '@prisma/client';
 import { type TenantTransaction, withTenant } from '../../infrastructure/database/tenant';
-import { parseDateOnly, todayInArgentina } from '../../shared/utils/dates';
+import { formatDateOnly, parseDateOnly, todayInArgentina } from '../../shared/utils/dates';
 import { audit } from '../audit/audit.service';
 import { issueBillingPeriod } from './billing-periods.service';
 import { getCollectionRules } from './collection-rules.service';
@@ -119,7 +119,7 @@ export async function autoIssue(
 export async function autoIssueStatus(tx: TenantTransaction, organizationId: string, now: Date = new Date()) {
   const today = todayInArgentina(now);
   const { autoIssue: rule } = await getCollectionRules(tx, organizationId);
-  const { year, month, period, pending, unpriced } = await currentMonth(tx, organizationId, today);
+  const { year, month, period, dueDate, pending, unpriced } = await currentMonth(tx, organizationId, today);
   const waiting = Number(today.slice(8)) < rule.day;
   const started = await hasIssued(tx, organizationId);
   const pendingCount = rule.enabled && started && !waiting && period?.status !== 'CLOSED' ? pending : 0;
@@ -129,6 +129,14 @@ export async function autoIssueStatus(tx: TenantTransaction, organizationId: str
     where: { organizationId, entity: 'billing_period', entityId: period.id, action: EMISSION_MARK, userId: null },
     orderBy: { createdAt: 'desc' }, select: { createdAt: true },
   });
+  // El vencimiento corrido: el de las cuotas de este mes que ya salieron tarde, o el que van a tener las que faltan.
+  const late = period && await tx.charge.findFirst({
+    where: { organizationId, billingPeriodId: period.id, type: 'FEE', dueDate: { gt: period.dueDate } },
+    orderBy: { dueDate: 'desc' }, select: { dueDate: true },
+  });
+  const upcoming = pendingCount > 0 ? chargeDueDate(dueDate, today) : dueDate;
+  const lateDueDate = upcoming > dueDate ? upcoming : late?.dueDate ?? null;
+
   return {
     enabled: rule.enabled,
     day: rule.day,
@@ -141,6 +149,10 @@ export async function autoIssueStatus(tx: TenantTransaction, organizationId: str
       lastAutomaticAt: last?.createdAt.toISOString() ?? null,
       /** Cuotas de este mes que van a salir en la próxima pasada. */
       pendingCount,
+      /** Con qué vencimiento salen (o salieron) las que se emiten pasado el del mes. */
+      lateDueDate: lateDueDate && formatDateOnly(lateDueDate),
+      /** Ya pasó el día elegido y lo único que frena a alguien es un precio: sale solo al cargarlo. */
+      waitingForPrice: rule.enabled && started && !waiting && period?.status !== 'CLOSED' && pendingCount === 0 && unpriced.length > 0,
     },
     blocked: unpriced.map((u) => ({ accountId: u.accountId, personName: u.personName, reason: `Falta el precio de ${u.label.replace(' · ', ', ')}` })),
   };

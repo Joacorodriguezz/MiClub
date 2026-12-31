@@ -52,7 +52,10 @@ interface AutoStatus {
   enabled: boolean;
   started: boolean;
   nextDate: string | null;
-  month: { year: number; month: number; issuedCount: number; lastAutomaticAt: string | null; pendingCount: number };
+  month: {
+    year: number; month: number; issuedCount: number; lastAutomaticAt: string | null; pendingCount: number;
+    lateDueDate: string | null; waitingForPrice: boolean;
+  };
   blocked: { accountId: string; personName: string; reason: string }[];
 }
 
@@ -71,6 +74,8 @@ function Automatic({ status: { enabled, started, nextDate, month, blocked } }: {
       <p>{!enabled ? 'La emisión automática está apagada.' : month.pendingCount > 0 ? 'Las cuotas salen solas.' : <>Las cuotas salen solas. Las próximas, el <strong>{day(nextDate!)}</strong>.</>} <Link to="/club/reglas">Cambiar</Link></p>
       {month.issuedCount > 0 && <p>{capital(periodName(month))}: {plural(month.issuedCount, 'cuota emitida', 'cuotas emitidas')}{month.lastAutomaticAt && `, las últimas solas el ${day(month.lastAutomaticAt.slice(0, 10))}`}.</p>}
       {month.pendingCount > 0 && <p>{plural(month.pendingCount, 'cuota sale', 'cuotas salen')} dentro de la próxima hora.</p>}
+      {month.lateDueDate && <p>Como el vencimiento del mes ya pasó, {month.pendingCount > 0 ? 'vencen' : 'las que salieron después vencen'} el <strong>{day(month.lateDueDate)}</strong>.</p>}
+      {month.waitingForPrice && <p>Solo falta cargar el precio: apenas esté, salen solas dentro de la hora.</p>}
       {blocked.length > 0 && (
         <details open={blocked.length <= 10}>
           <summary>No se le pudo cobrar a {plural(blocked.length, 'persona', 'personas')}</summary>

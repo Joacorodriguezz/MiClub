@@ -11,6 +11,7 @@ import { audit } from '../audit/audit.service';
 import { flagExcess } from '../finance/advances';
 import { lockAccount, allocateOpenBalance, allocateToCharges } from '../finance/ledger.service';
 import { registerRefund } from '../finance/refunds';
+import { passAdvances } from './pass-advances';
 import { withAccessToken } from './access-token';
 import { UUID, type ApplyOutcome, providerReference } from './decisions';
 import { appMethodFor, isAppPayment } from './entry';
@@ -69,6 +70,7 @@ export async function applyProviderPayment(
         reason: `Devolución o contracargo informado por ${provider.displayName}`,
       },
     });
+    await passAdvances(tx, organizationId, existing.id);
     await allocateOpenBalance(tx, organizationId, intent.accountId);
     // Si estaba para revisar como pago repetido, ya se devolvió.
     await tx.webhookEvent.updateMany({
