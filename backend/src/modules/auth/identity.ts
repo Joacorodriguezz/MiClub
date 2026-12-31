@@ -354,6 +354,7 @@ export function createIdentity({ env, limits: overrides, mailer: makeMailer, sec
     undoIfBusy,
   });
   const rules = sessionRules({
+    enrollment: env.twoFactorEnrollment,
     audit,
     revokeTrustedDevices,
     revokeOtherSessions: async (userId, keepSessionId) => {

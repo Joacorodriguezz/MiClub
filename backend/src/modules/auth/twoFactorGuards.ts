@@ -32,7 +32,10 @@ export interface TwoFactorGuardDeps {
   undoIfBusy(undo: () => Promise<void>): void;
 }
 
-/** Fallas de contraseña por cuenta y de códigos de recuperación por cuenta + IP. */
+/**
+ * Fallas de contraseña (por cuenta), de códigos de recuperación al ingresar (por cuenta + IP) y de códigos con la sesión
+ * abierta (por sesión: con una sesión robada no se puede frenar el ingreso de la persona).
+ */
 export const ACCOUNT_ATTEMPTS = { window: 900, max: 10 };
 /** Un código TOTP se acepta en tres pasos de 30 s (90 s): no se puede repetir en ese lapso. */
 const USED_CODE_SECONDS = 120;
@@ -108,15 +111,18 @@ export function twoFactorGuards(deps: TwoFactorGuardDeps) {
       }
       const userId = session?.user.id ?? (await challengedUser(ctx));
       if (!userId) return; // Sin sesión ni desafío válido: la librería lo rechaza.
-      // Sin sesión hay un desafío: la cuenta lo tiene activo y alguien ya puso su contraseña.
-      const alert = !session || enabled ? userId : undefined;
-      const state: Taken = { alert };
-
-      if (ctx.path === '/two-factor/verify-backup-code') {
+      const state: Taken = {};
+      if (session) {
+        state.counter = `2fa:session:${session.session.id}`;
+        await take(state.counter);
+      } else if (ctx.path === '/two-factor/verify-backup-code') {
         // Por cuenta + IP: quien prueba desde otro lado no le quita a la dueña su código de recuperación.
+        state.alert = userId;
         state.counter = `2fa:backup:${userId}:${createHash('sha256').update(deps.ip(ctx.request)).digest('hex')}`;
         await take(state.counter);
       } else {
+        // Sin sesión hay un desafío: la cuenta lo tiene activo y alguien ya puso su contraseña.
+        state.alert = userId;
         const reservation = await deps.reserve(userId);
         if (reservation.waitSeconds) {
           throw tooMany(reservation.waitSeconds, 'Demasiados códigos incorrectos. Esperá un rato o usá un código de recuperación.');

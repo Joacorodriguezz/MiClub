@@ -8,7 +8,7 @@ import { AUTH_BASE_PATH } from './identityConstants';
  * detrás de la misma conexión y uso continuo terminaba bloqueado.
  *
  * - Leer (`/get-session`) o renovar (`/token`) una sesión VÁLIDA cuenta por sesión, no por IP.
- * - Todo lo demás, y esas dos rutas sin una sesión válida (un token inventado o cerrado), cuenta por IP y ruta.
+ * - Todo lo demás, y esas dos rutas sin una sesión válida (un token inventado o cerrado), cuenta por IP y operación.
  * Los topes por cuenta (contraseña, recuperación, segundo factor) son aparte: viven en los hooks.
  */
 export interface Limit { window: number; max: number }
@@ -24,15 +24,31 @@ const SESSION_PATHS = new Set(['/get-session', '/token']);
 /** Better Auth usa este nombre, con `__Secure-` cuando la cookie es segura. El valor es `token.firma`. */
 const SESSION_COOKIE = /(?:^|;)\s*(?:__Secure-)?better-auth\.session_token=([^;]+)/;
 
-function ruleFor(path: string, limits: RequestLimits): Limit {
-  if (path === '/sign-in/email') return limits.requestsPerIp;
-  if (path === '/request-password-reset') return limits.resetPerIp;
-  if (path === '/reset-password') return { window: 60, max: 10 };
-  if (path.startsWith('/two-factor/')) return limits.twoFactorPerIp;
+/** El tope por IP de cada operación que se reconoce. Todo lo que no está acá es `otra`. */
+const OPERATIONS = new Map<string, (limits: RequestLimits) => Limit>([
+  ['/sign-in/email', (l) => l.requestsPerIp],
+  ['/request-password-reset', (l) => l.resetPerIp],
+  ['/reset-password', () => ({ window: 60, max: 10 })],
+  ['/reset-password/:token', (l) => l.requestsPerIp],
+  ...['verify-totp', 'verify-backup-code', 'enable', 'disable', 'generate-backup-codes', 'get-totp-uri']
+    .map((name) => [`/two-factor/${name}`, (l: RequestLimits) => l.twoFactorPerIp] as const),
   // Los topes que la librería trae para rutas de credenciales.
-  if (['/sign-in', '/sign-up', '/change-password', '/change-email'].some((p) => path.startsWith(p))) return { window: 10, max: 3 };
-  if (path === '/send-verification-email' || path.startsWith('/forget-password')) return { window: 60, max: 3 };
-  return limits.requestsPerIp;
+  ...['/sign-in/social', '/sign-up/email', '/change-password', '/change-email']
+    .map((path) => [path, () => ({ window: 10, max: 3 })] as const),
+  ...['/send-verification-email', '/forget-password'].map((path) => [path, () => ({ window: 60, max: 3 })] as const),
+  ...['/get-session', '/token', '/jwks', '/sign-out', '/list-sessions', '/update-session', '/update-user',
+    '/revoke-session', '/revoke-sessions', '/revoke-other-sessions']
+    .map((path) => [path, (l: RequestLimits) => l.requestsPerIp] as const),
+]);
+
+/**
+ * Ruta (bajo `/api/auth`) → operación, de un conjunto finito: cada operación es un contador en la base y el cliente
+ * no puede crear contadores nuevos inventando rutas.
+ */
+export function operationOf(path: string): string {
+  const clean = path.replace(/\/+$/, '');
+  if (/^\/reset-password\/[^/]+$/.test(clean)) return '/reset-password/:token';
+  return OPERATIONS.has(clean) ? clean : 'otra';
 }
 
 function sessionToken(cookies: string | undefined): string | null {
@@ -64,17 +80,15 @@ export async function limitRequest(
   limits: RequestLimits,
   { url, cookies, ip }: { url: string; cookies: string | undefined; ip: string },
 ): Promise<Rejection | null> {
-  const path = url.slice(AUTH_BASE_PATH.length).replace(/\/+$/, '');
-  // Una ruta inventada y larga no puede hacer crecer la clave.
-  const bucket = path.length <= 60 ? path : 'otra';
+  const operation = operationOf(url.slice(AUTH_BASE_PATH.length));
 
-  const token = SESSION_PATHS.has(path) ? sessionToken(cookies) : null;
+  const token = SESSION_PATHS.has(operation) ? sessionToken(cookies) : null;
   if (token) {
     const { window, max } = limits.requestsPerSession;
     const { rows } = await pool.query<{ ok: boolean; key: string }>(
       `SELECT auth.hit_attempt('rl:s:' || id || $2, $3, $4) AS ok, 'rl:s:' || id || $2 AS key
        FROM auth.session WHERE token = $1 AND "expiresAt" > now()`,
-      [token, bucket, window, max],
+      [token, operation, window, max],
     );
     const session = rows[0];
     if (session?.ok) return null;
@@ -86,8 +100,8 @@ export async function limitRequest(
     }
   }
 
-  const { window, max } = ruleFor(path, limits);
-  const key = `rl:ip:${createHash('sha256').update(ip).digest('hex')}${bucket}`;
+  const { window, max } = (OPERATIONS.get(operation) ?? ((l: RequestLimits) => l.requestsPerIp))(limits);
+  const key = `rl:ip:${createHash('sha256').update(ip).digest('hex')}:${operation}`;
   const { rows } = await pool.query<{ ok: boolean }>('SELECT auth.hit_attempt($1, $2, $3) AS ok', [key, window, max]);
   if (rows[0]?.ok) return null;
   return {

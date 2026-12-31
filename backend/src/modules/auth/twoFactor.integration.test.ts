@@ -97,7 +97,7 @@ const trustedLogins = async (email: string) => Number((await identity.pool.query
 beforeAll(() => {
   process.env.AUTH_BASE_URL = 'http://127.0.0.1:3100';
   process.env.BETTER_AUTH_SECRET = TEST_AUTH_SECRET;
-  // La activación está apagada por defecto (la web todavía no maneja el segundo paso).
+  // La activación está apagada por defecto.
   process.env.AUTH_TWO_FACTOR_ENABLED = 'true';
   ({ identity, app } = start());
 });
@@ -131,6 +131,7 @@ describe('activar el segundo factor', () => {
     await b.post('/two-factor/enable', { password: randomSecret() }).expect(400);
     const enable = await b.post('/two-factor/enable', { password: PASSWORD }).expect(200);
     expect(enable.body.backupCodes).toHaveLength(10);
+    expect(await b.session()).toMatchObject({ twoFactorAvailable: true });
     expect((await b.session()).user.twoFactorEnabled).toBeFalsy();
 
     const { rows } = await identity.pool.query(
@@ -185,12 +186,13 @@ describe('ingreso con segundo paso', () => {
     const { email, uri } = await enrolled('limite');
     const first = await challenge(email);
     for (let i = 0; i < 5; i += 1) await first.post('/two-factor/verify-totp', { code: wrongCode(uri) }).expect(401);
+    const early = await first.post('/two-factor/verify-totp', { code: totp(uri) }).expect(429);
+    expect(Number(early.headers['retry-after'])).toBeLessThanOrEqual(60);
+    // Pasada la espera, el desafío sigue quemado.
+    await unlock(email);
     const spent = await first.post('/two-factor/verify-totp', { code: totp(uri) });
     expect(spent.status).toBe(400);
     expect(await first.session()).toBeNull();
-    const second = await challenge(email);
-    const locked = await second.post('/two-factor/verify-totp', { code: totp(uri) }).expect(429);
-    expect(Number(locked.headers['retry-after'])).toBeLessThanOrEqual(60);
   });
 
   it('el segundo paso tiene además límite por IP', async () => {
@@ -378,6 +380,28 @@ describe('códigos incorrectos: espera creciente, auditoría y aviso', () => {
   });
 });
 
+describe('la sesión abierta y el ingreso tienen contadores aparte', () => {
+  it('con una sesión robada no se puede frenar el ingreso de la persona', { timeout: 60_000 }, async () => {
+    const { email, uri, device } = await enrolled('robada');
+    for (let i = 0; i < 10; i += 1) await device.post('/two-factor/verify-totp', { code: wrongCode(uri) }).expect(401);
+    await device.post('/two-factor/verify-totp', { code: wrongCode(uri) }).expect(429);
+    await device.post('/two-factor/verify-backup-code', { code: 'nadaa-nadaa' }).expect(429);
+    const owner = await challenge(email);
+    await owner.post('/two-factor/verify-totp', { code: totp(uri) }).expect(200);
+    // Y una sesión nueva tampoco hereda el freno de la robada.
+    await forgetUsedCodes();
+    await owner.post('/two-factor/verify-totp', { code: totp(uri) }).expect(200);
+  });
+
+  it('frenar el ingreso no frena a quien ya está adentro', { timeout: 60_000 }, async () => {
+    const { email, uri, device } = await enrolled('adentro');
+    for (const b of await challenges(email, 5)) await b.post('/two-factor/verify-totp', { code: wrongCode(uri) }).expect(401);
+    const locked = await challenge(email);
+    await locked.post('/two-factor/verify-totp', { code: totp(uri) }).expect(429);
+    await device.post('/two-factor/verify-totp', { code: totp(uri) }).expect(200);
+  });
+});
+
 describe('cada código TOTP sirve una sola vez', () => {
   it('dos pedidos a la vez con el mismo código abren una sola sesión', async () => {
     const { email, uri } = await enrolled('repetido');
@@ -458,11 +482,15 @@ describe('activación apagada (por defecto)', () => {
     const email = await newUser('apagado');
     const b = browser(off.app);
     await b.signIn(email).expect(200);
+    // La web lo sabe sin pedir la contraseña, y no lo ofrece.
+    expect(await b.session()).toMatchObject({ twoFactorAvailable: false });
     const res = await b.post('/two-factor/enable', { password: PASSWORD }).expect(403);
     expect(res.body.code).toBe('TWO_FACTOR_NOT_AVAILABLE');
 
     const c = await challenge(already.email, off.app);
     await c.post('/two-factor/verify-totp', { code: totp(already.uri) }).expect(200);
+    expect(await c.session()).toMatchObject({ twoFactorAvailable: false, user: { twoFactorEnabled: true } });
+    await c.post('/two-factor/generate-backup-codes', { password: PASSWORD }).expect(200);
     await c.post('/two-factor/disable', { password: PASSWORD }).expect(200);
   });
 
