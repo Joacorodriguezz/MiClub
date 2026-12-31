@@ -1889,6 +1889,30 @@ conectado en la pantalla «perdí el acceso» (`features/auth/support.ts`).
 
 ---
 
+## AID-066 · Devoluciones sobre pagos con adelanto o ya aplicados
+
+**Fecha:** 2026-12-31 · **Responsable:** pendiente de revisión por el equipo y el dueño
+
+**Problema abordado**
+La revisión de #51 reprodujo dos huecos: devolver el primero de dos pagos del mismo cobro perdía el precio congelado; y
+una devolución parcial de un pago ya aplicado dejaba plata a favor que ya no existía.
+
+**Decisiones (criterio nuestro, a validar por el dueño)**
+- Si los otros pagos del cobro lo siguen cubriendo, el adelanto y su precio pasan a uno de ellos. Si la plata de ese pago
+  ya había cubierto otra cosa, el adelanto tiene prioridad y aquello vuelve a deberse.
+- Lo devuelto que supera lo libre se desaplica del cargo más nuevo al más viejo.
+- Devolver una parte del pago que ganó el precio congelado quita toda la bonificación (lo más simple, sin prorrateo).
+
+**Límites:** el adelanto pasa entero a un solo pago; si ninguno lo cubre solo, se pierde. La base sigue dejando desaplicar
+lo que aplicó un adelanto (regla de #45, para becas y anulaciones), también el heredado. Una devolución informada por el
+proveedor nunca falla por el traspaso: si ningún pago puede heredar (o la base rechaza el intento, que corre en su propio
+savepoint), se registra igual, el beneficio se pierde y queda para revisar en un pago que sigue en pie. El tope de
+adelantos por pago cuenta solo las reservas vigentes.
+**Implementación (IA):** `payments/pass-advances.ts`, `finance/unapply.ts`; la base solo deja desaplicar lo devuelto.
+**Validación:** pruebas en `advances-accounts.integration.test.ts`.
+
+---
+
 ## AID-067 · Las cuotas se emiten solas
 
 **Fecha:** 2026-12-31 · **Responsable:** decisión del dueño; detalles pendientes de revisión

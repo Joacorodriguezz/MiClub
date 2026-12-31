@@ -84,7 +84,7 @@ const pay = (
 const dbNow = async () => (await db.$queryRaw<{ now: Date }[]>`SELECT clock_timestamp() AS now`)[0]!.now;
 
 /** Una socia que debe `DEBT` y paga desde su link la deuda más la cuota del mes adelantada, con la cuenta A. */
-async function scenario() {
+async function scenario({ fee: amount = PRICE, debt = DEBT } = {}) {
   // El límite de pedidos públicos es por proceso de la app: una por escenario.
   app = createApp({ auth: { runtimeClient: client, keys: keys.keys }, services });
   const [a, b] = [`a-${randomUUID()}`, `b-${randomUUID()}`];
@@ -93,11 +93,12 @@ async function scenario() {
   const id = (await ok(apiAs(app, owner).post('/organizations', { name: 'Cambio' }), 201)).id as string;
   orgIds.push(id);
   const api = apiAs(app, owner, id);
-  const { id: categoryId } = await ok(api.post('/categories', { name: 'Activo', amountCents: PRICE }), 201);
+  const { id: categoryId } = await ok(api.post('/categories', { name: 'Activo', amountCents: amount }), 201);
   const { id: accountId } = await ok(api.post('/accounts', {
     people: [{ firstName: 'Ana', lastName: 'Cambio', categoryId, dni: testDni() }],
   }), 201);
-  await ok(api.post(`/accounts/${accountId}/charges`, { type: 'REGISTRATION', concept: 'Inscripción', amountCents: DEBT, dueDate: '2026-08-20' }), 201);
+  // Sin deuda pedida igual se crea una, para tener el link, y se paga en efectivo antes de cobrar en línea.
+  await ok(api.post(`/accounts/${accountId}/charges`, { type: 'REGISTRATION', concept: 'Inscripción', amountCents: debt || DEBT, dueDate: '2026-08-20' }), 201);
   const connect = async (next: string) => {
     nextAccount = next;
     const { url } = await ok(api.post('/payment-methods/test_wallet/connect?confirm=true'));
@@ -107,11 +108,14 @@ async function scenario() {
   await connect(a);
   const { messages } = await ok(api.post('/collection-messages', {}));
   const token = messages[0].link.split('/').at(-1) as string;
+  if (!debt) {
+    await ok(api.post(`/accounts/${accountId}/payments`, { amountCents: DEBT, method: 'CASH' }).set('Idempotency-Key', randomUUID()), 201);
+  }
   const open = await ok(request(app).get(`/api/v1/public/pay/${token}`));
   const ref = open.advanceOptions.find((o: { month: number }) => o.month === month).ref as string;
   const { url } = await ok(request(app).post(`/api/v1/public/pay/${token}/checkout`).send({ advance: [ref] }));
   const intent = await db.paymentIntent.findFirstOrThrow({ where: { id: (url as string).split('/').at(-1)! } });
-  expect(intent).toMatchObject({ amountCents: BigInt(DEBT + PRICE), providerUserId: a });
+  expect(intent).toMatchObject({ amountCents: BigInt(debt + amount), providerUserId: a });
   // El club cambia de cuenta con el cobro abierto.
   await connect(b);
 
@@ -406,4 +410,208 @@ describe('el aviso llega después de emitida la cuota', () => {
     await s.issue();
     expect(await s.fee()).toEqual({ status: 'PAID', outstanding: 0, frozen: [RISE] });
   });
+});
+
+describe('devolver un pago del que colgaba algo', () => {
+  /** Lo que entró y no se devolvió está aplicado o a favor; lo cobrado está ajustado, aplicado o debido. */
+  async function closes(s: Awaited<ReturnType<typeof scenario>>) {
+    const where = { organizationId: s.id };
+    const live = { ...where, payment: { reversal: null } };
+    const total = async (x: Promise<{ _sum: { amountCents: bigint | null } }>) => Number((await x)._sum.amountCents ?? 0n);
+    const [paid, refunded, applied, charged, adjusted] = await Promise.all([
+      total(db.payment.aggregate({ where: { ...where, reversal: null }, _sum: { amountCents: true } })),
+      total(db.paymentRefund.aggregate({ where: live, _sum: { amountCents: true } })),
+      total(db.paymentAllocation.aggregate({ where: live, _sum: { amountCents: true } })),
+      total(db.charge.aggregate({ where, _sum: { amountCents: true } })),
+      total(db.chargeAdjustment.aggregate({ where, _sum: { amountCents: true } })),
+    ]);
+    const money = await s.money();
+    expect(paid - refunded - applied - money.credit).toBe(0);
+    expect(charged - adjusted - applied - money.debt).toBe(0);
+  }
+
+  /** El mismo cobro de una cuota de 10.000 pagado dos veces, y después la lista sube a 12.000. */
+  async function twice(when: 'before' | 'after') {
+    const s = await scenario({ debt: 0 });
+    await s.freeze(true);
+    // El precio se congela si el cobro se cotizó con la opción encendida: se vuelve a generar.
+    const { token } = s;
+    const open = await ok(request(app).get(`/api/v1/public/pay/${token}`));
+    const ref = open.advanceOptions.find((o: { month: number }) => o.month === month).ref as string;
+    const { url } = await ok(request(app).post(`/api/v1/public/pay/${token}/checkout`).send({ advance: [ref] }));
+    const intent = { id: (url as string).split('/').at(-1)! };
+    const account = (await db.paymentIntent.findFirstOrThrow({ where: { id: intent.id } })).providerUserId!;
+    const [first, second] = [randomUUID(), randomUUID()];
+    for (const id of [first, second]) {
+      pay(account, id, intent, PRICE);
+      await notify(account, id);
+    }
+    await s.price(12_000);
+    if (when === 'after') await s.issue();
+    return { s, account, intent, first, second };
+  }
+
+  const covered = { status: 'PAID', outstanding: 0 };
+
+  /**
+   * Cuota de 6.000 y deuda de 4.000, el cobro de 10.000 pagado dos veces. El segundo usa 4.000 en otra deuda y le
+   * devuelven una parte, lo que libera su adelanto; un tercero mantiene el cobro cubierto. Se devuelve el primero.
+   */
+  for (const [name, part, third, heirs] of [
+    ['hereda aunque ya hubiera tenido un adelanto liberado', 1_000, 1_000, true],
+    ['nadie puede heredar: la devolución se registra igual y queda para revisar', 5_000, 5_000, false],
+  ] as const) {
+    it(`devolución del primero con el adelanto del segundo liberado: ${name}`, T, async () => {
+      const s = await scenario({ fee: 6_000, debt: 4_000 });
+      const [first, second, last] = [randomUUID(), randomUUID(), randomUUID()];
+      for (const id of [first, second]) {
+        pay(s.a, id, s.intent, 10_000);
+        await notify(s.a, id);
+      }
+      await ok(s.api.post(`/accounts/${s.accountId}/charges`, { type: 'REGISTRATION', concept: 'Indumentaria', amountCents: 4_000, dueDate: '2026-08-20' }), 201);
+      pay(s.a, second, s.intent, 10_000, 'APPROVED', part);
+      await notify(s.a, second);
+      pay(s.a, last, s.intent, third);
+      await notify(s.a, last);
+
+      pay(s.a, first, s.intent, 10_000, 'REVERSED');
+      await notify(s.a, first);
+      await notify(s.a, first);
+      await reconcile(services, s.id);
+
+      expect(await db.paymentReversal.count({ where: { paymentId: (await s.payment(first)).id } })).toBe(1);
+      expect((await s.money()).reserved).toBe(heirs ? 6_000 : 0);
+      const lost = (await s.reviews()).filter((r: { reason: string }) => r.reason === 'ADVANCE_SHORT');
+      expect(lost.map((r: { shortCents: number }) => Number(r.shortCents))).toEqual(heirs ? [] : [6_000]);
+      await closes(s);
+      await s.issue();
+      await closes(s);
+    });
+  }
+
+  for (const when of ['before', 'after'] as const) {
+    for (const how of ['aviso', 'conciliación', 'a mano'] as const) {
+      it(`doble pago, se devuelve el primero por ${how} (${when === 'before' ? 'antes' : 'después'} de emitir)`, T, async () => {
+        const { s, account, intent, first, second } = await twice(when);
+        if (how === 'a mano') {
+          const { id } = await s.payment(first);
+          await ok(s.api.post(`/accounts/${s.accountId}/payments/${id}/refund`, { reason: 'Se pagó dos veces', repeated: true }));
+        } else {
+          pay(account, first, intent, PRICE, 'REVERSED');
+          if (how === 'aviso') await Promise.all([notify(account, first), notify(account, first), reconcile(services, s.id)]);
+          else await Promise.all([reconcile(services, s.id), reconcile(services, s.id)]);
+        }
+        pay(account, first, intent, PRICE, 'REVERSED');
+        await notify(account, first);
+        await reconcile(services, s.id);
+        if (when === 'before') {
+          expect(await s.money()).toMatchObject({ debt: 0, credit: PRICE, reserved: PRICE });
+          await s.issue();
+        }
+        expect(await s.fee()).toMatchObject(covered);
+        expect((await s.fee()).frozen.reduce((a, b) => a + b, 0)).toBe(2_000);
+        expect(await s.money()).toMatchObject({ debt: 0, credit: 0, reserved: 0 });
+        await closes(s);
+
+        // Devuelto también el segundo, no queda ninguno: se pierde el beneficio.
+        pay(account, second, intent, PRICE, 'REVERSED');
+        await notify(account, second);
+        expect(await s.money()).toMatchObject({ debt: 12_000, credit: 0 });
+        await closes(s);
+      });
+    }
+
+    for (const total of ['reverso', 'última parte'] as const) {
+      it(`doble pago, el primero se devuelve en dos partes, por ${total} (${when === 'before' ? 'antes' : 'después'} de emitir)`, T, async () => {
+        const { s, account, intent, first } = await twice(when);
+        pay(account, first, intent, PRICE, 'APPROVED', 1_000);
+        await notify(account, first);
+        await closes(s);
+        if (total === 'reverso') pay(account, first, intent, PRICE, 'REVERSED');
+        else pay(account, first, intent, PRICE, 'APPROVED', PRICE);
+        await Promise.all([notify(account, first), reconcile(services, s.id)]);
+        await reconcile(services, s.id);
+        if (when === 'before') await s.issue();
+        expect(await s.fee()).toMatchObject(covered);
+        expect((await s.fee()).frozen.reduce((a, b) => a + b, 0)).toBe(2_000);
+        expect(await s.money()).toMatchObject({ debt: 0, credit: 0, reserved: 0 });
+        await closes(s);
+      });
+    }
+
+    it(`parciales sucesivas y después total sobre el mismo pago (${when === 'before' ? 'antes' : 'después'} de emitir)`, T, async () => {
+      const s = await scenario({ fee: 70_500, debt: 0 });
+      const id = randomUUID();
+      pay(s.a, id, s.intent, 70_500);
+      await notify(s.a, id);
+      if (when === 'after') await s.issue();
+      for (const refunded of [500, 20_000]) {
+        pay(s.a, id, s.intent, 70_500, 'APPROVED', refunded);
+        await notify(s.a, id);
+        await notify(s.a, id);
+        if (when === 'before' && refunded === 500) await s.issue();
+        expect(await s.money()).toMatchObject({ debt: refunded, credit: 0, reserved: 0 });
+        expect((await s.receipt(id)).refundedCents).toBe(refunded);
+        await closes(s);
+      }
+      pay(s.a, id, s.intent, 70_500, 'REVERSED');
+      await notify(s.a, id);
+      await reconcile(services, s.id);
+      expect(await s.money()).toMatchObject({ debt: 70_500, credit: 0, reserved: 0 });
+      expect(await s.receipt(id)).toMatchObject({ refundedCents: 20_000, creditCents: 0, reversal: { reason: expect.any(String) } });
+      await closes(s);
+      // Los contraasientos quedan: nada se edita.
+      const rows = await db.paymentAllocation.findMany({ where: { organizationId: s.id, paymentId: (await s.payment(id)).id } });
+      expect(rows.filter((r) => r.amountCents < 0n).length).toBeGreaterThan(0);
+    });
+
+    it(`la base no deja desaplicar lo que no se devolvió, después de heredar (${when === 'before' ? 'antes' : 'después'} de emitir)`, T, async () => {
+      const { s, account, intent, first, second } = await twice(when);
+      const third = randomUUID();
+      pay(account, third, intent, PRICE);
+      await notify(account, third);
+      pay(account, first, intent, PRICE, 'REVERSED');
+      await notify(account, first);
+      if (when === 'before') await s.issue();
+      await ok(s.api.post(`/accounts/${s.accountId}/charges`, { type: 'EXTRAORDINARY', concept: 'Rifa', amountCents: PRICE, dueDate: '2030-01-10' }), 201);
+      const applied = async (externalId: string, type: 'FEE' | 'EXTRAORDINARY') => (await db.paymentAllocation.aggregate({
+        where: { paymentId: (await s.payment(externalId)).id, charge: { type } }, _sum: { amountCents: true },
+      }))._sum.amountCents;
+      // La cuota la paga el que heredó; la rifa, el otro.
+      expect([await applied(second, 'FEE'), await applied(third, 'EXTRAORDINARY')]).toEqual([BigInt(PRICE), BigInt(PRICE)]);
+      const insert = async (externalId: string, type: 'FEE' | 'EXTRAORDINARY') => {
+        const { id: paymentId } = await s.payment(externalId);
+        const charge = await db.charge.findFirstOrThrow({ where: { organizationId: s.id, type } });
+        return withTenant(s.id, (tx) => tx.paymentAllocation.create({
+          data: { organizationId: s.id, paymentId, chargeId: charge.id, amountCents: -BigInt(PRICE) },
+        }), client);
+      };
+      await expect(insert(third, 'EXTRAORDINARY')).rejects.toThrow(/desaplicar/);
+      await expect(insert(second, 'EXTRAORDINARY')).rejects.toThrow(/desaplicar/);
+      await expect(insert(third, 'FEE')).rejects.toThrow(/desaplicar/);
+    });
+
+    it(`parcial de un pago aplicado, con otro a favor (${when === 'before' ? 'antes' : 'después'} de emitir)`, T, async () => {
+      const s = await scenario({ fee: 70_500, debt: 0 });
+      const [first, second] = [randomUUID(), randomUUID()];
+      for (const id of [first, second]) {
+        pay(s.a, id, s.intent, 70_500);
+        await notify(s.a, id);
+      }
+      if (when === 'after') await s.issue();
+      pay(s.a, first, s.intent, 70_500, 'APPROVED', 20_000);
+      await Promise.all([notify(s.a, first), notify(s.a, first), reconcile(services, s.id)]);
+      await reconcile(services, s.id);
+      if (when === 'before') await s.issue();
+      expect(await s.money()).toMatchObject({ debt: 0, credit: 50_500, reserved: 0 });
+      await closes(s);
+      expect(await s.reviews()).toEqual(expect.arrayContaining([expect.objectContaining({ refundedCents: 20_000 })]));
+
+      // Sin saldo a favor con qué cubrirlo, lo devuelto vuelve a deberse.
+      pay(s.a, second, s.intent, 70_500, 'REVERSED');
+      await notify(s.a, second);
+      expect(await s.money()).toMatchObject({ debt: 20_000, credit: 0 });
+      await closes(s);
+    });
+  }
 });
