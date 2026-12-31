@@ -412,13 +412,13 @@ input.code { font-size: 1.25rem; font-weight: 600; letter-spacing: 0.08em; }
 .club-bar .club-line { gap: var(--e2); font-family: inherit; font-size: 0.875rem; font-weight: 600; }
 .club-bar .crest { width: 24px; height: 24px; }
 /* Con «Volver» arriba, el escudo comparte ese renglón: el nombre queda para el lector de pantalla. */
-.club-bar:has(+ main :is(.page, .page > article, .pay-page) > .back) { position: absolute; z-index: 1; right: 0; padding-top: 10px; pointer-events: none; }
-.club-bar:has(+ main :is(.page, .page > article, .pay-page) > .back) .club-line > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-:is(.page, .page > article) > :is(.club-line, .back, header, h1) { --foco: var(--sobre-club); margin: 0; border-image: var(--tapa); color: var(--sobre-club); }
-:is(.page, .page > article) > :is(.club-line, .back, header, h1):not(:has(+ :is(header, h1))) { border-image: var(--tapa-pie); }
-:is(.page, .page > article) > :is(header, h1) { padding: 2px 0 14px; }
-:is(.page, .page > article) > .back + :is(header, h1) { padding-top: 0; }
-:is(.page, .page > article, .pay-page) > .back { display: flex; margin-left: -5px; padding: 0; }
+.club-bar:has(+ main :is(.page, .page > article:not(.receipt), .pay-page) > .back) { position: absolute; z-index: 1; right: 0; padding-top: 10px; pointer-events: none; }
+.club-bar:has(+ main :is(.page, .page > article:not(.receipt), .pay-page) > .back) .club-line > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+:is(.page, .page > article:not(.receipt)) > :is(.club-line, .back, header, h1) { --foco: var(--sobre-club); margin: 0; border-image: var(--tapa); color: var(--sobre-club); }
+:is(.page, .page > article:not(.receipt)) > :is(.club-line, .back, header, h1):not(:has(+ :is(header, h1))) { border-image: var(--tapa-pie); }
+:is(.page, .page > article:not(.receipt)) > :is(header, h1) { padding: 2px 0 14px; }
+:is(.page, .page > article:not(.receipt)) > .back + :is(header, h1) { padding-top: 0; }
+:is(.page, .page > article:not(.receipt), .pay-page) > .back { display: flex; width: fit-content; margin-left: -5px; padding: 0; }
 .member .pay-page > .back + h1 { padding: 0 0 14px; }
 .page > .club-line { padding: 16px 0 6px; }
 .page > :is(.club-line, header) .crest circle { stroke: var(--sobre-club); }
@@ -440,8 +440,8 @@ input.code { font-size: 1.25rem; font-weight: 600; letter-spacing: 0.08em; }
   .app:not(.member) {
     & > .club-bar { display: none; }
     & .page { padding-top: 28px; }
-    & :is(.page, .page > article) > :is(.back, header, h1) { --foco: var(--tinta); padding: 0; border-image-source: none; color: var(--tinta); }
-    & :is(.page, .page > article) > .back { display: inline-flex; width: fit-content; margin: -10px 0 0 -5px; color: var(--gris); }
+    & :is(.page, .page > article:not(.receipt)) > :is(.back, header, h1) { --foco: var(--tinta); padding: 0; border-image-source: none; color: var(--tinta); }
+    & :is(.page, .page > article:not(.receipt)) > .back { display: inline-flex; width: fit-content; margin: -10px 0 0 -5px; color: var(--gris); }
     & .page > .top { align-items: flex-start; }
     & .page .top p, & .page > header .muted { font-size: inherit; color: var(--gris); }
     & .top > .acts > :is(button, .button) { border-color: var(--filo); background: var(--boton); color: var(--sobre-boton); }
@@ -493,6 +493,6 @@ input.code { font-size: 1.25rem; font-weight: 600; letter-spacing: 0.08em; }
 @media print {
   .nav, .club-bar, .no-print, .skip, .back { display: none !important; }
   .app { display: block; }
-  :is(.page, .page > article) > :is(.club-line, header, h1) { border-image-source: none !important; color: inherit; }
+  :is(.page, .page > article:not(.receipt)) > :is(.club-line, header, h1) { border-image-source: none !important; color: inherit; }
   .receipt { max-width: none; }
 }

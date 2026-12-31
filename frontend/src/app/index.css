@@ -20,9 +20,9 @@
 @font-face {
   font-family: 'Grenze espera';
   src: local('Georgia Bold'), local('Georgia-Bold'), local('Noto Serif Bold'), local('NotoSerif-Bold');
-  size-adjust: 84%;
-  ascent-override: 106%;
-  descent-override: 38%;
+  size-adjust: 73.5%;
+  ascent-override: 150%;
+  descent-override: 52%;
   line-gap-override: 0%;
 }
 
@@ -203,7 +203,7 @@ main { container-type: inline-size; }
 @container (max-width: 15rem) {
   .due { grid-template-columns: 18px minmax(0, 1fr); }
   .due.plain { grid-template-columns: minmax(0, 1fr); }
-  .due > .money { grid-column: -2; }
+  .due > .money { grid-column: -2; margin-left: 0; }
   .receipt dl div { display: block; }
   .receipt dd { text-align: left; }
   button:not(.link), .button { padding-inline: 0.5rem; }
@@ -221,7 +221,8 @@ main { container-type: inline-size; }
 @media (min-width: 1000px) and (pointer: fine) { :root { --toque: 2.375rem; } }
 
 @media print {
-  :root { --papel: #fff; }
+  /* `!important`: el papel del club va escrito en <html>. */
+  :root { --papel: #fff !important; }
   .pay-page > :is(.club-line, .back, h1) { border-image-source: none !important; color: inherit; }
 }
 
