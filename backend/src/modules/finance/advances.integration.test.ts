@@ -878,7 +878,8 @@ describe('precio congelado por pago adelantado', () => {
     await issue(c, currentMonth);
     await online(c, intent.id, PRICE, id, 'APPROVED', 1_000n);
     expect(await frozenCents(accountId)).toBe(0n);
-    expect((await statement(c, accountId)).totals).toMatchObject({ adjustedCents: 0n, debtCents: 2_000n });
+    // Sin beneficio se debe la suba (2.000) y lo devuelto, que deja de cubrir la cuota (1.000).
+    expect((await statement(c, accountId)).totals).toMatchObject({ adjustedCents: 0n, debtCents: 3_000n });
     await online(c, intent.id, PRICE, id, 'REVERSED');
     expect((await statement(c, accountId)).totals).toMatchObject({ adjustedCents: 0n, debtCents: 12_000n, creditCents: 0n });
   });

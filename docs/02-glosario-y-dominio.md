@@ -421,7 +421,13 @@ cargados por el club, son el segundo camino. La regla es una sola para los dos.
 - **Entra menos de lo cotizado** en un cobro en línea: primero se cubre la deuda; lo que no alcance para una cuota
   adelantada no se reserva y queda para revisar.
 - **Devolución parcial** de un pago en línea: lo devuelto deja de estar disponible, se liberan los adelantos que ya no
-  quedan cubiertos (del último mes al primero) y queda para revisar. Lo que ya se había aplicado se ajusta a mano.
+  quedan cubiertos (del último mes al primero) y queda para revisar. Si lo devuelto supera lo que el pago tenía libre,
+  deja de cubrir lo que había pagado (del cargo más nuevo al más viejo, con contraasiento): se vuelve a cubrir con saldo
+  a favor y, si no hay, queda como deuda. Con precio congelado, devolver una parte del pago que lo ganó quita toda la
+  bonificación, también con contraasiento.
+- **Cobro pagado dos veces y devuelto el que tenía el adelanto:** si los otros pagos del cobro lo siguen cubriendo (netos
+  de devoluciones parciales), el adelanto y el precio congelado pasan a uno de ellos, también si se lo devolvió en partes. Si no queda ninguno, se pierden;
+  si quedan pero ninguno puede tomarlo, se pierden y queda para revisar. La devolución se registra siempre.
 - Los saldos a favor anteriores no se tocan: se siguen aplicando a los cargos que se emitan, del más viejo al más nuevo.
 
 ## Reglas de negocio a confirmar con clubes reales

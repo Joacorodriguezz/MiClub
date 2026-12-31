@@ -400,7 +400,7 @@ export async function getAccountStatement(
   const paidCents = sum(statementPayments.filter((p) => !p.reversal).map((p) => p.amountCents));
   const adjustedCents = sum(statementCharges.map((c) => c.adjustedCents));
   const debtCents = chargedCents - adjustedCents - appliedCents;
-  // Lo devuelto no queda a favor (lo que ya estaba aplicado se ajusta a mano).
+  // Lo devuelto no queda a favor.
   const refundedUnapplied = sum(statementPayments.filter((p) => !p.reversal).map((p) => {
     const unapplied = p.amountCents - p.appliedCents;
     return p.refundedCents < unapplied ? p.refundedCents : unapplied;
