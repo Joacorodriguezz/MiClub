@@ -29,7 +29,7 @@ type Chosen = ReadonlyMap<string, number>;
 const NOBODY: Chosen = new Map();
 const SITUATIONS = [['ACTIVE', PERSON_STATUS.ACTIVE], ['SUSPENDED', PERSON_STATUS.SUSPENDED], ['INACTIVE', PERSON_STATUS.INACTIVE]] as const;
 const CONTACT = Object.entries(NOTICES).map(([value, [, text]]) => [value, text] as const);
-const ORDERS = Object.entries(SORTS).filter(([value]) => value !== 'deuda').map(([value, [, text]]) => [value, text] as const);
+const ORDERS = Object.entries(SORTS).filter(([value]) => value !== 'meses').map(([value, [, text]]) => [value, text] as const);
 const YEARS = Array.from({ length: 90 }, (_, i) => String(Number(today().slice(0, 4)) - 2 - i)).map((year) => [year, year] as const);
 
 function Debtors() {
@@ -150,7 +150,7 @@ function Debtors() {
             <Pick label="Situación" all="Todas" value={value('situacion')} options={SITUATIONS} onChange={(situacion) => set({ situacion })} />
             <Pick label="Año de nacimiento" value={value('nacio')} options={YEARS} onChange={(nacio) => set({ nacio })} />
             <Pick label="Contacto" all="Cualquiera" value={value('aviso')} options={CONTACT} onChange={(aviso) => set({ aviso })} />
-            <Pick label="Orden" all={SORTS.deuda[1]} value={value('orden')} options={ORDERS} onChange={(orden) => set({ orden })} />
+            <Pick label="Orden" all={SORTS.meses[1]} value={value('orden')} options={ORDERS} onChange={(orden) => set({ orden })} />
             <button type="button" className="wide" onClick={() => setFiltering(false)}>{stale || !page ? 'Ver resultados' : `Ver ${plural(page.totalPeople, 'socio', 'socios')}`}</button>
           </div>
         </Dialog>
@@ -174,11 +174,11 @@ function Tabs({ tabs, value, choose }: { tabs: FamilyTabs; value: string; choose
 
 /** Encabezado que ordena. Cada orden tiene un solo sentido: el que sirve para cobrar. */
 function SortHead({ by, num, params, set, children }: { by: keyof typeof SORTS; num?: boolean; params: URLSearchParams; set: SetFilters; children: string }) {
-  const current = (params.get('orden') || 'deuda') === by;
+  const current = (params.get('orden') || 'meses') === by;
   const direction = by === 'nombre' || by === 'antigua' ? 'ascending' : 'descending';
   return (
     <th scope="col" className={num ? 'num' : undefined} aria-sort={current ? direction : undefined}>
-      <button type="button" className="sort" onClick={() => set({ orden: by === 'deuda' ? '' : by })}>{children}{current && <span aria-hidden="true"> {direction === 'ascending' ? '↑' : '↓'}</span>}</button>
+      <button type="button" className="sort" onClick={() => set({ orden: by === 'meses' ? '' : by })}>{children}{current && <span aria-hidden="true"> {direction === 'ascending' ? '↑' : '↓'}</span>}</button>
     </th>
   );
 }

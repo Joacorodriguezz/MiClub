@@ -13,6 +13,11 @@ test('los filtros de la dirección se traducen a la consulta', () => {
   assert.deepEqual(Object.fromEntries(debtorQuery(new URLSearchParams({ disciplina: '-', categoria: 'Sub 12' }))), { withoutDiscipline: 'true' });
 });
 
+test('de entrada van primero los que deben más meses; por monto hay que pedirlo', () => {
+  assert.equal(debtorQuery(new URLSearchParams({ orden: 'meses' })).size, 0);
+  assert.equal(debtorQuery(new URLSearchParams({ orden: 'deuda' })).get('sort'), 'debt');
+});
+
 test('una dirección inventada no rompe la consulta', () => {
   const bad = new URLSearchParams({ disciplina: 'x', liga: 'y', tipo: 'z', situacion: 'toString', nacio: '12', meses: '9', aviso: 'toString', orden: 'constructor' });
   assert.equal(debtorQuery(bad).size, 0);
@@ -28,6 +33,10 @@ test('un socio se lista con su nombre; quienes comparten cuenta, una vez y con l
   assert.equal(debtorLabel({ name: 'x', members: [member, { ...other, enrollments: both }] }).sports, 'Fútbol Sub 12 y Sub 14. Vóley');
   // De baja y sin deuda: el que queda está solo.
   assert.equal(debtorLabel({ name: 'Familia Acosta', members: [member, { ...other, status: 'INACTIVE' }] }).name, 'Acosta, Ana');
+  // De baja y con deuda: figura, y se dice.
+  const gone = { ...member, status: 'INACTIVE' as const, enrollments: [] };
+  assert.deepEqual(debtorLabel({ name: 'Acosta, Ana', members: [gone] }), { name: 'Acosta, Ana', names: 'De baja', sports: '' });
+  assert.equal(debtorLabel({ name: 'Familia Acosta', members: [gone, other] }).names, 'Ana (de baja), Juan Cruz');
   assert.equal(debtorLabel({ name: 'x', members: [{ ...member, enrollments: [{ ...futbol, active: false }] }] }).sports, 'Sin disciplina');
   assert.equal(shortName('Familia Acosta'), 'Acosta');
   assert.equal(shortName('familia de la Fuente'), 'de la Fuente');

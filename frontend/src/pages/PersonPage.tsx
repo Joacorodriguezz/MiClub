@@ -83,7 +83,7 @@ export function PersonRecord({ id }: { id: string }) {
             payable && { icon: PayIcon, text: 'Cobrar', panel: 'pay' as const, main: true },
             can('debtors.notify') && owes && { icon: TellIcon, text: 'Avisar', panel: 'notice' as const },
             edits && p.status === 'ACTIVE' && { icon: EnrollIcon, text: 'Inscribir', panel: 'enroll' as const },
-            here && { icon: CardIcon, text: 'Carnet', panel: 'card' as const },
+            here && p.card !== null && { icon: CardIcon, text: 'Carnet', panel: 'card' as const },
             edits && { icon: EditIcon, text: 'Editar', panel: 'edit' as const },
             can('people.invite') && here && { icon: InviteIcon, text: 'Invitar', panel: 'access' as const },
           ].filter((a) => a !== false);
@@ -150,7 +150,7 @@ export function PersonRecord({ id }: { id: string }) {
               </Dialog>}
               {panel !== null && typeof panel === 'object' && <Dialog title={`Categoría de ${p.firstName}`} onClose={close}><CategoryForm enrollment={panel.category} seasonId={sports.data?.seasonId ?? null} saved={saved} /></Dialog>}
               {panel === 'scholarship' && <Dialog title={`Beca para ${p.firstName}`} onClose={close}><ScholarshipForm person={p} enrollments={sports.data?.enrollments ?? []} saved={saved} /></Dialog>}
-              {panel === 'card' && <Dialog title={`Carnet de ${p.firstName}`} onClose={close}><Card person={p} /></Dialog>}
+              {panel === 'card' && p.card && <Dialog title={`Carnet de ${p.firstName}`} onClose={close}><Card person={p} card={p.card} /></Dialog>}
               {panel === 'edit' && <Dialog title="Editar socio" onClose={close}><PersonEdit person={p} saved={saved} /></Dialog>}
               {panel === 'access' && <Dialog title={`Acceso de ${p.firstName} a la app`} onClose={close}><PersonAccess personId={id} changed={access.reload} /></Dialog>}
               {panel === 'share' && <Dialog title={`Compartir la cuenta de ${p.firstName}`} onClose={close}><JoinAccount accountId={p.accountId} saved={saved} /></Dialog>}
@@ -181,7 +181,7 @@ function Sports({ person, enrollments, edits, busy, onCategory, onLeave }: {
       {enrollments.map((e) => (
         <li key={e.id}>
           <p><span>{e.disciplineName}</span> <b className={e.category ? undefined : 'none'}>{e.category?.name ?? 'Sin categoría'}</b></p>
-          <small>{e.leagueName}, desde el {shortDay(e.startedOn)}{e.category?.isException && `. Categoría elegida por el club: ${e.exceptionReason}`}</small>
+          <small>{e.leagueName}, {e.startedOn > today() ? 'empieza' : 'desde'} el {shortDay(e.startedOn)}{e.category?.isException && `. Categoría elegida por el club: ${e.exceptionReason}`}</small>
           {edits && !e.endedOn && (
             <div className="row">
               <button type="button" className="link" onClick={() => onCategory(e)}>Cambiar categoría<span className="sr"> en {e.disciplineName}</span></button>
@@ -297,12 +297,12 @@ function Past({ enrollments }: { enrollments: Enrollment[] }) {
 }
 
 /** El mismo código que el socio lleva en su teléfono, para mostrarlo o sacarle una foto en el club. */
-function Card({ person: p }: { person: PersonDetail }) {
+function Card({ person: p, card }: { person: PersonDetail; card: NonNullable<PersonDetail['card']> }) {
   return (
     <>
       <p>{[`${p.firstName} ${p.lastName}`, `Socio ${p.categoryName.toLowerCase()}`, ...p.sports.map((s) => [s.disciplineName, s.category].filter(Boolean).join(' '))].join('. ')}.</p>
-      {p.status === 'SUSPENDED' ? <Notice kind="info">Está en suspenso: al leerlo, avisa.</Notice> : !p.card.valid && <Notice kind="info">No vale mientras tenga cuotas vencidas.</Notice>}
-      <Qr text={cardUrl(window.location.origin, p.card.code)} label={`Código QR del carnet de ${p.firstName} ${p.lastName}`} />
+      {p.status === 'SUSPENDED' ? <Notice kind="info">Está en suspenso: al leerlo, avisa.</Notice> : !card.valid && <Notice kind="info">No vale mientras tenga cuotas vencidas.</Notice>}
+      <Qr text={cardUrl(window.location.origin, card.code)} label={`Código QR del carnet de ${p.firstName} ${p.lastName}`} />
     </>
   );
 }

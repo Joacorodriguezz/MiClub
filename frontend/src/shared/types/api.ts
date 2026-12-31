@@ -26,7 +26,8 @@ export interface PersonDetail extends PersonRow {
   categoryId: string; leftOn: string | null; accountName: string;
   /** Quienes comparten su cuenta. Vacío para quien está solo. */
   sharesWith: { id: string; firstName: string; lastName: string; status: Person['status'] }[];
-  card: { code: string; valid: boolean };
+  /** Null sin «Ver deudas y pagos»: el carnet dice si está al día. */
+  card: { code: string; valid: boolean } | null;
 }
 /** Disciplinas y categorías en las que hay alguien, para filtrar. */
 export interface SportInUse extends Sport { disciplineId: string; leagueId: string }

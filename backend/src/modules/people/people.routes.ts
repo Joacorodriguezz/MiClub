@@ -9,6 +9,7 @@ import { parseUuid } from '../../shared/validation/ids';
 import type { SessionAuth } from '../../shared/types/session-auth';
 import { accountsSharingName, listBalances } from '../finance/balances.service';
 import { cardDetails } from '../memberships/card-status';
+import type { Person } from '@prisma/client';
 import { type DirectoryRow, listDirectory, listSportsInUse } from './directory.service';
 import {
   addPerson, createAccount, createCategory, deleteCategory, listCategories, listDniConflicts, listPeopleMissingDni, requireAccount, setPrice,
@@ -66,6 +67,9 @@ const directory = filters.extend({
 const withoutMoney = (p: DirectoryRow) => ({
   ...p, debtCents: null, overdueCents: null, monthsOwed: null, oldestDueDate: null, accountLevelCents: null, accountDebtCents: null, unassignedDebtCents: null,
 });
+
+/** El código del carnet dice si la persona está al día: sale solo de la ficha, y con «Ver deudas y pagos». */
+const withoutCard = ({ cardCode: _cardCode, ...person }: Person) => person;
 
 const MEMBER_STATUS: Record<string, string> = { ACTIVE: 'Activo', SUSPENDED: 'Suspendido', INACTIVE: 'Baja' };
 
@@ -167,7 +171,7 @@ export function createPeopleRouter(auth?: SessionAuth): Router {
       ({ req, organizationId, run, userId }) => {
         const id = parseUuid(req.params.id, 'id');
         const input = parseWith(person, req.body);
-        return run(async (tx) => addPerson(tx, organizationId, id, input, await userId(tx)));
+        return run(async (tx) => withoutCard(await addPerson(tx, organizationId, id, input, await userId(tx))));
       },
       { status: 201 },
     ),
@@ -232,14 +236,17 @@ export function createPeopleRouter(auth?: SessionAuth): Router {
           orderBy: [{ status: 'asc' }, { birthDate: 'asc' }, { firstName: 'asc' }],
           select: { id: true, firstName: true, lastName: true, status: true },
         });
-        const { cardValidWithDebt } = await tx.organization.findFirstOrThrow({ where: { id: organizationId }, select: { cardValidWithDebt: true } });
-        const card = (await cardDetails(tx, organizationId, [id])).get(id)!;
+        const card = async () => {
+          const { cardValidWithDebt } = await tx.organization.findFirstOrThrow({ where: { id: organizationId }, select: { cardValidWithDebt: true } });
+          return { code: person.cardCode, valid: (await cardDetails(tx, organizationId, [id])).get(id)!.upToDate || cardValidWithDebt };
+        };
         return {
           ...(money ? row : withoutMoney(row)),
           categoryId: person.categoryId, leftOn: person.leftOn && formatDateOnly(person.leftOn), accountName: person.account.name,
           /** Las otras personas de su cuenta. Vacío para quien está solo, que es lo común. */
           sharesWith: others,
-          card: { code: person.cardCode, valid: card.upToDate || cardValidWithDebt },
+          /** Null sin «Ver deudas y pagos»: el código, leído, dice si está al día. */
+          card: money ? await card() : null,
         };
       });
     }),
@@ -251,7 +258,7 @@ export function createPeopleRouter(auth?: SessionAuth): Router {
       const id = parseUuid(req.params.id, 'id');
       const changes = parseWith(personChanges, req.body);
       if (Object.keys(changes).length === 0) throw badRequest('No hay cambios');
-      return run(async (tx) => updatePerson(tx, organizationId, id, changes, await userId(tx)));
+      return run(async (tx) => withoutCard(await updatePerson(tx, organizationId, id, changes, await userId(tx))));
     }),
   );
 

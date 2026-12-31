@@ -1998,11 +1998,16 @@ hallazgo, con el motivo en AID-061. No reemplaza la revisión de otra persona de
   se dice en la ficha. La suma de las personas más lo no atribuido da la deuda de las cuentas.
 - **Deudores e Inicio:** un renglón por socio y uno solo por cuenta compartida, con los nombres, porque el aviso y el link son
   de la cuenta. Se cuentan socios (los que deben, con la misma atribución) y se suman cuentas, así nada se duplica. Filtrar
-  por disciplina muestra a quien debe algo de esa disciplina, igual que el número de Inicio.
+  por disciplina muestra a quien debe algo de esa disciplina, igual que el número de Inicio. El orden de entrada es más meses
+  y, con los mismos meses, más monto: por monto solo, arriba quedaban siempre los grupos. Quien se dio de baja y debe no está
+  en Socios, pero sí en Deudores, y dice «De baja».
+- **El carnet dice si alguien está al día:** su código viaja en la ficha solo con «Ver deudas y pagos». Con «Ver padrón» solo
+  no hay botón Carnet. Lo encontró la revisión de seguridad, ejecutando el caso.
 - **El aviso** le habla al socio; si comparten la cuenta, al adulto responsable y nombra a todos. A un menor solo no se le
   reclama: se saluda sin nombre y se dice de quién es la deuda.
 - **Nombre de la cuenta:** con una sola persona es el de esa persona. Se corrige al quedar solo o al cambiarle el nombre, y
-  una migración arregla las que ya decían «Familia…», con su renglón de auditoría.
+  una migración arregla las que decían «Familia» más el apellido exacto, con su renglón de auditoría y en una transacción.
+  Un nombre que eligió el club no se toca.
 - **Importación:** cada fila entra como un socio con su cuenta. Antes se juntaba solo por apellido y teléfono; ahora es una
   sugerencia plegada que hay que marcar.
 - **Descartado:** repartir los cargos de la cuenta en partes iguales (nadie debe eso) y mostrar a cada uno el total del

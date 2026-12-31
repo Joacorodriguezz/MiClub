@@ -58,7 +58,7 @@ export interface DirectoryRow {
   unassignedDebtCents: bigint;
 }
 
-const active = (today: string) => Prisma.sql`(e.ended_on IS NULL OR e.ended_on >= ${today}::date)`;
+const active = (today: string) => Prisma.sql`(e.started_on <= ${today}::date AND (e.ended_on IS NULL OR e.ended_on >= ${today}::date))`;
 
 function sportsWhere(filter: DirectoryFilter, seasonId: string | null, today: string): Prisma.Sql | null {
   const mine = Prisma.sql`SELECT 1 FROM enrollments e WHERE e.organization_id = p.organization_id AND e.person_id = p.id AND ${active(today)}`;

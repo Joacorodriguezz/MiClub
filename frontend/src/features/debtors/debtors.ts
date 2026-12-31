@@ -1,5 +1,5 @@
 import type { DebtorFamily } from '../../shared/types/api';
-import { sportsText } from '../people/person.ts';
+import { PERSON_STATUS, sportsText } from '../people/person.ts';
 import { NONE } from '../sports/sportFilter.ts';
 import { shortDay } from '../../shared/utils/format.ts';
 
@@ -8,7 +8,8 @@ export const FILTERS = ['disciplina', 'liga', 'categoria', 'tipo', 'situacion', 
 export type FilterName = (typeof FILTERS)[number] | 'orden' | 'buscar';
 
 export const NOTICES = { sin: ['unnoticed', 'Sin avisar'], avisada: ['noticed', 'Con aviso'], promesa: ['promise-overdue', 'Promesa vencida'], sintel: ['no-phone', 'Sin teléfono'] } as const;
-export const SORTS = { deuda: ['debt', 'Mayor deuda'], meses: ['months', 'Más meses'], antigua: ['oldest', 'Deuda más vieja'], nombre: ['name', 'Apellido'] } as const;
+/** El primero es el orden de siempre: más meses y, con los mismos meses, más plata. */
+export const SORTS = { meses: ['months', 'Más meses'], deuda: ['debt', 'Mayor deuda'], antigua: ['oldest', 'Deuda más vieja'], nombre: ['name', 'Apellido'] } as const;
 /** 0: solo debe cargos sin mes, como una matrícula. */
 export const MONTHS_OWED = { 1: '1 mes', 2: '2 meses', 3: '3 meses', 4: '4 o más', 0: 'Otros cargos' } as const;
 
@@ -36,7 +37,7 @@ export function debtorQuery(params: URLSearchParams): URLSearchParams {
   const notice = Object.hasOwn(NOTICES, get('aviso')) ? NOTICES[get('aviso') as keyof typeof NOTICES] : null;
   if (notice) query.set('notice', notice[0]);
   const sort = Object.hasOwn(SORTS, get('orden')) ? SORTS[get('orden') as keyof typeof SORTS] : null;
-  if (sort && sort[0] !== 'debt') query.set('sort', sort[0]);
+  if (sort && sort[0] !== 'months') query.set('sort', sort[0]);
   return query;
 }
 
@@ -46,15 +47,17 @@ export const shortName = (name: string) => name.replace(/^familia\s+(?=\S)/i, ''
 /** Los nombres de pila de los integrantes. */
 export const firstNames = (members: { name: string }[]) => members.map((m) => m.name.split(', ').at(-1)).join(', ');
 
+const gone = (m: { status: string }) => m.status === 'INACTIVE';
+
 /**
  * Cómo se presenta un renglón: el socio con lo que hace o, si comparten la cuenta, el apellido con los nombres y lo que
- * hacen entre todos. Quien se dio de baja y no debe nada no figura.
+ * hacen entre todos. Quien se dio de baja figura solo si debe, y se dice: en Socios no está.
  */
 export function debtorLabel({ name, members }: Pick<DebtorFamily, 'name' | 'members'>): { name: string; names: string; sports: string } {
   const current = members.filter((m) => m.status !== 'INACTIVE' || m.overdueCents > 0);
   const shown = current.length > 0 ? current : members;
   const sports = shown.flatMap((m) => m.enrollments.filter((e) => e.active));
-  if (shown.length === 1) return { name: shown[0]!.name, names: '', sports: sportsText(sports) };
+  if (shown.length === 1) return { name: shown[0]!.name, names: gone(shown[0]!) ? PERSON_STATUS.INACTIVE : '', sports: gone(shown[0]!) ? '' : sportsText(sports) };
   // Entre varios, cada disciplina una vez con sus categorías: «Fútbol Octava y Novena. Vóley».
   const played = new Map<string, Set<string>>();
   for (const s of sports) {
@@ -63,7 +66,7 @@ export function debtorLabel({ name, members }: Pick<DebtorFamily, 'name' | 'memb
     played.set(s.disciplineName, categories);
   }
   const text = [...played].map(([discipline, categories]) => `${discipline} ${[...categories].join(', ').replace(/, (?=[^,]*$)/, ' y ')}`.trim()).join('. ');
-  return { name: shortName(name), names: firstNames(shown), sports: text || sportsText([]) };
+  return { name: shortName(name), names: firstNames(shown.map((m) => (gone(m) ? { name: `${m.name} (de baja)` } : m))), sports: text || sportsText([]) };
 }
 
 /** En qué está la cobranza con esta cuenta, en pocas palabras. */

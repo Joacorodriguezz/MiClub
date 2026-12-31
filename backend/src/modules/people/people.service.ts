@@ -49,7 +49,8 @@ export function accountName(people: { firstName: string; lastName: string }[]): 
 
 /**
  * Deja el nombre de la cuenta como el de su única persona: «Familia Acosta» no queda para quien está solo, y un nombre
- * corregido en la ficha se corrige también en los avisos y los comprobantes. Un nombre puesto a mano no se toca.
+ * corregido en la ficha se corrige también en los avisos y los comprobantes. Un nombre que eligió el club no se toca:
+ * solo cambia si es exactamente el que se arma solo.
  */
 async function syncAccountName(tx: TenantTransaction, organizationId: string, accountId: string, userId: string, previous?: string) {
   const account = await tx.account.findFirst({ where: { organizationId, id: accountId, deletedAt: null } });
@@ -58,7 +59,7 @@ async function syncAccountName(tx: TenantTransaction, organizationId: string, ac
   const [only, ...others] = current.length > 0 ? current : people;
   if (!account || !only || others.length > 0) return;
   const name = accountName([only]);
-  if (account.name === name || !(account.name === previous || /^familia\s/i.test(account.name))) return;
+  if (account.name === name || (account.name !== previous && account.name !== `Familia ${only.lastName}`)) return;
   const after = await tx.account.update({ where: { organizationId_id: { organizationId, id: accountId } }, data: { name } });
   await audit(tx, organizationId, { userId, entity: 'account', entityId: accountId, action: 'update', before: account, after });
 }

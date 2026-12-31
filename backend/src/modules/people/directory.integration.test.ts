@@ -172,6 +172,40 @@ describe('padrón por persona', () => {
     await api.patch(`/people/${eva!.id}`, { status: 'INACTIVE' }).expect(200);
   });
 
+  it('un nombre de cuenta que eligió el club no se pisa', async () => {
+    const api = apiAs(app, owner, a);
+    const type = await db.category.findFirstOrThrow({ where: { organizationId: a } });
+    const nameAfterLeaving = async (chosen: string, dni: number) => {
+      const people = ['Rosa', 'Tito'].map((firstName, i) => ({ firstName, lastName: 'Los Pinos', categoryId: type.id, dni: String(dni + i) }));
+      const { body } = await api.post('/accounts', { name: chosen, people }).expect(201);
+      const [rosa, tito] = await db.person.findMany({ where: { organizationId: a, accountId: body.id }, orderBy: { firstName: 'asc' } });
+      await api.patch(`/people/${tito!.id}`, { status: 'INACTIVE' }).expect(200);
+      const { name } = await db.account.findUniqueOrThrow({ where: { id: body.id } });
+      await api.patch(`/people/${rosa!.id}`, { status: 'INACTIVE' }).expect(200);
+      return name;
+    };
+    expect(await nameAfterLeaving('Familia Los Pinos - paga la abuela', 42000001)).toBe('Familia Los Pinos - paga la abuela');
+    expect(await nameAfterLeaving('Familia Otra', 42000011)).toBe('Familia Otra');
+    expect(await nameAfterLeaving('Familia Los Pinos', 42000021)).toBe('Los Pinos, Rosa');
+  });
+
+  it('una inscripción que empieza mañana todavía no es vigente: ni en el padrón, ni en los filtros, ni en Deudores', async () => {
+    const api = apiAs(app, owner, a);
+    const tomorrow = new Date(new Date(`${todayInArgentina()}T00:00:00.000Z`).getTime() + 86_400_000);
+    const league = await db.league.findFirstOrThrow({ where: { organizationId: a, disciplineId: ids.voley } });
+    const next = await db.enrollment.create({ data: { organizationId: a, personId: ids.Madre!, disciplineId: ids.voley!, leagueId: league.id, startedOn: tomorrow, createdByUserId: users[0]! } });
+    try {
+      expect((await api.get(`/people/${ids.Madre}`).expect(200)).body.sports).toEqual([]);
+      expect(names((await api.get(`/people?disciplineId=${ids.voley}`).expect(200)).body.people)).toEqual(['Sola']);
+      expect(names((await api.get('/people?withoutDiscipline=true').expect(200)).body.people)).toContain('Madre');
+      const { families } = (await api.get('/debtors/families?withoutDiscipline=true').expect(200)).body;
+      const mother = families[0].members.find((m: { name: string }) => m.name.endsWith('Madre'));
+      expect(mother.enrollments.map((e: { active: boolean }) => e.active)).toEqual([false, false]);
+    } finally {
+      await db.enrollment.delete({ where: { id: next.id } });
+    }
+  });
+
   it('no muestra personas de otro club', async () => {
     const api = apiAs(app, owner, a);
     await api.get(`/people/${ids.Ajena}`).expect(404);
@@ -183,10 +217,43 @@ describe('padrón por persona', () => {
     const api = apiAs(app, viewer, a);
     const { body } = await api.get('/people').expect(200);
     expect(body.people.every((p: Record<string, unknown>) => ['debtCents', 'overdueCents', 'monthsOwed', 'oldestDueDate', 'accountLevelCents', 'accountDebtCents', 'unassignedDebtCents'].every((k) => p[k] === null))).toBe(true);
-    expect((await api.get(`/people/${ids.Hijo}`).expect(200)).body.debtCents).toBeNull();
+    // El código del carnet, leído, dice si está al día: no viaja por ninguna respuesta del padrón.
+    const child = (await api.get(`/people/${ids.Hijo}`).expect(200)).body;
+    expect(child).toMatchObject({ debtCents: null, card: null });
+    const { cardCode } = await db.person.findUniqueOrThrow({ where: { id: ids.Hijo! } });
+    const { accountId } = child;
+    for (const path of ['/people', `/people/${ids.Hijo}`, '/accounts', `/accounts/${accountId}`, `/people/${ids.Hijo}/enrollments`, '/people/dni-conflicts', '/people/missing-dni', '/people/export.csv']) {
+      const { text } = await api.get(path).expect(200);
+      expect(text, path).not.toContain(cardCode);
+      expect(text, path).not.toMatch(/upToDate|"valid"/);
+    }
+    // Editar el padrón tampoco lo devuelve.
+    const edited = await apiAs(app, owner, a).patch(`/people/${ids.Hijo}`, { firstName: 'Hijo' }).expect(200);
+    expect(edited.text).not.toContain(cardCode);
+    // La lista no se ordena por deuda: quien más debe no sale primero.
+    const listed = (await api.get('/accounts').expect(200)).body.accounts as { name: string }[];
+    expect(listed.map((x) => x.name)).toEqual(listed.map((x) => x.name).sort());
+    await api.get('/accounts?status=IN_ARREARS').expect(403);
+    for (const path of ['/debtors', '/debtors/families', '/home', '/accounts/export.csv', '/disciplines-summary', `/accounts/${accountId}/statement`, `/accounts/${accountId}/collection`, `/people/${ids.Hijo}/libreta`]) await api.get(path).expect(403);
+    await api.get('/people/export.csv?status=IN_ARREARS').expect(403);
     await api.get('/people?status=IN_ARREARS').expect(403);
     const csv = (await api.get('/people/export.csv').expect(200)).text;
     expect(csv).toContain('Sola');
     expect(csv).not.toContain('Deuda');
+  });
+
+  it('un socio de baja que debe no está en el padrón, pero sí en Deudores y en Inicio', async () => {
+    const api = apiAs(app, owner, a);
+    await db.charge.create({ data: {
+      organizationId: a, accountId: (await db.person.findUniqueOrThrow({ where: { id: ids.Fue! } })).accountId, personId: ids.Fue!,
+      type: 'EXTRAORDINARY', concept: 'Cargo', amountCents: 5n, dueDate: past,
+    } });
+    expect(names((await api.get('/people').expect(200)).body.people)).not.toContain('Fue');
+    const debtors = (await api.get('/debtors/families').expect(200)).body;
+    expect(debtors.totalOverdueCents).toBe(896);
+    expect(debtors.families.at(-1)).toMatchObject({ overdueCents: 5, members: [{ name: 'Baja, Fue', status: 'INACTIVE' }] });
+    expect((await api.get('/home').expect(200)).body.tasks.debtorPeople).toBe(debtors.totalPeople);
+    const only = (await api.get('/debtors/families?memberStatus=INACTIVE').expect(200)).body;
+    expect([only.totalPeople, only.totalOverdueCents]).toEqual([1, 5]);
   });
 });

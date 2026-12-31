@@ -1205,13 +1205,29 @@ test.describe('club grande', () => {
       await expect(page.getByRole('navigation', { name: 'Principal' }).getByRole('link', { name: 'Más' })).toBeInViewport({ ratio: 1 });
     }
 
-    // Tres familias con el mismo nombre: lo que las distingue está en la sugerencia y en el buscador.
+    // Varias cuentas con el mismo nombre: lo que las distingue está en la sugerencia y en el buscador.
     await open(page, '/transferencias');
     await page.getByRole('button', { name: /GOMEZ/ }).first().click();
     const dialog = page.getByRole('dialog', { name: '¿De quién es?' });
-    await expect(dialog.getByRole('radio', { name: /Familia Gómez.*DNI terminado en \d{3}/ }).first()).toBeVisible();
+    await expect(dialog.getByRole('radio', { name: /Gómez.*DNI terminado en \d{3}/ }).first()).toBeVisible();
     await dialog.getByRole('searchbox').fill('gomez');
     await expect(dialog.locator('.results button').filter({ hasText: /DNI terminado en \d{3}/ }).first()).toBeVisible();
+  });
+
+  test('Deudores va primero por meses, y por monto si se pide', async ({ page }) => {
+    await login(page, BIG_OWNER);
+    await page.goto('/deudores');
+    const rows = page.locator('table:not(.stale) tbody tr');
+    await expect(rows.first()).toBeVisible();
+    const read = () => rows.evaluateAll((all) => all.slice(0, 30).map((tr) => [parseInt(tr.querySelector('.side')!.textContent!, 10) || 0, Number(tr.querySelector('.money')!.textContent!.replace(/[^\d,]/g, '').replace(',', '.'))] as const));
+    const byMonths = await read();
+    expect(byMonths).toEqual([...byMonths].sort((a, b) => b[0] - a[0] || b[1] - a[1]));
+    await page.getByRole('columnheader', { name: 'Deuda', exact: false }).last().getByRole('button').click();
+    await expect(page).toHaveURL(/orden=deuda/);
+    await expect(page.locator('table:not(.stale)')).toBeVisible();
+    const byAmount = (await read()).map((r) => r[1]);
+    expect(byAmount).toEqual([...byAmount].sort((a, b) => b - a));
+    expect(byAmount[0]).toBeGreaterThanOrEqual(Math.max(...byMonths.map((r) => r[1])));
   });
 
   test('la familia mira lo que debe o pagó cada hijo, sus recibos y el carnet', async ({ page }) => {

@@ -136,6 +136,7 @@ abre algo lleva `row-link` y un solo link o botón `open`, que ocupa todo el ren
     se le cobró a la cuenta es de quien figura como responsable, así nada se suma dos veces.
     Deudores se filtra igual que Socios (`SportPickers`) y tiene un renglón por socio, o uno solo por cuenta compartida, con
     los nombres. Las cantidades son siempre de socios, en Inicio y en Deudores, y los importes de las dos suman lo mismo.
+    Primero van los que deben más meses y después más monto; quien se dio de baja y debe figura como «De baja».
     El aviso le habla al socio o al adulto responsable; a un menor no se le reclama. «Familia» queda para lo que es de un
     grupo, como el descuento por hermano.
     Dónde va lo que falta cargar: contacto propio y de emergencia, en `Facts`; la posición, en el renglón de cada disciplina

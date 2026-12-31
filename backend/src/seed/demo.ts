@@ -18,7 +18,7 @@ import { PERMISSION_TEMPLATES, type Permission } from '../modules/memberships/pe
 import { recordManualPayment } from '../modules/payments/payments.service';
 import { createAccount, createCategory } from '../modules/people/people.service';
 import { todayInArgentina } from '../shared/utils/dates';
-import { seedLargeClub } from './large';
+import { LARGE_FAMILY_NAMES, seedLargeClub } from './large';
 import { SIMULATED } from '../infrastructure/payments/info';
 
 /**
@@ -357,21 +357,16 @@ export async function seedLargeDemo(deps: Deps): Promise<void> {
   const result = await seedLargeClub(deps.runtime, id, owner.userId, { months: 10 });
   await connectFakePayments(deps, id, owner.userId);
 
-  // Una familia de tres con deuda, para recorrer la cuenta del socio con disciplinas.
+  // El grupo fijo de tres, con deuda, para recorrer la cuenta del socio con disciplinas.
   const family = await ensureAccount(deps, LARGE_FAMILY);
   const people = await withTenant(id, async (tx) => {
     if (await tx.personUserLink.count({ where: { organizationId: id, userId: family.userId } }) > 0) return [];
     const [row] = await tx.$queryRaw<{ account_id: string }[]>`
-      SELECT p.account_id FROM people p
-      JOIN enrollments e ON e.organization_id = p.organization_id AND e.person_id = p.id
-      WHERE p.organization_id = ${id}::uuid
-        AND EXISTS (SELECT 1 FROM charges c WHERE c.account_id = p.account_id AND app_charge_outstanding(c.organization_id, c.id) > 0)
-      GROUP BY p.account_id HAVING count(DISTINCT p.id) = 2
-        AND (SELECT count(*) FROM people f WHERE f.account_id = p.account_id) = 3
-      ORDER BY count(*) DESC, p.account_id LIMIT 1`;
+      SELECT p.account_id FROM people p WHERE p.organization_id = ${id}::uuid AND p.first_name = ANY(${[...LARGE_FAMILY_NAMES]})
+      GROUP BY p.account_id HAVING count(DISTINCT p.first_name) = ${LARGE_FAMILY_NAMES.length}
+      ORDER BY min(p.created_at), p.account_id LIMIT 1`;
     return row ? tx.person.findMany({ where: { accountId: row.account_id }, orderBy: { birthDate: 'asc' }, select: { id: true } }) : [];
-    // Recorre todos los cargos recién cargados: con la máquina ocupada puede pasar los 5 s de siempre.
-  }, deps.runtime, { timeoutMs: 60_000 });
+  }, deps.runtime);
   for (const [i, person] of people.entries()) {
     await ensureLink(deps, { id, actorAuthUserId: owner.authUserId }, person.id, { ...family, email: LARGE_FAMILY.email }, i === 0 ? 'TITULAR' : 'TUTOR');
   }

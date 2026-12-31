@@ -48,6 +48,7 @@ export interface FamilyFilter {
   notice?: NoticeFilter;
   /** Busca por nombre de la familia, de un integrante, DNI. */
   search?: string;
+  /** Por defecto `months`: primero quien debe más meses y, con los mismos meses, más plata. */
   sort?: FamilySort;
   cursor?: string;
   limit?: number;
@@ -121,7 +122,7 @@ async function familiesPage(
   includePhone: boolean,
 ) {
   const limit = Math.min(Math.max(filter.limit ?? 50, 1), MAX_LIMIT);
-  const sort: FamilySort = filter.sort ?? 'debt';
+  const sort: FamilySort = filter.sort ?? 'months';
   const seasonId = filter.seasonId ?? (await currentSeason(tx, organizationId, today))?.id ?? null;
   const year = filter.year ?? Number(today.slice(0, 4));
   const org = Prisma.sql`${organizationId}::uuid`;
@@ -137,7 +138,7 @@ async function familiesPage(
   if (filter.memberStatus) who.push(Prisma.sql`p.status::text = ${filter.memberStatus}`);
   if (filter.withoutDiscipline) {
     who.push(Prisma.sql`NOT EXISTS (SELECT 1 FROM enrollments e WHERE e.organization_id = p.organization_id AND e.person_id = p.id
-      AND (e.ended_on IS NULL OR e.ended_on >= ${today}::date))`);
+      AND e.started_on <= ${today}::date AND (e.ended_on IS NULL OR e.ended_on >= ${today}::date))`);
   }
   if (who.length > 0) scope.push(Prisma.sql`oc.owner_id IN (SELECT p.id FROM people p WHERE p.organization_id = ${org} AND ${Prisma.join(who, ' AND ')})`);
   const late = Prisma.sql`oc.outstanding > 0 AND oc.due_date < ${today}::date`;
@@ -180,7 +181,7 @@ async function familiesPage(
   // Cada orden usa una sola dirección en todas sus columnas para que el cursor sea una comparación de filas.
   const order = {
     debt: { key: Prisma.sql`b.overdue`, cast: 'bigint', dir: 'DESC' },
-    months: { key: Prisma.sql`b.months`, cast: 'int', dir: 'DESC' },
+    months: { key: Prisma.sql`ARRAY[b.months, b.overdue]::bigint[]`, cast: 'bigint[]', dir: 'DESC' },
     name: { key: Prisma.sql`regexp_replace(lower(b.name), '^familia\\s+', '')`, cast: 'text', dir: 'ASC' },
     oldest: { key: Prisma.sql`to_char(b.oldest, 'YYYY-MM-DD')`, cast: 'text', dir: 'ASC' },
   }[sort];
@@ -256,7 +257,7 @@ async function familiesPage(
   const [enrollments, perPerson, libretas, tiras] = accountIds.length === 0 ? [[], [], [], new Map<string, string>()] : await Promise.all([
     tx.$queryRaw<{ person_id: string; id: string; discipline_name: string; league_name: string; category: string | null; active: boolean }[]>`
       SELECT e.person_id, e.id, d.name AS discipline_name, l.name AS league_name, ${derivedCategory(seasonId)} AS category,
-             (e.ended_on IS NULL OR e.ended_on >= ${today}::date) AS active
+             (e.started_on <= ${today}::date AND (e.ended_on IS NULL OR e.ended_on >= ${today}::date)) AS active
       FROM enrollments e
       JOIN people p ON p.organization_id = e.organization_id AND p.id = e.person_id
       JOIN disciplines d ON d.organization_id = e.organization_id AND d.id = e.discipline_id
