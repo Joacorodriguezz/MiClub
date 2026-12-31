@@ -71,6 +71,7 @@ export interface PaymentReviews {
   excess: {
     paymentId: string; accountId: string; accountName: string; reason: string; /** Libre hoy. */ excessCents: number; /** Faltó para lo que quiso adelantar. */ shortCents: number;
     refundedCents: number; amountCents: number; method: PaymentMethod; paidAt: string;
+    /** Con `PRICE_UNCONFIRMED`: cuánto más sale la cuota que lo que se adelantó. */ riseCents?: number;
   }[];
   advances: (Advance & { accountId: string; accountName: string })[];
 }

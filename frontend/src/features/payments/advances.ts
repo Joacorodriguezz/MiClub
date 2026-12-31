@@ -1,4 +1,4 @@
-import type { Advance, AdvanceOptions, AdvanceSlot, PublicAdvance, PublicStatement } from '../../shared/types/api';
+import type { Advance, AdvanceOptions, AdvanceSlot, PaymentReviews, PublicAdvance, PublicStatement } from '../../shared/types/api';
 import { capital, monthName, pesos, plural } from '../../shared/utils/format.ts';
 
 /** Una cuota que se puede adelantar, igual para el club, el socio y el link público. */
@@ -76,6 +76,14 @@ export const receiptAdvances = (advances: readonly (Advance | PublicAdvance)[]) 
     }[status],
   };
 });
+
+/** Por qué un pago espera que alguien lo mire: puede sobrar, faltar, haberse devuelto una parte y no saberse cuándo se pagó. */
+export const reviewFacts = (r: PaymentReviews['excess'][number]): string => [
+  r.reason === 'PRICE_UNCONFIRMED' && `La cuota que adelantó subió${r.riseCents ? ` ${pesos(r.riseCents)}` : ''} y el medio de cobro no informó cuándo pagó: no se le conservó el precio`,
+  r.excessCents > 0 && `Sobran ${pesos(r.excessCents)}`,
+  r.shortCents > 0 && `Faltaron ${pesos(r.shortCents)} para las cuotas que quiso adelantar`,
+  r.refundedCents > 0 && `Se devolvieron ${pesos(r.refundedCents)}`,
+].filter(Boolean).join('. ');
 
 /** El importe que se propone cobrar: la deuda y lo que se adelanta. Lo que la persona escribió nunca se cambia solo. */
 export const amountShown = (typed: string | null, dueCents: number): string => typed ?? (dueCents > 0 ? pesos(dueCents).slice(2) : '');

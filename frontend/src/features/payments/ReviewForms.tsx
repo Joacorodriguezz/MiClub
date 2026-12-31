@@ -4,7 +4,7 @@ import { useAction } from '../../shared/hooks/useQuery';
 import type { Advance, LateFeeToReview, PaymentReviews } from '../../shared/types/api';
 import { pesos } from '../../shared/utils/format';
 import { useClub } from '../auth/AuthContext';
-import { advancedLabel } from './advances';
+import { advancedLabel, reviewFacts } from './advances';
 
 /** Explicación, motivo y botón: lo que comparten las decisiones sobre un pago. */
 function ReasonForm({ label = 'Motivo', optional, action, send, children }: {
@@ -51,8 +51,18 @@ export function ResolveForm({ review: r, saved }: { review: PaymentReviews['exce
       await api(`/payments/${r.paymentId}/review/resolve`, { method: 'POST', body: { reason } });
       saved(`Quedó revisado el pago de ${r.accountName}.`);
     }}>
-      <p>El pago sale de esta lista. No se mueve plata: lo que sobra sigue en la cuenta de la familia para sus próximas cuotas.</p>
-      <p>Si hay que devolverlo, abrí el pago en la ficha de la familia.</p>
+      {r.reason === 'PRICE_UNCONFIRMED' ? (
+        <>
+          <p>{reviewFacts(r)}.</p>
+          <p>Fijate en el medio de cobro qué día pagó. Si fue antes de que se emitiera la cuota, bonificá la diferencia desde la ficha de la familia antes de marcarlo.</p>
+          <p>El pago sale de esta lista. No se mueve plata.</p>
+        </>
+      ) : (
+        <>
+          <p>El pago sale de esta lista. No se mueve plata: lo que sobra sigue en la cuenta de la familia para sus próximas cuotas.</p>
+          <p>Si hay que devolverlo, abrí el pago en la ficha de la familia.</p>
+        </>
+      )}
     </ReasonForm>
   );
 }

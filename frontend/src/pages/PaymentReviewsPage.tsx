@@ -1,14 +1,14 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useClubQuery } from '../features/auth/AuthContext';
-import { advancedLabel } from '../features/payments/advances';
+import { advancedLabel, reviewFacts } from '../features/payments/advances';
 import { ReleaseForm, ResolveForm, whyAdvance } from '../features/payments/ReviewForms';
 import { Needs, useAccess } from '../features/permissions/AccessContext';
 import { Dialog } from '../shared/components/Dialog';
 import { Done, Empty, PageHeader } from '../shared/components/layout';
 import { Loaded, Money, Section, Table } from '../shared/components/ui';
 import type { PaymentReviews } from '../shared/types/api';
-import { pesos, shortDay } from '../shared/utils/format';
+import { shortDay } from '../shared/utils/format';
 
 type Excess = PaymentReviews['excess'][number];
 type Pending = PaymentReviews['advances'][number];
@@ -16,13 +16,6 @@ type Pending = PaymentReviews['advances'][number];
 export function PaymentReviewsPage() {
   return <Needs permission="finance.view"><Reviews /></Needs>;
 }
-
-/** Qué pasó con el pago: puede sobrar, faltar y haberse devuelto una parte. */
-const facts = (r: Excess) => [
-  r.excessCents > 0 && `Sobran ${pesos(r.excessCents)}`,
-  r.shortCents > 0 && `Faltaron ${pesos(r.shortCents)} para las cuotas que quiso adelantar`,
-  r.refundedCents > 0 && `Se devolvieron ${pesos(r.refundedCents)}`,
-].filter(Boolean).join('. ');
 
 function Reviews() {
   const { can } = useAccess();
@@ -45,7 +38,7 @@ function Reviews() {
                   {excess.map((r) => (
                     <tr key={r.paymentId}>
                       <th scope="row" className="name"><Link to={`/cuentas/${r.accountId}`}>{r.accountName}</Link></th>
-                      <td className="under full">{facts(r)}</td>
+                      <td className="under full">{reviewFacts(r)}</td>
                       <td className="under full"><span className="unit">Pagó el </span>{shortDay(r.paidAt)}</td>
                       <td className="num main"><Money cents={r.amountCents} strong /></td>
                       <td className="act">{act && <button type="button" className="link" onClick={() => { setDone(''); setResolving(r); }}>Revisar<span className="sr"> el pago de {r.accountName}</span></button>}</td>

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Advance, AdvanceOptions } from '../../shared/types/api';
-import { advancedLabel, amountShown, balanceOf, feeOf, fromOptions, fromPublic, monthsOf, peopleIn, receiptAdvances, slotsOf, totalOf, waiting } from './advances.ts';
+import { advancedLabel, amountShown, balanceOf, feeOf, fromOptions, fromPublic, monthsOf, peopleIn, receiptAdvances, reviewFacts, slotsOf, totalOf, waiting } from './advances.ts';
 
 const option = (month: number, personId: string | null, disciplineId: string | null, status: 'AVAILABLE' | 'ADVANCED' = 'AVAILABLE') => ({
   year: 2027, month, personId, disciplineId, personName: personId && `Ibarra, ${personId}`, disciplineName: disciplineId,
@@ -59,6 +59,13 @@ test('el recibo cuenta lo adelantado antes y después de emitir la cuota', () =>
   assert.deepEqual(receiptAdvances([advance]), [{ name: 'Mayo 2027, Fútbol (Camila)', cents: 1_000_000, note: 'Si la cuota sube, no se cobra la diferencia' }]);
   assert.deepEqual(receiptAdvances([{ ...advance, status: 'APPLIED', appliedCents: 1_000_000, heldCents: 0 }]),
     [{ name: 'Mayo 2027, Fútbol (Camila)', cents: 1_000_000, note: 'Ya se usó para pagar esa cuota' }]);
+});
+
+test('un pago para revisar dice todo lo que le pasó, también si no se pudo confirmar el precio', () => {
+  const review = { paymentId: 'p', accountId: 'a', accountName: 'Ibarra', reason: 'TRANSFER_EXCESS', excessCents: 0, shortCents: 0, refundedCents: 0, amountCents: 1_000_000, method: 'ONLINE' as const, paidAt: '2027-01-05T12:00:00Z' };
+  const text = (r: Partial<typeof review> & { riseCents?: number }) => reviewFacts({ ...review, ...r }).replaceAll('\u00a0', ' ');
+  assert.equal(text({ excessCents: 100_000, refundedCents: 50_000 }), 'Sobran $ 1.000. Se devolvieron $ 500');
+  assert.equal(text({ reason: 'PRICE_UNCONFIRMED', riseCents: 200_000 }), 'La cuota que adelantó subió $ 2.000 y el medio de cobro no informó cuándo pagó: no se le conservó el precio');
 });
 
 test('sobra o falta: pagar menos que la deuda está bien, adelantar sin cubrirla no', () => {
