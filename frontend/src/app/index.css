@@ -222,7 +222,7 @@ main { container-type: inline-size; }
 
 @media print {
   :root { --papel: #fff; }
-  .pay-page > :is(.club-line, .back, h1) { border-image: none !important; color: inherit; }
+  .pay-page > :is(.club-line, .back, h1) { border-image-source: none !important; color: inherit; }
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -49,7 +49,7 @@ function Shell() {
   return (
     <div className="app member">
       <nav ref={nav} className="nav" aria-label="Principal">
-        <NavLink to="/socio" end aria-current={pathname === '/socio/pagar' ? 'page' : undefined}>Inicio</NavLink>
+        <Link to="/socio" aria-current={pathname === '/socio' || pathname === '/socio/pagar' ? 'page' : undefined}>Inicio</Link>
         <NavLink to="/socio/recibos">Recibos</NavLink>
         <NavLink to="/socio/carnet">Carnet</NavLink>
         <NavLink to="/socio/ayuda">Ayuda</NavLink>

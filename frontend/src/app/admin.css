@@ -73,6 +73,7 @@ tfoot :is(th, td) { border-top: 2px solid var(--fuerte); border-bottom: 0; font-
 .pick tr { background: var(--raya) 31px 0 / 1.5px 100% no-repeat; }
 .pick thead :is(.ck, th:first-child) { background: var(--raya) 31px 0 / 1.5px 100% no-repeat var(--papel); }
 .pick :is(td, th):nth-child(2) { padding-left: 12px; }
+.pick thead .check { gap: 26px; color: var(--tinta); }
 
 /* Inicio */
 .kpi { display: grid; grid-template-columns: repeat(auto-fit, minmax(11.5rem, 1fr)); gap: var(--e4) var(--e5); margin-top: var(--e4); padding: 14px 0; border-block: 2px solid var(--fuerte); }
@@ -159,7 +160,6 @@ tfoot :is(th, td) { border-top: 2px solid var(--fuerte); border-bottom: 0; font-
 /* Cuenta del socio */
 .account-pick { margin-top: var(--e4); }
 .member > main, .member .page { max-width: 560px; margin: 0 auto; }
-.member .page > .club-line { margin-bottom: var(--e4); }
 .member .owes .button { margin-top: var(--e4); }
 .own-links { display: flex; flex-wrap: wrap; gap: 0 var(--e5); margin-top: var(--e6); border-top: 1px solid var(--linea); padding-top: var(--e2); }
 .own-links button { min-width: 44px; }
@@ -171,7 +171,7 @@ tfoot :is(th, td) { border-top: 2px solid var(--fuerte); border-bottom: 0; font-
 .card-face { --foco: var(--sobre-club); flex: 1; display: flex; flex-direction: column; padding: 18px 20px 20px; background: var(--club); color: var(--sobre-club); }
 .card-face .club-line { margin-bottom: 14px; }
 .card-face > :not(.club-line) { --foco: var(--tinta); margin: 0; padding: 0 22px 14px; max-width: none; background: var(--papel); color: var(--tinta); }
-.card-face > h1 { padding: 26px 22px 12px; border-radius: 4px 4px 0 0; box-shadow: inset 0 5px var(--papel), inset 0 7px color-mix(in srgb, var(--fuerte) 45%, var(--papel)); font-size: min(52px, 13.4vw); line-height: 0.95; }
+.card-face > h1:not(.club-line) { padding: 26px 22px 12px; border-radius: 4px 4px 0 0; box-shadow: inset 0 5px var(--papel), inset 0 7px color-mix(in srgb, var(--fuerte) 45%, var(--papel)); font-size: min(52px, 13.4vw); line-height: 0.95; }
 .card-face > :last-child { flex: 1; padding-bottom: 22px; border-radius: 0 0 4px 4px; }
 .card-face a { color: inherit; font-weight: 600; }
 .card-face dl { display: flex; flex-wrap: wrap; gap: 8px 24px; }
@@ -342,7 +342,7 @@ input.code { font-size: 1.25rem; font-weight: 600; letter-spacing: 0.08em; }
 /* Celular: cada fila de una lista se reacomoda en dos o tres líneas. `data-at` dice dónde va cada celda. */
 @media (max-width: 699px) {
   .stack, .stack :is(thead, tbody, tfoot) { display: block; }
-  .stack tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 var(--e3); padding: 10px 0; border-bottom: 1px solid var(--linea); }
+  .stack tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 var(--e3); padding: 9px 0; border-bottom: 1px solid var(--linea); }
   table:not(.stack) > tbody > .row-link > :is(th, td) { padding-block: 11px; }
   .stack.pick tr { grid-template-columns: 32px minmax(0, 1fr) auto; }
   .stack :is(th, td, .num + td:not(.num)) { padding: 0; border: 0; }
@@ -380,8 +380,9 @@ input.code { font-size: 1.25rem; font-weight: 600; letter-spacing: 0.08em; }
   .stack tfoot tr { border-top: 2px solid var(--fuerte); border-bottom: 0; }
   .home .stack .detail .side { grid-row: 1; align-self: end; }
   .top > :first-child { flex-basis: 9rem; }
-  .bar { margin: 10px 0 var(--e2); }
-  .tabs { margin-top: 6px; }
+  .bar { margin: var(--e2) 0; }
+  .tabs { margin-block: 4px; }
+  .tabs button { min-height: 3rem; padding-bottom: 6px; }
   .stack .menu { margin-block: -10px; }
 }
 /* Texto agrandado (ver index.css). */
@@ -410,18 +411,22 @@ input.code { font-size: 1.25rem; font-weight: 600; letter-spacing: 0.08em; }
 @media (max-width: 999px) {
   .app { display: flex; flex-direction: column; min-height: calc(100dvh - var(--franja)); }
   .app > main { flex: 1 0 auto; width: 100%; min-height: 0; }
-  .club-bar { display: block; padding: 8px var(--lado) 2px; background: var(--club); color: var(--sobre-club); }
+  .club-bar { display: block; padding: 6px var(--lado) 0; background: var(--club); color: var(--sobre-club); }
   .club-bar .club-line { gap: var(--e2); font-family: inherit; font-size: 0.875rem; font-weight: 600; }
-  .club-bar .crest { width: 26px; height: 26px; }
+  .club-bar .crest { width: 24px; height: 24px; }
+  /* Con «Volver» arriba, el escudo comparte ese renglón: el nombre queda para el lector de pantalla. */
+  .club-bar:has(+ main :is(.page, .page > article, .pay-page) > .back) { position: absolute; z-index: 1; right: 0; padding: 10px var(--lado) 0; pointer-events: none; }
+  .club-bar:has(+ main :is(.page, .page > article, .pay-page) > .back) .club-line > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .page, .member .page { padding-top: 0; }
   :is(.page, .page > article) > :is(.club-line, .back, header, h1) { --foco: var(--sobre-club); margin: 0; border-image: var(--tapa); color: var(--sobre-club); }
-  :is(.page, .page > article) > :is(.club-line, .back, header, h1):not(:has(+ :is(header, h1))) { padding-bottom: 17px; border-image: var(--tapa-pie); }
-  :is(.page, .page > article) > :is(header, h1) { padding: 4px 0 10px; }
+  :is(.page, .page > article) > :is(.club-line, .back, header, h1):not(:has(+ :is(header, h1))) { border-image: var(--tapa-pie); }
+  :is(.page, .page > article) > :is(header, h1) { padding: 2px 0 14px; }
+  :is(.page, .page > article) > .back + :is(header, h1) { padding-top: 0; }
   :is(.page, .page > article) > .back { display: flex; margin-left: -5px; }
   .page > .club-line { padding: 16px 0 6px; }
   .page > .club-line .crest circle { stroke: var(--sobre-club); }
   .page > .top { align-items: center; }
-  .page .top p, .page > header .muted { margin: 4px 0 0; color: inherit; }
+  .page .top p, .page > header .muted { margin: 4px 0 0; font-size: 0.9375rem; line-height: 1.35; color: inherit; }
   .page > header .club-line:not(.switch) { display: none; }
   .page > header .crest circle { stroke: var(--sobre-club); }
   .top > .acts > :is(button, .button), .top > .acts > .menu > button { border-color: var(--sobre-club); background: var(--sobre-club); color: var(--club); }
@@ -447,7 +452,7 @@ input.code { font-size: 1.25rem; font-weight: 600; letter-spacing: 0.08em; }
   .app { display: grid; grid-template-columns: 224px minmax(0, 1fr); }
   .page { padding-block: 28px 60px; }
   .nav { position: sticky; top: var(--franja); flex-direction: column; flex-wrap: nowrap; gap: 2px; height: calc(100dvh - var(--franja)); overflow-y: auto; padding: 18px 0 18px 12px; box-shadow: inset -4px 0 var(--segundo); }
-  .nav .club-line { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; padding: 4px 16px 18px 10px; }
+  .nav .club-line { display: flex; flex-direction: column; text-wrap: balance; align-items: flex-start; gap: 12px; padding: 4px 16px 18px 10px; }
   .nav .crest { width: 58px; height: 58px; }
   .nav a, .nav .leave, .nav .wide-item { display: flex; flex: none; justify-content: space-between; gap: var(--e2); min-height: var(--toque); padding: 0 20px 0 12px; border-radius: 8px 0 0 8px; }
   .nav .narrow-item { display: none; }
@@ -461,9 +466,10 @@ input.code { font-size: 1.25rem; font-weight: 600; letter-spacing: 0.08em; }
   .member .nav { position: fixed; inset: auto 0 0; flex-direction: row; justify-content: center; height: 60px; padding: 0 6px 6px; box-shadow: inset 0 3px var(--segundo); }
   .member .nav a { flex: 0 1 180px; justify-content: center; min-height: 54px; padding: 0 4px; border-radius: 0 0 8px 8px; }
   /* El color ya está en el menú: acá alcanza con el escudo y el doble filete. */
+  .member .page > .club-line { margin-bottom: var(--e4); }
   .member .page > header, .member .page > h1 { padding-bottom: 14px; border-bottom: 4px double var(--fuerte); }
   .member .pay-page { padding-top: 28px; }
-  .member .pay-page > :is(.back, h1) { --foco: var(--tinta); padding: 0; border-image: none; color: var(--tinta); }
+  .member .pay-page > :is(.back, h1) { --foco: var(--tinta); padding: 0; border-image-source: none; color: var(--tinta); }
   .member .pay-page > h1 { padding-bottom: 10px; }
   .member .pay-page > .back { color: var(--gris); }
   .gate { display: grid; grid-template-columns: 5fr 6fr; }
@@ -478,6 +484,6 @@ input.code { font-size: 1.25rem; font-weight: 600; letter-spacing: 0.08em; }
 @media print {
   .nav, .club-bar, .no-print, .skip, .back { display: none !important; }
   .app { display: block; }
-  :is(.page, .page > article) > :is(.club-line, header, h1) { border-image: none !important; color: inherit; }
+  :is(.page, .page > article) > :is(.club-line, header, h1) { border-image-source: none !important; color: inherit; }
   .receipt { max-width: none; }
 }
