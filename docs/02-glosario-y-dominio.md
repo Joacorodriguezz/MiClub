@@ -384,6 +384,19 @@ social (fecha de ingreso del socio) y para la cuota de cada disciplina (inicio d
 - Importación: una fila sin DNI, con uno inválido, que ya está en el club o que comparten dos personas distintas queda
   **pendiente** y no entra hasta que se corrija. Nunca se inventa ni se completa sola.
 
+## Emisión automática de cuotas
+
+- Las cuotas **se emiten solas**, encendido por defecto: desde el día que elija el club (por defecto el 1, hora de
+  Argentina), con la misma función que la emisión manual. La manual queda como respaldo.
+- **La primera emisión de un club la confirma una persona:** hasta que no emitió al menos un mes, no sale nada solo.
+- Solo el **mes en curso**: si el proceso estuvo caído, se pone al día; los meses pasados no se emiten solos. Un mes sin
+  nada que cobrar no crea período.
+- La pasada se repite cada hora: quien se suma después recibe su cuota según la regla de alta a mitad de mes. Si el
+  vencimiento del mes ya pasó, su cuota vence a los 7 días (no nace vencida).
+- Si falta un precio, sale el resto. Con cuota por cuenta, la cuenta con alguien sin precio espera entera. Quienes
+  quedan afuera se ven en Cuotas con el motivo.
+- En la auditoría figura como automática, sin usuario.
+
 ## Adelanto de cuotas
 
 El caso principal es el socio que paga **desde la app** con el medio que conectó el club; efectivo y transferencia,

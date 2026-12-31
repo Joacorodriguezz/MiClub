@@ -37,7 +37,7 @@ function Rules() {
   );
 }
 
-function RulesForm({ rules: { lateFee, joinProration, freezeAdvancePrice, pendingAdvances }, feeCents, dueDay, saved }: { rules: CollectionRules; feeCents: number; dueDay: number; saved: () => void }) {
+function RulesForm({ rules: { lateFee, joinProration, freezeAdvancePrice, autoIssue, pendingAdvances }, feeCents, dueDay, saved }: { rules: CollectionRules; feeCents: number; dueDay: number; saved: () => void }) {
   const { api } = useClub();
   const { can } = useAccess();
   const manage = can('pricing.manage');
@@ -48,6 +48,8 @@ function RulesForm({ rules: { lateFee, joinProration, freezeAdvancePrice, pendin
   const [days, setDays] = useState(String(lateFee.daysAfterDue ?? 10));
   const [join, setJoin] = useState(joinProration);
   const [freeze, setFreeze] = useState(freezeAdvancePrice);
+  const [auto, setAuto] = useState(autoIssue.enabled);
+  const [issueDay, setIssueDay] = useState(String(autoIssue.day));
   const value = kind === 'OFF' ? null : readDiscount(kind, kind === 'FIXED' ? fixed : percent);
   const wait = /^\d{1,3}$/.test(days) && Number(days) >= 1 && Number(days) <= 365 ? Number(days) : null;
   // El próximo vencimiento: la primera cuota a la que le podría tocar.
@@ -60,6 +62,8 @@ function RulesForm({ rules: { lateFee, joinProration, freezeAdvancePrice, pendin
     event.preventDefault();
     if (kind !== 'OFF' && !value) return setError(kind === 'FIXED' ? 'Escribí el recargo en pesos, así: 1.500' : 'Escribí un porcentaje de hasta 100, por ejemplo 10.');
     if (kind !== 'OFF' && !wait) return setError('Escribí los días de espera, de 1 a 365.');
+    const chosen = Number(issueDay);
+    if (auto && !(Number.isInteger(chosen) && chosen >= 1 && chosen <= 28)) return setError('El día de emisión va de 1 a 28.');
     void run(async () => {
       await api('/collection-rules', {
         method: 'PUT',
@@ -67,6 +71,7 @@ function RulesForm({ rules: { lateFee, joinProration, freezeAdvancePrice, pendin
           lateFee: value ? { enabled: true, type: kind, fixedCents: value.fixedCents, percentBp: value.percentBp, daysAfterDue: wait }
             : { enabled: false, type: lateFee.type, fixedCents: lateFee.fixedCents, percentBp: lateFee.percentBp, daysAfterDue: lateFee.daysAfterDue },
           joinProration: join, freezeAdvancePrice: freeze,
+          autoIssue: { enabled: auto, day: auto ? chosen : autoIssue.day },
         },
       });
       saved();
@@ -75,6 +80,12 @@ function RulesForm({ rules: { lateFee, joinProration, freezeAdvancePrice, pendin
 
   return (
     <form className="form sheet" onSubmit={submit}>
+      <Section title="Emisión de cuotas">
+        <label className="choice"><input type="checkbox" checked={auto} disabled={!manage} onChange={(e) => setAuto(e.target.checked)} /><span>Las cuotas se emiten solas cada mes</span></label>
+        {auto
+          ? <Field label="Día del mes (1 a 28)"><input required inputMode="numeric" autoComplete="off" disabled={!manage} value={issueDay} onChange={(e) => { setIssueDay(e.target.value.trim()); setError(''); }} /></Field>
+          : <p>Apagada: hay que preparar y emitir cada mes desde Cuotas.</p>}
+      </Section>
       <Section title="Recargo por mora">
         <p>Se suma una sola vez por cada cuota que se paga tarde, y figura aparte de la cuota.</p>
         <fieldset disabled={!manage}>

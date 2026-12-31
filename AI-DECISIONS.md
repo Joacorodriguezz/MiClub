@@ -1889,6 +1889,30 @@ conectado en la pantalla «perdí el acceso» (`features/auth/support.ts`).
 
 ---
 
+## AID-067 · Las cuotas se emiten solas
+
+**Fecha:** 2026-12-31 · **Responsable:** decisión del dueño; detalles pendientes de revisión
+
+**Problema abordado**
+El dueño no ve un caso real para emitir las cuotas a mano.
+
+**Decisiones de implementación (IA, a validar)**
+- Trabajo `finance.auto-issue` por la cola existente, encolado por hora desde el día elegido; reutiliza las funciones de la
+  emisión manual, por tandas de 500 cuentas.
+- Vencimiento: el día de vencimiento del club; si ya pasó, hoy + 7.
+- Cuota por cuenta con un integrante sin precio: espera la cuenta entera, para no cobrar de menos sin poder completar.
+- «A quién no se le cobró» se calcula al momento, sin tabla nueva.
+- La pantalla para preparar y emitir a mano no se quitó.
+
+- La automática empieza cuando el club ya emitió una vez: la primera la confirma una persona viendo el resumen.
+- Cada tanda deja su `issue-finished`: el corte del precio de cada cuota es el fin de su propia tanda, que es cuando esa
+  persona la ve (se descartó la observación de Codex de usar el fin de toda la emisión).
+
+**Límite:** un club que ya emitió alguna vez recibe el mes en curso apenas pasa el proceso, salvo que la apague.
+**Validación:** `auto-issue.integration.test.ts`.
+
+---
+
 ## Plantilla para nuevas entradas
 
 ```markdown

@@ -65,6 +65,7 @@ export const ROUTE_MATRIX: Record<string, Access> = {
   'POST /charges/:chargeId/adjustments': ['payments.void', 'discounts.manage'],
   // Emitir cuotas
   'POST /billing-periods': 'billing.issue',
+  'GET /billing-periods/auto': 'finance.view',
   'GET /billing-periods/incomplete': 'billing.issue',
   'GET /billing-periods/:periodId/preview': 'billing.issue',
   'POST /billing-periods/:periodId/issue': 'billing.issue',

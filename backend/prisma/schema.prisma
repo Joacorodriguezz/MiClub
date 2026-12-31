@@ -1313,6 +1313,9 @@ model CollectionRules {
   joinProration    JoinProration @default(FULL_MONTH) @map("join_proration")
   /// Una cuota adelantada respeta el precio pagado.
   freezeAdvancePrice Boolean     @default(true) @map("freeze_advance_price")
+  /// Las cuotas se emiten solas desde este día de cada mes.
+  autoIssueEnabled Boolean       @default(true) @map("auto_issue_enabled")
+  autoIssueDay     Int           @default(1) @map("auto_issue_day")
   updatedByUserId  String        @map("updated_by_user_id") @db.Uuid
   updatedAt        DateTime      @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
