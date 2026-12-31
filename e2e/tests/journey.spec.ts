@@ -43,7 +43,15 @@ async function login(page: Page, email: string, password = PASSWORD) {
  * el navegador deja un error en la consola por cada recurso o estilo que bloquea. Ninguno debe aparecer.
  */
 const violations: string[] = [];
-test.beforeEach(({ page }) => {
+test.beforeEach(async ({ page, request }) => {
+  // Todas las pruebas salen de la misma IP, y la API admite 600 pedidos por minuto. La más larga usa unos 250: si no
+  // alcanzan los que quedan, espera a la ventana siguiente en vez de chocar con el límite.
+  const headers = (await request.get('/api/v1/public/support')).headers();
+  if (Number(headers['ratelimit-remaining'] ?? 600) < 300) {
+    const wait = Number(headers['ratelimit-reset']) * 1000 + 500;
+    test.setTimeout(test.info().timeout + wait);
+    await page.waitForTimeout(wait);
+  }
   violations.length = 0;
   page.on('console', (message) => { if (/Content[- ]Security[- ]Policy/i.test(message.text())) violations.push(message.text()); });
   page.on('pageerror', (error) => { if (/Content[- ]Security[- ]Policy/i.test(error.message)) violations.push(error.message); });
