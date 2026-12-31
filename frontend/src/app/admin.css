@@ -5,9 +5,9 @@
 .skip { position: absolute; left: -999px; z-index: 9; }
 .skip:focus { left: var(--lado); top: var(--e2); padding: var(--e2) var(--e4); background: var(--papel); }
 .app > main { min-width: 0; min-height: calc(100dvh - var(--franja)); padding-bottom: var(--pie); }
-.page { max-width: 1120px; padding: 18px var(--lado) var(--e6); }
-.back { display: inline-flex; align-items: center; gap: 2px; min-height: var(--toque); margin: -10px 0 0 -5px; color: var(--gris); text-decoration: none; }
-.back:hover { color: var(--tinta); text-decoration: underline; }
+.page { max-width: 1120px; padding: 0 var(--lado) var(--e6); }
+.back { display: inline-flex; align-items: center; gap: 2px; min-height: var(--toque); text-decoration: none; }
+.back:hover { text-decoration: underline; }
 .top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: var(--e3) var(--e4); }
 .top > :first-child { flex: 1 1 16rem; min-width: 0; }
 .top p { margin: 2px 0 0; color: var(--gris); overflow-wrap: anywhere; }
@@ -24,7 +24,6 @@
 .nav a:focus-visible { outline-offset: -4px; }
 .nav .count { font-weight: 400; }
 .nav .crest circle, .club-bar .crest circle { stroke: var(--sobre-club); }
-.club-bar { display: none; }
 .switch { position: relative; }
 .switch > span { text-decoration: underline; text-underline-offset: 4px; }
 .switch select { position: absolute; inset: -12px 0; width: 100%; min-height: 0; height: auto; opacity: 0; cursor: pointer; }
@@ -235,7 +234,7 @@ legend { padding: 0; font-weight: 500; }
 .swatches label:has(:focus-visible) { outline: 2px solid var(--tinta); outline-offset: 2px; border-radius: 4px; }
 .swatches input:not([type='checkbox']) { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; padding: 0; opacity: 0; cursor: pointer; }
 .color-preview { display: grid; gap: var(--e3); justify-items: start; }
-.color-preview .cover { justify-self: stretch; }
+.color-preview .cover { justify-self: stretch; max-width: 26rem; }
 .color-preview .cover { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 0 var(--e4); padding: 0 12px; border-bottom: 5px solid var(--segundo); background: var(--club); box-shadow: 0 0 0 1px var(--linea-fuerte); color: var(--sobre-club); }
 .color-preview .club-line { min-width: 0; padding: 12px 0; }
 .color-preview .crest circle { stroke: var(--sobre-club); }
@@ -407,38 +406,54 @@ input.code { font-size: 1.25rem; font-weight: 600; letter-spacing: 0.08em; }
   dl.data { gap: 0; }
   dl.data dd { margin-bottom: var(--e2); }
 }
-/* Celular: el menú está al pie, así que el color y el nombre del club van en el encabezado. */
+/* Encabezado con el color del club: en el celular y en toda la cuenta del socio. En la computadora del club el color ya está en el menú. */
+.club-bar { display: block; padding: 6px var(--lado) 0; background: var(--club); color: var(--sobre-club); }
+.member .club-bar { padding-inline: max(var(--lado), calc(50% - 280px + var(--lado))); }
+.club-bar .club-line { gap: var(--e2); font-family: inherit; font-size: 0.875rem; font-weight: 600; }
+.club-bar .crest { width: 24px; height: 24px; }
+/* Con «Volver» arriba, el escudo comparte ese renglón: el nombre queda para el lector de pantalla. */
+.club-bar:has(+ main :is(.page, .page > article, .pay-page) > .back) { position: absolute; z-index: 1; right: 0; padding-top: 10px; pointer-events: none; }
+.club-bar:has(+ main :is(.page, .page > article, .pay-page) > .back) .club-line > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+:is(.page, .page > article) > :is(.club-line, .back, header, h1) { --foco: var(--sobre-club); margin: 0; border-image: var(--tapa); color: var(--sobre-club); }
+:is(.page, .page > article) > :is(.club-line, .back, header, h1):not(:has(+ :is(header, h1))) { border-image: var(--tapa-pie); }
+:is(.page, .page > article) > :is(header, h1) { padding: 2px 0 14px; }
+:is(.page, .page > article) > .back + :is(header, h1) { padding-top: 0; }
+:is(.page, .page > article, .pay-page) > .back { display: flex; margin-left: -5px; padding: 0; }
+.member .pay-page > .back + h1 { padding: 0 0 14px; }
+.page > .club-line { padding: 16px 0 6px; }
+.page > :is(.club-line, header) .crest circle { stroke: var(--sobre-club); }
+.page > .top { align-items: center; }
+.page .top p, .page > header .muted { margin: 4px 0 0; font-size: 0.9375rem; line-height: 1.35; color: inherit; }
+.page > header .club-line:not(.switch) { display: none; }
+.top > .acts > :is(button, .button), .top > .acts > .menu > button { border-color: var(--sobre-club); background: var(--sobre-club); color: var(--club); }
+.top > .acts > .secondary, .top > .acts > .menu > button { background: none; color: var(--sobre-club); }
+.top > .acts > :is(button, .button):hover:not(:disabled), .top > .acts > .menu > button:hover { box-shadow: 0 0 0 1px var(--sobre-club); }
+.top > .acts > .secondary:hover:not(:disabled) { background: none; }
+.top > .acts > button:disabled { border-color: currentcolor; background: none; color: var(--sobre-club); }
+.menu > div { --foco: var(--tinta); }
+/* El socio entra a una sola pantalla: ahí el encabezado es más grande. */
+.member .page > .club-line + header { padding-block: 10px 20px; }
+.member .page > .club-line + header h1 { font-size: min(2.75rem, 11.5vw); }
+
+/* El panel del club en la computadora: papel y tinta. */
+@media (min-width: 1000px) {
+  .app:not(.member) {
+    & > .club-bar { display: none; }
+    & .page { padding-top: 28px; }
+    & :is(.page, .page > article) > :is(.back, header, h1) { --foco: var(--tinta); padding: 0; border-image-source: none; color: var(--tinta); }
+    & :is(.page, .page > article) > .back { display: inline-flex; width: fit-content; margin: -10px 0 0 -5px; color: var(--gris); }
+    & .page > .top { align-items: flex-start; }
+    & .page .top p, & .page > header .muted { font-size: inherit; color: var(--gris); }
+    & .top > .acts > :is(button, .button) { border-color: var(--filo); background: var(--boton); color: var(--sobre-boton); }
+    & .top > .acts > .secondary, & .top > .acts > .menu > button { border-color: var(--control); background: none; color: var(--tinta); }
+    & .top > .acts > :is(button, .button):hover:not(:disabled) { box-shadow: 0 0 0 1px var(--filo); }
+    & .top > .acts > .secondary:hover:not(:disabled), & .top > .acts > .menu > button:hover { background: var(--suelo); box-shadow: none; }
+    & .top > .acts > button:disabled { border-color: #5e636b; color: #5e636b; }
+  }
+}
 @media (max-width: 999px) {
   .app { display: flex; flex-direction: column; min-height: calc(100dvh - var(--franja)); }
   .app > main { flex: 1 0 auto; width: 100%; min-height: 0; }
-  .club-bar { display: block; padding: 6px var(--lado) 0; background: var(--club); color: var(--sobre-club); }
-  .club-bar .club-line { gap: var(--e2); font-family: inherit; font-size: 0.875rem; font-weight: 600; }
-  .club-bar .crest { width: 24px; height: 24px; }
-  /* Con «Volver» arriba, el escudo comparte ese renglón: el nombre queda para el lector de pantalla. */
-  .club-bar:has(+ main :is(.page, .page > article, .pay-page) > .back) { position: absolute; z-index: 1; right: 0; padding: 10px var(--lado) 0; pointer-events: none; }
-  .club-bar:has(+ main :is(.page, .page > article, .pay-page) > .back) .club-line > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  .page, .member .page { padding-top: 0; }
-  :is(.page, .page > article) > :is(.club-line, .back, header, h1) { --foco: var(--sobre-club); margin: 0; border-image: var(--tapa); color: var(--sobre-club); }
-  :is(.page, .page > article) > :is(.club-line, .back, header, h1):not(:has(+ :is(header, h1))) { border-image: var(--tapa-pie); }
-  :is(.page, .page > article) > :is(header, h1) { padding: 2px 0 14px; }
-  :is(.page, .page > article) > .back + :is(header, h1) { padding-top: 0; }
-  :is(.page, .page > article, .pay-page) > .back { display: flex; margin-left: -5px; padding: 0; }
-  .member .pay-page > .back + h1 { padding: 0 0 14px; }
-  .page > .club-line { padding: 16px 0 6px; }
-  .page > .club-line .crest circle { stroke: var(--sobre-club); }
-  .page > .top { align-items: center; }
-  .page .top p, .page > header .muted { margin: 4px 0 0; font-size: 0.9375rem; line-height: 1.35; color: inherit; }
-  .page > header .club-line:not(.switch) { display: none; }
-  .page > header .crest circle { stroke: var(--sobre-club); }
-  .top > .acts > :is(button, .button), .top > .acts > .menu > button { border-color: var(--sobre-club); background: var(--sobre-club); color: var(--club); }
-  .top > .acts > .secondary, .top > .acts > .menu > button { background: none; color: var(--sobre-club); }
-  .top > .acts > :is(button, .button):hover:not(:disabled), .top > .acts > .menu > button:hover { box-shadow: 0 0 0 1px var(--sobre-club); }
-  .top > .acts > .secondary:hover:not(:disabled) { background: none; }
-  .top > .acts > button:disabled { border-color: currentcolor; background: none; color: var(--sobre-club); }
-  .menu > div { --foco: var(--tinta); }
-  /* El socio entra a una sola pantalla: ahí el encabezado es más grande. */
-  .member .page > .club-line + header { padding-block: 10px 20px; }
-  .member .page > .club-line + header h1 { font-size: min(2.75rem, 11.5vw); }
 }
 @media (max-width: 999px) {
   .form > button, .dialog-actions > *, .confirm-bar button { width: 100%; }
@@ -451,7 +466,7 @@ input.code { font-size: 1.25rem; font-weight: 600; letter-spacing: 0.08em; }
 @media (min-width: 1000px) {
   :root { --lado: 36px; }
   .app { display: grid; grid-template-columns: 224px minmax(0, 1fr); }
-  .page { padding-block: 28px 60px; }
+  .page { padding-bottom: 60px; }
   .nav { position: sticky; top: var(--franja); flex-direction: column; flex-wrap: nowrap; gap: 2px; height: calc(100dvh - var(--franja)); overflow-y: auto; padding: 18px 0 18px 12px; box-shadow: inset -4px 0 var(--segundo); }
   .nav .club-line { display: flex; flex-direction: column; text-wrap: balance; align-items: flex-start; gap: 12px; padding: 4px 16px 18px 10px; }
   .nav .crest { width: 58px; height: 58px; }
@@ -466,13 +481,6 @@ input.code { font-size: 1.25rem; font-weight: 600; letter-spacing: 0.08em; }
   .member { display: block; --pie: 60px; --lado: 16px; }
   .member .nav { position: fixed; inset: auto 0 0; flex-direction: row; justify-content: center; height: 60px; padding: 0 6px 6px; box-shadow: inset 0 3px var(--segundo); }
   .member .nav a { flex: 0 1 180px; justify-content: center; min-height: 54px; padding: 0 4px; border-radius: 0 0 8px 8px; }
-  /* El color ya está en el menú: acá alcanza con el escudo y el doble filete. */
-  .member .page > .club-line { margin-bottom: var(--e4); }
-  .member .page > header, .member .page > h1 { padding-bottom: 14px; border-bottom: 4px double var(--fuerte); }
-  .member .pay-page { padding-top: 28px; }
-  .member .pay-page > :is(.back, h1) { --foco: var(--tinta); padding: 0; border-image-source: none; color: var(--tinta); }
-  .member .pay-page > h1 { padding-bottom: 10px; }
-  .member .pay-page > .back { color: var(--gris); }
   .gate { display: grid; grid-template-columns: 5fr 6fr; }
   .gate > header { display: grid; place-items: center; border-right: 6px solid var(--segundo); border-bottom: 0; }
   .gate .club-line { font-size: 4.5rem; }
