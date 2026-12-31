@@ -7,8 +7,10 @@ import { PasswordField } from '../features/auth/PasswordField';
 import { safeReturn } from '../features/auth/return';
 import { mustRestart, type CodeKind } from '../features/auth/twoFactor';
 import { ClubLine, Field, Notice } from '../shared/components/ui';
+import { useClubColor } from '../shared/hooks/useClubColor';
 import { useFieldFocus } from '../shared/hooks/useFieldFocus';
 import { useAction } from '../shared/hooks/useQuery';
+import { MICLUB } from '../shared/utils/theme';
 import { AppCodeField } from './TwoFactorPage';
 
 type Mode = 'login' | 'recover' | 'code';
@@ -129,9 +131,10 @@ function SecondStep({ restart }: { restart: (message: string) => void }) {
 
 /** Marco de ingreso e invitaciones. Todavía no se sabe de qué club es la persona. */
 export function Gate({ children }: { children: ReactNode }) {
+  useClubColor(MICLUB.color, MICLUB.secondaryColor);
   return (
     <div className="gate">
-      <header><ClubLine name="MiClub" /></header>
+      <header><ClubLine name="MiClub" letters="MC" /></header>
       <main>{children}</main>
     </div>
   );

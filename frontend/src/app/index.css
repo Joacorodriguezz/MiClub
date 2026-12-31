@@ -1,30 +1,49 @@
 /* Base común: la descargan todas las pantallas, también la de pago. Lo que solo usan la administración y la cuenta
    del socio va en admin.css. Las reglas de uso están en docs/16-design-system.md.
 
-   Primero el dato: texto, líneas finas y blanco. El color del club va en tres lugares: el ítem activo del menú, los
-   links y el botón principal. La única pantalla con su color de fondo es el carnet. */
+   La libreta: el color del club va en la tapa (encabezado del celular, menú, escudo y carnet) y en el botón principal;
+   los datos van en tinta sobre un papel casi blanco. */
 @font-face {
   font-family: 'Chivo';
   src: url('../assets/fonts/chivo.woff2') format('woff2');
   font-weight: 400 900;
   font-display: swap;
 }
+/* Títulos, escudo y nombre del club. Nunca un importe. */
+@font-face {
+  font-family: 'Grenze';
+  src: url('../assets/fonts/grenze.woff2') format('woff2');
+  font-weight: 800;
+  font-display: swap;
+}
+/* Mientras baja Grenze: una letra del sistema con su mismo ancho y alto, así nada se corre. */
+@font-face {
+  font-family: 'Grenze espera';
+  src: local('Georgia Bold'), local('Georgia-Bold'), local('Noto Serif Bold'), local('NotoSerif-Bold');
+  size-adjust: 73.5%;
+  ascent-override: 150%;
+  descent-override: 52%;
+  line-gap-override: 0%;
+}
 
 :root {
   /* Lo que cambia con el club (shared/utils/theme.ts). Sin club va clubTheme('#24282d'), neutro a propósito. */
   --club: #24282d;
   --sobre-club: #ffffff;
-  --segundo: #121417;
+  --segundo: #ffffff;
   --fuerte: #24282d;
-  --tenue: #eeeeef;
+  --boton: #24282d;
+  --sobre-boton: #ffffff;
+  --filo: #24282d;
+  --papel: #f7f7f8;
+  --suelo: #eceded;
+  --linea: #cdcecf;
+  --linea-fuerte: #a3a4a7;
+  --gris: #5a6270;
+  /* Borde de lo que se completa: 3:1 contra el papel y contra el blanco. */
+  --control: #7e8591;
 
   --tinta: #171b22;
-  --gris: #5a6270;
-  --linea: #e3e6eb;
-  --linea-fuerte: #c5cbd4;
-  --suelo: #f6f7f9;
-  /* Borde de lo que se completa: 3:1 contra el blanco. */
-  --control: #868e9a;
   --error: #a3122a;
 
   --e1: 0.25rem;
@@ -42,8 +61,15 @@
   /* Alto de lo que se toca. Con mouse alcanza con menos. */
   --toque: 2.75rem;
 
+  /* La línea de margen: a su izquierda va lo que se tilda, se abre o se cuenta. */
+  --raya: linear-gradient(color-mix(in srgb, var(--fuerte) 45%, var(--papel)) 0 0);
+  /* El color del club de lado a lado de la pantalla, y lo mismo rematado por la franja del segundo color. */
+  --tapa: linear-gradient(var(--club) 0 0) fill 0 / 0 / 0 100vmax;
+  --tapa-pie: linear-gradient(var(--club) calc(100% - 5px), var(--segundo) 0) fill 0 / 0 / 0 100vmax;
+  --titulo: Grenze, 'Grenze espera', Chivo, serif;
+
   color: var(--tinta);
-  background: #fff;
+  background: var(--papel);
   accent-color: var(--fuerte);
   scroll-padding: calc(60px + var(--franja)) 0 140px;
   -webkit-text-size-adjust: 100%;
@@ -52,8 +78,9 @@
 * { box-sizing: border-box; }
 body { margin: 0; font: 400 1rem/1.45 Chivo, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; font-variant-numeric: tabular-nums lining-nums; -webkit-font-smoothing: antialiased; }
 h1, h2, h3 { margin: 0; font-weight: 650; line-height: 1.25; text-wrap: balance; overflow-wrap: anywhere; }
-h1 { font-size: min(1.375rem, 10vw); }
-h2 { font-size: 1.0625rem; }
+h1, h2 { font-family: var(--titulo); font-weight: 800; line-height: 1.1; }
+h1 { font-size: min(1.875rem, 10vw); line-height: 1.05; }
+h2 { font-size: 1.375rem; }
 h3 { font-size: 1rem; }
 h1:focus { outline: none; }
 p { margin: var(--e2) 0; max-width: 65ch; }
@@ -65,8 +92,7 @@ a { color: var(--fuerte); text-underline-offset: 0.2em; }
 svg { display: block; flex: none; }
 ol, ul { margin: 0; padding: 0; list-style: none; }
 dl, dd { margin: 0; }
-:focus-visible { outline: 2px solid var(--tinta); outline-offset: 2px; border-radius: 4px; }
-.card-face :focus-visible { outline-color: var(--sobre-club); }
+:focus-visible { outline: 2px solid var(--foco, var(--tinta)); outline-offset: 2px; border-radius: 4px; }
 .muted { color: var(--gris); }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .row { display: flex; flex-wrap: wrap; gap: var(--e2) var(--e4); align-items: center; }
@@ -76,32 +102,55 @@ dl, dd { margin: 0; }
 .money.strong { font-weight: 650; }
 .money.big { font-size: min(1.875rem, 13vw); font-weight: 650; line-height: 1.15; letter-spacing: -0.015em; }
 
-/* Botones: uno principal por pantalla. El resto, con borde o como link. */
+/* Botones: uno principal por pantalla, con el color del club. El resto, con borde o como link. */
 button, .button {
   display: inline-flex; align-items: center; justify-content: center; gap: var(--e2);
-  min-height: var(--toque); padding: 0.4rem 1rem; border: 1px solid var(--fuerte); border-radius: 6px;
-  background: var(--fuerte); color: #fff; font: inherit; font-weight: 600; line-height: 1.2; text-align: center; text-decoration: none; overflow-wrap: anywhere; cursor: pointer;
+  min-height: var(--toque); padding: 0.4rem 1rem; border: 1px solid var(--filo); border-radius: 5px;
+  background: var(--boton); color: var(--sobre-boton); font: inherit; font-weight: 600; line-height: 1.2; text-align: center; text-decoration: none; overflow-wrap: anywhere; cursor: pointer;
 }
 /* Link suelto en un texto: el renglón entero se puede tocar. */
 .tap { display: inline-flex; align-items: center; min-width: 44px; min-height: 44px; }
 
-button:hover:not(:disabled), .button:hover { filter: brightness(0.9); }
+/* Sin oscurecer el relleno: con algunos colores el texto dejaría de leerse. */
+button:hover:not(:disabled), .button:hover { box-shadow: 0 0 0 1px var(--filo); }
 button:disabled { border-color: #5e636b; background: #5e636b; color: #fff; cursor: not-allowed; }
-button.secondary, .button.secondary { border-color: var(--linea-fuerte); background: #fff; color: var(--tinta); }
-button.secondary:hover:not(:disabled), .button.secondary:hover { background: var(--suelo); filter: none; }
+button.secondary, .button.secondary { border-color: var(--control); background: none; color: var(--tinta); }
+button.secondary:hover:not(:disabled), .button.secondary:hover { background: var(--suelo); box-shadow: none; }
 button.secondary:disabled { color: #5e636b; }
-button.danger { border-color: var(--error); background: var(--error); }
+button.danger { border-color: var(--error); background: var(--error); color: #fff; }
 button.link { padding: 0; white-space: normal; border: 0; border-radius: 4px; background: none; color: var(--fuerte); font-weight: 500; text-decoration: underline; text-underline-offset: 3px; text-align: left; }
+button.link:hover:not(:disabled) { box-shadow: none; }
 button.link:disabled { color: var(--gris); }
 button.wide, .button.wide { width: 100%; min-height: 3rem; font-size: 1.0625rem; }
 
 /* Avisos: el ícono y el texto dicen de qué se trata, no el color. */
-.notice { display: flex; gap: var(--e3); margin: var(--e4) 0; padding: var(--e3) var(--e4); border: 1px solid var(--linea-fuerte); border-radius: 6px; background: var(--suelo); }
+.notice { display: flex; gap: var(--e3); margin: var(--e4) 0; padding: var(--e3) var(--e4); border: 1px solid var(--linea-fuerte); border-radius: 5px; background: var(--suelo); }
 .notice > div { min-width: 0; overflow-wrap: anywhere; }
-.notice.bad { border-color: var(--error); background: #fff; color: var(--error); font-weight: 500; }
+.notice.bad { border-color: var(--error); background: var(--papel); color: var(--error); font-weight: 500; }
 .notice a, .notice button.link { min-height: 0; color: inherit; font-weight: 600; }
 
-.club-line { margin: 0; font-weight: 650; line-height: 1.3; }
+.club-line { display: flex; align-items: center; gap: 10px; margin: 0; font-family: var(--titulo); font-size: 1.25rem; font-weight: 800; line-height: 1.05; }
+.club-line > span { min-width: 0; overflow-wrap: anywhere; }
+
+/* Escudo: las iniciales en un sello de dos círculos. */
+.crest { width: 40px; height: 40px; }
+.crest circle { fill: var(--club); stroke: var(--filo); stroke-width: 1.5; }
+.crest circle + circle { fill: none; stroke: var(--sobre-club); stroke-width: 1.2; }
+.crest text { fill: var(--sobre-club); font: 800 20px var(--titulo); text-anchor: middle; }
+
+/* Sello de pagado: chico, en su celda. Va más suave que un número en negrita, para que lo que falta pagar se vea primero. */
+.seal { display: inline-grid; place-items: center; width: 19px; height: 19px; border: 1.5px solid var(--fuerte); border-radius: 50%; background: color-mix(in srgb, var(--club) 14%, var(--papel)); color: var(--fuerte); vertical-align: -3px; transform: rotate(-9deg); }
+.seal svg { stroke-width: 3.4; }
+/* El grande, solo cuando no se debe nada. */
+.stamp { flex: none; margin: 8px; padding: 26px 14px; border: 3px double var(--fuerte); border-radius: 50%; outline: 2px solid var(--fuerte); outline-offset: 3px; color: var(--fuerte); font: 800 1.625rem/1 var(--titulo); white-space: nowrap; transform: rotate(-9deg); }
+.stamped { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: var(--e3) var(--e5); }
+.stamped > :first-child { flex: 1 1 14rem; min-width: 0; }
+
+/* Encabezado de color, de lado a lado aunque la columna sea angosta. Adentro todo va sobre el color del club. */
+.pay-page > :is(.club-line, .back, h1) { --foco: var(--sobre-club); margin: 0; padding: 4px 0 10px; border-image: var(--tapa); color: var(--sobre-club); }
+.pay-page > :is(.club-line, .back, h1):not(:has(+ h1)) { padding-bottom: 17px; border-image: var(--tapa-pie); }
+main.pay-page > .club-line { padding-top: 18px; }
+:is(.pay-page > .club-line, .card-face .club-line) .crest circle { stroke: var(--sobre-club); }
 
 /* Casilla propia, para que se vea igual en todos lados. El input real queda encima, invisible. */
 .box { display: grid; flex: none; place-items: center; width: 18px; height: 18px; border: 1px solid var(--control); border-radius: 4px; background: #fff; color: transparent; }
@@ -113,15 +162,15 @@ button.wide, .button.wide { width: 100%; min-height: 3rem; font-size: 1.0625rem;
 /* Cuotas para elegir y pagar */
 .dues { margin-top: var(--e4); }
 .dues ul { border-top: 1px solid var(--linea); }
+.dues ul:has(.check) { background: var(--raya) 30px 0 / 1.5px 100% no-repeat; }
 .dues h2 { margin-bottom: 6px; }
 .dues li { border-bottom: 1px solid var(--linea); }
-.due { display: grid; grid-template-columns: 18px 1fr auto; gap: 14px; align-items: center; min-height: 60px; padding: 8px 0; }
+.due { display: grid; grid-template-columns: 18px 1fr auto; gap: 24px; align-items: center; min-height: 60px; padding: 8px 0; }
 label.due { cursor: pointer; }
-.due.plain { grid-template-columns: 1fr auto; }
-.pay-page { display: flex; flex-direction: column; min-height: calc(100dvh - var(--franja)); max-width: 560px; margin: 0 auto; padding: 18px var(--lado) 0; }
-.pay-page > .club-line { margin-bottom: var(--e5); }
-.pay-page > h1 { margin-bottom: var(--e2); }
-.pay-foot { position: sticky; bottom: 0; margin: auto calc(-1 * var(--lado)) 0; padding: 12px var(--lado) 14px; border-top: 1px solid var(--linea-fuerte); background: #fff; }
+.due.plain { grid-template-columns: 1fr auto; gap: 14px; }
+.due > .money { margin-left: -10px; }
+.pay-page { display: flex; flex-direction: column; min-height: calc(100dvh - var(--franja)); max-width: 560px; margin: 0 auto; padding: 0 var(--lado); }
+.pay-foot { position: sticky; bottom: 0; margin: auto calc(-1 * var(--lado)) 0; padding: 12px var(--lado) 14px; border-top: 2px solid var(--fuerte); background: var(--papel); }
 .pay-foot > p { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; max-width: none; margin: 0 0 10px; }
 .pay-foot small { margin-top: 8px; text-align: center; }
 .pay-total { padding: var(--e3) 0 var(--e5); }
@@ -136,6 +185,7 @@ label.due { cursor: pointer; }
 .pay-result { padding: var(--e4) 0 var(--e5); }
 .pay-result .wide { margin-top: var(--e3); }
 /* Recibo: también se ve desde el link de pago, que no carga la hoja de administración. */
+.receipt > header { padding-bottom: 12px; border-bottom: 4px double var(--fuerte); }
 details > summary { min-height: 44px; padding: 0.6rem 0; cursor: pointer; font-weight: 500; }
 .receipt { max-width: 38rem; padding-top: var(--e4); }
 .receipt > header p { margin: 0; color: var(--gris); }
@@ -153,7 +203,7 @@ main { container-type: inline-size; }
 @container (max-width: 15rem) {
   .due { grid-template-columns: 18px minmax(0, 1fr); }
   .due.plain { grid-template-columns: minmax(0, 1fr); }
-  .due > .money { grid-column: -2; }
+  .due > .money { grid-column: -2; margin-left: 0; }
   .receipt dl div { display: block; }
   .receipt dd { text-align: left; }
   button:not(.link), .button { padding-inline: 0.5rem; }
@@ -169,6 +219,12 @@ main { container-type: inline-size; }
   body { font-size: 0.9375rem; }
 }
 @media (min-width: 1000px) and (pointer: fine) { :root { --toque: 2.375rem; } }
+
+@media print {
+  /* `!important`: el papel del club va escrito en <html>. */
+  :root { --papel: #fff !important; }
+  .pay-page > :is(.club-line, .back, h1) { border-image-source: none !important; color: inherit; }
+}
 
 @media (prefers-reduced-motion: reduce) {
   *, ::before, ::after { animation: none !important; transition: none !important; }
