@@ -1,5 +1,6 @@
 import { useId, type ReactNode } from 'react';
 import { pesos } from '../utils/format';
+import { initials } from '../utils/initials';
 import { AlertIcon, CheckIcon, InfoIcon } from './icons';
 
 const NOTICE_ICONS = { bad: AlertIcon, ok: CheckIcon, info: InfoIcon };
@@ -79,11 +80,27 @@ export function Section({ title, actions, children }: { title: string; actions?:
   );
 }
 
+/** Escudo del club con sus iniciales. Acompaña siempre al nombre. */
+function Crest({ letters }: { letters: string }) {
+  return (
+    <svg className="crest" viewBox="0 0 48 48" aria-hidden="true">
+      <circle cx="24" cy="24" r="22.5" /><circle cx="24" cy="24" r="18.5" /><text x="24" y="31">{letters}</text>
+    </svg>
+  );
+}
+
+/** Sello chico: esa cuota está paga. El texto va aparte, para quien no lo ve. */
+export const Seal = () => <span className="seal"><CheckIcon size={12} /></span>;
+
+/** Sello grande, para cuando no se debe nada. La pantalla ya lo dice con palabras. */
+export const Stamp = () => <span className="stamp" aria-hidden="true">Al día</span>;
+
 /** Club actual. Con más de uno, un selector encima del nombre: así se lee entero aunque sea largo. */
-export function ClubLine({ name, clubs, value, onChange }: { name: string; clubs?: { id: string; name: string }[]; value?: string; onChange?: (id: string) => void }) {
+export function ClubLine({ name, letters, clubs, value, onChange }: { name: string; /** Si no salen bien del nombre. */ letters?: string; clubs?: { id: string; name: string }[]; value?: string; onChange?: (id: string) => void }) {
   const many = clubs !== undefined && clubs.length > 1;
   return (
     <div className={many ? 'club-line switch' : 'club-line'}>
+      <Crest letters={letters ?? initials(name)} />
       <span aria-hidden={many || undefined}>{name}</span>
       {many && (
         <select aria-label="Club" value={value} onChange={(e) => onChange?.(e.target.value)}>

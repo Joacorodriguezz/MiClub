@@ -93,7 +93,7 @@ function Debtors() {
         {!page && !list.error && <Loading label="Buscando deudores…" />}
         {page?.total === 0 && (filtered ? (
           <Empty title="Nadie coincide con esa búsqueda" actions={<button type="button" className="secondary" onClick={clear}>Quitar filtros</button>}>Probá solo con el apellido o quitá algún filtro.</Empty>
-        ) : <Empty title="Nadie tiene cuotas vencidas">Cuando una cuota pase su vencimiento sin pagarse, la familia aparece acá.</Empty>)}
+        ) : <Empty settled title="Nadie tiene cuotas vencidas">Cuando una cuota pase su vencimiento sin pagarse, la familia aparece acá.</Empty>)}
         {page !== null && page.total > 0 && (
           <table className={`stack${selectable ? ' pick' : ''}${stale ? ' stale' : ''}`} aria-busy={stale}>
             <thead>
