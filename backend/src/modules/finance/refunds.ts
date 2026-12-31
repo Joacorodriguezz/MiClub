@@ -43,6 +43,8 @@ export async function registerRefund(
   if (refundedCents >= payment.amountCents) await passAdvances(tx, organizationId, paymentId);
 
   // Una sola revisión por pago: si ya había una (o se había resuelto), vuelve a quedar pendiente.
+  // Un faltante que ya se había resuelto no vuelve con la reapertura.
+  await tx.paymentReview.updateMany({ where: { organizationId, paymentId, resolvedAt: { not: null } }, data: { lostCents: 0n } });
   const reopened = await tx.paymentReview.updateMany({
     where: { organizationId, paymentId }, data: { resolvedAt: null, resolvedByUserId: null, resolution: null },
   });

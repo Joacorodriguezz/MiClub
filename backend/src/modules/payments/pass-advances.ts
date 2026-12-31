@@ -47,6 +47,12 @@ export async function passAdvances(tx: TenantTransaction, organizationId: string
       where: { organizationId, paymentId: { in: others.map((p) => p.id) }, year, month, personId, disciplineId, release: { is: null } },
     });
     if (taken > 0) continue;
+    // Ya se dio por perdido: repetir el aviso no lo traspasa ni lo vuelve a sumar.
+    const lost = await tx.auditLog.findFirst({
+      where: { organizationId, action: 'lose-advance-benefit', after: { path: ['advanceId'], equals: advance.id } },
+      select: { id: true },
+    });
+    if (lost) continue;
     const held = await heldByPayment(tx, organizationId, others.map((p) => p.id));
     const left = (p: (typeof others)[number]) => p.amountCents - (held.get(p.id) ?? 0n);
     let inherited = false;
@@ -82,12 +88,21 @@ async function flagLost(
   fromPaymentId: string,
   advance: PaymentAdvance,
 ): Promise<void> {
-  const data = { reason: 'ADVANCE_SHORT', excessCents: advance.amountCents, resolvedAt: null, resolvedByUserId: null, resolution: null };
-  await tx.paymentReview.upsert({
-    where: { paymentId: reviewedPaymentId, organizationId },
-    create: { organizationId, paymentId: reviewedPaymentId, reason: data.reason, excessCents: data.excessCents },
-    update: data,
+  const fresh = { reason: 'ADVANCE_SHORT', excessCents: advance.amountCents, lostCents: 0n };
+  const review = await tx.paymentReview.findFirst({
+    where: { organizationId, paymentId: reviewedPaymentId }, select: { resolvedAt: true },
   });
+  if (!review) {
+    await tx.paymentReview.create({ data: { organizationId, paymentId: reviewedPaymentId, ...fresh } });
+  } else {
+    // Lo pendiente se conserva y el faltante se acumula; lo ya resuelto no vuelve.
+    await tx.paymentReview.update({
+      where: { paymentId: reviewedPaymentId, organizationId },
+      data: review.resolvedAt
+        ? { ...fresh, resolvedAt: null, resolvedByUserId: null, resolution: null }
+        : { lostCents: { increment: advance.amountCents } },
+    });
+  }
   await audit(tx, organizationId, {
     userId: null, entity: 'payment', entityId: reviewedPaymentId, action: 'lose-advance-benefit',
     after: { fromPaymentId, advanceId: advance.id, amountCents: advance.amountCents },

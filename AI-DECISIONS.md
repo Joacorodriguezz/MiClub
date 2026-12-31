@@ -1908,6 +1908,8 @@ lo que aplicó un adelanto (regla de #45, para becas y anulaciones), también el
 proveedor nunca falla por el traspaso: si ningún pago puede heredar (o la base rechaza el intento, que corre en su propio
 savepoint), se registra igual, el beneficio se pierde y queda para revisar en un pago que sigue en pie. El tope de
 adelantos por pago cuenta solo las reservas vigentes.
+El faltante de varios adelantos perdidos se acumula en `payment_reviews.lost_cents`, sin pisar el motivo ni el importe
+pendientes, y un adelanto ya dado por perdido (auditoría) no se vuelve a sumar ni a traspasar.
 **Implementación (IA):** `payments/pass-advances.ts`, `finance/unapply.ts`; la base solo deja desaplicar lo devuelto.
 **Validación:** pruebas en `advances-accounts.integration.test.ts`.
 

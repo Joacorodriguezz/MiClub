@@ -260,7 +260,7 @@ export async function listPaymentReviews(tx: TenantTransaction, organizationId: 
       /** Plata del pago libre hoy. */
       excessCents: free > 0n ? free : 0n,
       /** Cotizado en el cobro en línea que no alcanzó a reservarse. */
-      shortCents: r.reason === 'ADVANCE_SHORT' ? r.excessCents : 0n,
+      shortCents: (r.reason === 'ADVANCE_SHORT' ? r.excessCents : 0n) + r.lostCents,
       /** Suba que no se congeló porque el cobro llegó sin fecha de aprobación. */
       riseCents: r.reason === 'PRICE_UNCONFIRMED' ? r.excessCents : 0n,
       refundedCents: refunded.get(r.paymentId) ?? 0n,

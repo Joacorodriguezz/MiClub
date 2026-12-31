@@ -1392,6 +1392,8 @@ model PaymentReview {
   organizationId   String    @map("organization_id") @db.Uuid
   reason           String
   excessCents      BigInt    @map("excess_cents")
+  /// Adelantos que nadie pudo heredar al devolver otro pago; se suma a lo que la revisión ya tenía.
+  lostCents        BigInt    @default(0) @map("lost_cents")
   createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   resolvedAt       DateTime? @map("resolved_at") @db.Timestamptz(6)
   resolvedByUserId String?   @map("resolved_by_user_id") @db.Uuid
