@@ -39,9 +39,10 @@ const CHECK_TEXT = {
   done: 'Listo: se compararon los pagos de los últimos tres días.',
   slow: 'El control todavía no terminó. Volvé a mirar en unos minutos.',
   recent: 'Ya se controlaron hace menos de un minuto. El resultado está abajo.',
-  failed: 'El control que se pidió hace un momento no se pudo completar. Probá de nuevo en un minuto.',
+  failed: 'No se pudo completar el control con todos los medios de cobro. Volvé a mirar en unos minutos.',
+  unknown: 'No pudimos saber cómo terminó el control. Volvé a mirar en unos minutos.',
 };
-const lastChecks = (methods: CollectionMethod[] | undefined) => (methods ?? []).map((m) => m.lastReconciliation?.at ?? '').join();
+type CheckState = 'running' | 'done' | 'failed';
 
 function Methods({ owner }: { owner: boolean }) {
   const { api } = useClub();
@@ -53,19 +54,26 @@ function Methods({ owner }: { owner: boolean }) {
   const { reload: reloadNotices } = notices;
   const reload = useCallback(() => { reloadMethods(); reloadNotices(); }, [reloadMethods, reloadNotices]);
   const { run, busy, error } = useAction();
-  const [check, setCheck] = useState<{ before: string; looks: number } | keyof typeof CHECK_TEXT | null>(null);
-  const checked = lastChecks(query.data?.methods);
-  const failed = Boolean(query.error);
+  const [check, setCheck] = useState<number | keyof typeof CHECK_TEXT | null>(null);
   useEffect(() => {
-    if (check === null || typeof check === 'string') return;
-    // No se puede saber cómo va: se deja de preguntar y queda solo el error.
-    if (failed) { setCheck(null); return; }
-    // Una recarga más al terminar: lo último que se pidió pudo salir antes que el resultado.
-    if (checked !== check.before) { reload(); setCheck('done'); return; }
-    if (check.looks >= CHECKS) { setCheck('slow'); return; }
-    const timer = setTimeout(() => { reload(); setCheck({ ...check, looks: check.looks + 1 }); }, CHECK_MS);
-    return () => clearTimeout(timer);
-  }, [check, checked, reload, failed]);
+    // Un número: cuántas veces se preguntó por el control en curso.
+    if (typeof check !== 'number') return;
+    if (check >= CHECKS) { setCheck('slow'); return; }
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      api<{ state: CheckState }>('/payment-methods/reconcile').then(
+        ({ state }) => {
+          if (cancelled) return;
+          if (state === 'running') { setCheck(check + 1); return; }
+          reload();
+          setCheck(state);
+        },
+        // No se puede saber cómo va: se deja de preguntar.
+        () => { if (!cancelled) setCheck('unknown'); },
+      );
+    }, CHECK_MS);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [check, api, reload]);
   const change = (path: string, body: object) => void run(async () => {
     await api(path, { method: 'PUT', body });
     reload();
@@ -117,10 +125,10 @@ function Methods({ owner }: { owner: boolean }) {
               <Notice>{error}</Notice>
               {connecting.dialog}{disconnecting.dialog}
               {current?.capabilities.reconciliation && can('transfers.reconcile') && (
-                <p><button type="button" className="secondary" disabled={busy || (check !== null && typeof check === 'object')} onClick={() => void run(async () => {
+                <p><button type="button" className="secondary" disabled={busy || typeof check === 'number'} onClick={() => void run(async () => {
                   setCheck(null);
-                  const { state } = await api<{ state: 'running' | 'done' | 'failed' }>('/payment-methods/reconcile', { method: 'POST', body: {} });
-                  if (state === 'running') { setCheck({ before: checked, looks: 0 }); return; }
+                  const { state } = await api<{ state: CheckState }>('/payment-methods/reconcile', { method: 'POST', body: {} });
+                  if (state === 'running') { setCheck(0); return; }
                   reload();
                   setCheck(state === 'done' ? 'recent' : 'failed');
                 })}>Controlar pagos ahora</button></p>

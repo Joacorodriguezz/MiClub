@@ -1782,6 +1782,9 @@ implementó en los tokens, el CSS y los componentes comunes, para que las pantal
   cobro que ya no tienen un pago de más. «Registrar devolución» desde un aviso manda `repeated: true` y el servidor
   responde 409 si los otros pagos del cobro no lo cubren. Desde la cuenta de la familia se pueden seguir devolviendo
   los dos: ahí la deuda es lo que se pide.
+- **Segunda vuelta:** el ledger puede estar atrasado respecto del proveedor. Antes de registrar una devolución a mano
+  se consulta al medio de cobro (`refund-check.ts`): no se anota como total una parcial, y un repetido solo si el proveedor
+  confirma los otros pagos. Si no responde, no se registra. Sin acceso a la cuenta, solo se puede desde la ficha.
 - **De paso:** «Cerrar estos N» manda los ids que se vieron; el control a pedido informa cómo está el ya pedido en ese
   minuto; los avisos y las cuentas anteriores solo se le mandan al dueño.
 - **Verificación:** pruebas de integración con la plata verificada (devolver el primero, el segundo, los dos y ambos

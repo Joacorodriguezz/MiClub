@@ -126,6 +126,7 @@ export const ROUTE_MATRIX: Record<string, Access> = {
   'DELETE /payment-methods/:provider': 'owner',
   'DELETE /payment-methods/:provider/retained-accounts/:providerAccountId': 'owner',
   'GET /payment-methods/notices': 'owner',
+  'GET /payment-methods/reconcile': 'transfers.reconcile',
   'POST /payment-methods/notices/dismiss': 'owner',
   'POST /accounts/:accountId/payments/:paymentId/refund': 'owner',
 };

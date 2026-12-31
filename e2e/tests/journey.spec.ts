@@ -554,12 +554,16 @@ test('los avisos de pago sin procesar: el dueño registra una devolución, cierr
     both_payments AS (
       INSERT INTO payments (organization_id, account_id, intent_id, amount_cents, method, provider, paid_at, external_reference)
       SELECT organization_id, account_id, id, 123400, 'ONLINE', 'simulated', now(), reference
-      FROM intent, (VALUES ('sim:original-e2e'), ('sim:repetido-e2e')) AS r(reference) RETURNING organization_id
+      FROM intent, (VALUES ('sim:00000000-0000-4000-8000-0000000000a1'), ('sim:00000000-0000-4000-8000-0000000000a2')) AS r(reference) RETURNING organization_id
+    ),
+    provider_side AS (
+      INSERT INTO simulated_payments (id, organization_id, intent_id, status, amount_cents)
+      SELECT '00000000-0000-4000-8000-0000000000a1'::uuid, organization_id, id, 'APPROVED', 123400 FROM intent
     ),
     paid AS (SELECT DISTINCT organization_id FROM both_payments)
     INSERT INTO webhook_events (organization_id, provider, event_key, topic, resource_id, provider_user_id, outcome, payment_status)
     SELECT organization_id, 'simulated', 'e2e:' || resource, 'payment', resource, account, outcome, status FROM paid, (VALUES
-      ('repetido-e2e', 'cuenta-vieja', 'duplicate', 'APPROVED'), ('1001', 'cuenta-vieja', NULL, NULL),
+      ('00000000-0000-4000-8000-0000000000a2', 'cuenta-vieja', 'duplicate', 'APPROVED'), ('1001', 'cuenta-vieja', NULL, NULL),
       ('1002', 'cuenta-vieja', 'not-found', NULL), ('1003', 'cuenta-vieja', 'not-found', NULL), ('1004', 'cuenta-vieja', 'not-found', NULL)) AS e(resource, account, outcome, status);`);
   await page.setViewportSize({ width: 360, height: 740 });
   await login(page, OWNER);
@@ -570,7 +574,7 @@ test('los avisos de pago sin procesar: el dueño registra una devolución, cierr
 
   const dialog = page.getByRole('dialog');
   // Cerrar uno que coincide con un pago de una familia avisa y pide confirmar.
-  const repeated = section.getByRole('row').filter({ hasText: 'repetido-e2e' });
+  const repeated = section.getByRole('row').filter({ hasText: '00000000-0000-4000-8000-0000000000a2' });
   await repeated.getByRole('button', { name: 'Cerrar aviso' }).click();
   await dialog.getByLabel('Por qué lo cerrás').fill('Lo dejo para después');
   await dialog.getByRole('button', { name: 'Cerrar aviso' }).click();
@@ -581,11 +585,11 @@ test('los avisos de pago sin procesar: el dueño registra una devolución, cierr
 
   await repeated.getByRole('button', { name: 'Registrar devolución' }).click();
   await expect(dialog).toContainText('MiClub no mueve la plata');
-  await expect(dialog).toContainText('El pago a devolver es el número repetido-e2e');
+  await expect(dialog).toContainText('El pago a devolver es el número 00000000-0000-4000-8000-0000000000a2');
   await dialog.getByLabel('Por qué se devuelve').fill('Pagó dos veces');
   await dialog.getByRole('button', { name: /^Registrar devolución de \$\s1\.234$/ }).click();
   await expect(section).toContainText(/Se registró la devolución de \$\s1\.234/);
-  await expect(section.getByRole('row').filter({ hasText: 'repetido-e2e' })).toHaveCount(0);
+  await expect(section.getByRole('row').filter({ hasText: '00000000-0000-4000-8000-0000000000a2' })).toHaveCount(0);
 
   await section.getByRole('row').filter({ hasText: '1002' }).getByRole('button', { name: 'Cerrar aviso' }).click();
   await dialog.getByLabel('Por qué lo cerrás').fill('Era una prueba');
