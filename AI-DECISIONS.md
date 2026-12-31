@@ -1763,6 +1763,34 @@ códigos TOTP calculados en la prueba. Contador por sesión, aparte del de ingre
 
 ---
 
+## AID-061 · Precio congelado cuando el aviso del cobro llega después de emitir
+
+**Fecha:** 2026-12-31 · **Responsable:** pendiente de revisión por el equipo y el dueño
+
+**Problema abordado**
+Una revisión del PR #45 reprodujo que quien pagaba antes de la emisión, con el aviso procesado después, quedaba debiendo
+la suba.
+
+**Decisión (criterio elegido por nosotros, a validar por el dueño)**
+- Quien pagó antes de la emisión conserva el precio, sin importar cuándo se procese el aviso.
+- La fecha es la de aprobación que informa el proveedor; sin ella no se bonifica.
+- La regla del congelado es la que regía al pagar (se reconstruye desde la auditoría).
+- Pagar después de emitida, una cuota ya cubierta por otra vía o una devolución parcial no bonifican.
+- El recargo por mora generado mientras tanto no se anula solo: queda en la revisión de recargos.
+
+**Regla de cálculo (criterio nuestro, a validar)**
+- Bonificación = lo que se cobraría hoy menos lo que se cobraría con los precios pagados, por cuota y nunca negativa.
+  Reemplaza el tope contra lo adelantado de AID-059: una beca nueva rinde igual que con la lista pagada.
+- Cuota por cuenta: quien se cargó después de adelantar paga el precio de hoy.
+- Sin cambios y documentado en el README de finanzas: hermanos a los que la suba les cambia el descuento (por cuota, no
+  por familia), ajuste manual posterior, devolución parcial después de emitir y devolución de plata ya aplicada.
+
+**Implementación (IA):** `finance/late-freeze.ts`, con la misma función y contraasientos que la emisión.
+**Límite:** la suba se calcula con el padrón de hoy; si la persona ya no tiene esa cuota en el padrón, queda como faltante
+para revisar.
+**Validación:** pruebas en `advances-accounts.integration.test.ts` y `advances.integration.test.ts`.
+---
+
 ## AID-062 · Identidad visual: la libreta de socio con los colores del club
 
 **Fecha:** 2026-12-31 · **Responsable:** Joaquín (asistido por IA)
@@ -1792,29 +1820,6 @@ implementó en los tokens, el CSS y los componentes comunes, para que las pantal
   papel teñido. Los dos aparecieron al medir la app, no las maquetas.
 - **Descartado:** logos de clubes; el escudo son las iniciales. Tampoco se tiñe el fondo detrás de los números.
 - **Pendiente:** el dueño no opinó sobre el verde y amarillo de MiClub en el ingreso. Están en un solo lugar (`MICLUB`).
-
----
-
-## AID-061 · Precio congelado cuando el aviso del cobro llega después de emitir
-
-**Fecha:** 2026-12-31 · **Responsable:** pendiente de revisión por el equipo y el dueño
-
-**Problema abordado**
-Una revisión del PR #45 reprodujo que quien pagaba antes de la emisión, con el aviso procesado después, quedaba debiendo
-la suba.
-
-**Decisión (criterio elegido por nosotros, a validar por el dueño)**
-- Quien pagó antes de la emisión conserva el precio, sin importar cuándo se procese el aviso.
-- La fecha es la de aprobación que informa el proveedor; sin ella no se bonifica.
-- La regla del congelado es la que regía al pagar (se reconstruye desde la auditoría).
-- Pagar después de emitida, una cuota ya cubierta por otra vía o una devolución parcial no bonifican.
-- El recargo por mora generado mientras tanto no se anula solo: queda en la revisión de recargos.
-
-**Implementación (IA):** `finance/late-freeze.ts`, con la misma función y contraasientos que la emisión.
-**Límite:** la suba se calcula con el padrón de hoy; si la persona ya no tiene esa cuota en el padrón, queda como faltante
-para revisar.
-**Validación:** pruebas en `advances-accounts.integration.test.ts` y `advances.integration.test.ts`.
-
 
 ---
 

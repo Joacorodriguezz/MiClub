@@ -68,7 +68,8 @@ export async function previewFees(
   const priceFor: PriceFor = (person, _disciplineId, current) => {
     const cutoff = cutoffs.get(person.accountId);
     const rows = history.filter((r) => r.category_id === person.categoryId);
-    const old = cutoff && priceAsOf(rows, cutoff.at, cutoff.dueDate ?? dueDate);
+    const at = cutoff && (person.createdAt! > cutoff.at ? cutoff.newcomersAt : cutoff.at);
+    const old = at && priceAsOf(rows, at, cutoff.dueDate ?? dueDate);
     return old ? { disciplineId: null, categoryId: person.categoryId, cents: old.amount_cents, months: old.billing_months } : current;
   };
   const { last } = monthBounds(period.year, period.month);

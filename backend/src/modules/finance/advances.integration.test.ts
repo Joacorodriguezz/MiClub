@@ -971,6 +971,51 @@ describe('precio congelado por pago adelantado', () => {
     expect((await statement(c, accountId)).totals.debtCents).toBe(0n);
   });
 
+  it('un socio sumado a la cuenta después de adelantar paga su parte: se congela solo lo adelantado', T, async () => {
+    const c = await club();
+    const { accountId } = await member(c);
+    await pay(c, accountId, PRICE, [slot(currentMonth)]);
+    await newPrice(c, 12_000n);
+    await c.api.post(`/accounts/${accountId}/people`, {
+      firstName: 'Beto', lastName: 'Adelanta', categoryId: c.category, dni: String(dni += 1), joinedOn: '2000-01-01',
+    }).expect(201);
+    await issue(c, currentMonth);
+    expect((await db.chargeAdjustment.findMany({ where: { ...freeze, organizationId: c.orgId } })).map((a) => a.amountCents)).toEqual([2_000n]);
+    expect((await statement(c, accountId)).totals.debtCents).toBe(12_000n);
+  });
+
+  it('una beca cargada después de adelantar rinde igual que con la lista pagada', T, async () => {
+    const c = await club();
+    const { accountId, personId } = await member(c);
+    const discipline = await c.as(async (tx) => {
+      const discipline = (await createDiscipline(tx, c.orgId, 'Fútbol', c.userId)).id;
+      const league = (await createLeague(tx, c.orgId, discipline, 'Liga', c.userId)).id;
+      const season = (await createSeason(tx, c.orgId, { year }, c.userId)).id;
+      await addEquivalence(tx, c.orgId, league, season, { name: 'Sub', birthYearFrom: year - 12, birthYearTo: year - 12 }, c.userId);
+      await confirmEquivalences(tx, c.orgId, league, season, c.userId);
+      await tx.person.update({ where: { id: personId, organizationId: c.orgId }, data: { birthDate: date(`${year - 12}-05-05`) } });
+      await enroll(tx, c.orgId, personId, { disciplineId: discipline, leagueId: league, startedOn: date(`${year}-01-01`) }, c.userId);
+      return discipline;
+    });
+    const price = (amountCents: bigint) => c.as((tx) => setDisciplinePrice(tx, c.orgId, {
+      categoryId: c.category, disciplineId: discipline, amountCents, validFrom: date(`${year}-01-01`),
+    }, c.userId));
+    await price(10_000n);
+    await pay(c, accountId, 10_000n, [{ ...slot(currentMonth), personId, disciplineId: discipline }]);
+    await price(12_000n);
+    await c.as((tx) => grantScholarship(tx, c.orgId, personId, {
+      disciplineId: discipline, valueType: 'PERCENT', percentBp: 5000, validFrom: date(`${year}-01-01`), reason: 'Beca',
+    }, c.userId));
+    await c.as(async (tx) => {
+      const period = await createBillingPeriod(tx, c.orgId, { year, month: currentMonth, dueDate: date(`${year}-${String(currentMonth).padStart(2, '0')}-10`) });
+      await issueDisciplineFees(tx, c.orgId, period.id, null, c.userId);
+    });
+    // Con la lista pagada habría costado 5.000: quedan 5.000 de lo adelantado, ni más ni menos.
+    const s = await statement(c, accountId);
+    expect((await db.chargeAdjustment.findMany({ where: { ...freeze, organizationId: c.orgId } })).map((a) => a.amountCents)).toEqual([1_000n]);
+    expect(s.advances).toMatchObject([{ status: 'SURPLUS', heldCents: 5_000n }]);
+  });
+
   it('pantallas: la cuota congelada figura pagada en la libreta, los períodos cierran y el recibo del intento la cuenta', T, async () => {
     const c = await club();
     const { accountId, personId } = await member(c);

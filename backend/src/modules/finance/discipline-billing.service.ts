@@ -322,7 +322,7 @@ export async function issueDisciplineFees(
     const chargeId = ids.get(item.key)!;
     const advance = frozen.get(slotKey({ year: period.year, month: period.month, personId: item.personId, disciplineId: item.disciplineId }));
     if (!advance || !created.has(chargeId)) return [];
-    const cents = freezeCents(item.netCents, before!.get(item.key) ?? item.netCents, advance.amountCents);
+    const cents = freezeCents(item.netCents, before!.get(item.key) ?? item.netCents);
     return cents > 0n ? [{ chargeId, advanceId: advance.id, cents }] : [];
   }), userId);
 

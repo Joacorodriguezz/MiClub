@@ -10,7 +10,7 @@ export async function feePeople(tx: TenantTransaction, organizationId: string, a
     where: { organizationId, ...(accountId ? { accountId } : {}), status: 'ACTIVE', account: { deletedAt: null } },
     orderBy: [{ lastName: 'asc' }, { firstName: 'asc' }],
     select: {
-      id: true, accountId: true, firstName: true, lastName: true, categoryId: true, birthDate: true, joinedOn: true,
+      id: true, accountId: true, firstName: true, lastName: true, categoryId: true, birthDate: true, joinedOn: true, createdAt: true,
       account: { select: { name: true } }, category: { select: { name: true } },
     },
   });

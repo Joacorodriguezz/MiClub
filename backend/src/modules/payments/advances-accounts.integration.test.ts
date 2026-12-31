@@ -299,6 +299,16 @@ describe('el aviso llega después de emitida la cuota', () => {
     await on.freeze(false);
     await notify(on.a, second);
     expect(await on.fee()).toEqual({ status: 'PAID', outstanding: 0, frozen: [RISE] });
+
+    // Lo mismo si el mes todavía no se emitió cuando llega el aviso.
+    const pending = await scenario();
+    const third = randomUUID();
+    pay(pending.a, third, pending.intent, DEBT + PRICE, 'APPROVED', 0, await dbNow());
+    await pending.freeze(false);
+    await notify(pending.a, third);
+    await pending.price(RAISED);
+    await pending.issue();
+    expect(await pending.fee()).toEqual({ status: 'PAID', outstanding: 0, frozen: [RISE] });
   });
 
   it('la devolución deshace la bonificación con su contraasiento; si ya venía devuelto en parte, no la hay', T, async () => {
