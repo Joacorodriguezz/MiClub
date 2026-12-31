@@ -9,7 +9,7 @@ import { type Returned, returnedAs } from '../features/payments/checkout';
 import { PaymentReturn } from '../features/payments/PaymentReturn';
 import { OwnLinks } from '../layouts/MemberLayout/MemberLayout';
 import { useTitle } from '../shared/components/layout';
-import { ClubLine, Loaded, Money, Section } from '../shared/components/ui';
+import { ClubLine, Loaded, Money, Section, Stamp } from '../shared/components/ui';
 import type { Advance, MemberAccount, PaymentOptions, PaymentResult } from '../shared/types/api';
 import { pesos } from '../shared/utils/format';
 
@@ -55,11 +55,14 @@ function Dues({ account, picker }: { account: MemberAccount; picker: ReactNode }
       <ClubLine name={club.name} clubs={clubs} value={club.id} onChange={selectClub} />
       <header><h1>{account.name}</h1><p className="muted" data-testid="people">{account.people.filter((p) => p.status !== 'INACTIVE').map((p) => p.firstName).join(', ')}</p></header>
       {picker}
-      <div className="owes" role="group" aria-label="Deuda">
-        <p><Money cents={debtCents} big /></p>
-        <p>{debtCents === 0 ? 'Al día' : overdueCents === 0 ? 'Todavía no venció' : overdueCents < debtCents ? `${pesos(overdueCents)} ya venció` : 'Vencido'}{free > 0 && `. Tenés ${pesos(free)} a cuenta de la próxima cuota`}</p>
-        {debtCents > 0 && <Link className="button wide" to="/socio/pagar">{options.data && !options.data.paymentMethod?.ready ? 'Cómo pagar' : 'Pagar'}</Link>}
-        {debtCents === 0 && options.data?.paymentMethod?.ready && <Link className="tap" to="/socio/pagar">Adelantar cuotas</Link>}
+      <div className={debtCents === 0 ? 'owes stamped' : 'owes'} role="group" aria-label="Deuda">
+        <div>
+          <p><Money cents={debtCents} big /></p>
+          <p>{debtCents === 0 ? 'Al día' : overdueCents === 0 ? 'Todavía no venció' : overdueCents < debtCents ? `${pesos(overdueCents)} ya venció` : 'Vencido'}{free > 0 && `. Tenés ${pesos(free)} a cuenta de la próxima cuota`}</p>
+          {debtCents > 0 && <Link className="button wide" to="/socio/pagar">{options.data && !options.data.paymentMethod?.ready ? 'Cómo pagar' : 'Pagar'}</Link>}
+          {debtCents === 0 && options.data?.paymentMethod?.ready && <Link className="tap" to="/socio/pagar">Adelantar cuotas</Link>}
+        </div>
+        {debtCents === 0 && <Stamp />}
       </div>
       <Loaded query={query}>{(l) => (
         <>

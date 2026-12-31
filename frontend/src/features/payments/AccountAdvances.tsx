@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Dialog } from '../../shared/components/Dialog';
-import { Money, Section, Table } from '../../shared/components/ui';
+import { Money, Seal, Section, Table } from '../../shared/components/ui';
 import type { Advance } from '../../shared/types/api';
 import { useAccess } from '../permissions/AccessContext';
 import { advancedLabel, waiting } from './advances';
@@ -22,7 +22,7 @@ export function AccountAdvances({ accountId, advances, saved }: { accountId: str
             <tr key={a.id}>
               <th scope="row" className="name">{month}</th>
               <td className="under full">{fee || 'De la familia'}</td>
-              <td className="under full">{!pending ? whyAdvance(a) : a.priceFrozen ? 'Si sube, no paga la diferencia' : 'Si sube, paga la diferencia'}</td>
+              <td className="under full">{pending ? <><Seal /> Pagada. {a.priceFrozen ? 'Si sube, no paga la diferencia' : 'Si sube, paga la diferencia'}</> : whyAdvance(a)}</td>
               <td className="num main"><Money cents={a.heldCents} /></td>
               <td className="act">{!pending && can('payments.record') && <button type="button" className="link" onClick={() => setReleasing(a)}>Liberar<span className="sr"> lo de {month}</span></button>}</td>
             </tr>

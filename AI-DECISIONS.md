@@ -1763,6 +1763,38 @@ códigos TOTP calculados en la prueba. Contador por sesión, aparte del de ingre
 
 ---
 
+## AID-062 · Identidad visual: la libreta de socio con los colores del club
+
+**Fecha:** 2026-12-31 · **Responsable:** Joaquín (asistido por IA)
+
+**Problema abordado**
+Reclamo del dueño sobre la interfaz de AID-046: «Siento que nos pasamos al otro extremo con el minimalismo de la pagina en ese
+diseno, esta todo muy blanco. Creo que tal vez el anterior era medio confuso o tenia demasiada cosas visuales para poder entender
+la informacion pero tenia una identidad visual de la cual hoy carece en ese diseno».
+
+**Prompt / Herramienta**
+Claude Code. Primero, tres propuestas de identidad en maquetas con las mismas pantallas y datos; después, implementar la
+elegida sin cambiar datos, orden, menús ni tablas.
+
+**Salida de la IA**
+Tres maquetas. Recomendó la 2, «La libreta» (menú como tapa con solapas, escudo con iniciales, títulos en Grenze, sello en lo
+pagado, línea de margen), con dos cambios: el encabezado de color de la 3 en el celular y un fondo mucho más claro. Se
+implementó en los tokens, el CSS y los componentes comunes, para que las pantallas nuevas la hereden.
+
+**Validación y corrección humana**
+- **Aceptado:** el dueño eligió la 2 con esos dos cambios (28/12) y, al ver la primera versión funcionando, dijo «están bien,
+  van por buen camino» (31/12). El PR espera revisión humana.
+- **Corregido:** en la computadora, la cuenta del socio había quedado casi toda blanca, con el color solo en la barra de abajo:
+  el mismo reclamo. Ahora lleva el encabezado de color; la regla de no repetirlo vale para el panel del club, que ya tiene el menú.
+- **Corregido:** los renglones rosados de un club rojo parecían una alerta: con rojo, papel y renglones son neutros. Solo la
+  línea de margen conserva el tono.
+- **Corregido:** el encabezado del recibo heredaba la banda de color y dejaba un texto en 4,15:1. Al imprimir quedaba el
+  papel teñido. Los dos aparecieron al medir la app, no las maquetas.
+- **Descartado:** logos de clubes; el escudo son las iniciales. Tampoco se tiñe el fondo detrás de los números.
+- **Pendiente:** el dueño no opinó sobre el verde y amarillo de MiClub en el ingreso. Están en un solo lugar (`MICLUB`).
+
+---
+
 ## Plantilla para nuevas entradas
 
 ```markdown

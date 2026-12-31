@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { CheckIcon } from '../../shared/components/icons';
-import { Field, Money } from '../../shared/components/ui';
+import { Field, Money, Seal } from '../../shared/components/ui';
 import type { Advance, PublicAdvance } from '../../shared/types/api';
 import { advancedLabel, type Advanceable, monthsOf, peopleIn, waiting } from './advances';
 
@@ -36,7 +36,7 @@ export function AdvancePicker({ items, chosen, onChange, frozen, disabled, forCl
         <ul>
           {monthsOf(items, who || null).map((m) => {
             const picked = m.items.filter((i) => chosen.has(i.key)).length;
-            const text = <span>{m.label}<small>{m.detail}{picked > 0 && picked < m.items.length && `. Elegiste ${picked} de ${m.items.length}`}</small></span>;
+            const text = <span>{m.label}<small>{m.items.length === 0 && <Seal />} {m.detail}{picked > 0 && picked < m.items.length && `. Elegiste ${picked} de ${m.items.length}`}</small></span>;
             if (m.items.length === 0) return <li key={m.key}><div className="due plain">{text}</div></li>;
             return (
               <li key={m.key}>
@@ -68,7 +68,7 @@ export function Advanced({ advances }: { advances: readonly (Advance | PublicAdv
         {rows.map((a, i) => {
           const { month, fee } = advancedLabel(a);
           const review = 'status' in a && a.status !== 'PENDING';
-          return <li key={i}><div className="due plain"><span>{month}<small>{[fee, review ? 'El club la está revisando' : a.priceFrozen && 'Si sube, no pagás la diferencia'].filter(Boolean).join('. ')}</small></span><Money cents={'heldCents' in a ? a.heldCents : a.amountCents} /></div></li>;
+          return <li key={i}><div className="due plain"><span>{month}<small>{!review && <Seal />} {[fee, review ? 'El club la está revisando' : a.priceFrozen && 'Si sube, no pagás la diferencia'].filter(Boolean).join('. ')}</small></span><Money cents={'heldCents' in a ? a.heldCents : a.amountCents} /></div></li>;
         })}
       </ul>
     </section>
