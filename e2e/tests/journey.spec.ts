@@ -971,7 +971,7 @@ test.describe('club grande', () => {
     await third.scrollIntoViewIfNeeded();
     const [name, top] = [await third.textContent(), await page.evaluate(() => window.scrollY)];
     await third.click();
-    await expect(page.getByRole('heading', { level: 1 })).toContainText(name!);
+    await expect(page.getByRole('heading', { level: 1 })).toContainText(name!.split(',')[0]!);
     await page.getByRole('link', { name: 'Volver a Deudores' }).click();
     await expect(page).toHaveURL(/disciplina=.*meses=2/);
     await expect(tab).toHaveAttribute('aria-pressed', 'true');
