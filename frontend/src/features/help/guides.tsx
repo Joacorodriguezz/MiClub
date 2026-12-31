@@ -53,12 +53,13 @@ export const GUIDES: Guide[] = [
     steps: [
       <>Subí la planilla como la tenés, en Excel o CSV, y tocá <b>Leer planilla</b>.</>,
       <>Mirá qué dato tomamos de cada columna. Si alguno no corresponde, cambialo y tocá <b>Aplicar cambios</b>.</>,
+      <>Si a alguien le falta el DNI o está repetido, escribilo en su fila y tocá <b>Guardar</b>.</>,
       <>Revisá los grupos familiares: cada uno comparte una cuenta. Desmarcá a los que no son familia.</>,
       <>Mirá las filas que quedan afuera y los avisos. Al final, confirmá la importación.</>,
     ],
     notes: [
       { title: 'Hasta que confirmás no se guarda nada', text: 'Podés salir y volver a empezar con otra planilla.' },
-      { title: 'Si falta el DNI', text: 'El socio figura en la lista con «Falta el DNI», para que lo completes después.' },
+      { title: 'Si falta el DNI', text: 'Ese socio no entra: cada uno necesita su DNI, y no puede ser el de otro. El resultado te dice cuántos quedaron afuera y en qué fila están.' },
       { title: 'Después de importar', text: 'Poné el precio de cada tipo de socio. Recién ahí podés emitir la primera cuota.' },
     ],
   },

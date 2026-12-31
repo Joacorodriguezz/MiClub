@@ -155,8 +155,11 @@ export interface ImportPlan {
 export interface ImportBatch {
   id: string; fileName: string; status: 'ANALYZING' | 'READY' | 'CONFIRMED'; plan: ImportPlan; planSource: 'ai' | 'rules';
   notice: string | null; problem: string | null; sheets: { name: string; rowCount: number; head: string[][] }[];
-  report: { people: number; accounts: number; newCategories: string[]; excludedByUser: number; discarded: { row: number; reason: string }[] } | null;
+  report: { people: number; accounts: number; newCategories: string[]; excludedByUser: number; discarded: { row: number; reason: string }[]; /** Socios que no entraron por el DNI. `row`, desde 1. */ pendingCount: number; pending: { row: number; reason: string }[] } | null;
   preview: {
+    /** Lo que se está mirando. Va con cada cambio: si otra persona tocó la importación, la API lo rechaza. */ version: string;
+    /** Filas que no entran hasta corregir el DNI. */
+    pending: { row: number; firstName: string; lastName: string; rawDni: string | null; reason: string }[];
     people: {
       row: number; firstName: string; lastName: string; dni: string | null; birthDate: string | null; category: string;
       phone: string | null; email: string | null; group: number; warnings: string[];
