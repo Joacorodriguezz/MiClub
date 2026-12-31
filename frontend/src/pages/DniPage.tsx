@@ -23,7 +23,7 @@ function Dni() {
   const [done, setDone] = useState('');
   const edit = can('members.edit');
   const open = (person: PersonRef, dni = '') => { setDone(''); setEditing({ person, dni }); };
-  const family = (p: PersonRef) => <Link to={`/cuentas/${p.accountId}`}>{p.accountName}</Link>;
+  const family = (p: PersonRef) => <Link className="tap" to={`/cuentas/${p.accountId}`}>{p.accountName}</Link>;
   return (
     <>
       <PageHeader title="DNI de los socios" back={{ to: '/cuentas', label: 'Socios' }}><p>Cada socio tiene que tener su DNI, y no puede ser el de otro.</p></PageHeader>

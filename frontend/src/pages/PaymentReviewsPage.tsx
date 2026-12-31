@@ -48,7 +48,7 @@ function Reviews() {
                       <td className="under full">{facts(r)}</td>
                       <td className="under full"><span className="unit">Pagó el </span>{shortDay(r.paidAt)}</td>
                       <td className="num main"><Money cents={r.amountCents} strong /></td>
-                      <td className="act">{act && <button type="button" className="link" onClick={() => { setDone(''); setResolving(r); }}>Marcar como revisado<span className="sr"> el pago de {r.accountName}</span></button>}</td>
+                      <td className="act">{act && <button type="button" className="link" onClick={() => { setDone(''); setResolving(r); }}>Revisar<span className="sr"> el pago de {r.accountName}</span></button>}</td>
                     </tr>
                   ))}
                 </Table>

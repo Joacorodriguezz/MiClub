@@ -182,7 +182,7 @@ function Payments({ accountId, statement: s, saved }: { accountId: string; state
       {rows.length > 0 && (
         <details>
           <summary>Todos los movimientos</summary>
-          <table>
+          <div className="table"><table>
             <thead><tr><th scope="col">Fecha</th><th scope="col">Detalle</th><th scope="col" className="num">Importe</th><th scope="col" className="num">Saldo</th></tr></thead>
             <tbody>
               {rows.map((m) => (
@@ -194,7 +194,7 @@ function Payments({ accountId, statement: s, saved }: { accountId: string; state
                 </tr>
               ))}
             </tbody>
-          </table>
+          </table></div>
         </details>
       )}
       {charge && <Dialog title={charge.concept} onClose={() => setDetail(null)}><ChargeDetail charge={charge} saved={finish} /></Dialog>}

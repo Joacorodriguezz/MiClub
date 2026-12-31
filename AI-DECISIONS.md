@@ -1421,6 +1421,16 @@ familia y, en el celular, la lista «Qué debe». El color del club queda en el 
 - **Letra al 200 %:** nada se corta a 360 y 390 px.
 - **Aviso de la demo:** va en el flujo, pegado arriba, y publica su alto en `--franja`. Con alto fijo y en un solo renglón se cortaba al agrandar la letra.
 
+**Ampliación (DNI obligatorio y adelantos, AID-055 y AID-059, en pantalla)**
+
+- **Salida:** adelantar cuotas desde la app, el link público, la caja y las transferencias; pagos y recargos para revisar;
+  lista de DNI faltantes y repetidos; corrección del DNI en la fila antes de importar; regla del precio congelado.
+- **Decisión:** los meses van plegados después de la deuda, para no distraer a quien solo paga. En efectivo no se acepta de
+  más; una transferencia ya entró, así que lo que sobra se adelanta o queda para revisar. El 409 de importar no reenvía nada.
+- **Descartado:** mostrar los meses abiertos o como casilleros, y guardar en silencio el sobrante.
+- **Verificación:** pruebas de `advances.ts`, `rules.ts` y `libreta.ts`, y un e2e que importa con un DNI faltante, adelanta
+  por el link y por la caja, sube el precio, emite y comprueba que nadie paga la diferencia.
+
 ---
 
 ## AID-047 · Pendientes de seguridad de la base: rol dueño, pools, presupuesto de IA y emisión

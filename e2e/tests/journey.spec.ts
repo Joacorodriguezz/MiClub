@@ -608,7 +608,7 @@ test('importar con DNI faltante y adelantar cuotas: el link de pago, la caja, lo
       await club.goto('/pagos/revisar');
       await expect(club.getByRole('row').filter({ hasText: 'Duda' })).toContainText(/Sobran \$\s2\.500/);
       await expectNoHorizontalScroll(club);
-      await club.getByRole('button', { name: /^Marcar como revisado/ }).click();
+      await club.getByRole('button', { name: 'Revisar el pago de Duda, Carla' }).click();
       await dialog.getByLabel('Qué decidiste').fill('Queda para la próxima cuota');
       await dialog.getByRole('button', { name: 'Marcar como revisado' }).click();
       await expect(club.getByText('No hay pagos para revisar')).toBeVisible();
