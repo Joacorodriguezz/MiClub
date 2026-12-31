@@ -289,6 +289,16 @@ dl.data { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--
 .password input:not([type='checkbox'], [type='radio']) { padding-right: 5.5rem; }
 .password button { position: absolute; inset: 0 0 0 auto; min-width: 44px; padding: 0 var(--e3); }
 
+/* Ingreso en dos pasos */
+input.code { font-size: 1.25rem; font-weight: 600; letter-spacing: 0.08em; }
+.two-factor h2:focus { outline: none; }
+.two-factor > .form { margin-top: var(--e4); }
+.two-factor .qr { margin: var(--e2) 0; width: min(100%, 220px); }
+.two-factor .offline { max-width: 34rem; margin-bottom: var(--e4); }
+.codes { justify-self: start; display: grid; grid-template-columns: repeat(2, max-content); gap: var(--e2) var(--e6); padding: var(--e4); border-radius: 6px; background: var(--suelo); }
+.codes code { font-size: 1.0625rem; }
+.gate nav + details { margin-top: var(--e2); }
+
 /* Reglas de cobro */
 .form > .section > .grid { margin: var(--e4) 0; }
 
@@ -356,6 +366,7 @@ dl.data { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--
   .pending a { grid-template-columns: minmax(0, 1fr); gap: 0; }
   .pending b { text-align: left; }
   .tabs, .family { flex-wrap: wrap; }
+  .codes { grid-template-columns: minmax(0, 1fr); }
   .owed summary, .owed p, .sum div, .price-line, .places a { flex-wrap: wrap; }
   .line > :first-child, .top > :first-child, .setup li > div { flex-basis: 100%; }
   .grid.two, .months { grid-template-columns: minmax(0, 1fr); }

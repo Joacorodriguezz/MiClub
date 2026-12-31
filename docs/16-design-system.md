@@ -15,7 +15,8 @@ Código: `frontend/src/app/index.css` (tokens y lo que ve quien paga), `app/admi
 | Socio | Inicio, Recibos, Carnet, Ayuda |
 
 En Configuración: tipos de socio, descuentos y becas, reglas de cobro, importar, medio de cobro, equipo y permisos, actividad, datos del
-club y ayuda. Cada ítem aparece solo con su permiso. Lo secundario está a un clic, con dos niveles como máximo.
+club, ayuda e ingreso en dos pasos. Cada ítem aparece solo con su permiso. El ingreso en dos pasos es de la persona, no del
+club: el socio lo tiene al pie de Inicio, y no aparece si la API dice que no está disponible (salvo a quien ya lo activó). Lo secundario está a un clic, con dos niveles como máximo.
 
 ## Color y tipografía
 
@@ -71,6 +72,8 @@ abre algo lleva `row-link` y un solo link o botón `open`, que ocupa todo el ren
 - `features/payments/`: `Dues` (elegir y pagar), `PaymentReturn` (cómo terminó un pago), `OfflineWays` (transferencia y
   efectivo) y `useOpenCheckouts` (confirmar cuando la API frena un cambio por cobros abiertos).
 - `features/auth/PasswordField.tsx`: contraseña con «Mostrar». `Gate` (`LoginPage.tsx`): marco del ingreso.
+- `features/auth/twoFactor.ts`: pedidos y mensajes del segundo paso; `useTwoFactor()` dice si hay que ofrecerlo.
+  `LostAccess`: a quién pedir ayuda sin teléfono ni códigos, el mismo texto en todos lados. `shared/components/Qr.tsx`.
 - `features/help/guides.tsx`: guías de ayuda. Un test comprueba que los botones que nombran existan.
 - `features/permissions/AccessContext.tsx`: `useAccess().can()` y `Needs`.
 
@@ -102,4 +105,6 @@ abre algo lleva `row-link` y un solo link o botón `open`, que ocupa todo el ren
     pagar». Con cuotas vencidas el carnet vale y avisa, salvo que el club elija lo contrario.
 12. Se escribe en rioplatense con «vos», en frases llanas. Se dice «recibo», nunca «factura», y «por adelantado» o «a
     favor para la próxima cuota», nunca «saldo a favor». Los roles van en castellano (`roles.ts`): ADMIN no equivale a tesorero.
-13. Un color o tamaño nuevo entra como token. Si depende del club, se calcula en `theme.ts` con su test.
+13. Algo que la persona tiene que guardar (códigos de recuperación) se muestra antes de activar lo que depende de eso, y no
+    se sigue sin marcar que lo guardó. Salir a la mitad deja todo como estaba.
+14. Un color o tamaño nuevo entra como token. Si depende del club, se calcula en `theme.ts` con su test.

@@ -365,7 +365,8 @@ export async function seedLargeDemo(deps: Deps): Promise<void> {
         AND (SELECT count(*) FROM people f WHERE f.account_id = p.account_id) = 3
       ORDER BY count(*) DESC, p.account_id LIMIT 1`;
     return row ? tx.person.findMany({ where: { accountId: row.account_id }, orderBy: { birthDate: 'asc' }, select: { id: true } }) : [];
-  }, deps.runtime);
+    // Recorre todos los cargos recién cargados: con la máquina ocupada puede pasar los 5 s de siempre.
+  }, deps.runtime, { timeoutMs: 60_000 });
   for (const [i, person] of people.entries()) {
     await ensureLink(deps, { id, actorAuthUserId: owner.authUserId }, person.id, { ...family, email: LARGE_FAMILY.email }, i === 0 ? 'TITULAR' : 'TUTOR');
   }
