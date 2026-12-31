@@ -2062,3 +2062,12 @@ Sin disciplinas, mudar de cuenta a quien ya tenía cuota emitía otra en la cuen
 - **Verificación:** pruebas de integración de la suma contra las cuentas y el ledger en Socios, Deudores e Inicio, los filtros, el aislamiento entre clubes y los
   permisos; recorrido en el navegador del alta y de la cuenta compartida.
 - **Asistente:** Claude, sobre el pedido textual del dueño del producto.
+
+## AID-071 · Interruptor para reconocer transferencias
+
+- **Decisión:** La carga de extractos bancarios queda apagada en clubes nuevos y se activa desde Reglas de cobro. La demo y los clubes existentes con transferencias cargadas quedan encendidos.
+- **Al apagar:** Se rechazan nuevos extractos antes de encolar sugerencias de IA. Los movimientos pendientes siguen visibles y se pueden resolver.
+- **Alcance:** No afecta los datos para transferir del socio, pagos manuales por transferencia ni la conciliación con Mercado Pago.
+- **Auditoría:** El cambio usa la API existente de reglas de cobro y registra antes/después. La migración relaja y restaura RLS forzada dentro de una transacción.
+- **Verificación:** Pruebas unitarias e integración agregadas; ejecución local pendiente por requerir PostgreSQL. Typecheck, lint y unitarias se ejecutan en esta tarea.
+- **Asistente:** Codex.

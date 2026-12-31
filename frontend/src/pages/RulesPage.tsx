@@ -31,13 +31,13 @@ function Rules() {
       <PageHeader title="Reglas de cobro" back={SETTINGS} />
       <Done>{done}</Done>
       <Loaded query={query}>
-        {(rules) => <RulesForm key={JSON.stringify(rules)} rules={rules} feeCents={typical} dueDay={settings.data?.dueDay ?? 10} saved={() => { setDone('Reglas guardadas.'); query.reload(); }} />}
+        {(rules) => <RulesForm key={JSON.stringify(rules)} rules={rules} feeCents={typical} dueDay={settings.data?.dueDay ?? 10} saved={() => { setDone('Reglas guardadas.'); query.reload(); window.dispatchEvent(new Event('collection-rules-saved')); }} />}
       </Loaded>
     </>
   );
 }
 
-function RulesForm({ rules: { lateFee, joinProration, freezeAdvancePrice, autoIssue, pendingAdvances }, feeCents, dueDay, saved }: { rules: CollectionRules; feeCents: number; dueDay: number; saved: () => void }) {
+function RulesForm({ rules: { lateFee, joinProration, freezeAdvancePrice, autoIssue, transfersEnabled, pendingAdvances }, feeCents, dueDay, saved }: { rules: CollectionRules; feeCents: number; dueDay: number; saved: () => void }) {
   const { api } = useClub();
   const { can } = useAccess();
   const manage = can('pricing.manage');
@@ -49,6 +49,7 @@ function RulesForm({ rules: { lateFee, joinProration, freezeAdvancePrice, autoIs
   const [join, setJoin] = useState(joinProration);
   const [freeze, setFreeze] = useState(freezeAdvancePrice);
   const [auto, setAuto] = useState(autoIssue.enabled);
+  const [transferIntake, setTransferIntake] = useState(transfersEnabled);
   const [issueDay, setIssueDay] = useState(String(autoIssue.day));
   const value = kind === 'OFF' ? null : readDiscount(kind, kind === 'FIXED' ? fixed : percent);
   const wait = /^\d{1,3}$/.test(days) && Number(days) >= 1 && Number(days) <= 365 ? Number(days) : null;
@@ -71,7 +72,7 @@ function RulesForm({ rules: { lateFee, joinProration, freezeAdvancePrice, autoIs
           lateFee: value ? { enabled: true, type: kind, fixedCents: value.fixedCents, percentBp: value.percentBp, daysAfterDue: wait }
             : { enabled: false, type: lateFee.type, fixedCents: lateFee.fixedCents, percentBp: lateFee.percentBp, daysAfterDue: lateFee.daysAfterDue },
           joinProration: join, freezeAdvancePrice: freeze,
-          autoIssue: { enabled: auto, day: auto ? chosen : autoIssue.day },
+          autoIssue: { enabled: auto, day: auto ? chosen : autoIssue.day }, transfersEnabled: transferIntake,
         },
       });
       saved();
@@ -85,6 +86,9 @@ function RulesForm({ rules: { lateFee, joinProration, freezeAdvancePrice, autoIs
         {auto
           ? <Field label="Día del mes (1 a 28)"><input required inputMode="numeric" autoComplete="off" disabled={!manage} value={issueDay} onChange={(e) => { setIssueDay(e.target.value.trim()); setError(''); }} /></Field>
           : <p>Apagada: hay que preparar y emitir cada mes desde Cuotas.</p>}
+      </Section>
+      <Section title="Transferencias del banco">
+        <label className="choice"><input type="checkbox" checked={transferIntake} disabled={!manage || busy} onChange={(e) => setTransferIntake(e.target.checked)} /><span>Reconocer transferencias<small>Permite cargar el extracto del banco para identificar a qué socio corresponde cada movimiento.</small></span></label>
       </Section>
       <Section title="Recargo por mora">
         <p>Se suma una sola vez por cada cuota que se paga tarde, y figura aparte de la cuota.</p>

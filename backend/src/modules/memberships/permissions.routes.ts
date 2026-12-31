@@ -6,6 +6,7 @@ import type { SessionAuth } from '../../shared/types/session-auth';
 import { parseWith } from '../../shared/validation/body';
 import { parseUuid } from '../../shared/validation/ids';
 import { readPermissions } from './access';
+import { getCollectionRules } from '../finance/collection-rules.service';
 import { PERMISSION_KEYS, PERMISSION_LABELS, PERMISSION_TEMPLATES, PERMISSIONS, withRequirements } from './permissions';
 
 /** Lo que la persona puede hacer. Las claves siempre salen del catálogo. */
@@ -33,6 +34,7 @@ export function createPermissionsRouter(auth?: SessionAuth): Router {
           // Cantidad para el menú. Null para quien no las concilia.
           pendingTransfers: permissions.includes('transfers.reconcile')
             ? await tx.transfer.count({ where: { organizationId, status: 'PENDING' } }) : null,
+          transfersEnabled: (await getCollectionRules(tx, organizationId)).transfersEnabled,
         };
       })),
       // Para decir qué permiso falta con su nombre, sin repetir el catálogo en la pantalla.

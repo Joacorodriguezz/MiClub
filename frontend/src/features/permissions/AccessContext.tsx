@@ -14,6 +14,7 @@ interface AccessValue {
   label: (permission: string) => string;
   /** Transferencias sin identificar, para el menú. */
   pendingTransfers: number;
+  transfersEnabled: boolean;
 }
 
 const AccessContext = createContext<AccessValue | null>(null);
@@ -27,6 +28,11 @@ export function AccessProvider({ children }: { children: ReactNode }) {
   const query = useClubQuery<Access>('/access');
   const { reload } = query;
   useEffect(() => { reload(); }, [pathname, reload]);
+  useEffect(() => {
+    const refresh = () => reload();
+    window.addEventListener('collection-rules-saved', refresh);
+    return () => window.removeEventListener('collection-rules-saved', refresh);
+  }, [reload]);
   const data = query.data;
   const value = useMemo<AccessValue | null>(() => {
     if (!data) return null;
@@ -37,6 +43,7 @@ export function AccessProvider({ children }: { children: ReactNode }) {
       can: (needed) => canDo(permissions, needed),
       label: (permission) => data.labels[permission] ?? permission,
       pendingTransfers: data.pendingTransfers ?? 0,
+      transfersEnabled: data.transfersEnabled,
     };
   }, [data]);
   if (!value) {

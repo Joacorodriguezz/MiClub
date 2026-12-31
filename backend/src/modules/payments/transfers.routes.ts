@@ -7,6 +7,8 @@ import { cents, dateOnly, optionalText, parseWith, text, uuid } from '../../shar
 import { parseUuid } from '../../shared/validation/ids';
 import { aiMetrics } from '../ai/ai.service';
 import type { SessionAuth } from '../../shared/types/session-auth';
+import { HttpError } from '../../shared/errors/http-error';
+import { getCollectionRules } from '../finance/collection-rules.service';
 import { addTransfers, confirmTransfer, discardTransfer, listTransfers } from './transfers.service';
 
 const newTransfers = z.object({
@@ -33,7 +35,12 @@ export function createTransfersRouter(services: Services | undefined, auth?: Ses
       auth, 'transfers.reconcile',
       async ({ req, organizationId, run }) => {
         const { transfers } = parseWith(newTransfers, req.body);
-        const result = await run((tx) => addTransfers(tx, organizationId, transfers));
+        const result = await run(async (tx) => {
+          if (!(await getCollectionRules(tx, organizationId)).transfersEnabled) {
+            throw new HttpError(409, 'La carga de transferencias está apagada. Prendela en Configuración > Reglas de cobro.', { code: 'TRANSFERS_DISABLED' });
+          }
+          return addTransfers(tx, organizationId, transfers);
+        });
         services?.wakeWorker();
         return result;
       },

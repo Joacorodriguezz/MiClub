@@ -10,6 +10,7 @@ export interface CollectionRules {
   freezeAdvancePrice: boolean;
   /** Las cuotas salen solas desde ese día de cada mes. */
   autoIssue: { enabled: boolean; day: number };
+  transfersEnabled: boolean;
   /** Adelantos que esperan su cuota: conservan la regla con la que se pagaron. */
   pendingAdvances: { keepPrice: number; payDifference: number };
 }

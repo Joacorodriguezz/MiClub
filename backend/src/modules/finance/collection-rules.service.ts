@@ -6,7 +6,7 @@ import { audit } from '../audit/audit.service';
 import type { JoinProration } from './proration';
 
 /**
- * Reglas de cobro por club: recargo por mora y alta a mitad de mes. Sin fila rigen los valores por defecto
+ * Reglas de cobro por club: recargo por mora, alta a mitad de mes y carga de extractos. Sin fila rigen los valores por defecto
  * (recargo apagado, mes completo). Cada cambio queda en `audit_logs` con el antes y el después.
  */
 
@@ -23,6 +23,7 @@ export interface CollectionRulesInput {
   joinProration?: JoinProration;
   freezeAdvancePrice?: boolean;
   autoIssue?: { enabled: boolean; day: number };
+  transfersEnabled?: boolean;
 }
 
 export function serializeRules(rules: CollectionRules | null) {
@@ -41,6 +42,7 @@ export function serializeRules(rules: CollectionRules | null) {
     freezeAdvancePrice: rules?.freezeAdvancePrice ?? true,
     /** Las cuotas salen solas desde ese día de cada mes. */
     autoIssue: { enabled: rules?.autoIssueEnabled ?? true, day: rules?.autoIssueDay ?? 1 },
+    transfersEnabled: rules?.transfersEnabled ?? false,
   };
 }
 
@@ -114,6 +116,7 @@ export async function updateCollectionRules(
     ...(input.joinProration ? { joinProration: input.joinProration } : {}),
     ...(input.freezeAdvancePrice === undefined ? {} : { freezeAdvancePrice: input.freezeAdvancePrice }),
     ...(input.autoIssue ? { autoIssueEnabled: input.autoIssue.enabled, autoIssueDay: input.autoIssue.day } : {}),
+    ...(input.transfersEnabled === undefined ? {} : { transfersEnabled: input.transfersEnabled }),
     updatedByUserId: userId,
   };
   const after = await tx.collectionRules.upsert({

@@ -67,7 +67,7 @@ export const GUIDES: Guide[] = [
     slug: 'transferencias', title: 'Identificar transferencias', detail: 'Decir de quién es cada una que llegó al banco', permission: 'transfers.reconcile',
     action: { to: '/transferencias', label: 'Ir a Transferencias' },
     steps: [
-      <>En <b>Transferencias</b>, tocá <b>Cargar transferencias</b> y pegá los movimientos del banco.</>,
+      <>Si la función está prendida, en <b>Transferencias</b> tocá <b>Cargar transferencias</b> y pegá los movimientos del banco. Si está apagada, resolvé las que quedaron pendientes.</>,
       <>En la lista vas a ver de quién parece ser cada una. Tocá la que quieras resolver.</>,
       <>Elegí al socio. Si no está entre los sugeridos, buscalo por apellido.</>,
       <>Confirmá. Recién entonces se registra el pago y baja la deuda.</>,

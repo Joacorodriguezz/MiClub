@@ -91,19 +91,31 @@ async function ensureAccount(deps: Deps, user: { email: string; name: string }):
   return { authUserId, userId: row!.id };
 }
 
-async function ensureClub(deps: Deps, owner: { authUserId: string; email: string }, club: { name: string; color: string; secondaryColor?: string }): Promise<string> {
+async function ensureClub(deps: Deps, owner: { authUserId: string; email: string; userId: string }, club: { name: string; color: string; secondaryColor?: string }): Promise<string> {
   const slug = `${club.name.toLowerCase().normalize('NFD').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}-demo`;
   // Por slug y no por nombre: el nombre y los colores se cambian desde la app, y no se pisan.
   const mine = await deps.runtime.$queryRaw<{ id: string }[]>`SELECT id FROM app_my_organizations(${owner.authUserId}::uuid)`;
   for (const { id } of mine) {
     const found = await withTenant(id, (tx) => tx.organization.findFirst({ where: { id, slug }, select: { id: true } }), deps.runtime);
-    if (found) return id;
+    if (found) {
+      await ensureTransferRule(deps, id, owner.userId);
+      return id;
+    }
   }
   const [row] = await deps.runtime.$queryRaw<{ id: string }[]>`
     SELECT app_create_organization(${owner.authUserId}::uuid, ${owner.email}, ${club.name}, ${slug}) AS id`;
   const id = row!.id;
   await withTenant(id, (tx) => tx.organization.update({ where: { id }, data: { color: club.color, secondaryColor: club.secondaryColor ?? null } }), deps.runtime);
+  await ensureTransferRule(deps, id, owner.userId);
   return id;
+}
+
+/** Enciende la carga solo en clubes demo que todavía no tienen regla. */
+async function ensureTransferRule(deps: Deps, organizationId: string, actorUserId: string): Promise<void> {
+  await withTenant(organizationId, async (tx) => {
+    if (await tx.collectionRules.findUnique({ where: { organizationId } })) return;
+    await tx.collectionRules.create({ data: { organizationId, updatedByUserId: actorUserId, transfersEnabled: true } });
+  }, deps.runtime);
 }
 
 const templatePermissions = (id: string): Permission[] => [...PERMISSION_TEMPLATES.find((t) => t.id === id)!.permissions];

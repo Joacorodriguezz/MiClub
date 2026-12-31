@@ -9,9 +9,12 @@ import { Field, Loaded, Money, Notice, Table } from '../shared/components/ui';
 import { useAction } from '../shared/hooks/useQuery';
 import type { AccountRow, AdvanceOptions, Statement, Transfer } from '../shared/types/api';
 import { day, parseTransfers, pesos, plural, shortDay } from '../shared/utils/format';
+import { Link } from 'react-router-dom';
+import { useAccess } from '../features/permissions/AccessContext';
 
 export function TransfersPage() {
   const query = useClubQuery<{ transfers: Transfer[] }>('/transfers');
+  const { transfersEnabled, can } = useAccess();
   const waiting = query.data?.transfers.some((t) => !t.suggestion) ?? false;
   const { reload } = query;
   const [adding, setAdding] = useState(false);
@@ -25,11 +28,22 @@ export function TransfersPage() {
   const add = () => { setDone(''); setAdding(true); };
   const saved = (text: string) => { setOpened(null); setDone(text); reload(); };
   const list = query.data?.transfers ?? [];
+  if (query.data && !transfersEnabled && list.length === 0) {
+    return (
+      <>
+        <PageHeader title="Transferencias" back={MORE} />
+        <Empty title="La carga de transferencias está apagada">
+          {can('pricing.manage') ? <>Podés prenderla en <Link to="/club/reglas">Reglas de cobro</Link>.</> : 'Pedile a alguien con permiso para cambiar las reglas que la prenda en Configuración.'}
+        </Empty>
+      </>
+    );
+  }
   return (
     <>
-      <PageHeader title="Transferencias" back={MORE} actions={<button type="button" onClick={add}>Cargar transferencias</button>}>
+      <PageHeader title="Transferencias" back={MORE} actions={transfersEnabled ? <button type="button" onClick={add}>Cargar transferencias</button> : undefined}>
         {list.length > 0 && <p>{plural(list.length, 'transferencia', 'transferencias')} por {pesos(list.reduce((sum, t) => sum + t.amountCents, 0))} sin identificar. No se registra nada hasta que digas de quién es cada una.</p>}
       </PageHeader>
+      {!transfersEnabled && <Notice kind="info">La carga está apagada. Podés resolver las transferencias que quedaron pendientes.</Notice>}
       <Done>{done}</Done>
       <Loaded query={query}>
         {({ transfers }) => transfers.length === 0 ? (
