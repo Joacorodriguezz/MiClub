@@ -139,7 +139,7 @@ button.wide, .button.wide { width: 100%; min-height: 3rem; font-size: 1.0625rem;
 .crest text { fill: var(--sobre-club); font: 800 20px var(--titulo); text-anchor: middle; }
 
 /* Sello de pagado: chico, en su celda. Va más suave que un número en negrita, para que lo que falta pagar se vea primero. */
-.seal { display: inline-grid; place-items: center; width: 19px; height: 19px; border: 1.5px solid var(--fuerte); border-radius: 50%; background: color-mix(in srgb, var(--club) 14%, var(--papel)); color: var(--fuerte); vertical-align: -4px; transform: rotate(-9deg); }
+.seal { display: inline-grid; place-items: center; width: 19px; height: 19px; border: 1.5px solid var(--fuerte); border-radius: 50%; background: color-mix(in srgb, var(--club) 14%, var(--papel)); color: var(--fuerte); vertical-align: -3px; transform: rotate(-9deg); }
 .seal svg { stroke-width: 3.4; }
 /* El grande, solo cuando no se debe nada. */
 .stamp { flex: none; margin: 8px; padding: 26px 14px; border: 3px double var(--fuerte); border-radius: 50%; outline: 2px solid var(--fuerte); outline-offset: 3px; color: var(--fuerte); font: 800 1.625rem/1 var(--titulo); white-space: nowrap; transform: rotate(-9deg); }

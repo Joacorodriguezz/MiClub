@@ -422,7 +422,8 @@ input.code { font-size: 1.25rem; font-weight: 600; letter-spacing: 0.08em; }
   :is(.page, .page > article) > :is(.club-line, .back, header, h1):not(:has(+ :is(header, h1))) { border-image: var(--tapa-pie); }
   :is(.page, .page > article) > :is(header, h1) { padding: 2px 0 14px; }
   :is(.page, .page > article) > .back + :is(header, h1) { padding-top: 0; }
-  :is(.page, .page > article) > .back { display: flex; margin-left: -5px; }
+  :is(.page, .page > article, .pay-page) > .back { display: flex; margin-left: -5px; padding: 0; }
+  .member .pay-page > .back + h1 { padding: 0 0 14px; }
   .page > .club-line { padding: 16px 0 6px; }
   .page > .club-line .crest circle { stroke: var(--sobre-club); }
   .page > .top { align-items: center; }
