@@ -92,10 +92,13 @@ async function ensureAccount(deps: Deps, user: { email: string; name: string }):
 }
 
 async function ensureClub(deps: Deps, owner: { authUserId: string; email: string }, club: { name: string; color: string; secondaryColor?: string }): Promise<string> {
-  const mine = await deps.runtime.$queryRaw<{ id: string; name: string }[]>`SELECT id, name FROM app_my_organizations(${owner.authUserId}::uuid)`;
-  const existing = mine.find((o) => o.name === club.name);
-  if (existing) return existing.id;
   const slug = `${club.name.toLowerCase().normalize('NFD').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}-demo`;
+  // Por slug y no por nombre: el nombre y los colores se cambian desde la app, y no se pisan.
+  const mine = await deps.runtime.$queryRaw<{ id: string }[]>`SELECT id FROM app_my_organizations(${owner.authUserId}::uuid)`;
+  for (const { id } of mine) {
+    const found = await withTenant(id, (tx) => tx.organization.findFirst({ where: { id, slug }, select: { id: true } }), deps.runtime);
+    if (found) return id;
+  }
   const [row] = await deps.runtime.$queryRaw<{ id: string }[]>`
     SELECT app_create_organization(${owner.authUserId}::uuid, ${owner.email}, ${club.name}, ${slug}) AS id`;
   const id = row!.id;
@@ -127,10 +130,12 @@ async function ensureStaff(
 async function ensureLink(
   deps: Deps,
   club: { id: string; actorAuthUserId: string },
-  personId: string,
+  /** Sin definir si a esa persona le cambiaron el nombre desde la app: no se la vincula de nuevo. */
+  personId: string | undefined,
   to: { authUserId: string; userId: string; email: string },
   relation: 'TITULAR' | 'FAMILIAR' | 'TUTOR',
 ): Promise<void> {
+  if (!personId) return;
   const existing = await withTenant(club.id, (tx) =>
     tx.personUserLink.findFirst({ where: { organizationId: club.id, personId, userId: to.userId, revokedAt: null } }), deps.runtime);
   if (existing) return;
@@ -330,13 +335,13 @@ export async function seedDemo(deps: Deps): Promise<void> {
 
   const inAlerces = { id: alercesId, actorAuthUserId: ownerA.authUserId };
   const inLago = { id: lagoId, actorAuthUserId: ownerL.authUserId };
-  await ensureLink(deps, inAlerces, alerces.people['ibarra-marcela']!, { ...family, email: DEMO_USERS.family.email }, 'TITULAR');
-  await ensureLink(deps, inAlerces, alerces.people['ibarra-tomas']!, { ...family, email: DEMO_USERS.family.email }, 'TUTOR');
-  await ensureLink(deps, inAlerces, alerces.people['ibarra-lola']!, { ...family, email: DEMO_USERS.family.email }, 'TUTOR');
-  await ensureLink(deps, inAlerces, alerces.people['doble-alerces']!, { ...both, email: DEMO_USERS.both.email }, 'TITULAR');
-  await ensureLink(deps, inLago, lago.people['doble-lago']!, { ...both, email: DEMO_USERS.both.email }, 'TITULAR');
+  await ensureLink(deps, inAlerces, alerces.people['ibarra-marcela'], { ...family, email: DEMO_USERS.family.email }, 'TITULAR');
+  await ensureLink(deps, inAlerces, alerces.people['ibarra-tomas'], { ...family, email: DEMO_USERS.family.email }, 'TUTOR');
+  await ensureLink(deps, inAlerces, alerces.people['ibarra-lola'], { ...family, email: DEMO_USERS.family.email }, 'TUTOR');
+  await ensureLink(deps, inAlerces, alerces.people['doble-alerces'], { ...both, email: DEMO_USERS.both.email }, 'TITULAR');
+  await ensureLink(deps, inLago, lago.people['doble-lago'], { ...both, email: DEMO_USERS.both.email }, 'TITULAR');
   // El administrativo del club también es socio: ve las dos caras con una sola cuenta.
-  await ensureLink(deps, inAlerces, alerces.people['admin-alerces']!, { ...admin, email: DEMO_USERS.adminAlerces.email }, 'TITULAR');
+  await ensureLink(deps, inAlerces, alerces.people['admin-alerces'], { ...admin, email: DEMO_USERS.adminAlerces.email }, 'TITULAR');
 
   if (isDemoMode()) await restoreDemoAccounts(deps);
 }

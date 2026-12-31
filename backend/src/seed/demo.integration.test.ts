@@ -59,6 +59,24 @@ describe('seed de demostración', () => {
     expect(() => assertNotProduction({ NODE_ENV: 'development' })).not.toThrow();
   });
 
+  it('con los clubes y una socia renombrados desde la app, corre dos veces sin duplicar ni pisar nada', async () => {
+    const seed = () => seedDemo({ runtime, identity, password: PASSWORD, encryptionKey: Buffer.alloc(32, 7).toString('base64') });
+    await seed();
+    const before = await counts();
+    const ids = await demoOrgIds();
+    for (const [i, id] of ids.entries()) {
+      await db.organization.update({ where: { id }, data: { name: `Elegido ${i}`, color: '#123456', secondaryColor: '#654321' } });
+    }
+    const marcela = await db.person.findFirstOrThrow({ where: { organizationId: { in: ids }, firstName: 'Marcela', lastName: 'Ibarra' } });
+    await db.person.update({ where: { id: marcela.id }, data: { firstName: 'Marcelina' } });
+    await seed();
+    await seed();
+    expect(await counts()).toEqual(before);
+    const clubs = await db.organization.findMany({ where: { id: { in: ids } }, orderBy: { name: 'asc' } });
+    expect(clubs.map((c) => [c.name, c.color, c.secondaryColor])).toEqual([['Elegido 0', '#123456', '#654321'], ['Elegido 1', '#123456', '#654321']]);
+    await db.person.update({ where: { id: marcela.id }, data: { firstName: 'Marcela' } });
+  }, 120_000);
+
   it('corre dos veces sin duplicar nada, con dos clubes, ~40 socios y deudas de todo tipo', async () => {
     await seedDemo({ runtime, identity, password: PASSWORD, encryptionKey: Buffer.alloc(32, 7).toString('base64') });
     const first = await counts();
