@@ -158,5 +158,10 @@ Decisión del dueño del producto (28/12): una cuota adelantada respeta el preci
   edita). La bonificación es `min(neto de hoy − adelantado, neto de hoy − neto con la lista anterior)`, nunca negativa. Así
   la suba se cubre, y un cambio de categoría, disciplina, tipo de socio, hermanos o beca se cobra.
 - Los porcentajes de las reglas de descuento se editan en el lugar: si el club los cambia, se usa el de hoy.
+- Aviso que llega después de emitir (cupón en efectivo, webhook demorado, conciliación): si la aprobación que informa el
+  proveedor (`approvedAt`, nunca una fecha del cliente) es anterior a la emisión del cargo, la cuota estaba cotizada y la
+  regla regía al pagar, se reserva el adelanto y se agrega el `PRICE_FREEZE` en ese momento (`late-freeze.ts`). Lo que se
+  emitió o cargó después del pago no cuenta como deuda previa; el recargo por mora queda para revisar. Una cuota ya pagada
+  por otra vía no se bonifica.
 - No congela si entró menos de lo cotizado, si el pago se anuló o tiene algo devuelto. Si eso pasa después de emitir, la
   base inserta el contraasiento (`amount_cents` negativo) junto con la reversión o la devolución.

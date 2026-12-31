@@ -13,6 +13,8 @@ import { parseDateOnly, todayInArgentina } from '../../shared/utils/dates';
 import { adminClient, apiAs, createTokens, createUser, deleteOrganizations, runtimeClient, testDni, type TestUser } from '../../testing/helpers';
 import { createBillingPeriod, issueBillingPeriod } from '../finance/billing-periods.service';
 import { previewFees } from '../finance/fees.service';
+import { lateFeeIdsToReview } from '../finance/late-fee-review';
+import { applyLateFees } from '../finance/late-fees.service';
 import { reconcile } from './reconcile.service';
 
 /**
@@ -73,14 +75,18 @@ const notify = async (account: string, id: string) => {
 };
 const pay = (
   account: string, id: string, intent: { id: string }, amountCents: number,
-  status: ProviderPayment['status'] = 'APPROVED', refundedCents = 0,
+  status: ProviderPayment['status'] = 'APPROVED', refundedCents = 0, approvedAt = new Date(),
 ) => of(account).set(id, {
-  id, status, amountCents: BigInt(amountCents), refundedCents: BigInt(refundedCents), currency: 'ARS', paidAt: new Date(),
-  externalReference: intent.id,
+  id, status, amountCents: BigInt(amountCents), refundedCents: BigInt(refundedCents), currency: 'ARS', paidAt: approvedAt,
+  approvedAt, externalReference: intent.id,
 });
+/** El reloj de la base: con el que quedan fechados los cargos y la auditoría. */
+const dbNow = async () => (await db.$queryRaw<{ now: Date }[]>`SELECT clock_timestamp() AS now`)[0]!.now;
 
 /** Una socia que debe `DEBT` y paga desde su link la deuda más la cuota del mes adelantada, con la cuenta A. */
 async function scenario() {
+  // El límite de pedidos públicos es por proceso de la app: una por escenario.
+  app = createApp({ auth: { runtimeClient: client, keys: keys.keys }, services });
   const [a, b] = [`a-${randomUUID()}`, `b-${randomUUID()}`];
   const owner = await createUser(keys, 'cambio');
   users.push(owner);
@@ -127,7 +133,18 @@ async function scenario() {
   const receipt = async (externalId: string) => ok(api.get(`/payments/${(await payment(externalId)).id}/receipt`));
   const reviews = async () => (await ok(api.get('/payments/review'))).excess;
   const count = () => db.payment.count({ where: { organizationId: id } });
-  return { id, a, b, token, intent, money, issue, payment, receipt, reviews, count };
+  const price = (amountCents: number) => ok(api.post(`/categories/${categoryId}/prices`, { amountCents, validFrom: `${year}-01-01` }), 201);
+  const freeze = (on: boolean) => ok(api.put('/collection-rules', { freezeAdvancePrice: on }));
+  /** La cuota del mes: estado, monto y lo que se le bonificó por precio congelado. */
+  const fee = async () => {
+    const charge = await db.charge.findFirstOrThrow({ where: { organizationId: id, type: 'FEE' }, include: { adjustments: true } });
+    const listed = (await ok(api.get(`/accounts/${accountId}/statement`))).charges.find((c: { id: string }) => c.id === charge.id);
+    return {
+      status: listed.status as string, outstanding: Number(listed.outstandingCents),
+      frozen: charge.adjustments.filter((x) => x.kind === 'PRICE_FREEZE').map((x) => Number(x.amountCents)),
+    };
+  };
+  return { id, a, b, token, intent, money, issue, payment, receipt, reviews, count, api, accountId, price, freeze, fee };
 }
 
 beforeAll(async () => {
@@ -206,5 +223,125 @@ describe('adelanto pagado en línea con cambio de cuenta', () => {
     await notify(s.a, id);
     expect(await s.money()).toEqual({ debt: DEBT + PRICE, credit: 0, reserved: 0, advances: [] });
     expect(await s.count()).toBe(1);
+  });
+});
+
+describe('el aviso llega después de emitida la cuota', () => {
+  const RAISED = 12_000;
+  const RISE = RAISED - PRICE;
+  const settled = { debt: 0, credit: 0, reserved: 0, advances: ['APPLIED'] };
+  type Scenario = Awaited<ReturnType<typeof scenario>>;
+  /** Paga, sube el precio y se emite el mes antes de que llegue el aviso. */
+  const lateNotice = async (s: Scenario, id: string, newPrice = RAISED) => {
+    const approvedAt = await dbNow();
+    pay(s.a, id, s.intent, DEBT + PRICE, 'APPROVED', 0, approvedAt);
+    await s.price(newPrice);
+    await s.issue();
+    return approvedAt;
+  };
+
+  it('pagó antes: conserva el precio, sin revisión, aunque el aviso se repita y también concilie', T, async () => {
+    const s = await scenario();
+    const id = randomUUID();
+    await lateNotice(s, id);
+    expect(await s.fee()).toEqual({ status: 'PENDING', outstanding: RAISED, frozen: [] });
+    await Promise.all([notify(s.a, id), reconcile(services, s.id)]);
+    await notify(s.a, id);
+    await reconcile(services, s.id);
+    expect(await s.fee()).toEqual({ status: 'PAID', outstanding: 0, frozen: [RISE] });
+    expect(await s.money()).toEqual(settled);
+    expect(await s.reviews()).toEqual([]);
+    expect(await s.count()).toBe(1);
+  });
+
+  it('conciliación a la vez que la emisión: en cualquier orden, una sola bonificación', T, async () => {
+    const s = await scenario();
+    const id = randomUUID();
+    pay(s.a, id, s.intent, DEBT + PRICE, 'APPROVED', 0, await dbNow());
+    await s.price(RAISED);
+    await Promise.all([s.issue(), reconcile(services, s.id)]);
+    expect(await s.fee()).toEqual({ status: 'PAID', outstanding: 0, frozen: [RISE] });
+    expect(await s.money()).toEqual(settled);
+  });
+
+  it('pagó después de emitida: paga la diferencia', T, async () => {
+    const s = await scenario();
+    const id = randomUUID();
+    await s.price(RAISED);
+    await s.issue();
+    pay(s.a, id, s.intent, DEBT + PRICE, 'APPROVED', 0, await dbNow());
+    await notify(s.a, id);
+    expect(await s.fee()).toEqual({ status: 'PARTIAL', outstanding: RISE, frozen: [] });
+    expect(await s.reviews()).toMatchObject([{ reason: 'ADVANCE_SHORT' }]);
+  });
+
+  it('bajó el precio: sin bonificación y lo que sobra queda para decidir', T, async () => {
+    const s = await scenario();
+    const id = randomUUID();
+    await lateNotice(s, id, 8_000);
+    await notify(s.a, id);
+    expect(await s.fee()).toEqual({ status: 'PAID', outstanding: 0, frozen: [] });
+    expect(await s.money()).toMatchObject({ debt: 0, advances: ['SURPLUS'] });
+  });
+
+  it('vale la regla que regía al pagar, no la de cuando llega el aviso', T, async () => {
+    const off = await scenario();
+    await off.freeze(false);
+    const first = randomUUID();
+    await lateNotice(off, first);
+    await off.freeze(true);
+    await notify(off.a, first);
+    expect(await off.fee()).toEqual({ status: 'PARTIAL', outstanding: RISE, frozen: [] });
+
+    const on = await scenario();
+    const second = randomUUID();
+    await lateNotice(on, second);
+    await on.freeze(false);
+    await notify(on.a, second);
+    expect(await on.fee()).toEqual({ status: 'PAID', outstanding: 0, frozen: [RISE] });
+  });
+
+  it('la devolución deshace la bonificación con su contraasiento; si ya venía devuelto en parte, no la hay', T, async () => {
+    const s = await scenario();
+    const id = randomUUID();
+    const approvedAt = await lateNotice(s, id);
+    await notify(s.a, id);
+    pay(s.a, id, s.intent, DEBT + PRICE, 'REVERSED', 0, approvedAt);
+    await notify(s.a, id);
+    expect(await s.fee()).toEqual({ status: 'PENDING', outstanding: RAISED, frozen: [RISE, -RISE] });
+    expect(await s.money()).toMatchObject({ debt: DEBT + RAISED, reserved: 0 });
+
+    const partial = await scenario();
+    const other = randomUUID();
+    const at = await lateNotice(partial, other);
+    pay(partial.a, other, partial.intent, DEBT + PRICE, 'APPROVED', 4_000, at);
+    await notify(partial.a, other);
+    expect((await partial.fee()).frozen).toEqual([]);
+    expect(await partial.money()).toMatchObject({ debt: RAISED - (PRICE - 4_000) });
+  });
+
+  it('la cuota ya pagada por otra vía no se bonifica y la plata queda para revisar', T, async () => {
+    const s = await scenario();
+    const id = randomUUID();
+    await lateNotice(s, id);
+    await ok(s.api.post(`/accounts/${s.accountId}/payments`, { amountCents: DEBT + RAISED, method: 'CASH', externalReference: 'caja-1' }), 201);
+    await notify(s.a, id);
+    expect(await s.fee()).toEqual({ status: 'PAID', outstanding: 0, frozen: [] });
+    expect(await s.money()).toMatchObject({ debt: 0, credit: DEBT + PRICE });
+    expect(await s.reviews()).not.toEqual([]);
+  });
+
+  it('el recargo generado mientras no llegaba el aviso no se lleva la plata y queda para revisar', T, async () => {
+    const s = await scenario();
+    const id = randomUUID();
+    await ok(s.api.put('/collection-rules', { lateFee: { enabled: true, type: 'FIXED', fixedCents: 700, daysAfterDue: 1 } }));
+    await db.collectionRules.update({ where: { organizationId: s.id }, data: { lateFeeEnabledOn: parseDateOnly(`${year}-01-01`, 'fecha') } });
+    await lateNotice(s, id);
+    const later = `${year + 1}-02-01`;
+    await withTenant(s.id, (tx) => applyLateFees(tx, s.id, later), client);
+    await notify(s.a, id);
+    expect(await s.fee()).toEqual({ status: 'PAID', outstanding: 0, frozen: [RISE] });
+    const lateFee = await db.charge.findFirstOrThrow({ where: { organizationId: s.id, type: 'LATE_FEE', sourceChargeId: { not: null } } });
+    expect(await withTenant(s.id, (tx) => lateFeeIdsToReview(tx, s.id), client)).toContain(lateFee.id);
   });
 });

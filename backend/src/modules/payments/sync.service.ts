@@ -99,7 +99,9 @@ export async function applyProviderPayment(
     },
   });
   // Primero se reserva lo adelantado (sin lo ya devuelto); después se aplica el resto.
-  await attachIntentAdvances(tx, organizationId, intent, created.id, created.amountCents - payment.refundedCents);
+  await attachIntentAdvances(tx, organizationId, intent, created.id, created.amountCents - payment.refundedCents, {
+    approvedAt: payment.approvedAt, refunded: payment.refundedCents > 0n,
+  });
   await registerRefund(tx, organizationId, created.id, payment.refundedCents);
   await allocateToCharges(tx, organizationId, intent.accountId, created.id, intent.chargeIds);
   // Pago duplicado o deuda que cambió: la plata ya entró y queda identificada.
