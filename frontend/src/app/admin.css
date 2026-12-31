@@ -156,6 +156,23 @@ tfoot :is(th, td) { border-top: 2px solid var(--fuerte); border-bottom: 0; font-
 .owed details p { padding: 0 0 10px 38px; }
 .off { text-decoration: line-through; }
 
+/* Ficha de un socio: qué hace, qué se puede hacer con él y qué debe, a la vista antes de bajar. */
+.plays li { padding: 12px 0 4px; border-bottom: 1px solid var(--linea); }
+.plays p { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 var(--e4); max-width: none; margin: 0; font-size: 1.125rem; }
+.plays p b { font-family: var(--titulo); font-size: 1.75rem; font-weight: 800; line-height: 1.05; }
+.plays p .none { font-family: inherit; font-size: 1rem; font-weight: 500; }
+.no-sport { margin: var(--e4) 0 0; }
+.deeds { display: grid; grid-template-columns: repeat(auto-fill, minmax(max(6rem, 30%), 1fr)); gap: var(--e2); margin-top: var(--e4); }
+.deeds button { flex-direction: column; gap: 4px; min-height: 64px; padding: 8px 4px; }
+.shares { margin-top: var(--e3); padding-top: var(--e3); border-top: 1px solid var(--linea); }
+.shares p { margin: 0; }
+.person dl.data { grid-template-columns: minmax(0, 1fr); gap: 0; border-top: 1px solid var(--linea); }
+.person dl.data > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 var(--e4); padding: 9px 0; border-bottom: 1px solid var(--linea); }
+.person dl.data dt { color: var(--gris); }
+.person dl.data a { display: inline-block; margin: -9px 0; padding: 9px 0; }
+.person dl.data dd { min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.pickers { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--e2); flex: 1 1 100%; max-width: 30rem; }
+
 /* Cuenta del socio */
 .account-pick { margin-top: var(--e4); }
 .member > main, .member .page { max-width: 560px; margin: 0 auto; }
@@ -474,6 +491,10 @@ input.code { font-size: 1.25rem; font-weight: 600; letter-spacing: 0.08em; }
   .nav .narrow-item { display: none; }
   .nav .leave { justify-content: flex-start; margin: auto 4px 0 0; border: 0; background: none; box-shadow: none; color: inherit; font-weight: 400; }
   .narrow-only { display: none; }
+  .person-top, .person-more { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 var(--e6); }
+  .person-top > :last-child:first-child, .person-more > :last-child:first-child { grid-column: 1 / -1; }
+  .person-top > :last-child .owes { margin-top: 12px; }
+  .pickers { flex: 0 1 26rem; }
   .table:not(.scroll) { overflow: visible; }
   :is(.table:not(.scroll), .list-pane) thead th { position: sticky; z-index: 2; top: var(--franja); }
   .tabs { margin-inline: 0; padding: 0; }

@@ -23,21 +23,20 @@ function Dni() {
   const [done, setDone] = useState('');
   const edit = can('members.edit');
   const open = (person: PersonRef, dni = '') => { setDone(''); setEditing({ person, dni }); };
-  const family = (p: PersonRef) => <Link className="tap" to={`/cuentas/${p.accountId}`}>{p.accountName}</Link>;
+  const record = (p: PersonRef) => <Link to={`/socios/${p.id}`}>{p.lastName}, {p.firstName}</Link>;
   return (
     <>
-      <PageHeader title="DNI de los socios" back={{ to: '/cuentas', label: 'Socios' }}><p>Cada socio tiene que tener su DNI, y no puede ser el de otro.</p></PageHeader>
+      <PageHeader title="DNI de los socios" back={{ to: '/socios', label: 'Socios' }}><p>Cada socio tiene que tener su DNI, y no puede ser el de otro.</p></PageHeader>
       <Done>{done}</Done>
       <Loaded query={repeated}>
         {({ groups, total }) => groups.length === 0 ? null : (
           <Section title={`DNI repetidos: ${total}`}>
             <p>Hay más de un socio con el mismo número. Corregí el que esté mal. Si es la misma persona cargada dos veces, dale de baja a una desde su ficha.</p>
-            <Table stack caption="Socios con el mismo DNI" head={['Socio', 'DNI', 'Familia', '']}>
+            <Table stack caption="Socios con el mismo DNI" head={['Socio', 'DNI', '']}>
               {groups.flatMap((g) => g.people.map((p) => (
                 <tr key={p.id}>
-                  <th scope="row" className="name">{p.lastName}, {p.firstName}</th>
+                  <th scope="row" className="name">{record(p)}</th>
                   <td className="side">{p.dni}</td>
-                  <td className="under">{family(p)}</td>
                   <td className="act">{edit && <button type="button" className="link" onClick={() => open(p, p.dni)}>Corregir<span className="sr"> el DNI de {p.firstName} {p.lastName}</span></button>}</td>
                 </tr>
               )))}
@@ -48,12 +47,11 @@ function Dni() {
       <Loaded query={missing}>
         {({ people, total }) => people.length === 0 ? repeated.data?.groups.length === 0 && <Empty title="Todos los socios tienen su DNI" /> : (
           <Section title={`Sin DNI: ${total}`}>
-            <Table stack caption="Socios sin DNI" head={['Socio', 'Tipo', 'Familia', '']}>
+            <Table stack caption="Socios sin DNI" head={['Socio', 'Tipo', '']}>
               {people.map((p) => (
                 <tr key={p.id}>
-                  <th scope="row" className="name">{p.lastName}, {p.firstName}</th>
+                  <th scope="row" className="name">{record(p)}</th>
                   <td className="side">{p.categoryName}</td>
-                  <td className="under">{family(p)}</td>
                   <td className="act">{edit && <button type="button" className="link" onClick={() => open(p)}>Cargar DNI<span className="sr"> de {p.firstName} {p.lastName}</span></button>}</td>
                 </tr>
               ))}

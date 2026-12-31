@@ -12,6 +12,24 @@ export interface Person {
   id: string; firstName: string; lastName: string; dni: string | null; status: 'ACTIVE' | 'SUSPENDED' | 'INACTIVE';
   categoryId: string; categoryName: string; birthDate: string | null; joinedOn: string; leftOn: string | null;
 }
+export interface Sport { disciplineName: string; leagueName: string; category: string | null }
+/** Un renglón del padrón. Los importes son suyos, no de su cuenta; null sin «Ver deudas y pagos». */
+export interface PersonRow {
+  id: string; accountId: string; firstName: string; lastName: string; dni: string | null; status: Person['status']; birthDate: string | null;
+  joinedOn: string; categoryName: string; phone: string | null; email: string | null; sports: Sport[];
+  debtCents: number | null; overdueCents: number | null; monthsOwed: number | null; oldestDueDate: string | null;
+  /** De su deuda, lo que se le cobró a la cuenta y no a una persona. */ accountLevelCents: number | null;
+  /** Lo que debe la cuenta entera, con lo suyo. */ accountDebtCents: number | null;
+  /** De eso, lo que no se sabe de quién es. */ unassignedDebtCents: number | null;
+}
+export interface PersonDetail extends PersonRow {
+  categoryId: string; leftOn: string | null; accountName: string;
+  /** Quienes comparten su cuenta. Vacío para quien está solo. */
+  sharesWith: { id: string; firstName: string; lastName: string; status: Person['status'] }[];
+  card: { code: string; valid: boolean };
+}
+/** Disciplinas y categorías en las que hay alguien, para filtrar. */
+export interface SportInUse extends Sport { disciplineId: string; leagueId: string }
 export interface Account { id: string; name: string; phone: string | null; email: string | null; people: Person[] }
 export interface Category {
   id: string; name: string; peopleCount: number; currentPriceCents: number | null;

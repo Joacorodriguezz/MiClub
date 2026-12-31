@@ -16,7 +16,7 @@ interface Item { to: string; label: string; permission: string | null; also?: st
 const NAV: Item[] = [
   { to: '/', label: 'Inicio', permission: 'finance.view', phone: true },
   { to: '/deudores', label: 'Deudores', permission: 'finance.view', phone: true },
-  { to: '/cuentas', label: 'Socios', permission: 'members.view', phone: true },
+  { to: '/socios', label: 'Socios', permission: 'members.view', phone: true, also: ['/cuentas'] },
   { to: '/cuotas', label: 'Cuotas', permission: 'billing.issue' },
   { to: '/transferencias', label: 'Transferencias', permission: 'transfers.reconcile' },
   { to: '/disciplinas', label: 'Disciplinas', permission: 'members.view' },

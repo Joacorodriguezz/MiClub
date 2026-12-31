@@ -19,8 +19,8 @@ export const GUIDES: Guide[] = [
     slug: 'cobrar', title: 'Cobrar', detail: 'Anotar un pago en efectivo o por transferencia', permission: 'payments.record',
     action: { to: '/deudores', label: 'Ir a Deudores' },
     steps: [
-      <>Buscá a la familia en <b>Deudores</b> o en <b>Socios</b> y abrí su ficha.</>,
-      <>Tocá <b>Registrar pago</b>. El importe viene con toda la deuda: cambialo si pagó otra cosa.</>,
+      <>Buscá al socio en <b>Deudores</b> o en <b>Socios</b> y abrí su ficha.</>,
+      <>Tocá <b>Cobrar</b>. El importe viene con toda la deuda: cambialo si pagó otra cosa.</>,
       <>Elegí cómo pagó y la fecha. Si te pagó ayer, poné la de ayer.</>,
       <>Confirmá. Desde el aviso podés abrir el recibo.</>,
     ],
@@ -43,7 +43,7 @@ export const GUIDES: Guide[] = [
     ],
     notes: [
       { title: 'Nada se manda solo', text: 'El aviso queda anotado cuando abrís WhatsApp. Si salteás a una familia, sigue como no avisada.' },
-      { title: 'Si no tiene teléfono', text: 'Podés copiar el mensaje y mandarlo por otro lado, o cargar el teléfono desde la ficha, en «Más».' },
+      { title: 'Si no tiene teléfono', text: 'Podés copiar el mensaje y mandarlo por otro lado, o cargar el teléfono desde la ficha, con «Editar».' },
       { title: 'Si te dice cuándo paga', text: 'Anotalo en la ficha con «Anotar promesa». Si la fecha pasa y no pagó, aparece en los pendientes de Inicio.' },
     ],
   },

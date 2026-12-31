@@ -52,7 +52,7 @@ export function DiscountsPage() {
               </Table>
               <Stack value={stackDiscounts} manage={manage} saved={saved} />
               <Section title={scholarships.length > 0 ? `Becas: ${scholarships.length}` : 'Becas'}>
-                <p>Se dan desde la ficha del socio, en «Disciplinas y becas». El motivo lo ve el club, no la familia.</p>
+                <p>Se dan desde la ficha del socio, en «Becas y descuentos». El motivo lo ve solo el club.</p>
                 {scholarships.length === 0 ? <p>No hay becas vigentes.</p> : (
                   <Table stack caption="Becas" head={['Socio', 'Beca', 'Motivo', 'Vigencia', '']}>
                     {scholarships.slice(0, shown).map((s) => (

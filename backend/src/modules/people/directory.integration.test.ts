@@ -121,7 +121,7 @@ describe('padrón por persona', () => {
     const api = apiAs(app, owner, a);
     const child = (await api.get(`/people/${ids.Hijo}`).expect(200)).body;
     expect(child).toMatchObject({ debtCents: 700, accountDebtCents: 730, sharesWith: [{ id: ids.Madre, firstName: 'Madre' }], card: { valid: true } });
-    expect((await api.get(`/people/${ids.Sola}`).expect(200)).body).toMatchObject({ debtCents: 150, accountDebtCents: 150, sharesWith: [] });
+    expect((await api.get(`/people/${ids.Sola}`).expect(200)).body).toMatchObject({ debtCents: 150, accountLevelCents: 50, accountDebtCents: 150, sharesWith: [] });
   });
 
   it('no muestra personas de otro club', async () => {
@@ -134,7 +134,7 @@ describe('padrón por persona', () => {
   it('con «Ver padrón» solo, no viaja ningún importe ni se puede filtrar por deuda', async () => {
     const api = apiAs(app, viewer, a);
     const { body } = await api.get('/people').expect(200);
-    expect(body.people.every((p: Record<string, unknown>) => ['debtCents', 'overdueCents', 'monthsOwed', 'oldestDueDate', 'accountDebtCents', 'unassignedDebtCents'].every((k) => p[k] === null))).toBe(true);
+    expect(body.people.every((p: Record<string, unknown>) => ['debtCents', 'overdueCents', 'monthsOwed', 'oldestDueDate', 'accountLevelCents', 'accountDebtCents', 'unassignedDebtCents'].every((k) => p[k] === null))).toBe(true);
     expect((await api.get(`/people/${ids.Hijo}`).expect(200)).body.debtCents).toBeNull();
     await api.get('/people?status=IN_ARREARS').expect(403);
     const csv = (await api.get('/people/export.csv').expect(200)).text;

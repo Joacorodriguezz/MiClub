@@ -64,7 +64,7 @@ const directory = filters.extend({
 
 /** Sin «Ver deudas y pagos» no viaja ningún importe ni nada que diga si debe. */
 const withoutMoney = (p: DirectoryRow) => ({
-  ...p, debtCents: null, overdueCents: null, monthsOwed: null, oldestDueDate: null, accountDebtCents: null, unassignedDebtCents: null,
+  ...p, debtCents: null, overdueCents: null, monthsOwed: null, oldestDueDate: null, accountLevelCents: null, accountDebtCents: null, unassignedDebtCents: null,
 });
 
 const MEMBER_STATUS: Record<string, string> = { ACTIVE: 'Activo', SUSPENDED: 'Suspendido', INACTIVE: 'Baja' };

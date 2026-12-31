@@ -14,7 +14,7 @@ const longDate = (iso: string) => capital(new Intl.DateTimeFormat('es-AR', { wee
 export function HomePage() {
   const { can } = useAccess();
   // Sin permiso para ver la plata, cada persona arranca en lo que sí puede usar.
-  return <Needs permission="finance.view" fallback={<Navigate to={can('members.view') ? '/cuentas' : '/club'} replace />}><Home /></Needs>;
+  return <Needs permission="finance.view" fallback={<Navigate to={can('members.view') ? '/socios' : '/club'} replace />}><Home /></Needs>;
 }
 
 function Home() {
@@ -191,7 +191,7 @@ function Setup({ hasAccounts }: { hasAccounts: boolean }) {
           </li>
         ))}
       </ol>
-      {!hasAccounts && can('members.edit') && <p>¿Son pocos socios? También podés <Link to="/categorias">crear los tipos de socio</Link> y después <Link to="/cuentas">cargarlos a mano</Link>.</p>}
+      {!hasAccounts && can('members.edit') && <p>¿Son pocos socios? También podés <Link to="/categorias">crear los tipos de socio</Link> y después <Link to="/socios">cargarlos a mano</Link>.</p>}
     </>
   );
 }

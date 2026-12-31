@@ -1,10 +1,9 @@
-import { Link, Navigate, Route, Routes } from 'react-router-dom';
+import { Link, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { AuthProvider } from '../features/auth/AuthContext';
 import { Needs } from '../features/permissions/AccessContext';
 import { MemberLayout } from '../layouts/MemberLayout/MemberLayout';
 import { OrganizationLayout, Page } from '../layouts/OrganizationLayout/OrganizationLayout';
 import { AccountPage } from '../pages/AccountPage';
-import { AccountsPage } from '../pages/AccountsPage';
 import { ActivityPage } from '../pages/ActivityPage';
 import { CardCheckPage } from '../pages/CardCheckPage';
 import { CategoriesPage } from '../pages/CategoriesPage';
@@ -28,7 +27,9 @@ import { MemberCardPage } from '../pages/MemberCardPage';
 import { MemberHelpPage } from '../pages/MemberHelpPage';
 import { MemberPayPage } from '../pages/MemberPayPage';
 import { MemberReceiptPage, MemberReceiptsPage } from '../pages/MemberReceiptsPage';
+import { PeoplePage } from '../pages/PeoplePage';
 import { PaymentReviewsPage } from '../pages/PaymentReviewsPage';
+import { PersonPage } from '../pages/PersonPage';
 import { PeriodsPage } from '../pages/PeriodsPage';
 import { ReceiptPage } from '../pages/ReceiptPage';
 import { ResetPage } from '../pages/ResetPage';
@@ -40,6 +41,9 @@ import { TransfersPage } from '../pages/TransfersPage';
 import { ClubTwoFactorPage, MemberTwoFactorPage } from '../pages/TwoFactorPage';
 import './admin.css';
 import './large-text.css';
+
+/** Socios estaba en /cuentas: los links guardados siguen andando. */
+const ToPeople = () => <Navigate to={{ pathname: '/socios', search: useLocation().search }} replace />;
 
 export default function AdminApp() {
   return (
@@ -63,7 +67,12 @@ export default function AdminApp() {
         <Route element={<OrganizationLayout />}>
           <Route index element={<HomePage />} />
           <Route path="deudores" element={<DebtorsPage />}><Route path=":id" element={<AccountPage />} /></Route>
-          <Route path="cuentas" element={<AccountsPage />}><Route path=":id" element={<AccountPage />} /></Route>
+          <Route element={<PeoplePage />}>
+            <Route path="socios" element={null} />
+            <Route path="socios/:id" element={<PersonPage />} />
+            <Route path="cuentas/:id" element={<AccountPage />} />
+          </Route>
+          <Route path="cuentas" element={<ToPeople />} />
           <Route path="cobranza" element={<Navigate to="/deudores" replace />} />
           <Route element={<Page />}>
             <Route path="club" element={<ClubPage />} />

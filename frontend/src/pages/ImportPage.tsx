@@ -296,7 +296,7 @@ function Report({ batch }: { batch: ImportBatch }) {
       <Notice kind="ok">Se importaron {plural(r.people, 'socio', 'socios')} en {plural(r.accounts, 'cuenta', 'cuentas')}.</Notice>
       {r.pendingCount > 0 && (
         <Section title={`Quedaron afuera por el DNI: ${r.pendingCount}`}>
-          <p>Cargalos a mano en <Link to="/cuentas">Socios</Link> con su DNI, o corregí la planilla y volvé a subirla: los que ya entraron no se repiten.</p>
+          <p>Cargalos a mano en <Link to="/socios">Socios</Link> con su DNI, o corregí la planilla y volvé a subirla: los que ya entraron no se repiten.</p>
           <Discarded caption="Socios que no entraron por el DNI" rows={r.pending} />
         </Section>
       )}
@@ -305,12 +305,12 @@ function Report({ batch }: { batch: ImportBatch }) {
         {r.newCategories.length > 0 ? (
           <>
             <p>Se crearon los tipos de socio {r.newCategories.join(', ')}. Poneles precio para poder emitir la cuota.</p>
-            <div className="row"><Link className="button" to="/categorias">Cargar precios</Link><Link className="button secondary" to="/cuentas">Ver socios</Link></div>
+            <div className="row"><Link className="button" to="/categorias">Cargar precios</Link><Link className="button secondary" to="/socios">Ver socios</Link></div>
           </>
         ) : (
           <>
             <p>El padrón ya está cargado. Podés revisarlo o emitir la cuota del mes.</p>
-            <div className="row"><Link className="button" to="/cuotas">Emitir cuota</Link><Link className="button secondary" to="/cuentas">Ver socios</Link></div>
+            <div className="row"><Link className="button" to="/cuotas">Emitir cuota</Link><Link className="button secondary" to="/socios">Ver socios</Link></div>
           </>
         )}
       </section>

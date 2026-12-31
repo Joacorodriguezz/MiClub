@@ -85,7 +85,7 @@ export function NoticeFlow({ accountIds, onClose, onNoticed }: { accountIds: str
       )}
       {messages && !message && (
         <>
-          <p role="status">{noticed === 0 ? 'No se avisó a nadie.' : `Quedó anotado el aviso a ${plural(noticed, 'familia', 'familias')}.`}</p>
+          <p role="status">{noticed === 0 ? 'No se avisó a nadie.' : many ? `Quedó anotado el aviso a ${plural(noticed, 'familia', 'familias')}.` : 'Quedó anotado el aviso.'}</p>
           <div className="dialog-actions"><button type="button" onClick={onClose}>Cerrar</button></div>
         </>
       )}

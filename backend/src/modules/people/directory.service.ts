@@ -50,6 +50,8 @@ export interface DirectoryRow {
   /** Meses con cuota vencida impaga. Los recargos no cuentan. */
   monthsOwed: number;
   oldestDueDate: string | null;
+  /** De `debtCents`, lo que se le cobró a la cuenta y no a una persona, y se le atribuye. */
+  accountLevelCents: bigint;
   /** Lo que debe la cuenta entera. Con una sola persona es lo mismo que `debtCents`. */
   accountDebtCents: bigint;
   /** De eso, lo que no se sabe de quién es: no se le carga a nadie. */
@@ -95,7 +97,7 @@ async function directoryPage(
   const rows = await tx.$queryRaw<{
     id: string; account_id: string; first_name: string; last_name: string; dni: string | null; status: string;
     birth_date: Date | null; joined_on: Date; category_name: string; phone: string | null; email: string | null;
-    debt: bigint; overdue: bigint; months: number; oldest: string | null; account_debt: bigint; unassigned: bigint; total: number;
+    debt: bigint; overdue: bigint; months: number; oldest: string | null; account_level: bigint; account_debt: bigint; unassigned: bigint; total: number;
   }[]>`
     WITH ld AS MATERIALIZED (SELECT * FROM (${chargeLedger(organizationId)}) l WHERE l.outstanding > 0),
     -- A quién se le atribuye lo que es de la cuenta y no de una persona: si es la única, a ella; si no, el mismo
@@ -116,7 +118,8 @@ async function directoryPage(
     owed AS (
       SELECT owner_id, SUM(outstanding) AS debt, SUM(outstanding) FILTER (WHERE due_date < ${today}::date) AS overdue,
              COUNT(DISTINCT billing_period_id) FILTER (WHERE due_date < ${today}::date AND type <> 'LATE_FEE') AS months,
-             MIN(due_date) FILTER (WHERE due_date < ${today}::date) AS oldest
+             MIN(due_date) FILTER (WHERE due_date < ${today}::date) AS oldest,
+             SUM(outstanding) FILTER (WHERE person_id IS NULL) AS account_level
       FROM mine WHERE owner_id IS NOT NULL GROUP BY owner_id),
     shared AS (
       SELECT account_id, SUM(outstanding) AS debt, SUM(outstanding) FILTER (WHERE owner_id IS NULL) AS unassigned
@@ -125,7 +128,7 @@ async function directoryPage(
            cat.name AS category_name, acc.phone, acc.email,
            COALESCE(o.debt, 0)::bigint AS debt, COALESCE(o.overdue, 0)::bigint AS overdue, COALESCE(o.months, 0)::int AS months,
            to_char(o.oldest, 'YYYY-MM-DD') AS oldest,
-           COALESCE(s.debt, 0)::bigint AS account_debt, COALESCE(s.unassigned, 0)::bigint AS unassigned,
+           COALESCE(o.account_level, 0)::bigint AS account_level, COALESCE(s.debt, 0)::bigint AS account_debt, COALESCE(s.unassigned, 0)::bigint AS unassigned,
            (count(*) OVER ())::int AS total
     FROM people p
     JOIN accounts acc ON acc.organization_id = p.organization_id AND acc.id = p.account_id
@@ -144,7 +147,7 @@ async function directoryPage(
       birthDate: r.birth_date && formatDateOnly(r.birth_date), joinedOn: formatDateOnly(r.joined_on),
       categoryName: r.category_name, phone: r.phone, email: r.email, sports: byPerson.get(r.id) ?? [],
       debtCents: r.debt, overdueCents: r.overdue, monthsOwed: r.months, oldestDueDate: r.oldest,
-      accountDebtCents: r.account_debt, unassignedDebtCents: r.unassigned,
+      accountLevelCents: r.account_level, accountDebtCents: r.account_debt, unassignedDebtCents: r.unassigned,
     })),
   };
 }
