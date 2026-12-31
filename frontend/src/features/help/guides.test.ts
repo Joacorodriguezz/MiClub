@@ -17,7 +17,7 @@ test('la guía nombra botones y pantallas que existen', () => {
 
 test('cada guía lleva a una pantalla de la app', () => {
   const app = readFileSync(join(SRC, 'app/AdminApp.tsx'), 'utf8');
-  for (const [, to] of guides.matchAll(/action: \{ to: '\/([a-z]+)'/g)) assert.match(app, new RegExp(`path="${to}[/"]`));
+  for (const [, to] of guides.matchAll(/action: \{ to: '\/([a-z/]+)'/g)) assert.match(app, new RegExp(`path="${to}[/"]`));
 });
 
 test('no habla de facturas ni nombra un medio de cobro', () => {

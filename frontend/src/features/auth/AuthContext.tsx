@@ -2,8 +2,11 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { ApiError, request, type RequestOptions } from '../../shared/api/client';
 import { useQuery } from '../../shared/hooks/useQuery';
 import type { Club } from '../../shared/types/api';
+import { markEntry } from './entry';
 import { dropLegacySession, fetchAccessToken, signInRequest, signOutRequest } from './identity';
 import { callWithSession, sameUser } from './session';
+import './auth.css';
+import { finishSignIn, type CodeKind } from './twoFactor';
 import { isFresh, readClaims } from './token';
 
 const CLUB_KEY = 'miclub.club';
@@ -12,7 +15,9 @@ export interface SessionUser { id: string; email: string }
 interface Auth {
   /** undefined mientras se lee la sesión guardada. */
   session: { user: SessionUser } | null | undefined;
-  signIn: (email: string, password: string) => Promise<void>;
+  /** `code`: falta el segundo paso (`enterCode`). */
+  signIn: (email: string, password: string) => Promise<'done' | 'code'>;
+  enterCode: (kind: CodeKind, code: string, trustDevice: boolean) => Promise<void>;
   /** Termina cuando el servidor cerró la sesión. Si no pudo, falla y la sesión sigue abierta. */
   signOut: () => Promise<void>;
   /** JWT vigente: lo renueva si le quedan menos de 30 segundos. */
@@ -64,7 +69,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const forgetToken = useCallback(() => { cached.current = null; }, []);
 
   const signIn = useCallback(async (email: string, password: string) => {
-    await signInRequest(email.trim(), password);
+    const result = await signInRequest(email.trim(), password);
+    if (result === 'code') return result;
+    markEntry();
+    cached.current = null;
+    await getToken();
+    return result;
+  }, [getToken]);
+
+  const enterCode = useCallback(async (kind: CodeKind, code: string, trustDevice: boolean) => {
+    await finishSignIn(kind, code, trustDevice);
+    markEntry();
     cached.current = null;
     await getToken();
   }, [getToken]);
@@ -78,7 +93,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     drop();
   }, [drop]);
 
-  const value = useMemo(() => ({ session, signIn, signOut, getToken, forgetToken }), [session, signIn, signOut, getToken, forgetToken]);
+  const value = useMemo(() => ({ session, signIn, enterCode, signOut, getToken, forgetToken }), [session, signIn, enterCode, signOut, getToken, forgetToken]);
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 

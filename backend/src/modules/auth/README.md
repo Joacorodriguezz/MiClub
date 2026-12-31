@@ -25,7 +25,7 @@ Identidad propia de MiClub, dentro de la API (Better Auth 1.7.32, fijada). Ver e
   personas detrás de la misma conexión terminaba bloqueado.
   - Leer (`/get-session`) o renovar (`/token`) una **sesión válida**: 120 por minuto **por sesión**, sin cupo compartido
     con el resto de la red. Sin sesión válida (token inventado, cerrado o vencido) cuenta por IP.
-  - Lo demás, por IP y ruta: 120 por minuto en general y en el ingreso; recuperar contraseña 5; restablecerla 10; segundo
+  - Lo demás, por IP y operación (un conjunto fijo; las rutas desconocidas comparten `otra`): 120 por minuto en general y en el ingreso; recuperar contraseña 5; restablecerla 10; segundo
     factor 30; cambiar contraseña 3 cada 10 s. Los topes por cuenta de abajo van aparte.
   - Pasado el tope: `429` con `Retry-After` y `code: RATE_LIMITED`; la sesión sigue abierta. Con ventana fija, en el
     cambio de minuto puede pasar hasta el doble del tope.
@@ -76,18 +76,17 @@ Identidad propia de MiClub, dentro de la API (Better Auth 1.7.32, fijada). Ver e
 de Better Auth: código de 6 dígitos cada 30 s y 10 códigos de recuperación de un solo uso. Sin códigos por
 mail ni SMS. El secreto y los códigos se guardan **cifrados** (`auth."twoFactor"`).
 
-**Apagado por defecto** (`AUTH_TWO_FACTOR_ENABLED=true` lo enciende) hasta que la web tenga la pantalla del
-segundo paso. Apagado, `enable` y la primera confirmación responden `403 TWO_FACTOR_NOT_AVAILABLE`; quien ya lo
+**Apagado por defecto** (`AUTH_TWO_FACTOR_ENABLED=true` lo enciende; el compose local lo trae encendido). Apagado, `enable` y la primera confirmación responden `403 TWO_FACTOR_NOT_AVAILABLE`; quien ya lo
 tiene activo sigue con el segundo paso y puede desactivarlo.
 
-### Endpoints (para armar la pantalla)
+### Endpoints
 
 Todos bajo `/api/auth`, mismo origen, con las cookies del navegador; los `POST` llevan JSON. Las respuestas
 nunca traen el token de sesión.
 
 | Pedido | Cuerpo | Respuesta |
 |---|---|---|
-| `GET /get-session` | | `user.twoFactorEnabled` dice si está activo |
+| `GET /get-session` | | `user.twoFactorEnabled` dice si está activo; `twoFactorAvailable`, si se puede activar en este entorno |
 | `POST /two-factor/enable` (con sesión) | `{ password }` | `{ totpURI, backupCodes }`. Mostrar el QR de `totpURI` y los códigos **una vez**. Todavía no queda activo |
 | `POST /two-factor/verify-totp` (con sesión, para activar) | `{ code }` | `200`: activo. Cambia la cookie de sesión (pedir otro JWT en `/token`) y **cierra las demás sesiones** |
 | `POST /sign-in/email` con 2FA activo | `{ email, password }` | `{ twoFactorRedirect: true, twoFactorMethods: ["totp"] }`, **sin sesión**; deja una cookie de desafío (10 min) |
@@ -102,11 +101,13 @@ vencido (`INVALID_TWO_FACTOR_COOKIE`: volver a pedir la contraseña); `400`
 `TOO_MANY_ATTEMPTS_REQUEST_NEW_CODE` (5 códigos malos: volver a ingresar); `429` cuenta frenada
 (`ACCOUNT_TEMPORARILY_LOCKED`) o más de 30 pedidos por minuto desde la IP.
 
-### Topes por cuenta
+### Topes de intentos
 
-- **Segundo paso:** 10 fallas cada 15 minutos, sumando `verify-totp` y `verify-backup-code`. Se cuenta **antes** de
-  verificar, de forma atómica en la base (`auth.hit_attempt`) y por la cuenta de la sesión o de la cookie firmada del
-  desafío: pedidos en paralelo o desafíos nuevos no dan intentos de más. Un acierto devuelve solo su propio intento.
+- **Segundo paso al ingresar:** 10 fallas cada 15 minutos por cuenta, sumando `verify-totp` y `verify-backup-code`. Se cuenta **antes** de
+  verificar, de forma atómica en la base (`auth.hit_attempt`) y por la cuenta de la cookie firmada del desafío:
+  pedidos en paralelo o desafíos nuevos no dan intentos de más. Un acierto devuelve solo su propio intento.
+- **Código con la sesión abierta** (confirmar la activación): el mismo tope, **por sesión y aparte** del ingreso. Quien
+  roba una sesión no puede dejar a la persona sin ingresar.
 - **Contraseña con la sesión abierta** (`enable`, `disable`, `get-totp-uri`, `generate-backup-codes`): 10 fallas cada
   15 minutos, contador aparte.
 - **Cada código TOTP sirve una sola vez** por cuenta: se reserva antes de verificarlo. Después de activar, el primer

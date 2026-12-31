@@ -35,6 +35,7 @@ import { SettingsPage } from '../pages/SettingsPage';
 import { StatusPage } from '../pages/StatusPage';
 import { TeamPage } from '../pages/TeamPage';
 import { TransfersPage } from '../pages/TransfersPage';
+import { ClubTwoFactorPage, MemberTwoFactorPage } from '../pages/TwoFactorPage';
 import './admin.css';
 
 export default function AdminApp() {
@@ -54,6 +55,7 @@ export default function AdminApp() {
           <Route path="recibos/:id" element={<MemberReceiptPage />} />
           <Route path="carnet" element={<MemberCardPage />} />
           <Route path="ayuda" element={<MemberHelpPage />} />
+          <Route path="ingreso" element={<MemberTwoFactorPage />} />
         </Route>
         <Route element={<OrganizationLayout />}>
           <Route index element={<HomePage />} />
@@ -68,6 +70,7 @@ export default function AdminApp() {
             <Route path="club/actividad" element={<Needs permission={['club.settings', 'finance.view']}><ActivityPage /></Needs>} />
             <Route path="club/reglas" element={<RulesPage />} />
             <Route path="recargos" element={<LateFeesPage />} />
+            <Route path="club/ingreso" element={<ClubTwoFactorPage />} />
             <Route path="club/ayuda" element={<HelpPage />} />
             <Route path="club/ayuda/:slug" element={<GuidePage />} />
             <Route path="disciplinas" element={<Needs permission="members.view"><DisciplinesPage /></Needs>} />

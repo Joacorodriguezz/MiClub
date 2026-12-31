@@ -41,7 +41,7 @@ test('ingresar manda la cookie solo al propio origen y no lee ni guarda ningún 
   stubFetch(() => new Response(JSON.stringify({ token: 'valor-de-sesion', user: { id: 'u' } }), {
     status: 200, headers: { 'set-auth-token': 'valor-de-sesion', 'content-type': 'application/json' },
   }));
-  assert.equal(await signInRequest('ana@club.test', 'x'), undefined);
+  assert.equal(await signInRequest('ana@club.test', 'x'), 'done');
   const [call] = calls;
   assert.equal(call!.url, '/api/auth/sign-in/email');
   assert.equal(call!.init.method, 'POST');

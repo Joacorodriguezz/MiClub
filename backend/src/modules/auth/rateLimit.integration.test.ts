@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { Express } from 'express';
 import request from 'supertest';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -161,6 +161,19 @@ describe('el resto de los topes por IP, con ventana fija por minuto', () => {
       await advance(2);
     }
     expect(tally(statuses)).toEqual({ 200: 150 });
+  }, 60_000);
+
+  it('las rutas desconocidas comparten un solo contador por IP: inventar rutas no agrega filas ni cupo', async () => {
+    const ip = freshIp();
+    const { max } = DEFAULT_LIMITS.requestsPerIp;
+    const rows = async () => (await db.$queryRaw<{ n: number }[]>`
+      SELECT count(*)::int AS n FROM auth.attempt_counter WHERE key LIKE ${`rl:ip:${createHash('sha256').update(ip).digest('hex')}%`}`)[0]!.n;
+    const responses = await burst(max + 5, (i) => read(`/inventada-${i}`, ip));
+    expect(tally(responses.map((r) => r.status))).toEqual({ 404: max, 429: 5 });
+    expect(await rows()).toBe(1);
+    // Una operación conocida tiene su propio contador.
+    expect((await read('/jwks', ip)).status).toBe(200);
+    expect(await rows()).toBe(2);
   }, 60_000);
 
   it('el tope general es exacto con las dos réplicas a la vez', async () => {

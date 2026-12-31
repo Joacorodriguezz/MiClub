@@ -1682,6 +1682,35 @@ la Retail Prices API; ensayo local contra PostgreSQL 16 sin superusuario.
 
 ---
 
+## AID-060 · El segundo factor en la web: activar, ingresar y desactivar
+
+**Fecha:** 2026-12-28 · **Responsable:** pendiente de revisión por el equipo
+
+**Problema abordado**
+La API del segundo factor (AID-048) estaba apagada porque la web no manejaba el segundo paso. Además, los códigos escritos
+con una sesión abierta gastaban el mismo contador que el ingreso: con una sesión robada se podía frenar 15 minutos a la persona.
+
+**Prompt / Herramienta**
+Claude Code (Claude Opus 5.6), con el README de `auth` como contrato y la regla del dueño: siempre opcional, para todos.
+
+**Salida de la IA**
+Pantalla «Ingreso en dos pasos» para el equipo y para el socio, segundo paso en el ingreso, guía de ayuda y e2e con
+códigos TOTP calculados en la prueba. Contador por sesión, aparte del de ingreso. `GET /get-session` suma
+`twoFactorAvailable`: la web no ofrece lo que está apagado sin pedir la contraseña para averiguarlo. El compose local lo enciende.
+
+**Validación y corrección humana**
+- **Aceptado:** pendiente de revisión humana del PR.
+- **Decidido:** los códigos de recuperación se muestran antes de confirmar el primer código, no después. Si se cierra la
+  pantalla a la mitad no queda nada activo; al revés, alguien podía terminar con el segundo paso puesto y sin sus códigos.
+- **Corregido:** el texto sugería guardar los códigos en el correo. Quien entra al correo puede además cambiar la contraseña,
+  así que se saltearía los dos pasos: ahora dice fuera del teléfono, por ejemplo impresos.
+- **Límite aceptado:** la API no distingue un código vencido de uno repetido, y el mensaje cubre los dos casos.
+- **Decidido:** quien pierde el teléfono y los códigos lo recupera con un comando auditado del equipo de MiClub, que va en otro
+  PR. La pantalla lo avisa al dar los códigos y dice con quién hablar. El contacto del equipo se conecta en
+  `features/auth/support.ts`; mientras no haya uno, el texto no lo inventa.
+
+---
+
 ## AID-061 · Tope de ingreso con ventana real y pool de identidad agotado
 
 **Fecha:** 2026-12-28 · **Responsable:** Joaquín (asistido por IA)

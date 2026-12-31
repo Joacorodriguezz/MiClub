@@ -322,6 +322,7 @@ export function createIdentity({ env, limits: overrides, mailer: makeMailer, sec
     },
   });
   const rules = sessionRules({
+    enrollment: env.twoFactorEnrollment,
     audit: async (userId, event) => {
       // La acción ya ocurrió: si el registro falla se avisa, no se deshace.
       await pool.query('INSERT INTO auth.security_event (user_id, event) VALUES ($1, $2)', [userId, event])

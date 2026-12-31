@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { createHmac } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
@@ -26,6 +27,9 @@ const OWNER = 'dueno.alerces@demo.miclub.test';
 const PAY = 'Pagar con Pago simulado';
 /** «$ 12.345» → 12345. */
 const pesosOf = (text: string | null) => Number((text ?? '').replace(/[^\d,-]/g, '').replace(',', '.'));
+
+/** Corre algo adentro del compose local: para simular el paso del tiempo o dejar una cuenta de ejemplo como estaba. */
+const compose = (args: string[], input?: string) => execFileSync('docker', ['compose', 'exec', '-T', ...args], { cwd: join(__dirname, '..', '..'), input, stdio: ['pipe', 'pipe', 'inherit'] });
 
 async function login(page: Page, email: string, password = PASSWORD) {
   await page.goto('/ingresar');
@@ -502,7 +506,7 @@ test('la ayuda: cada persona ve las guías de lo que puede hacer, y el socio có
   await expect(page).toHaveURL(/\/$/);
   await page.goto('/club');
   await page.getByRole('link', { name: /^Ayuda/ }).click();
-  await expect(page.locator('.places a')).toHaveCount(4);
+  await expect(page.locator('.places a')).toHaveCount(5);
   await page.getByRole('link', { name: /^Avisar/ }).click();
   await expect(page.getByRole('heading', { name: 'Avisar', level: 1 })).toBeVisible();
   await expectNoHorizontalScroll(page);
@@ -850,8 +854,6 @@ test.describe('club grande', () => {
   });
 });
 
-const compose = (args: string[], input?: string) => execFileSync('docker', ['compose', 'exec', '-T', ...args], { cwd: join(__dirname, '..', '..'), input, stdio: ['pipe', 'pipe', 'inherit'] });
-
 test('el aviso de la demo aparece solo si el servidor lo dice, y no tapa el menú ni los diálogos', async ({ page }) => {
   // Todo el recorrido sale de una sola IP y sin pausas: acá ya está cerca del tope de pedidos del ingreso.
   compose(['db', 'psql', '-q', '-U', 'postgres', '-d', 'miclub', '-c', 'DELETE FROM auth."rateLimit"']);
@@ -968,6 +970,198 @@ test('el recargo por mora: el dueño lo activa viendo un ejemplo, el socio lo ve
     await member.reload();
     await expect(owed.getByText('Recargo por mora').first()).toBeVisible();
   } finally {
+    await context.close();
+  }
+});
+
+/** El código que mostraría la aplicación del teléfono (RFC 6238). `ahead: 1` es el siguiente, que el servidor ya acepta. */
+function appCode(key: string, ahead = 0): string {
+  const bits = [...key.replace(/\s/g, '')].map((c) => 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'.indexOf(c).toString(2).padStart(5, '0')).join('');
+  const counter = Buffer.alloc(8);
+  counter.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30_000) + ahead));
+  const mac = createHmac('sha1', Buffer.from(bits.match(/.{8}/g)!.map((b) => parseInt(b, 2)))).update(counter).digest();
+  const offset = mac[mac.length - 1]! & 15;
+  return String((mac.readUInt32BE(offset) & 0x7fffffff) % 1_000_000).padStart(6, '0');
+}
+const wrongCode = (key: string) => String((Number(appCode(key)) + 500_000) % 1_000_000).padStart(6, '0');
+
+/** Deja la cuenta de ejemplo sin segundo paso y sin intentos contados. */
+function withoutTwoFactor(email: string) {
+  compose(['db', 'psql', '-q', '-U', 'postgres', '-d', 'miclub', '-v', 'ON_ERROR_STOP=1', '-v', `email=${email}`], `
+    DELETE FROM auth."twoFactor" WHERE "userId" IN (SELECT id FROM auth."user" WHERE email = :'email');
+    UPDATE auth."user" SET "twoFactorEnabled" = false WHERE email = :'email';
+    DELETE FROM auth.attempt_counter WHERE key LIKE '2fa:%';
+    DELETE FROM auth."rateLimit";`);
+}
+
+/** Activa el ingreso en dos pasos desde su pantalla. Devuelve la clave, los códigos de recuperación y el código usado. */
+async function activate(page: Page) {
+  await page.getByRole('button', { name: 'Activar' }).click();
+  await page.getByLabel('Tu contraseña').fill('no-es-la-mia');
+  await page.getByRole('button', { name: 'Seguir' }).click();
+  await expect(page.getByRole('alert')).toContainText('La contraseña no es correcta');
+  await page.getByLabel('Tu contraseña').fill(PASSWORD);
+  await page.getByRole('button', { name: 'Seguir' }).click();
+  await expect(page.getByRole('img', { name: 'Código QR para la aplicación de códigos' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Abrila desde acá' })).toHaveAttribute('href', /^otpauth:\/\/totp\//);
+  await expectNoHorizontalScroll(page);
+  const shown = page.locator('dt:text-is("Clave") + dd > span');
+  const key = await shown.innerText();
+  // «Copiar» va debajo de la clave y no la tapa, tampoco en un celular angosto.
+  const size = page.viewportSize()!;
+  for (const width of [320, 360, 390]) {
+    await page.setViewportSize({ width, height: 740 });
+    const [text, copy] = await Promise.all([shown.boundingBox(), page.getByRole('button', { name: 'Copiar la clave' }).boundingBox()]);
+    expect(copy!.y).toBeGreaterThanOrEqual(text!.y + text!.height);
+  }
+  await page.setViewportSize(size);
+  await page.getByRole('button', { name: 'Ya la agregué' }).click();
+
+  // Sin decir que los guardó, no se sigue.
+  const next = page.getByRole('button', { name: 'Seguir' });
+  await expect(next).toBeDisabled();
+  const codes = await page.getByRole('list', { name: 'Códigos de recuperación' }).getByRole('listitem').allInnerTexts();
+  expect(codes).toHaveLength(10);
+  const [file] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Descargar' }).click()]);
+  const saved = readFileSync(await file.path(), 'utf8');
+  for (const code of codes) expect(saved).toContain(code);
+  await expectNoHorizontalScroll(page);
+  await page.getByLabel('Ya los guardé').check();
+  await next.click();
+
+  await page.getByLabel('Código de la aplicación').fill(wrongCode(key));
+  await page.getByRole('button', { name: 'Activar' }).click();
+  await expect(page.getByRole('alert')).toContainText('la hora del teléfono esté en automático');
+  await expect(page.getByLabel('Código de la aplicación')).toBeFocused();
+  const used = appCode(key);
+  await page.getByLabel('Código de la aplicación').fill(used);
+  await page.getByRole('button', { name: 'Activar' }).click();
+  await expect(page.getByText('esperá a que la aplicación muestre el siguiente')).toBeVisible();
+  await expect(page.getByText('Está activo.')).toBeVisible();
+  return { key, codes, used };
+}
+
+test('el ingreso en dos pasos: activarlo, ingresar con el código, quedar frenado, códigos nuevos y desactivarlo', async ({ page, browser }) => {
+  test.slow();
+  const EMAIL = 'cobrador.alerces@demo.miclub.test';
+  withoutTwoFactor(EMAIL);
+  const context = await browser.newContext({ viewport: { width: 360, height: 740 }, locale: 'es-AR' });
+  try {
+    await login(page, EMAIL);
+    await expect(page).not.toHaveURL(/ingresar/);
+    await page.goto('/club');
+    await page.getByRole('link', { name: /^Ingreso en dos pasos/ }).click();
+    const { key, used } = await activate(page);
+    // Sigue adentro: la sesión nueva sirve para lo de siempre.
+    await page.goto('/cuentas');
+    await expect(page.getByRole('heading', { name: 'Socios' })).toBeVisible();
+
+    const phone = await context.newPage();
+    const field = phone.getByLabel('Código de la aplicación');
+    const enter = phone.getByRole('button', { name: 'Ingresar' });
+    const attempt = async (code: string) => { await field.fill(code); await enter.click(); };
+    await login(phone, EMAIL);
+    await expect(phone.getByRole('heading', { name: 'Escribí tu código' })).toBeVisible();
+    await expect(field).toBeFocused();
+    await expectNoHorizontalScroll(phone);
+    // Todavía no entró: con la contraseña sola no hay sesión.
+    expect((await phone.request.get('/api/auth/token')).status()).toBe(401);
+    // El código con el que lo activó ya se usó.
+    await attempt(used);
+    await expect(phone.getByRole('alert')).toContainText('Esperá a que la aplicación muestre el siguiente');
+    await expect(field).toBeFocused();
+    await attempt(appCode(key, 1));
+    await expect(phone).not.toHaveURL(/ingresar/);
+    await expect(phone.getByRole('main')).toBeFocused();
+    await phone.context().clearCookies();
+
+    // Cinco códigos equivocados: vuelve a pedir la contraseña. Y si insiste, frena un rato.
+    await login(phone, EMAIL);
+    for (let i = 0; i < 5; i += 1) {
+      await attempt(wrongCode(key));
+      await expect(phone.getByRole('alert')).toContainText('Ese código no sirve');
+    }
+    await attempt(wrongCode(key));
+    await expect(phone.getByRole('heading', { name: 'Ingresar' })).toBeVisible();
+    await expect(phone.getByRole('alert')).toContainText('Empezá de nuevo con tu contraseña');
+    await expect(phone.getByLabel('Contraseña', { exact: true })).toBeFocused();
+    await login(phone, EMAIL);
+    await expect(async () => {
+      await attempt(wrongCode(key));
+      await expect(phone.getByRole('alert')).toContainText('Esperá 15 minutos', { timeout: 1000 });
+    }).toPass({ timeout: 30_000 });
+
+    // Quien ya estaba adentro no se entera, y puede pedir códigos nuevos: los guarda antes de terminar.
+    await page.goto('/club/ingreso');
+    await page.getByRole('button', { name: 'Pedir códigos de recuperación nuevos' }).click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByLabel('Tu contraseña').fill(PASSWORD);
+    await dialog.getByRole('button', { name: 'Pedir códigos nuevos' }).click();
+    await expect(page.getByRole('heading', { name: 'Tus códigos nuevos' })).toBeFocused();
+    await expect(page.getByRole('button', { name: 'Listo' })).toBeDisabled();
+    await page.getByLabel('Ya los guardé').check();
+    await page.getByRole('button', { name: 'Listo' }).click();
+
+    // Con la opción apagada, quien lo tiene activo lo sigue viendo y lo puede desactivar.
+    await page.route('**/api/auth/get-session', async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({ response, json: { ...(await response.json()), twoFactorAvailable: false } });
+    });
+    await page.goto('/club/ingreso');
+    await page.getByRole('button', { name: 'Desactivar' }).click();
+    await dialog.getByLabel('Tu contraseña').fill(PASSWORD);
+    await dialog.getByRole('button', { name: 'Desactivar' }).click();
+    await expect(page.getByText('Ya no te pedimos el código')).toBeVisible();
+    // Y quien no lo tiene, no lo ve en ningún lado.
+    await expect(page.getByRole('heading', { name: 'Todavía no está disponible' })).toBeVisible();
+    await page.goto('/club');
+    await expect(page.getByRole('link', { name: /^Ayuda/ })).toBeVisible();
+    await expect(page.getByRole('link', { name: /dos pasos/ })).toHaveCount(0);
+
+    await phone.goto('about:blank');
+    await login(phone, EMAIL);
+    await expect(phone).not.toHaveURL(/ingresar/);
+  } finally {
+    withoutTwoFactor(EMAIL);
+    await context.close();
+  }
+});
+
+test('el socio también lo puede activar, e ingresa con un código de recuperación si perdió el teléfono', async ({ page, browser }) => {
+  test.slow();
+  withoutTwoFactor(FAMILY);
+  const context = await browser.newContext({ viewport: { width: 360, height: 740 }, locale: 'es-AR' });
+  try {
+    await login(page, FAMILY);
+    await page.getByRole('link', { name: 'Ingreso en dos pasos' }).click();
+    const { codes } = await activate(page);
+
+    const other = await context.newPage();
+    await login(other, FAMILY);
+    await other.getByText('No tengo el teléfono ni los códigos').click();
+    await expect(other.getByText('Hablá con quien administra tu club')).toBeVisible();
+    await expectNoHorizontalScroll(other);
+    await other.getByRole('button', { name: 'Usar un código de recuperación' }).click();
+    const field = other.getByLabel('Código de recuperación');
+    await expect(field).toBeFocused();
+    // Escrito sin el guion también vale.
+    await field.fill(codes[0]!.replace('-', ' '));
+    await other.getByLabel('No volver a pedirlo en este dispositivo por 30 días').check();
+    await other.getByRole('button', { name: 'Ingresar' }).click();
+    await expect(other).toHaveURL(/\/socio$/);
+
+    // Ese dispositivo queda como de confianza; en otro, el mismo código ya no sirve.
+    await other.getByRole('button', { name: 'Salir' }).click();
+    await login(other, FAMILY);
+    await expect(other).toHaveURL(/\/socio$/);
+    await context.clearCookies();
+    await login(other, FAMILY);
+    await other.getByRole('button', { name: 'Usar un código de recuperación' }).click();
+    await field.fill(codes[0]!);
+    await other.getByRole('button', { name: 'Ingresar' }).click();
+    await expect(other.getByRole('alert')).toContainText('Cada uno sirve una sola vez');
+  } finally {
+    withoutTwoFactor(FAMILY);
     await context.close();
   }
 });

@@ -21,7 +21,7 @@ export function dropLegacySession(): void {
   }
 }
 
-async function call(path: string, init: RequestInit = {}): Promise<Response> {
+export async function call(path: string, init: RequestInit = {}): Promise<Response> {
   const { headers, ...rest } = init;
   try {
     return await fetch(`/api/auth${path}`, {
@@ -40,14 +40,19 @@ async function call(path: string, init: RequestInit = {}): Promise<Response> {
   }
 }
 
-const TOO_MANY = 'Demasiados intentos. Esperá unos minutos y probá de nuevo.';
+export const TOO_MANY = 'Demasiados intentos. Esperá unos minutos y probá de nuevo.';
 
-/** Ingresa. La cookie de sesión la pone el servidor en la respuesta; acá no se lee nada. */
-export async function signInRequest(email: string, password: string): Promise<void> {
+/**
+ * Ingresa. La cookie de sesión la pone el servidor en la respuesta; acá no se lee ningún token.
+ * `code`: la contraseña está bien pero falta el segundo paso, y todavía no hay sesión.
+ */
+export async function signInRequest(email: string, password: string): Promise<'done' | 'code'> {
   const response = await call('/sign-in/email', { method: 'POST', body: JSON.stringify({ email, password }) });
   if (response.status === 429) throw new ApiError(429, TOO_MANY);
   if (response.status === 401 || response.status === 400) throw new ApiError(401, 'El email o la contraseña no coinciden.');
   if (!response.ok) throw new ApiError(response.status, 'No se pudo ingresar. Probá de nuevo.');
+  const body = (await response.json().catch(() => null)) as { twoFactorRedirect?: unknown } | null;
+  return body?.twoFactorRedirect === true ? 'code' : 'done';
 }
 
 /** JWT de 5 minutos para la sesión de la cookie. 401 si no hay sesión o ya no existe. */
