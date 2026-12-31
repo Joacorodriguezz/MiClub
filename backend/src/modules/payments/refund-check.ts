@@ -2,6 +2,7 @@ import type { Services } from '../../config/services';
 import { withTenant } from '../../infrastructure/database/tenant';
 import type { ProviderContext, ProviderPayment } from '../../infrastructure/payments/provider';
 import { conflict, type HttpError } from '../../shared/errors/http-error';
+import { refundedByPayment } from '../finance/advances';
 import { allocateOpenBalance, lockAccount } from '../finance/ledger.service';
 import { registerRefund } from '../finance/refunds';
 import { withAccessToken } from './access-token';
@@ -11,6 +12,11 @@ import { providerById, type OnlineServices } from './providers';
 import { withRetiredToken } from './retired.service';
 
 const pesos = new Intl.NumberFormat('es-AR', { style: 'currency', currency: 'ARS' });
+
+/** De un pago con una parte devuelta no se registra la devolución total. */
+export const partialRefund = (providerName: string, refundedCents: bigint) => conflict(
+  `${providerName} informa que de este pago se devolvió una parte (${pesos.format(Number(refundedCents) / 100)}). Quedó anotada como devolución parcial: no se puede registrar como total.`,
+);
 
 /**
  * Antes de registrar a mano una devolución se le pregunta al medio de cobro: el ledger puede no haber procesado todavía
@@ -40,12 +46,14 @@ export async function confirmRefund(
     const account = origin?.providerUserId ?? (await tx.paymentIntegration.findFirst({
       where: { organizationId, provider: providerId }, select: { providerUserId: true },
     }))?.providerUserId;
-    return { payment, intent, providerId, account };
+    const surplus = intent !== null && isSurplus(intent.amountCents, intent.payments, paymentId,
+      await refundedByPayment(tx, organizationId, intent.payments.map((p) => p.id)));
+    return { payment, intent, surplus, providerId, account };
   }, services.client!);
   if (!found) return;
-  const { payment, intent, providerId, account } = found;
+  const { payment, intent, surplus, providerId, account } = found;
   // El repetido que el ledger ya no sostiene lo rechaza `recordAppRefund`.
-  if (repeated && (!intent || !isSurplus(intent.amountCents, intent.payments, paymentId))) return;
+  if (repeated && !surplus) return;
 
   const provider = providerById(services, providerId);
   const name = provider?.displayName ?? 'el medio de cobro';
@@ -81,7 +89,7 @@ export async function confirmRefund(
   if (target && partial(target.payment)) {
     const { refundedCents } = target.payment!;
     await note(paymentId, refundedCents);
-    throw conflict(`${name} informa que de este pago se devolvió una parte (${pesos.format(Number(refundedCents) / 100)}). Quedó anotada como devolución parcial: no se puede registrar como total.`);
+    throw partialRefund(name, refundedCents);
   }
   if (!repeated) return;
   if (!target) throw noAccess();

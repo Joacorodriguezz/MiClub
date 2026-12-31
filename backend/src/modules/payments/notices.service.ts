@@ -5,6 +5,7 @@ import { providerName } from '../../infrastructure/payments/info';
 import type { PaymentProvider, ProviderPayment } from '../../infrastructure/payments/provider';
 import { badRequest, HttpError, notFound } from '../../shared/errors/http-error';
 import { audit } from '../audit/audit.service';
+import { refundedByPayment } from '../finance/advances';
 import { isSurplus } from './intent-payments';
 import { closeAccount } from './retired.service';
 
@@ -67,9 +68,10 @@ async function matchNotices(
   const totals = await tx.paymentIntent.findMany({
     where: { organizationId, id: { in: cobros } }, select: { id: true, amountCents: true },
   });
+  const refunded = await refundedByPayment(tx, organizationId, siblings.map((p) => p.id));
   const surplus = ({ id, intentId }: { id: string; intentId: string | null }) => {
     const total = totals.find((t) => t.id === intentId);
-    return total !== undefined && isSurplus(total.amountCents, siblings.filter((p) => p.intentId === intentId), id);
+    return total !== undefined && isSurplus(total.amountCents, siblings.filter((p) => p.intentId === intentId), id, refunded);
   };
   return new Map(notices.map((n) => {
     const payment = payments.find((p) => p.externalReference === reference(n));

@@ -33,7 +33,7 @@ export function whatHappened({ paymentStatus, refundedCents, match }: Pick<Payme
   return 'No se sabe si fue un pago o una devolución';
 }
 
-/** Un repetido cuyo otro pago ya se devolvió: este es el que cubre la cuota y no hay que devolverlo. */
+/** Un repetido cuyo otro pago, descontado lo devuelto, ya no cubre la cuota: este no hay que devolverlo. */
 export const otherGone = ({ reason, match }: Pick<PaymentNotice, 'reason' | 'match'>): boolean =>
   reason === 'duplicate' && match !== null && match.paymentId !== null && !match.reversed && !match.surplus;
 

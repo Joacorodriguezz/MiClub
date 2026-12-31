@@ -73,7 +73,7 @@ function NoticesOf({ account, close, refund }: { account: NoticeAccount; close: 
                 <th scope="row" className="name">{n.match ? <Link to={`/cuentas/${n.match.family.id}`}>{n.match.family.name}</Link> : 'Sin familia conocida'}</th>
                 <td className="under full">{whatHappened(n)}{n.paymentStatus === 'PARTIAL_REFUND' && <small>MiClub registra solo devoluciones enteras.</small>}<small>Número {n.resourceId}{n.match?.paidAt && `, pagado el ${moment(n.match.paidAt)}`}</small>
                   {n.reason === 'duplicate' && canRefund(n) && <small>Este es el pago a devolver.</small>}
-                  {otherGone(n) && <small>El otro pago de este cobro ya se devolvió. No devuelvas este: es el que cubre la cuota.</small>}</td>
+                  {otherGone(n) && <small>El otro pago de este cobro se devolvió, entero o en parte, y ya no cubre la cuota. No devuelvas este.</small>}</td>
                 <td className="under full"><span className="unit">Recibido el </span>{moment(n.receivedAt)}</td>
                 <td className="num main">{n.match && <Money cents={n.match.amountCents} />}</td>
                 <td className="act">

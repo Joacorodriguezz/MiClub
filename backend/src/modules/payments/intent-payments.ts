@@ -1,4 +1,5 @@
 import type { TenantTransaction } from '../../infrastructure/database/tenant';
+import { refundedByPayment } from '../finance/advances';
 
 /**
  * Los cobros que salieron de una intención, incluidos los duplicados y los revertidos. Los
@@ -24,9 +25,14 @@ export async function getIntentPayments(tx: TenantTransaction, organizationId: s
 
 type CobroPayment = { id: string; amountCents: bigint; reversal: unknown };
 
-/** Los OTROS pagos vigentes alcanzan para cubrir el cobro: este está de más y se puede devolver sin dejar deuda. */
-export const isSurplus = (intentAmountCents: bigint, payments: readonly CobroPayment[], paymentId: string): boolean =>
-  payments.filter((p) => p.id !== paymentId && !p.reversal).reduce((sum, p) => sum + p.amountCents, 0n) >= intentAmountCents;
+/**
+ * Los OTROS pagos vigentes alcanzan para cubrir el cobro: este está de más y se puede devolver sin dejar deuda. De cada
+ * uno cuenta lo que no se devolvió en parte (`refunded`).
+ */
+export const isSurplus = (
+  intentAmountCents: bigint, payments: readonly CobroPayment[], paymentId: string, refunded: ReadonlyMap<string, bigint>,
+): boolean => payments.filter((p) => p.id !== paymentId && !p.reversal)
+  .reduce((sum, p) => sum + p.amountCents - (refunded.get(p.id) ?? 0n), 0n) >= intentAmountCents;
 
 /** El pago del cobro que corresponde a un número del proveedor (la referencia lleva un prefijo). */
 export const byResourceId = <T extends { externalReference: string | null }>(payments: readonly T[], resourceId: string) =>
@@ -46,9 +52,10 @@ export async function closeSettledDuplicates(tx: TenantTransaction, organization
   const payments = await tx.payment.findMany({
     where: { organizationId, intentId }, select: { id: true, amountCents: true, externalReference: true, reversal: { select: { paymentId: true } } },
   });
+  const refunded = await refundedByPayment(tx, organizationId, payments.map((p) => p.id));
   const settled = notices.filter(({ resourceId }) => {
     const payment = byResourceId(payments, resourceId);
-    return !payment || payment.reversal || !isSurplus(intent.amountCents, payments, payment.id);
+    return !payment || payment.reversal || !isSurplus(intent.amountCents, payments, payment.id, refunded);
   });
   if (settled.length === 0) return;
   await tx.webhookEvent.updateMany({

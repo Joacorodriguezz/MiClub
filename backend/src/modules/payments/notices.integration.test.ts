@@ -904,6 +904,39 @@ describe('el mismo link pagado dos veces', () => {
     expect(noted.map((r) => r.amountCents)).toEqual([2_000n]);
   });
 
+  /** La parcial entra, por su aviso, justo después de que el control leyó el pago sin ella (`nth` consulta). */
+  function partialDuringCheck(account: string, resource: string, nth = 1) {
+    let calls = 0;
+    hooks.getPayment = async () => {
+      if (++calls !== nth) return;
+      delete hooks.getPayment;
+      of(account).get(resource)!.refundedCents = 2_000n;
+      await notify(account, resource, 'PARTIALLY_REFUNDED');
+    };
+  }
+
+  it('una parcial que entra mientras se consulta: no se registra la total, ni por el aviso ni por la ficha', async () => {
+    for (const body of [repeated, { reason: 'Desde la ficha' }]) {
+      const { a, c, two, url, live } = await paidTwice();
+      partialDuringCheck(a, two);
+      expect((await ok(c.api.post(url(two), body), 409)).error).toContain('se devolvió una parte');
+      expect(await live()).toBe(2);
+      expect(await c.debt()).toBe(0);
+      expect((await db.paymentRefund.findMany({ where: { organizationId: c.id } })).map((r) => r.amountCents)).toEqual([2_000n]);
+    }
+  });
+
+  it('una parcial del otro pago que entra mientras se consulta: el repetido no se revierte', async () => {
+    const { a, c, one, two, url, live } = await paidTwice();
+    // La segunda consulta es la del otro pago: ya se había leído sin la parcial.
+    partialDuringCheck(a, one, 2);
+    expect((await ok(c.api.post(url(two), repeated), 409)).error).toContain('ya no lo cubre');
+    expect(await live()).toBe(2);
+    expect(await c.debt()).toBe(0);
+    // Y la pantalla deja de ofrecerlo: del otro pago ya no queda lo suficiente.
+    expect((await c.notices())[0].notices[0].match).toMatchObject({ surplus: false });
+  });
+
   it('con una parcial en el otro pago, el repetido no se devuelve', async () => {
     const { a, c, one, two, url, live } = await paidTwice();
     of(a).get(one)!.refundedCents = 2_000n;
