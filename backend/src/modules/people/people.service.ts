@@ -20,6 +20,8 @@ const missingDni = (name: string) =>
 
 const duplicatedDni = () => conflict('Ya hay un socio con ese DNI en el club');
 
+const personAuditData = ({ cardCode: _cardCode, ...person }: Person) => person;
+
 /** Compara normalizado contra lo guardado: quedan valores viejos con ceros o puntos que el índice único no ve. */
 async function assertDniFree(tx: TenantTransaction, organizationId: string, dni: string, exceptPersonId?: string) {
   const rows = await tx.$queryRaw<{ id: string }[]>`
@@ -89,7 +91,7 @@ export async function addPerson(
         joinedOn: input.joinedOn ?? parseDateOnly(todayInArgentina(), 'joinedOn'),
       },
     });
-    await audit(tx, organizationId, { userId, entity: 'person', entityId: person.id, action: 'create', after: person });
+    await audit(tx, organizationId, { userId, entity: 'person', entityId: person.id, action: 'create', after: personAuditData(person) });
     return person;
   } catch (err) {
     if (isUniqueViolation(err)) throw duplicatedDni();
@@ -171,7 +173,7 @@ export async function updatePerson(
         ...(changes.status === 'INACTIVE' ? { leftOn: parseDateOnly(todayInArgentina(), 'leftOn') } : {}),
       },
     });
-    await audit(tx, organizationId, { userId, entity: 'person', entityId: id, action: 'update', before, after });
+    await audit(tx, organizationId, { userId, entity: 'person', entityId: id, action: 'update', before: personAuditData(before), after: personAuditData(after) });
     for (const accountId of new Set([before.accountId, after.accountId])) {
       await syncAccountName(tx, organizationId, accountId, userId, accountName([before]));
     }

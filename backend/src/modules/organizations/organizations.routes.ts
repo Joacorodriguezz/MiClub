@@ -18,6 +18,14 @@ import { getTransferDetails, saveTransferDetails, transferDetailsBody } from './
 /** Registros del equipo y de la configuración: solo los ve quien tiene «Configuración del club». */
 const STAFF_AUDIT_ENTITIES = ['membership', 'membership_permissions', 'membership_invitation', 'organization', 'payment_integration', 'transfer_details'] as const;
 
+function withoutCardCode(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(withoutCardCode);
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(Object.entries(value).filter(([key]) => key !== 'cardCode').map(([key, nested]) => [key, withoutCardCode(nested)]));
+  }
+  return value;
+}
+
 const color = z.string().trim().toLowerCase().regex(/^#[0-9a-f]{6}$/, 'El color no es válido');
 const newOrganization = z.object({ name: text(120), color: color.optional(), secondaryColor: color.nullish() });
 const settings = z.object({ name: text(120).optional(), dueDay: z.number().int().min(1).max(28).optional(), color: color.optional(), secondaryColor: color.nullish(), cardValidWithDebt: z.boolean().optional() });
@@ -187,7 +195,7 @@ export function createOrganizationsRouter(auth?: SessionAuth): Router {
         return {
           entries: page.map((r) => ({
             id: r.id, at: r.createdAt, by: r.user?.email ?? null, entity: r.entity, entityId: r.entityId,
-            action: r.action, ...(full ? { before: r.before, after: r.after } : {}),
+            action: r.action, ...(full ? { before: withoutCardCode(r.before), after: withoutCardCode(r.after) } : {}),
           })),
           nextCursor: rows.length > limit ? page.at(-1)!.id : null,
         };

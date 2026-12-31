@@ -40,7 +40,7 @@ async function club(name: string) {
   const charge = (accountId: string, amount: number, person?: string) => db.charge.create({
     data: { organizationId: org.id, accountId, type: 'EXTRAORDINARY', concept: 'Cargo', amountCents: BigInt(amount), dueDate: past, personId: person ? ids[person] : null },
   });
-  return { id: org.id, account, charge };
+  return { id: org.id, categoryId: type.id, account, charge };
 }
 
 beforeAll(async () => {
@@ -53,6 +53,7 @@ beforeAll(async () => {
   const one = await club('Padrón A');
   const other = await club('Padrón B');
   [a, b] = [one.id, other.id];
+  ids.category = one.categoryId;
   await db.organizationMembership.create({ data: { organizationId: a, userId: users[0]!, role: 'OWNER' } });
   const member = await db.organizationMembership.create({ data: { organizationId: a, userId: users[1]!, role: 'ADMIN' } });
   await db.membershipPermission.create({ data: { organizationId: a, membershipId: member.id, permission: 'members.view' } });
@@ -240,6 +241,30 @@ describe('padrón por persona', () => {
     const csv = (await api.get('/people/export.csv').expect(200)).text;
     expect(csv).toContain('Sola');
     expect(csv).not.toContain('Deuda');
+  });
+
+  it('oculta el código del carnet en auditorías históricas y no lo guarda en altas ni ediciones', async () => {
+    const api = apiAs(app, owner, a);
+    const historicalPerson = await db.person.findUniqueOrThrow({ where: { id: ids.Hijo! }, select: { cardCode: true } });
+    await db.auditLog.create({
+      data: {
+        organizationId: a, userId: null, entity: 'person', entityId: ids.Hijo!, action: 'update',
+        before: { nested: [{ cardCode: historicalPerson.cardCode, firstName: 'Antes' }] },
+        after: { profile: { cardCode: historicalPerson.cardCode, firstName: 'Después' } },
+      },
+    });
+
+    const created = await api.post('/accounts').send({ people: [{ firstName: 'Nueva', lastName: 'Prueba', categoryId: ids.category, dni: '41999991' }] }).expect(201);
+    const newPerson = await db.person.findFirstOrThrow({ where: { accountId: created.body.id } });
+    await api.patch(`/people/${newPerson.id}`, { firstName: 'Editada' }).expect(200);
+
+    const { entries } = (await api.get('/audit-logs?limit=200').expect(200)).body;
+    const serialized = JSON.stringify(entries);
+    expect(serialized).not.toContain(historicalPerson.cardCode);
+    expect(serialized).not.toContain(newPerson.cardCode);
+    const personAudits = await db.auditLog.findMany({ where: { organizationId: a, entity: 'person', entityId: newPerson.id } });
+    expect(personAudits).toHaveLength(2);
+    expect(JSON.stringify(personAudits)).not.toContain(newPerson.cardCode);
   });
 
   it('un socio de baja que debe no está en el padrón, pero sí en Deudores y en Inicio', async () => {

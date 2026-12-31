@@ -2003,6 +2003,7 @@ hallazgo, con el motivo en AID-061. No reemplaza la revisión de otra persona de
   en Socios, pero sí en Deudores, y dice «De baja».
 - **El carnet dice si alguien está al día:** su código viaja en la ficha solo con «Ver deudas y pagos». Con «Ver padrón» solo
   no hay botón Carnet. Lo encontró la revisión de seguridad, ejecutando el caso.
+- El código del carnet tampoco se guarda en la auditoría de personas ni se devuelve en auditorías históricas. Implementado por Codex en PR #60.
 - **El aviso** le habla al socio; si comparten la cuenta, al adulto responsable y nombra a todos. A un menor solo no se le
   reclama: se saluda sin nombre y se dice de quién es la deuda.
 - **Nombre de la cuenta:** con una sola persona es el de esa persona. Se corrige al quedar solo o al cambiarle el nombre, y
