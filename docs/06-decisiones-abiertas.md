@@ -2,9 +2,9 @@
 
 Ordenadas por **costo de equivocarse**, no por urgencia.
 
-**Decididas:** D1, D2, D4, D5, D6, D8, D9, D11 y D12.
+**Decididas:** D1, D2, D4, D5, D6, D7, D8, D9, D11 y D12.
 **En curso:** D3 (club de diseño).
-**Abiertas:** D7 (DNI). D10 quedó resuelta en el código con permisos por persona.
+**Abiertas:** ninguna de las numeradas salvo D3. D10 quedó resuelta en el código con permisos por persona.
 
 ## Decisiones del dueño del 2026-12-27
 
@@ -22,8 +22,8 @@ Ordenadas por **costo de equivocarse**, no por urgencia.
 | Azure | Tope de US$ 60 hasta la muestra. Primera publicación una semana antes; encendido solo para probar y esa semana. Una sola copia de la API (sin mostrar balanceo). Dirección gratuita |
 | Copias de seguridad | Hasta un día de pérdida en la demo; hasta una hora con clubes reales. Alertas al mail del dueño |
 
-El recargo por mora (configurable, apagado) y el alta a mitad de mes (configurable) se están
-implementando aparte (rama `feat/reglas-cobro`); las reglas quedan en el doc 02.
+El recargo por mora (configurable, apagado) y el alta a mitad de mes (configurable), el DNI
+obligatorio (D7) y el adelanto de cuotas (no se paga de más) están en el doc 02.
 
 ---
 
@@ -133,17 +133,13 @@ Diseño, arquitectura, costos y degradación en el [doc 09](09-ia-en-el-producto
 
 ---
 
-## D7 — Identidad del socio 🟡
+## D7 — Identidad del socio 🟢
 
-¿Cuál es la clave natural de una persona en el padrón?
-
-DNI es el candidato obvio, pero: los menores muchas veces no lo tienen cargado,
-los Excel viejos lo tienen mal tipeado, y hay socios históricos sin el dato.
-
-**Recomendación:** id interno como clave real; DNI como identificador *opcional*
-con unicidad por club cuando está presente. Nunca como PK.
-
-**Estado:** 🟠 ABIERTA. Hoy el código lo toma opcional y único por club entre las personas no dadas de baja.
+**Decidida (2026-12-27):** el **DNI es obligatorio** para todo socio y único dentro de cada club, entre los no
+dados de baja. La clave sigue siendo el id interno, nunca el DNI. Los socios cargados antes sin DNI quedan como
+«falta el DNI»: se les cobra igual y no se guarda una edición de sus datos sin completarlo. Al importar, una fila
+sin DNI o con un DNI repetido queda pendiente hasta que se corrija. Detalle en el
+[doc 02](02-glosario-y-dominio.md#dni-obligatorio).
 
 ---
 

@@ -95,14 +95,16 @@ Cada uno es verificable, no opinable. Marcado = lo prueba un test automatizado
 pagos simulado:
 
 - [x] Importar un CSV de 500 socios con datos sucios (DNI faltante, mails repetidos,
-      nombres en una sola columna) termina con un padrón usable y un reporte claro de descartes.
+      nombres en una sola columna) termina con un padrón usable y un reporte claro de descartes. *Desde el
+      2026-12-27 las filas sin DNI quedan pendientes de corregir (D7).*
 - [x] Emitir el mismo período dos veces **no** duplica cargos.
 - [ ] Un pago aprobado en Mercado Pago se refleja en el sistema en < 60 s sin acción manual. *Hecho con un
       proveedor simulado; falta medirlo en el sandbox de MP.*
 - [x] Recibir el mismo webhook cinco veces produce un solo pago.
 - [x] Si el webhook nunca llega, el job de reconciliación detecta y aplica el pago.
 - [x] Un pago parcial deja el cargo en `parcial` con el saldo correcto.
-- [x] Un pago mayor al total deja saldo a favor, no un cargo negativo.
+- [x] Un pago mayor al total deja saldo a favor, no un cargo negativo. *Desde el 2026-12-27 el club no puede
+      cargar de más: se adelantan cuotas (doc 02); el saldo a favor queda para el excedente de un pago que ya entró.*
 - [x] Un admin del club A no puede leer ni escribir un solo registro del club B
       (verificado con test automatizado, no por revisión de código).
 - [ ] El link de pago funciona en un celular de gama baja con 3G, sin instalar nada. *La página pesa

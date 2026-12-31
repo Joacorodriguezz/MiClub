@@ -9,6 +9,7 @@ import { normalizeText } from '../../shared/utils/text';
 import { parseWith, text, uuid } from '../../shared/validation/body';
 import { parseUuid } from '../../shared/validation/ids';
 import { audit } from '../audit/audit.service';
+import { EMISSION_MARK } from '../finance/emission-marks';
 import { getUser, requireUser } from '../auth/requireUser';
 import type { SessionAuth } from '../../shared/types/session-auth';
 import { PERMISSION_KEYS } from '../memberships/permissions';
@@ -175,7 +176,8 @@ export function createOrganizationsRouter(auth?: SessionAuth): Router {
       const full = await can('club.settings');
       return run(async (tx) => {
         const rows = await tx.auditLog.findMany({
-          where: { organizationId, ...(full ? {} : { entity: { notIn: [...STAFF_AUDIT_ENTITIES] } }) },
+          // La marca de fin de emisión es interna: no es actividad de nadie.
+          where: { organizationId, action: { not: EMISSION_MARK }, ...(full ? {} : { entity: { notIn: [...STAFF_AUDIT_ENTITIES] } }) },
           orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
           ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
           take: limit + 1,

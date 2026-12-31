@@ -1179,7 +1179,6 @@ Claude Code (agente implementador, modelo Sonnet 5.5), con el encargo del coordi
 - **Pendiente humano:** repetir CSP, TRUST_PROXY y la rotación del secreto en Azure; revisar que el dominio final comparta origen entre web y API; elegir un transporte de mail real.
   Las sesiones abiertas se cierran al rotar el secreto. El socio sigue leyendo otras columnas de `payment_reversals` (p. ej. el autor de una reversa): queda fuera de este PR.
 
-
 ## AID-042 · Revisión de seguridad independiente del PR #37
 
 **Fecha:** 2026-12-26 · **Responsable:** Joaquín (revisión hecha por un asistente de IA distinto del que escribió el PR)
@@ -1420,6 +1419,16 @@ familia y, en el celular, la lista «Qué debe». El color del club queda en el 
 - **Errores de validación:** nombran el campo en castellano y ningún nombre interno llega a la pantalla.
 - **Letra al 200 %:** nada se corta a 360 y 390 px.
 - **Aviso de la demo:** va en el flujo, pegado arriba, y publica su alto en `--franja`. Con alto fijo y en un solo renglón se cortaba al agrandar la letra.
+
+**Ampliación (DNI obligatorio y adelantos, AID-055 y AID-059, en pantalla)**
+
+- **Salida:** adelantar cuotas desde la app, el link público, la caja y las transferencias; pagos y recargos para revisar;
+  lista de DNI faltantes y repetidos; corrección del DNI en la fila antes de importar; regla del precio congelado.
+- **Decisión:** los meses van plegados después de la deuda, para no distraer a quien solo paga. En efectivo no se acepta de
+  más; una transferencia ya entró, así que lo que sobra se adelanta o queda para revisar. El 409 de importar no reenvía nada.
+- **Descartado:** mostrar los meses abiertos o como casilleros, y guardar en silencio el sobrante.
+- **Verificación:** pruebas de `advances.ts`, `rules.ts` y `libreta.ts`, y un e2e que importa con un DNI faltante, adelanta
+  por el link y por la caja, sube el precio, emite y comprueba que nadie paga la diferencia.
 
 ---
 
@@ -1682,6 +1691,48 @@ la Retail Prices API; ensayo local contra PostgreSQL 16 sin superusuario.
 
 ---
 
+## AID-055 · DNI obligatorio y adelanto de cuotas
+
+**Fecha:** 2026-12-27 · **Responsable:** Joaquín (asistido por IA)
+
+**Problema abordado**
+El dueño decidió que todo socio tiene DNI y que no existe «pagar de más», sino adelantar cuotas, pagando desde la app o
+en el club.
+
+**Prompt / Herramienta**
+Claude Code (Sonnet): implementar las dos decisiones en backend y API, con el menor cambio posible al ledger.
+
+**Salida de la IA**
+El adelanto no es una aplicación de pago: es una reserva (`payment_advances`) que el reparto FIFO respeta y que se cruza
+con su cuota dentro de `allocateOpenBalances`, el único lugar por donde pasan todas las aplicaciones. Cargos, pagos y
+aplicaciones no cambian; los cruces, liberaciones y revisiones son tablas nuevas. El precio se cotiza con las mismas
+funciones de la emisión sobre un mes sin emitir. El DNI se exige en la aplicación (la columna sigue nulable por los
+socios que ya existen).
+
+**Validación y corrección humana**
+- **Aceptado:** pendiente de revisión humana del PR.
+- **Corregido:** —
+- **Descartado:** un contraasiento o un cargo por adelantado (emitir antes de tiempo falsea la deuda y la emisión);
+  `NOT NULL` en `people.dni` (rompería a los socios sin DNI).
+- **Criterios que el dueño puede cambiar:** al adelantar se exige cancelar toda la deuda; la temporada llega hasta
+  diciembre del año en curso; el documento extranjero admite hasta tres letras.
+- **Corregido tras una auditoría externa (2026-12-28):** la corrección de un DNI importado queda atada a hoja, fila y
+  mapeo, y se confirma la versión exacta revisada; el pago manual guarda el pedido original para comparar reintentos; un
+  cobro en línea menor a lo cotizado cubre primero la deuda y queda para revisar; el link público responde una lista
+  explícita de campos; y un recargo a revisar se puede dejar.
+
+## AID-059 · Precio congelado por pago adelantado
+
+**Fecha:** 2026-12-28
+
+- **Decisión del dueño del producto:** una cuota adelantada respeta el precio pagado («En general si, ya que como pagas
+  adelantado ese es el beneficio»). Configurable por club, encendida por defecto.
+- **Criterio propuesto por el agente coordinador (IA), no dicho por el dueño:** se congelan las subas de precio, no los
+  cambios pedidos por la familia (categoría, disciplina, tipo de socio, beca o descuento que se pierde).
+- **Implementación (IA):** recálculo de la cuota con la lista vigente al pagar y bonificación inmutable con contraasiento.
+- **Límite:** las reglas de descuento no tienen historia; un cambio de porcentaje hecho por el club se cobra.
+- **Validación:** pruebas en `advances.integration.test.ts`; queda para revisión profunda.
+
 ## AID-060 · El segundo factor en la web: activar, ingresar y desactivar
 
 **Fecha:** 2026-12-28 · **Responsable:** pendiente de revisión por el equipo
@@ -1744,6 +1795,37 @@ cupo propio; solo un ingreso correcto se distingue del 429. Se descartó un cupo
 tope por cuenta (10 cada 10 minutos) ya acota, y uno compartido permitiría otra vez dejar afuera a todos. Las fallas por
 la exención cuentan en un contador aparte: sumadas a los de siempre delataban, al minuto siguiente, qué cuentas existían.
 
+## AID-064 · Precio congelado cuando el aviso del cobro llega después de emitir
+
+**Fecha:** 2026-12-31 · **Responsable:** pendiente de revisión por el equipo y el dueño
+
+**Problema abordado**
+Una revisión del PR #45 reprodujo que quien pagaba antes de la emisión, con el aviso procesado después, quedaba debiendo
+la suba.
+
+**Decisión (criterio elegido por nosotros, a validar por el dueño)**
+- Quien pagó antes de la emisión conserva el precio, sin importar cuándo se procese el aviso.
+- La fecha es la de aprobación que informa el proveedor; sin ella no se bonifica.
+- La regla del congelado es la que regía al pagar (se reconstruye desde la auditoría).
+- Cada cuota reservada que quedó cubierta entera conserva el precio, aunque otras no hayan alcanzado.
+- «Antes de la emisión» es hasta que la emisión termina, también en la que completa un mes.
+- Una fecha futura del proveedor vale como ahora. Sin fecha, se acredita sin congelar y, si hay una suba, se revisa.
+- Pagar después de emitida, una cuota ya cubierta por otra vía o una devolución parcial no bonifican.
+- El recargo por mora generado mientras tanto no se anula solo: queda en la revisión de recargos.
+
+**Regla de cálculo (criterio nuestro, a validar)**
+- Bonificación = lo que se cobraría hoy menos lo que se cobraría con los precios pagados, por cuota y nunca negativa.
+  Reemplaza el tope contra lo adelantado de AID-059: una beca nueva rinde igual que con la lista pagada.
+- Cuota por cuenta: quien se cargó después de adelantar paga el precio de hoy.
+- Sin cambios y documentado en el README de finanzas: hermanos a los que la suba les cambia el descuento (por cuota, no
+  por familia), ajuste manual posterior, devolución parcial después de emitir y devolución de plata ya aplicada.
+
+**Implementación (IA):** `finance/late-freeze.ts`, con la misma función y contraasientos que la emisión.
+**Límite:** la suba se calcula con el padrón de hoy; si la persona ya no tiene esa cuota en el padrón, queda como faltante
+para revisar.
+**Validación:** pruebas en `advances-accounts.integration.test.ts` y `advances.integration.test.ts`.
+---
+
 ## AID-062 · Identidad visual: la libreta de socio con los colores del club
 
 **Fecha:** 2026-12-31 · **Responsable:** Joaquín (asistido por IA)
@@ -1779,6 +1861,16 @@ implementó en los tokens, el CSS y los componentes comunes, para que las pantal
 ## Plantilla para nuevas entradas
 
 ```markdown
+
+**Corregido tras la revisión profunda (2026-12-28)**
+- El Inicio fallaba con 24 meses de historia: la consulta de recargos ya no devuelve pagos que no pueden contar y el
+  conteo corre aparte (si falla, `lateFeesToReview: null`). Medido con 2.000 cuentas: 1,1–1,3 s (24 meses) y
+  2,5–2,9 s (60 meses); con 5.000 cuentas y 24 meses, 2,8–4,0 s, al borde del tope de 4 s del conteo.
+- La emisión fallaba por el límite de parámetros: se reparte en tandas de 500 cuentas, solo sobre cargos abiertos y
+  sin contar lo reservado, en la misma transacción. Medido: 8,0 s (2.000 cuentas), 18,2 s (5.000).
+- Además: DNI con ceros ya guardados, transferencia por más de la deuda, sobrante calculado al momento, beca posterior
+  a un adelanto y adelantos de meses nunca emitidos.
+
 ## AID-NNN · <título corto>
 
 **Fecha:** AAAA-MM-DD · **Responsable:** <nombre>
@@ -1799,4 +1891,3 @@ implementó en los tokens, el CSS y los componentes comunes, para que las pantal
 ```
 
 ---
-

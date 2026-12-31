@@ -1,6 +1,9 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useClub, useClubQuery } from '../features/auth/AuthContext';
+import { PendingDni } from '../features/imports/PendingDni';
+import '../features/imports/imports.css';
+import { ApiError } from '../shared/api/client';
 import { CheckIcon } from '../shared/components/icons';
 import { PageHeader, SETTINGS } from '../shared/components/layout';
 import { Field, Loaded, Loading, Notice, Section, Table } from '../shared/components/ui';
@@ -54,9 +57,14 @@ function Upload() {
 }
 
 function Review({ id }: { id: string }) {
+  const { api } = useClub();
   const query = useClubQuery<ImportBatch>(`/imports/${id}`);
-  const analyzing = query.data?.status === 'ANALYZING';
-  const confirmed = query.data?.status === 'CONFIRMED';
+  // Cada cambio devuelve la importación entera: se sigue desde ahí, sin esperar otra consulta.
+  const [latest, setLatest] = useState<ImportBatch | null>(null);
+  const refresh = async () => setLatest(await api<ImportBatch>(`/imports/${id}`));
+  const status = (latest ?? query.data)?.status;
+  const analyzing = status === 'ANALYZING';
+  const confirmed = status === 'CONFIRMED';
   const { reload } = query;
   useEffect(() => {
     if (!analyzing) return;
@@ -69,15 +77,18 @@ function Review({ id }: { id: string }) {
         {!confirmed && <p>Todavía no se guardó nada. Mirá que esté bien y confirmá al final.</p>}
       </PageHeader>
       <Loaded query={query}>
-        {(batch) => batch.status === 'CONFIRMED' ? <Report batch={batch} /> : (
+        {(loaded) => {
+          const batch = latest ?? loaded;
+          return batch.status === 'CONFIRMED' ? <Report batch={batch} /> : (
           <>
             {analyzing && <><Notice kind="info">Estamos leyendo «{batch.fileName}». Puede tardar un minuto; si preferís, ya podés acomodar las columnas a mano.</Notice><Loading label="Leyendo la planilla…" /></>}
             {batch.notice && <Notice kind="info">{batch.notice}</Notice>}
             {!analyzing && !batch.problem && batch.preview && <Findings preview={batch.preview} />}
-            <PlanEditor key={`${batch.planSource}:${batch.status}`} batch={batch} saved={reload} />
-            {batch.problem ? <Notice>{batch.problem}</Notice> : !analyzing && batch.preview && <Preview batch={batch} preview={batch.preview} saved={reload} />}
+            <PlanEditor key={`${batch.planSource}:${batch.status}:${JSON.stringify(batch.plan)}`} batch={batch} apply={setLatest} />
+            {batch.problem ? <Notice>{batch.problem}</Notice> : !analyzing && batch.preview && <Preview batch={batch} preview={batch.preview} apply={setLatest} refresh={refresh} />}
           </>
-        )}
+          );
+        }}
       </Loaded>
     </>
   );
@@ -88,12 +99,13 @@ function Findings({ preview }: { preview: NonNullable<ImportBatch['preview']> })
     <dl className="sum">
       <div><dt>Socios encontrados</dt><dd>{preview.people.length}</dd></div>
       <div><dt>Con avisos para mirar</dt><dd>{preview.people.filter((p) => p.warnings.length > 0).length}</dd></div>
-      <div><dt>Filas que quedan afuera</dt><dd>{preview.discarded.length}</dd></div>
+      {preview.pending.length > 0 && <div><dt>Quedan afuera por el DNI</dt><dd>{preview.pending.length}</dd></div>}
+      <div><dt>Filas que no son socios</dt><dd>{preview.discarded.length}</dd></div>
     </dl>
   );
 }
 
-function PlanEditor({ batch, saved }: { batch: ImportBatch; saved: () => void }) {
+function PlanEditor({ batch, apply }: { batch: ImportBatch; apply: (batch: ImportBatch) => void }) {
   const { api } = useClub();
   const [plan, setPlan] = useState<ImportPlan>(batch.plan);
   const { run, busy, error } = useAction();
@@ -154,17 +166,27 @@ function PlanEditor({ batch, saved }: { batch: ImportBatch; saved: () => void })
       </Table>
       <Notice>{error}</Notice>
       <button type="button" disabled={busy || (!changed && batch.status === 'READY')} onClick={() => void run(async () => {
-        await api(`/imports/${batch.id}/plan`, { method: 'PUT', body: plan });
-        saved();
+        apply(await api<ImportBatch>(`/imports/${batch.id}/plan`, { method: 'PUT', body: plan }));
       })}>Aplicar cambios</button>
     </details>
   );
 }
 
-function Preview({ batch, preview, saved }: { batch: ImportBatch; preview: NonNullable<ImportBatch['preview']>; saved: () => void }) {
+function Preview({ batch, preview, apply, refresh }: {
+  batch: ImportBatch; preview: NonNullable<ImportBatch['preview']>; apply: (batch: ImportBatch) => void; refresh: () => Promise<void>;
+}) {
   const { api } = useClub();
   const [excluded, setExcluded] = useState<ReadonlySet<number>>(new Set());
+  // Filas de los grupos que no son familia. No el número de grupo: corregir un DNI puede cambiarlo.
   const [split, setSplit] = useState<ReadonlySet<number>>(new Set());
+  // Con otra hoja u otras columnas, una fila ya es de otra persona: lo destildado no vale.
+  const plan = JSON.stringify(batch.plan);
+  const [seen, setSeen] = useState(plan);
+  if (seen !== plan) {
+    setSeen(plan);
+    setExcluded(new Set());
+    setSplit(new Set());
+  }
   const [onlyWarnings, setOnlyWarnings] = useState(false);
   const [visible, setVisible] = useState(50);
   const { run, busy, error } = useAction();
@@ -175,21 +197,27 @@ function Preview({ batch, preview, saved }: { batch: ImportBatch; preview: NonNu
   };
   const included = preview.people.filter((p) => !excluded.has(p.row));
   const families = preview.groups.map((g, index) => ({ ...g, index })).filter((g) => g.rows.length > 1);
+  const apart = families.filter((g) => g.rows.some((r) => split.has(r)));
   const byRow = new Map(preview.people.map((p) => [p.row, p]));
   const shown = preview.people.filter((p) => !onlyWarnings || p.warnings.length > 0);
   const warnings = preview.people.filter((p) => p.warnings.length > 0).length;
   return (
     <>
+      <PendingDni batchId={batch.id} version={preview.version} plan={plan} rows={preview.pending} busy={busy} apply={apply} refresh={refresh} />
       {preview.categories.length > 0
         ? <p>Por tipo de socio: {preview.categories.map((c) => `${c.name} (${c.count})`).join(', ')}.</p>
-        : <p>No hay socios nuevos para cargar{preview.discarded.length > 0 && '. Abajo está el motivo de cada fila'}.</p>}
+        : <p>Todavía no hay socios para cargar{preview.pending.length === 0 && preview.discarded.length > 0 && '. Abajo está el motivo de cada fila'}.</p>}
       {families.length > 0 && (
         <Section title="Grupos familiares">
           <p className="muted">Cada grupo comparte una cuenta y recibe una sola cuota. Desmarcá los que no son familia.</p>
           <Table stack pick caption="Grupos familiares" head={['', 'Familia', 'Quiénes', 'Por qué']}>
             {families.map((g) => (
-              <tr key={g.index} className={split.has(g.index) ? 'left-out' : undefined}>
-                <Pick label={`Juntar a ${g.name}`} checked={!split.has(g.index)} toggle={() => setSplit(toggle(split, g.index))} />
+              <tr key={g.index} className={apart.includes(g) ? 'left-out' : undefined}>
+                <Pick label={`Juntar a ${g.name}`} checked={!apart.includes(g)} toggle={() => {
+                  const next = new Set(split);
+                  for (const r of g.rows) if (apart.includes(g)) next.delete(r); else next.add(r);
+                  setSplit(next);
+                }} />
                 <th scope="row" className="name">{g.name}</th>
                 <td className="under">{g.rows.map((r) => byRow.get(r)?.firstName).join(', ')}</td>
                 <td className="under">{g.reason}</td>
@@ -213,11 +241,10 @@ function Preview({ batch, preview, saved }: { batch: ImportBatch; preview: NonNu
                 <tr key={p.row} className={excluded.has(p.row) ? 'left-out' : undefined}>
                   <Pick label={`Importar a ${p.firstName} ${p.lastName}`} checked={!excluded.has(p.row)} toggle={() => setExcluded(toggle(excluded, p.row))} />
                   <th scope="row" className="name">{p.lastName}, {p.firstName}</th>
-                  <td className="under">{p.dni ? <><span className="unit">DNI </span>{p.dni}</> : 'Falta el DNI'}</td>
+                  <td className="under"><span className="unit">DNI </span>{p.dni}</td>
                   <td className="off-phone">{p.birthDate && day(p.birthDate)}</td>
                   <td className="side">{p.category}</td>
-                  {/* La falta de DNI ya está en su columna. */}
-                  <td className="under"><b>{p.warnings.filter((w) => w !== 'Sin DNI').join('. ')}</b></td>
+                  <td className="under"><b>{p.warnings.join('. ')}</b></td>
                 </tr>
               ))}
             </Table>
@@ -225,15 +252,23 @@ function Preview({ batch, preview, saved }: { batch: ImportBatch; preview: NonNu
           </Section>
           <div className="confirm-bar">
             <div className="line">
-              <p><strong>{included.length} socios</strong>{excluded.size > 0 && `, sacaste ${excluded.size}`}{families.length > split.size && `, ${families.length - split.size} ${families.length - split.size === 1 ? 'grupo familiar' : 'grupos familiares'}`}</p>
+              <p><strong>{plural(included.length, 'socio', 'socios')}</strong>{excluded.size > 0 && `, sacaste ${excluded.size}`}{families.length > apart.length && `, ${plural(families.length - apart.length, 'grupo familiar', 'grupos familiares')}`}{preview.pending.length > 0 && `. ${plural(preview.pending.length, 'queda afuera', 'quedan afuera')} por el DNI`}</p>
               <div className="row">
-                {error && <button type="button" onClick={saved}>Actualizar</button>}
                 <button type="button" disabled={busy || included.length === 0} onClick={() => void run(async () => {
-                  await api(`/imports/${batch.id}/confirm`, {
-                    method: 'POST', body: { excludedRows: [...excluded], splitGroups: [...split], expectedPeople: included.length },
-                  });
-                  saved();
-                })}>{busy ? 'Importando…' : `Importar ${included.length} socios`}</button>
+                  const rows = new Set(preview.people.map((p) => p.row));
+                  try {
+                    await api(`/imports/${batch.id}/confirm`, {
+                      method: 'POST', body: {
+                        excludedRows: [...excluded].filter((r) => rows.has(r)), splitGroups: apart.map((g) => g.index), expectedPeople: included.length, version: preview.version,
+                      },
+                    });
+                  } catch (e) {
+                    // El aviso queda, pero sobre lo que hay ahora.
+                    if (e instanceof ApiError && e.status === 409) await refresh();
+                    throw e;
+                  }
+                  await refresh();
+                })}>{busy ? 'Importando…' : `Importar ${plural(included.length, 'socio', 'socios')}`}</button>
               </div>
             </div>
             <Notice>{error}</Notice>
@@ -259,6 +294,12 @@ function Report({ batch }: { batch: ImportBatch }) {
   return (
     <>
       <Notice kind="ok">Se importaron {plural(r.people, 'socio', 'socios')} en {plural(r.accounts, 'cuenta', 'cuentas')}.</Notice>
+      {r.pendingCount > 0 && (
+        <Section title={`Quedaron afuera por el DNI: ${r.pendingCount}`}>
+          <p>Cargalos a mano en <Link to="/cuentas">Socios</Link> con su DNI, o corregí la planilla y volvé a subirla: los que ya entraron no se repiten.</p>
+          <Discarded caption="Socios que no entraron por el DNI" rows={r.pending} />
+        </Section>
+      )}
       <section className="sheet">
         <h2>Qué sigue</h2>
         {r.newCategories.length > 0 ? (
@@ -282,16 +323,17 @@ function Report({ batch }: { batch: ImportBatch }) {
   );
 }
 
-function Discarded({ rows }: { rows: { row: number; reason: string; content?: string }[] }) {
+function Discarded({ rows, caption = 'Filas que quedan afuera' }: { rows: { row: number; reason: string; content?: string }[]; caption?: string }) {
+  const said = rows.some((d) => d.content);
   const [visible, setVisible] = useState(20);
   return (
     <>
-      <Table stack caption="Filas que quedan afuera" head={['Fila', 'Por qué', 'Qué decía']}>
+      <Table stack caption={caption} head={said ? ['Fila', 'Por qué', 'Qué decía'] : ['Fila', 'Por qué']}>
         {rows.slice(0, visible).map((d) => (
           <tr key={d.row}>
             <th scope="row" className="name nowrap full">Fila {d.row}</th>
             <td className="under full">{d.reason}</td>
-            <td className="under full">{d.content}</td>
+            {said && <td className="under full">{d.content}</td>}
           </tr>
         ))}
       </Table>

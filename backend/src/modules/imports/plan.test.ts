@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parseCsv, readSpreadsheet } from './file';
-import { applyPlan, buildSample, parseSheetDate, planProblem, rulesPlan } from './plan';
+import { applyPlan, correctionKey, buildSample, parseSheetDate, planProblem, rulesPlan } from './plan';
 
 const TODAY = '2026-12-24';
 const csv = `Club Ejemplo;;;;;
@@ -33,18 +33,31 @@ describe('importador de padrón', () => {
   it('aplica el plan: normaliza, agrupa familias, descarta con motivo y avisa', () => {
     const preview = applyPlan(sheets, rulesPlan(sheets), new Set(), TODAY);
     expect(preview.people.map((p) => [p.lastName, p.firstName, p.dni, p.birthDate, p.category])).toEqual([
-      ['Pérez', 'Ana', '30111222', '1985-03-25', 'Activo'],
-      ['Perez', 'Juan Cruz', null, '2015-02-01', 'Activo'],
       ['De la Cruz', 'María', '31222333', null, 'Vitalicio'],
     ]);
-    expect(preview.groups[0]).toMatchObject({ name: 'Familia Pérez', rows: [2, 3], reason: 'Mismo apellido y mismo teléfono' });
-    expect(preview.discarded.map((d) => d.reason)).toEqual(['Encabezado repetido', 'DNI repetido en el archivo', 'Fila de totales']);
-    expect(preview.people[2]?.warnings).toEqual(['Email no válido', 'Fecha de nacimiento no válida']);
+    // Sin DNI o con un DNI que comparten dos personas: no entran hasta que se corrijan.
+    expect(preview.pending.map((p) => [p.row, p.firstName, p.reason])).toEqual([
+      [2, 'Ana', 'DNI repetido en el archivo en personas distintas'],
+      [3, 'Juan Cruz', 'El DNI no es válido'],
+      [7, 'Luis', 'DNI repetido en el archivo en personas distintas'],
+    ]);
+    expect(preview.discarded.map((d) => d.reason)).toEqual(['Encabezado repetido', 'Fila de totales']);
+    expect(preview.people[0]?.warnings).toEqual(['Email no válido', 'Fecha de nacimiento no válida']);
+
+    const plan = rulesPlan(sheets);
+    const fixed = applyPlan(sheets, plan, new Set(), TODAY, {
+      [correctionKey(plan, 3)]: '45.111.222', [correctionKey(plan, 7)]: '46111222',
+    });
+    expect(fixed.people.map((p) => [p.firstName, p.dni])).toEqual([
+      ['Ana', '30111222'], ['Juan Cruz', '45111222'], ['María', '31222333'], ['Luis', '46111222'],
+    ]);
+    expect(fixed.pending).toEqual([]);
+    expect(fixed.groups[0]).toMatchObject({ name: 'Familia Pérez', rows: [2, 3], reason: 'Mismo apellido y mismo teléfono' });
   });
 
   it('no repite socios que ya están en el club', () => {
     const preview = applyPlan(sheets, rulesPlan(sheets), new Set(['31222333']), TODAY);
-    expect(preview.discarded.map((d) => d.reason)).toContain('Ya hay un socio con ese DNI en el club');
+    expect(preview.pending.map((p) => p.reason)).toContain('Ya hay un socio con ese DNI en el club');
   });
 
   it('interpreta años de dos dígitos y rechaza fechas futuras o imposibles', () => {
@@ -78,10 +91,30 @@ describe('importador de padrón', () => {
   });
 
   it('una celda suelta con una nota no se importa como socio, pero una persona sin más datos sí', () => {
-    const rows = [['Apellido', 'Nombre', 'DNI'], ['Luna', 'Leandro', '90111011'], ['Observaciones: revisar bajas de marzo', '', ''], ['Maidana', '', '']];
+    const rows = [['Apellido', 'Nombre', 'DNI'], ['Luna', 'Leandro', '90111011'], ['Observaciones: revisar bajas de marzo', '', ''], ['Maidana', '', '90111012'], ['Maidana', '', '90.111.012']];
     const sheets = [{ name: 'S', rows }];
     const preview = applyPlan(sheets, rulesPlan(sheets), new Set(), TODAY);
     expect(preview.people.map((p) => p.lastName)).toEqual(['Luna', 'Maidana']);
-    expect(preview.discarded).toMatchObject([{ row: 2, reason: 'Parece una nota, no un socio' }]);
+    // La misma persona dos veces entra una sola.
+    expect(preview.discarded).toMatchObject([{ row: 2, reason: 'Parece una nota, no un socio' }, { row: 4, reason: 'Fila repetida' }]);
+  });
+});
+
+describe('correcciones de DNI por hoja y mapeo', () => {
+  const sheet = (name: string, ...rows: string[][]) => ({ name, rows: [['Apellido', 'Nombre', 'DNI', 'Otro doc'], ...rows] });
+  const sheets = [sheet('A', ['Perez', 'Ana', '', '31222333']), sheet('B', ['Gomez', 'Luis', '', ''])];
+  const plan = rulesPlan(sheets);
+  const corrections = { [correctionKey(plan, 1)]: '30111222' };
+  const dnis = (p: typeof plan) => applyPlan(sheets, p, new Set(), TODAY, corrections).people.map((x) => [x.firstName, x.dni]);
+
+  it('no pasa a la misma fila de otra hoja y vuelve al volver', () => {
+    expect(dnis(plan)).toEqual([['Ana', '30111222']]);
+    expect(dnis({ ...plan, sheet: 1 })).toEqual([]);
+    expect(dnis(plan)).toEqual([['Ana', '30111222']]);
+  });
+
+  it('se deja de usar si cambia la columna del DNI', () => {
+    const columns = plan.columns.map((c) => ({ ...c, field: c.index === 3 ? 'dni' as const : c.field === 'dni' ? 'ignore' as const : c.field }));
+    expect(dnis({ ...plan, columns })).toEqual([['Ana', '31222333']]);
   });
 });

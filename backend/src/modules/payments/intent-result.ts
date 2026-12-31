@@ -1,7 +1,9 @@
 import type { TenantTransaction } from '../../infrastructure/database/tenant';
 import { providerOf } from './entry';
 import { getIntentPayments } from './intent-payments';
-import { receiptCredit, receiptLines } from './receipt';
+import { memberAdvance } from './public-view';
+import { receiptLines } from './receipt';
+import { freeCredit, priceFreezeBonuses, receiptExtras } from './receipt-extras';
 
 /**
  * Cómo terminó un pago iniciado online (una intención) y su recibo. Lo que diga la dirección de vuelta del proveedor no
@@ -25,11 +27,14 @@ export async function getIntentResult(tx: TenantTransaction, organizationId: str
     select: { chargeId: true, amountCents: true, charge: { select: { concept: true } } },
   });
   const applied = receiptLines(allocations);
+  const extras = await receiptExtras(tx, organizationId, payment.id);
   return {
     status: found.state,
     receipt: {
       ...payment, reversal: payment.reversal && { reason: payment.reversal.reason },
-      ...providerOf(payment), applied, creditCents: receiptCredit(payment, applied),
+      ...providerOf(payment), applied, creditCents: freeCredit(payment, applied, extras),
+      advances: extras.advances.map(memberAdvance), refundedCents: extras.refundedCents,
+      bonuses: await priceFreezeBonuses(tx, organizationId, payment.id),
     },
   };
 }

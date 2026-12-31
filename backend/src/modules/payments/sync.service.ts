@@ -8,10 +8,13 @@ import {
 import { badRequest, HttpError, notFound } from '../../shared/errors/http-error';
 import { CURRENCY } from '../../shared/utils/money';
 import { audit } from '../audit/audit.service';
+import { flagExcess } from '../finance/advances';
 import { lockAccount, allocateOpenBalance, allocateToCharges } from '../finance/ledger.service';
+import { registerRefund } from '../finance/refunds';
 import { withAccessToken } from './access-token';
 import { UUID, type ApplyOutcome, providerReference } from './decisions';
 import { appMethodFor, isAppPayment } from './entry';
+import { attachIntentAdvances } from './intent-advances';
 import { pendingVersions } from './notice-lines';
 import { routeToOwnerClub } from './notices.service';
 import { requireOnline, providersOf, providerById, legacyProvider, legacyProviderId } from './providers';
@@ -77,10 +80,16 @@ export async function applyProviderPayment(
 
   if (existing) {
     if (existing.reversal) return 'reversed-but-approved';
+    if (await registerRefund(tx, organizationId, existing.id, payment.refundedCents)) {
+      await allocateOpenBalance(tx, organizationId, intent.accountId);
+    }
     return payment.refundedCents > 0n ? 'partial-refund' : 'unchanged';
   }
   if (reversedReferences.includes(externalReference)) return 'reversed-but-approved';
   if (payment.currency !== CURRENCY || payment.amountCents <= 0n) return 'wrong-currency';
+  // Una fecha futura no se le cree al proveedor: como mucho, ahora. La plata se acredita igual.
+  const now = new Date();
+  const atMostNow = (date: Date) => (date > now ? now : date);
 
   // Repetido si lo ya cobrado de esta intención cubría su monto (dos partes de un cobro no lo son).
   const { _sum: before } = await tx.payment.aggregate({
@@ -89,10 +98,17 @@ export async function applyProviderPayment(
   const created = await tx.payment.create({
     data: {
       organizationId, accountId: intent.accountId, intentId: intent.id, amountCents: payment.amountCents,
-      method: appMethodFor(provider.id), provider: provider.id, paidAt: payment.paidAt, externalReference,
+      method: appMethodFor(provider.id), provider: provider.id, paidAt: atMostNow(payment.paidAt), externalReference,
     },
   });
+  // Primero se reserva lo adelantado (sin lo ya devuelto); después se aplica el resto.
+  await attachIntentAdvances(tx, organizationId, intent, created.id, created.amountCents - payment.refundedCents, {
+    approvedAt: payment.approvedAt && atMostNow(payment.approvedAt), refunded: payment.refundedCents > 0n,
+  });
+  await registerRefund(tx, organizationId, created.id, payment.refundedCents);
   await allocateToCharges(tx, organizationId, intent.accountId, created.id, intent.chargeIds);
+  // Pago duplicado o deuda que cambió: la plata ya entró y queda identificada.
+  await flagExcess(tx, organizationId, created.id, 'ONLINE_EXCESS');
   await tx.paymentIntent.update({ where: { id: intent.id, organizationId }, data: { status: 'PAID' } });
   // El mismo link pagado dos veces: se registra (la plata entró) y queda para que el dueño lo revise.
   if ((before.amountCents ?? 0n) >= intent.amountCents) {

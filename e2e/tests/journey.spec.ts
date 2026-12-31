@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { createHmac } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { expect, test, type Page } from '@playwright/test';
+import { type Browser, expect, test, type Page } from '@playwright/test';
 
 /**
  * Cuentas de DEMOSTRACIÓN del seed (datos inventados, solo entorno local). La contraseña no
@@ -323,8 +323,8 @@ test('cada persona del equipo ve solo lo que el dueño le dio, y el cambio rige 
   }
 });
 
-test('un club nuevo se arma de cero: precios, disciplina, planilla, inscripción, beca y primera cuota', async ({ page, browser }) => {
-  test.slow();
+/** Una persona nueva con un club vacío propio, en un celular. `remove` la saca del equipo que la invitó: la demo queda como estaba. */
+async function newClub(page: Page, browser: Browser) {
   const invited = `e2e-club-${Date.now()}@demo.miclub.test`;
   await login(page, OWNER);
   await expect(page).toHaveURL(/\/$/);
@@ -335,22 +335,34 @@ test('un club nuevo se arma de cero: precios, disciplina, planilla, inscripción
   const link = await page.getByLabel('Link de la invitación').inputValue();
 
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: 'es-AR' });
-  try {
-    const club = await context.newPage();
-    const dialog = club.getByRole('dialog');
-    await club.goto(link);
-    await club.getByLabel('Elegí tu contraseña').fill('una-clave-propia-2026');
-    await club.getByRole('button', { name: 'Crear mi cuenta y aceptar' }).click();
+  const club = await context.newPage();
+  const dialog = club.getByRole('dialog');
+  await club.goto(link);
+  await club.getByLabel('Elegí tu contraseña').fill('una-clave-propia-2026');
+  await club.getByRole('button', { name: 'Crear mi cuenta y aceptar' }).click();
 
-    // Sin permisos en el club que lo invitó, igual puede crear el suyo.
-    await expect(club.getByRole('heading', { name: 'Más' })).toBeVisible();
-    await club.goto('/club/configuracion');
-    await club.getByRole('button', { name: 'Crear otro club' }).click();
-    await dialog.getByLabel('Nombre del club').fill('Club de Prueba');
-    await dialog.getByText('Azul', { exact: true }).first().click();
-    await dialog.getByRole('button', { name: 'Crear club' }).click();
-    await expect(dialog).toHaveCount(0);
-    await club.goto('/');
+  // Sin permisos en el club que lo invitó, igual puede crear el suyo.
+  await expect(club.getByRole('heading', { name: 'Más' })).toBeVisible();
+  await club.goto('/club/configuracion');
+  await club.getByRole('button', { name: 'Crear otro club' }).click();
+  await dialog.getByLabel('Nombre del club').fill('Club de Prueba');
+  await dialog.getByText('Azul', { exact: true }).first().click();
+  await dialog.getByRole('button', { name: 'Crear club' }).click();
+  await expect(dialog).toHaveCount(0);
+  await club.goto('/');
+  const remove = async () => {
+    await page.reload();
+    await page.getByRole('row').filter({ hasText: invited }).getByRole('button', { name: 'Quitar' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Quitar' }).click();
+    await expect(page.getByRole('row').filter({ hasText: invited })).toHaveCount(0);
+  };
+  return { club, dialog, context, remove };
+}
+
+test('un club nuevo se arma de cero: precios, disciplina, planilla, inscripción, beca y primera cuota', async ({ page, browser }) => {
+  test.slow();
+  const { club, dialog, context, remove } = await newClub(page, browser);
+  try {
     await expect(club.getByRole('heading', { name: /Primeros pasos/ })).toBeVisible();
     await expectNoHorizontalScroll(club);
 
@@ -494,11 +506,215 @@ test('un club nuevo se arma de cero: precios, disciplina, planilla, inscripción
     await context.close();
   }
 
-  // Quien lo invitó lo saca del equipo: la demo queda como estaba.
-  await page.reload();
-  await page.getByRole('row').filter({ hasText: invited }).getByRole('button', { name: 'Quitar' }).click();
-  await page.getByRole('dialog').getByRole('button', { name: 'Quitar' }).click();
-  await expect(page.getByRole('row').filter({ hasText: invited })).toHaveCount(0);
+  await remove();
+});
+
+test('importar con DNI faltante y adelantar cuotas: el link de pago, la caja, lo que sobra y el precio congelado', async ({ page, browser }) => {
+  test.slow();
+  const { club, dialog, context, remove } = await newClub(page, browser);
+  try {
+    await club.goto('/club/cobro');
+    await club.getByRole('button', { name: 'Conectar Pago simulado' }).click();
+    await club.getByRole('link', { name: 'Autorizar' }).click();
+    await expect(club.getByText('Listo: los socios ya pueden pagar')).toBeVisible();
+    await club.goto('/categorias');
+    await club.getByRole('button', { name: 'Agregar tipo de socio' }).click();
+    await dialog.getByLabel('Nombre').fill('Activo');
+    await dialog.getByLabel('Precio por mes').fill('10.000');
+    await dialog.getByRole('button', { name: 'Crear tipo de socio' }).click();
+    await expect(club.getByText('Tipo de socio creado.')).toBeVisible();
+
+    await test.step('la fila sin DNI se corrige antes de confirmar', async () => {
+      await club.goto('/importar');
+      await club.locator('input[type=file]').setInputFiles({
+        name: 'padron.csv', mimeType: 'text/csv',
+        buffer: Buffer.from('Apellido,Nombre,DNI,Categoría,Teléfono\nPrueba,Ana,50111222,Activo,2215550101\nPrueba,Bruno,,Activo,2215550101\nDuda,Carla,12,Activo,2215550102\nDuda,Darío,,Activo,2215550102\n'),
+      });
+      await club.getByRole('button', { name: 'Leer planilla' }).click();
+      await expect(club.getByRole('heading', { name: 'Quedan afuera por el DNI: 3' })).toBeVisible({ timeout: 20_000 });
+      await expect(club.getByRole('row').filter({ hasText: 'Duda, Carla' })).toContainText('El DNI no es válido. En la planilla dice 12');
+      await expectNoHorizontalScroll(club);
+
+      // Otra persona tiene la misma importación abierta y corrige primero.
+      const other = await context.newPage();
+      await other.goto(club.url());
+      await other.getByLabel('DNI de Bruno Prueba').fill('50.111.223');
+      await other.getByRole('button', { name: 'Guardar el DNI de Bruno Prueba' }).click();
+      await expect(other.getByText('Bruno Prueba ya entra.')).toBeVisible();
+      await other.close();
+      await club.getByLabel('DNI de Carla Duda').fill('50111224');
+      await club.getByRole('button', { name: 'Guardar el DNI de Carla Duda' }).click();
+      await expect(club.getByText('Otra persona cambió esta importación. Revisá la fila y corregila de nuevo. Habías escrito 50111224 para Carla Duda (fila 4).')).toBeVisible();
+      await expect(club.getByRole('heading', { name: 'Quedan afuera por el DNI: 2' })).toBeVisible();
+      await expect(club.getByLabel('DNI de Carla Duda')).toHaveValue('50111224');
+      await club.getByRole('button', { name: 'Guardar el DNI de Carla Duda' }).click();
+      await expect(club.getByText('Carla Duda ya entra.')).toBeVisible();
+      await expect(club.getByText('1 queda afuera por el DNI')).toBeVisible();
+      await club.getByRole('button', { name: 'Importar 3 socios' }).click();
+      await expect(club.getByText(/Se importaron 3 socios/)).toBeVisible();
+      await expect(club.getByRole('heading', { name: 'Quedaron afuera por el DNI: 1' })).toBeVisible();
+      await expectNoHorizontalScroll(club);
+    });
+
+    const ficha = async (name: string) => {
+      await club.goto(`/cuentas?buscar=${name}`);
+      await club.locator('tbody .open').first().click();
+    };
+    const charge = async (concept: string, amount: string) => {
+      await club.getByRole('button', { name: 'Más', exact: true }).first().click();
+      await club.getByRole('button', { name: 'Agregar cargo' }).click();
+      await dialog.getByLabel('Concepto').fill(concept);
+      await dialog.getByLabel('Importe').fill(amount);
+      await dialog.getByRole('button', { name: 'Agregar cargo' }).click();
+      await expect(club.getByText(/Se agregó el cargo/)).toBeVisible();
+    };
+    const month = club.getByRole('group', { name: 'Meses para adelantar' }).getByRole('checkbox');
+
+    await test.step('desde el link: adelantar suma toda la deuda', async () => {
+      await ficha('Prueba');
+      await charge('Camiseta', '1.000');
+      await club.getByRole('button', { name: 'Avisar', exact: true }).click();
+      const payLink = /\/pagar\/[\w.-]+/.exec((await dialog.locator('.quote').textContent())!)![0];
+      const payer = await context.newPage();
+      await payer.goto(payLink);
+      const payerMonth = payer.getByRole('group', { name: 'Meses para adelantar' }).getByRole('checkbox');
+      // Quien solo quiere pagar no se cruza con los meses.
+      await expect(payerMonth.first()).toBeHidden();
+      await payer.getByText('Adelantar cuotas', { exact: true }).click();
+      await expect(payer.getByText('Si la cuota sube, no pagás la diferencia.')).toBeVisible();
+      await payer.getByRole('checkbox', { name: /Camiseta/ }).uncheck({ force: true });
+      await payerMonth.first().check({ force: true });
+      await expect(payer.getByRole('checkbox', { name: /Camiseta/ })).toBeChecked();
+      await expect(payer.locator('.pay-foot')).toContainText('21.000');
+      await expectNoHorizontalScroll(payer);
+      await payer.getByRole('button', { name: PAY }).click();
+      await payer.getByRole('button', { name: 'Aprobar el pago' }).click();
+      await expect(payer.getByRole('heading', { name: 'Cuotas adelantadas' })).toBeVisible({ timeout: 20_000 });
+      await payer.goto(payLink);
+      await expect(payer.getByText('No tenés nada pendiente')).toBeVisible();
+      await expect(payer.getByRole('region', { name: 'Cuotas adelantadas' })).toContainText('20.000');
+      await payer.close();
+    });
+
+    await test.step('en el club: una transferencia de más adelanta un mes y el resto queda para revisar', async () => {
+      await ficha('Duda');
+      await charge('Matrícula', '10.000');
+      await club.getByRole('button', { name: 'Registrar pago' }).click();
+      await dialog.getByText('Transferencia', { exact: true }).click();
+      await dialog.getByLabel('Importe que recibiste').fill('12.500');
+      await month.first().check({ force: true });
+      // Lo que entró no se cambia solo: si no alcanza, no se puede registrar.
+      await expect(dialog.getByLabel('Importe que recibiste')).toHaveValue('12.500');
+      await expect(dialog.getByText(/Para adelantar esa cuota faltan \$\s7\.500/)).toBeVisible();
+      await expect(dialog.getByRole('button', { name: /^Registrar \$/ })).toBeDisabled();
+      await expectNoHorizontalScroll(club);
+      await dialog.getByRole('button', { name: /^poné \$\s20\.000/ }).click();
+      await expect(dialog.getByLabel('Importe que recibiste')).toHaveValue('20.000');
+      await dialog.getByLabel('Importe que recibiste').fill('22.500');
+      await dialog.getByRole('button', { name: /^Registrar \$/ }).click();
+      await expect(dialog.getByRole('alert')).toContainText(/Sobran \$\s2\.500/);
+      await dialog.getByText(/^Dejar \$\s2\.500 para revisar/).click();
+      await expectNoHorizontalScroll(club);
+      await dialog.getByRole('button', { name: /^Registrar \$/ }).click();
+      await expect(club.getByText(/Se registró el pago/)).toBeVisible();
+      await expect(club.getByRole('table', { name: 'Cuotas adelantadas' })).toContainText('Si sube, no paga la diferencia');
+      await club.goto('/pagos/revisar');
+      await expect(club.getByRole('row').filter({ hasText: 'Duda' })).toContainText(/Sobran \$\s2\.500/);
+      await expectNoHorizontalScroll(club);
+      await club.getByRole('button', { name: 'Revisar el pago de Duda, Carla' }).click();
+      await dialog.getByLabel('Qué decidiste').fill('Queda para la próxima cuota');
+      await dialog.getByRole('button', { name: 'Marcar como revisado' }).click();
+      await expect(club.getByText('No hay pagos para revisar')).toBeVisible();
+    });
+
+    const guest = await context.browser()!.newContext({ viewport: { width: 390, height: 844 }, locale: 'es-AR' });
+    const socio = await guest.newPage();
+    const receipt = socio.locator('.receipt');
+    await test.step('el recibo del socio cuenta lo que adelantó', async () => {
+      await ficha('Prueba');
+      await club.getByRole('button', { name: 'Opciones de Ana' }).click();
+      await club.getByRole('button', { name: 'Acceso del socio' }).click();
+      await dialog.getByLabel('Email de quien va a ver las cuotas').fill(`e2e-${Date.now()}@demo.miclub.test`);
+      await dialog.getByRole('button', { name: 'Invitar', exact: true }).click();
+      await socio.goto(await dialog.getByLabel('Link de la invitación').inputValue());
+      await socio.getByLabel('Elegí tu contraseña').fill('una-clave-propia-2026');
+      await socio.getByRole('button', { name: 'Crear mi cuenta y aceptar' }).click();
+      await expect(socio).toHaveURL(/\/socio$/);
+      await socio.goto('/socio/recibos');
+      await socio.locator('.open').first().click();
+      await expect(receipt).toContainText('Si la cuota sube, no se cobra la diferencia');
+      await expect(receipt).toContainText('20.000');
+      await expectNoHorizontalScroll(socio);
+    });
+
+    await test.step('quien quedó sin DNI de antes se completa desde Socios', async () => {
+      // Una ficha vieja, de cuando el DNI no era obligatorio.
+      compose(['db', 'psql', '-U', 'postgres', '-d', 'miclub', '-v', 'ON_ERROR_STOP=1'], "UPDATE people SET dni = NULL WHERE last_name = 'Duda' AND first_name = 'Carla';");
+      await club.goto('/cuentas');
+      await club.getByRole('link', { name: 'Revisar el DNI de 1 socio' }).click();
+      await expect(club.getByRole('heading', { name: 'Sin DNI: 1' })).toBeVisible();
+      await expectNoHorizontalScroll(club);
+      await club.getByRole('button', { name: 'Cargar DNI de Carla Duda' }).click();
+      await dialog.getByLabel('DNI').fill('50111222');
+      await dialog.getByRole('button', { name: 'Guardar DNI' }).click();
+      await expect(dialog.getByRole('alert')).toContainText('Ya hay un socio con ese DNI');
+      await dialog.getByLabel('DNI').fill('50111224');
+      await dialog.getByRole('button', { name: 'Guardar DNI' }).click();
+      await expect(club.getByText('Todos los socios tienen su DNI')).toBeVisible();
+    });
+
+    await test.step('la cuota sube, y quien adelantó no paga la diferencia', async () => {
+      await club.goto('/club/reglas');
+      await expect(club.getByRole('checkbox', { name: 'Quien adelanta conserva el precio' })).toBeChecked();
+      await expect(club.getByText(/Hoy hay 2 cuotas adelantadas: 2 conservan el precio/)).toBeVisible();
+      await club.goto('/categorias');
+      await club.getByRole('button', { name: 'Cambiar precio de Activo' }).click();
+      await dialog.getByLabel('Precio por mes').fill('12.000');
+      await dialog.getByRole('button', { name: 'Guardar precio' }).click();
+      await club.goto('/cuotas');
+      await club.getByRole('button', { name: /^Preparar / }).click();
+      await dialog.getByRole('button', { name: /^Emitir / }).click();
+      await expect(club.getByText(/Se emitieron 2 cuotas/)).toBeVisible();
+      await ficha('Prueba');
+      await expect(club.getByRole('group', { name: 'Deuda' })).toContainText('Al día');
+      await club.getByRole('button', { name: /^Pago del/ }).first().click();
+      await dialog.getByRole('link', { name: 'Ver recibo' }).click();
+      await expect(club.getByRole('heading', { name: 'Bonificado por pagar antes' })).toBeVisible();
+      await expectNoHorizontalScroll(club);
+      await socio.reload();
+      await expect(receipt).toContainText('Ya se usó para pagar esa cuota');
+      await expect(receipt.getByRole('heading', { name: 'Bonificado por pagar antes' })).toBeVisible();
+      await expect(receipt).toContainText('4.000');
+      await expectNoHorizontalScroll(socio);
+      await guest.close();
+    });
+  } finally {
+    await context.close();
+  }
+  await remove();
+});
+
+test('si algo de adelantos o DNI no se puede consultar, lo dice en vez de mostrar cero, y la deuda se paga igual', async ({ page, browser }) => {
+  const down = { status: 500, contentType: 'application/json', body: '{"error":"Falló"}' };
+  for (const path of ['**/payments/review', '**/people/missing-dni', '**/people/dni-conflicts']) await page.route(path, (route) => route.fulfill(down));
+  await login(page, OWNER);
+  for (const text of ['Pagos para revisar', 'Socios sin DNI', 'DNI repetidos']) await expect(page.getByRole('link', { name: `${text}: no se pudo calcular` })).toBeVisible();
+
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: 'es-AR' });
+  try {
+    const family = await context.newPage();
+    await family.route('**/advance-options', (route) => route.fulfill(down));
+    await login(family, FAMILY);
+    await expect(family).toHaveURL(/\/socio$/);
+    await family.goto('/socio/pagar');
+    await expect(family.getByText('No pudimos ver qué cuotas se pueden adelantar.')).toBeVisible();
+    await expect(family.getByRole('button', { name: PAY })).toBeEnabled();
+    await family.unroute('**/advance-options');
+    await family.getByRole('button', { name: 'Reintentar' }).click();
+    await expect(family.getByText('No pudimos ver qué cuotas se pueden adelantar.')).toHaveCount(0);
+  } finally {
+    await context.close();
+  }
 });
 
 test('la ayuda: cada persona ve las guías de lo que puede hacer, y el socio cómo pagarle a su club', async ({ page, browser }) => {
@@ -913,7 +1129,7 @@ test('el recargo por mora: el dueño lo activa viendo un ejemplo, el socio lo ve
   await page.getByLabel('Monto fijo').check();
   await page.getByLabel('Recargo en pesos').fill('1.500');
   await page.getByLabel('Días después del vencimiento').fill('5');
-  await expect(page.getByRole('status').filter({ hasText: 'Ejemplo' })).toContainText('suma $\u00a01.500 de recargo');
+  await expect(page.getByRole('status').filter({ hasText: 'de recargo' })).toContainText('suma $\u00a01.500 de recargo');
   await expect(page.getByText('A las que ya vencieron no se les suma nada')).toBeVisible();
   await expectNoHorizontalScroll(page);
   await page.getByRole('button', { name: 'Guardar reglas' }).click();

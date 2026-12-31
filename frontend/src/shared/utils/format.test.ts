@@ -31,10 +31,10 @@ test('lee movimientos pegados e informa las líneas que no entiende', () => {
   });
 });
 
-test('la vista previa de un pago separa lo que falta de lo que sobra', () => {
-  assert.deepEqual(afterPayment(4_500_000, 0, 1_500_000), { debtCents: 3_000_000, creditCents: 0 });
-  assert.deepEqual(afterPayment(1_500_000, 0, 1_500_000), { debtCents: 0, creditCents: 0 });
-  assert.deepEqual(afterPayment(1_000_000, 50_000, 1_500_000), { debtCents: 0, creditCents: 550_000 });
+test('la vista previa de un pago dice lo que falta', () => {
+  assert.equal(afterPayment(6_000_000, 1_500_000), 4_500_000);
+  assert.equal(afterPayment(4_500_000, 4_500_000), 0);
+  assert.equal(afterPayment(1_500_000, 4_500_000), 0);
 });
 
 test('dice por dónde entró un pago con el nombre del medio que manda la API', () => {

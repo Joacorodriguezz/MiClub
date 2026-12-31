@@ -260,6 +260,9 @@ model Charge {
   adjustments   ChargeAdjustment[]
   sourceCharge  Charge?             @relation("LateFeeSource", fields: [organizationId, sourceChargeId], references: [organizationId, id], onDelete: Restrict)
   lateFees      Charge[]            @relation("LateFeeSource")
+  settlements   PaymentAdvanceSettlement[]
+
+  dismissals LateFeeDismissal[]
 
   @@unique([organizationId, id])
   // La emisión idempotente la hacen tres índices únicos parciales (ver la migración `disciplines`):
@@ -299,6 +302,10 @@ model Payment {
   recordedBy   User?               @relation(fields: [recordedByUserId], references: [id])
   allocations  PaymentAllocation[]
   transfer     Transfer?
+  refunds      PaymentRefund[]
+  advances     PaymentAdvance[]
+  review       PaymentReview?
+  originalRequest PaymentRequest?
   intent       PaymentIntent?      @relation(fields: [organizationId, intentId], references: [organizationId, id], onDelete: Restrict, onUpdate: NoAction)
 
   reversal PaymentReversal?
@@ -352,6 +359,8 @@ enum AdjustmentKind {
   MULTI_DISCIPLINE
   SIBLING
   SCHOLARSHIP
+  /// Cubre la suba de una cuota adelantada.
+  PRICE_FREEZE
 
   @@map("adjustment_kind")
 }
@@ -374,20 +383,24 @@ model ChargeAdjustment {
   type           ChargeAdjustmentType
   amountCents    BigInt               @map("amount_cents")
   reason         String
-  userId         String               @map("user_id") @db.Uuid
+  userId         String?              @map("user_id") @db.Uuid
   createdAt      DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
   kind           AdjustmentKind?
+  /// El adelanto cuyo precio se respeta (`PRICE_FREEZE` y su contraasiento).
+  advanceId      String?              @map("advance_id") @db.Uuid
   /// Regla que lo generó (multidisciplina, hermano). Null en becas y ajustes manuales.
   discountRuleId String?              @map("discount_rule_id") @db.Uuid
   scholarshipId  String?              @map("scholarship_id") @db.Uuid
 
   organization Organization  @relation(fields: [organizationId], references: [id])
   charge       Charge        @relation(fields: [organizationId, chargeId], references: [organizationId, id], onDelete: Restrict)
-  user         User          @relation(fields: [userId], references: [id])
+  user         User?         @relation(fields: [userId], references: [id], onDelete: Restrict)
+  advance      PaymentAdvance? @relation(fields: [organizationId, advanceId], references: [organizationId, id], onDelete: Restrict, map: "charge_adjustments_organization_id_advance_id_fkey")
   discountRule DiscountRule? @relation(fields: [organizationId, discountRuleId], references: [organizationId, id], onDelete: Restrict)
   scholarship  Scholarship?  @relation(fields: [organizationId, scholarshipId], references: [organizationId, id], onDelete: Restrict)
 
   @@index([organizationId, chargeId])
+  @@index([advanceId], map: "charge_adjustments_advance_id_idx")
   @@map("charge_adjustments")
 }
 
@@ -455,6 +468,7 @@ model Account {
   payerAliases   PayerAlias[]
   notices        CollectionNotice[]
   promises       PaymentPromise[]
+  advances PaymentAdvance[]
 
   @@unique([organizationId, id])
   @@map("accounts")
@@ -477,7 +491,7 @@ model Person {
   categoryId     String       @map("category_id") @db.Uuid
   firstName      String       @map("first_name")
   lastName       String       @map("last_name")
-  /// Opcional (menores, socios históricos). Único por club entre los no dados de baja.
+  /// Obligatorio al crear y editar (la app). Null solo en socios cargados antes. Único por club entre los no dados de baja.
   dni            String?
   birthDate      DateTime?    @map("birth_date") @db.Date
   status         PersonStatus @default(ACTIVE)
@@ -496,6 +510,7 @@ model Person {
   enrollments  Enrollment[]
   scholarships Scholarship[]
   charges      Charge[]
+  advances     PaymentAdvance[]
 
   @@unique([organizationId, id])
   @@index([organizationId, accountId])
@@ -639,6 +654,8 @@ model PaymentIntent {
   preferenceId   String?             @map("preference_id")
   checkoutUrl    String?             @map("checkout_url")
   status         PaymentIntentStatus @default(CREATED)
+  /// Cuotas que este pago adelanta, con el monto congelado. Null si no adelanta.
+  advances       Json?
   expiresAt      DateTime            @map("expires_at") @db.Timestamptz(6)
   createdAt      DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt      DateTime            @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
@@ -752,6 +769,8 @@ model ImportBatch {
   planSource      String       @map("plan_source")
   notice          String?
   report          Json?
+  /// DNI corregidos a mano antes de confirmar, por número de fila.
+  dniCorrections  Json?        @map("dni_corrections")
   createdByUserId String       @map("created_by_user_id") @db.Uuid
   createdAt       DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
   confirmedAt     DateTime?    @map("confirmed_at") @db.Timestamptz(6)
@@ -963,6 +982,7 @@ model Discipline {
   prices       CategoryPrice[]
   charges      Charge[]
   scholarships Scholarship[]
+  advances PaymentAdvance[]
 
   @@unique([organizationId, id])
   @@map("disciplines")
@@ -1291,10 +1311,131 @@ model CollectionRules {
   /// Día en que se encendió: el recargo alcanza las cuotas que vencen desde ese día.
   lateFeeEnabledOn DateTime?     @map("late_fee_enabled_on") @db.Date
   joinProration    JoinProration @default(FULL_MONTH) @map("join_proration")
+  /// Una cuota adelantada respeta el precio pagado.
+  freezeAdvancePrice Boolean     @default(true) @map("freeze_advance_price")
   updatedByUserId  String        @map("updated_by_user_id") @db.Uuid
   updatedAt        DateTime      @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   organization Organization @relation(fields: [organizationId], references: [id])
 
   @@map("collection_rules")
+}
+
+/// Parte de un pago reservada para la cuota de un mes y concepto. Inmutable.
+model PaymentAdvance {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  paymentId      String   @map("payment_id") @db.Uuid
+  accountId      String   @map("account_id") @db.Uuid
+  year           Int
+  month          Int
+  personId       String?  @map("person_id") @db.Uuid
+  disciplineId   String?  @map("discipline_id") @db.Uuid
+  amountCents    BigInt   @map("amount_cents")
+  /// La regla y la cotización vigentes cuando se pagó.
+  freezePrice    Boolean  @default(false) @map("freeze_price")
+  quotedAt       DateTime @default(now()) @map("quoted_at") @db.Timestamptz(6)
+  quotedDueDate  DateTime? @map("quoted_due_date") @db.Date
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  payment    Payment                   @relation(fields: [organizationId, paymentId], references: [organizationId, id], onDelete: Restrict, map: "payment_advances_payment_fkey")
+  account    Account                   @relation(fields: [organizationId, accountId], references: [organizationId, id], onDelete: Restrict, map: "payment_advances_account_fkey")
+  person     Person?                   @relation(fields: [organizationId, personId], references: [organizationId, id], onDelete: Restrict, map: "payment_advances_person_fkey")
+  discipline Discipline?               @relation(fields: [organizationId, disciplineId], references: [organizationId, id], onDelete: Restrict, map: "payment_advances_discipline_fkey")
+  settlement PaymentAdvanceSettlement?
+  release    PaymentAdvanceRelease?
+
+  adjustments ChargeAdjustment[]
+  @@unique([organizationId, id])
+  @@index([organizationId, accountId])
+  @@index([paymentId])
+  @@map("payment_advances")
+}
+
+/// El adelanto se cruzó con su cuota: cuánto se aplicó. Solo se inserta.
+model PaymentAdvanceSettlement {
+  advanceId      String   @id @map("advance_id") @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  chargeId       String   @map("charge_id") @db.Uuid
+  appliedCents   BigInt   @map("applied_cents")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  advance PaymentAdvance @relation(fields: [organizationId, advanceId], references: [organizationId, id], onDelete: Restrict, map: "payment_advance_settlements_advance_fkey")
+  charge  Charge         @relation(fields: [organizationId, chargeId], references: [organizationId, id], onDelete: Restrict, map: "payment_advance_settlements_charge_fkey")
+
+  @@unique([organizationId, advanceId])
+  @@map("payment_advance_settlements")
+}
+
+/// Alguien decidió que el adelanto vuelva a ser saldo a favor. Solo se inserta.
+model PaymentAdvanceRelease {
+  advanceId      String   @id @map("advance_id") @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  userId         String?  @map("user_id") @db.Uuid
+  reason         String
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  advance PaymentAdvance @relation(fields: [organizationId, advanceId], references: [organizationId, id], onDelete: Restrict, map: "payment_advance_releases_advance_fkey")
+
+  @@unique([organizationId, advanceId])
+  @@map("payment_advance_releases")
+}
+
+/// Dinero de más en un pago que alguien tiene que mirar.
+model PaymentReview {
+  paymentId        String    @id @map("payment_id") @db.Uuid
+  organizationId   String    @map("organization_id") @db.Uuid
+  reason           String
+  excessCents      BigInt    @map("excess_cents")
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  resolvedAt       DateTime? @map("resolved_at") @db.Timestamptz(6)
+  resolvedByUserId String?   @map("resolved_by_user_id") @db.Uuid
+  resolution       String?
+
+  payment Payment @relation(fields: [organizationId, paymentId], references: [organizationId, id], onDelete: Restrict, map: "payment_reviews_payment_fkey")
+
+  @@unique([organizationId, paymentId])
+  @@map("payment_reviews")
+}
+
+/// Devolución parcial informada por el medio de cobro (cada fila, lo nuevo que se devolvió).
+model PaymentRefund {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  paymentId      String   @map("payment_id") @db.Uuid
+  amountCents    BigInt   @map("amount_cents")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  payment Payment @relation(fields: [organizationId, paymentId], references: [organizationId, id], onDelete: Restrict, map: "payment_refunds_payment_fkey")
+
+  @@index([organizationId, paymentId])
+  @@map("payment_refunds")
+}
+
+/// El pedido original de un pago cargado con Idempotency-Key, para comparar reintentos.
+model PaymentRequest {
+  paymentId      String   @id @map("payment_id") @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  request        Json
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  payment Payment @relation(fields: [organizationId, paymentId], references: [organizationId, id], onDelete: Restrict, map: "payment_requests_payment_fkey")
+
+  @@unique([organizationId, paymentId])
+  @@map("payment_requests")
+}
+
+/// Alguien decidió dejar un recargo que estaba para revisar. No mueve plata.
+model LateFeeDismissal {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  chargeId       String   @map("charge_id") @db.Uuid
+  userId         String   @map("user_id") @db.Uuid
+  reason         String?
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  charge Charge @relation(fields: [organizationId, chargeId], references: [organizationId, id], onDelete: Restrict, map: "late_fee_dismissals_charge_fkey")
+
+  @@index([organizationId, chargeId])
+  @@map("late_fee_dismissals")
 }

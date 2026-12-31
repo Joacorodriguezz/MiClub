@@ -11,7 +11,7 @@ export function PersonFields({ categories, person }: { categories: Category[]; p
           {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
         </select>
       </Field>
-      <Field label="DNI (opcional)"><input name="dni" inputMode="numeric" maxLength={15} defaultValue={person?.dni ?? ''} /></Field>
+      <Field label="DNI" hint="Con o sin puntos."><input name="dni" required inputMode="numeric" maxLength={15} defaultValue={person?.dni ?? ''} /></Field>
       <Field label="Nacimiento (opcional)"><input name="birthDate" type="date" defaultValue={person?.birthDate ?? ''} /></Field>
       <Field label="Ingreso al club" hint="Vacío: desde hoy. No se le cobran meses anteriores."><input name="joinedOn" type="date" defaultValue={person?.joinedOn ?? ''} /></Field>
     </div>

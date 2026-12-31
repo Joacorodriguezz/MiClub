@@ -47,12 +47,7 @@ export const plural = (n: number, one: string, many: string) => `${n.toLocaleStr
 export const shortMonth = (month: number) => MONTHS[month - 1]!.slice(0, 3);
 
 /** Cómo queda la cuenta después de un pago. Es una vista previa: el saldo real lo devuelve la API. */
-export function afterPayment(debtCents: number, creditCents: number, amountCents: number) {
-  return {
-    debtCents: Math.max(debtCents - amountCents, 0),
-    creditCents: creditCents + Math.max(amountCents - debtCents, 0),
-  };
-}
+export const afterPayment = (debtCents: number, amountCents: number): number => Math.max(debtCents - amountCents, 0);
 
 const METHODS = { CASH: 'Efectivo', TRANSFER: 'Transferencia', OTHER: 'Otro' } as const;
 /** Por dónde entró un pago. El nombre del medio de cobro de la app lo dice la API. */
