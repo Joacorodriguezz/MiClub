@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { CheckIcon } from '../../shared/components/icons';
-import { Money, Notice } from '../../shared/components/ui';
+import { Money, Notice, Stamp } from '../../shared/components/ui';
 import { useAction } from '../../shared/hooks/useQuery';
 import type { Payable, PaymentOptions } from '../../shared/types/api';
 import { shortDay } from '../../shared/utils/format';
@@ -66,5 +66,5 @@ export function Dues({ dues, options, start }: { dues: Payable[]; options: Payme
 
 /** Sin deuda. */
 export const Settled = ({ title, children }: { title: string; children?: ReactNode }) => (
-  <div className="settled" role="status"><h2>{title}</h2>{children && <p>{children}</p>}</div>
+  <div className="settled stamped" role="status"><div><h2>{title}</h2>{children && <p>{children}</p>}</div><Stamp /></div>
 );

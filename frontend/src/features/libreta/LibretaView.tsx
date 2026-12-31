@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { ChevronIcon } from '../../shared/components/icons';
-import { Money } from '../../shared/components/ui';
+import { Money, Seal } from '../../shared/components/ui';
 import { capital, monthName, pesos, shortMonth } from '../../shared/utils/format';
 import { activeMonths, cellVoice, groupsOf, type Libreta, type LibretaCell, owedRows } from './libreta';
 
@@ -11,7 +11,7 @@ function Cell({ cell }: { cell: (LibretaCell & { lateFee: LibretaCell | null }) 
   if (!cell || cell.state === 'NOT_ISSUED') return <td className="num" />;
   const late = cell.lateFee?.remainingCents ?? 0;
   const shown: Record<Exclude<LibretaCell['state'], 'NOT_ISSUED'>, ReactNode> = {
-    PAID: '✓', NO_CHARGE: '–', SCHOLARSHIP: 'beca', VOIDED: 'anulado',
+    PAID: <Seal />, NO_CHARGE: '–', SCHOLARSHIP: 'beca', VOIDED: 'anulado',
     DUE: cell.overdue ? <b>{amount(cell.remainingCents)}</b> : amount(cell.remainingCents),
     PARTIAL: <><b>{amount(cell.remainingCents)}</b><small>de {amount(cell.netCents)}</small></>,
   };
@@ -25,7 +25,8 @@ export function YearTable({ libreta: l }: { libreta: Libreta }) {
   const other = l.otherYears.debtCents;
   if (groups.length === 0 && other === 0) return <p>Todavía no hay cuotas en {l.year}. Aparecen acá cuando el club emite un mes.</p>;
   const states = new Set(groups.flatMap((g) => g.lines.flatMap((line) => line.months.filter((c) => months.includes(c.month)).map((c) => c.state))));
-  const legend = [states.has('PAID') && '✓ pagado', states.has('NO_CHARGE') && '– no se cobra', states.has('PARTIAL') && '«de»: ya pagó una parte',
+  const paid = states.has('PAID');
+  const legend = [states.has('NO_CHARGE') && '– no se cobra', states.has('PARTIAL') && '«de»: ya pagó una parte',
     groups.some((g) => g.lines.some((line) => line.totals.lateFeeDebtCents > 0)) && '«recargo»: recargo por mora, aparte de la cuota'].filter(Boolean).join(', ');
   const owes = (cents: number) => <td className="num">{cents > 0 ? <b>{amount(cents)}</b> : '0'}</td>;
   return (
@@ -52,7 +53,7 @@ export function YearTable({ libreta: l }: { libreta: Libreta }) {
           {other > 0 && <tbody><tr><th scope="row" colSpan={months.length + 1}>De otros años</th>{owes(other)}</tr></tbody>}
         </table>
       </div>
-      {legend && <small>{legend}</small>}
+      {(paid || legend) && <small>{paid && <><Seal /> pagado{legend && ', '}</>}{legend}</small>}
     </>
   );
 }
