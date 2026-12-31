@@ -95,6 +95,7 @@ export function apiAs(app: Express, user: TestUser, organizationId?: string) {
 /** Límites de intentos que no estorban: los tests que no prueban los límites ingresan muchas veces. */
 export const GENEROUS_LIMITS = {
   requestsPerIp: { window: 60, max: 100000 },
+  requestsPerSession: { window: 60, max: 100000 },
   signInPerAccountAndIp: { window: 60, max: 100000 },
   signInPerIp: { window: 60, max: 100000 },
   signInPerAccount: { window: 60, max: 100000, spacingMs: 1, maxWaitMs: 1 },

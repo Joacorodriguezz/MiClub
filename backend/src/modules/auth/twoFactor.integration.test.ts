@@ -198,13 +198,27 @@ describe('ingreso con segundo paso', () => {
 
   it('el segundo paso tiene además límite por IP', async () => {
     const limited = start({ limits: { ...LIMITS, twoFactorPerIp: { window: 60, max: 2 } } });
-    await db.$executeRawUnsafe('DELETE FROM auth."rateLimit"');
+    await db.$executeRawUnsafe("DELETE FROM auth.attempt_counter WHERE key LIKE 'rl:%'");
     const b = browser(limited.app);
     const statuses: number[] = [];
     for (let i = 0; i < 4; i += 1) statuses.push((await b.post('/two-factor/verify-totp', { code: '000000' })).status);
     expect(statuses.slice(0, 2)).toEqual([401, 401]);
     expect(statuses.slice(2)).toEqual([429, 429]);
-    await db.$executeRawUnsafe('DELETE FROM auth."rateLimit"');
+    await db.$executeRawUnsafe("DELETE FROM auth.attempt_counter WHERE key LIKE 'rl:%'");
+  });
+
+  it('con el tope por IP lleno, quien ya puso bien la contraseña termina; sin un desafío vigente, no', async () => {
+    const { email, uri } = await enrolled('lleno');
+    const limited = start({ limits: { ...LIMITS, twoFactorPerIp: { window: 60, max: 1 } } });
+    const mine = await challenge(email, limited.app);
+    await db.$executeRawUnsafe("DELETE FROM auth.attempt_counter WHERE key LIKE 'rl:%'");
+    const other = browser(limited.app);
+    await other.post('/two-factor/verify-totp', { code: '000000' }).expect(401);
+    await other.post('/two-factor/verify-totp', { code: '000000' }).expect(429);
+    await other.post('/two-factor/verify-totp', { code: totp(uri) }).set('Cookie', 'better-auth.two_factor=inventado.firma').expect(429);
+    await mine.post('/two-factor/verify-totp', { code: totp(uri) }).expect(200);
+    expect(await mine.session()).not.toBeNull();
+    await db.$executeRawUnsafe("DELETE FROM auth.attempt_counter WHERE key LIKE 'rl:%'");
   });
 
   it('no hay códigos por mail ni SMS', async () => {
