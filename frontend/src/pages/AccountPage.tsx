@@ -166,7 +166,7 @@ function Payments({ accountId, statement: s, saved }: { accountId: string; state
   return (
     <Section title="Pagos recientes">
       {payments.length === 0 ? <p>Todavía no hay pagos.</p> : (
-        <table>
+        <div className="table"><table>
           <thead><tr><th scope="col">Fecha</th><th scope="col">Por dónde entró</th><th scope="col" className="num">Importe</th></tr></thead>
           <tbody>
             {payments.map((p) => (
@@ -177,7 +177,7 @@ function Payments({ accountId, statement: s, saved }: { accountId: string; state
               </tr>
             ))}
           </tbody>
-        </table>
+        </table></div>
       )}
       {rows.length > 0 && (
         <details>
