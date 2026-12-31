@@ -5,9 +5,10 @@ import { createServices } from './config/services';
 import { assertDemoDatabaseFromEnv } from './infrastructure/database/demoGuard';
 import { createJobsClient } from './infrastructure/database/runtimeClient';
 import { assertDatabaseUtc } from './infrastructure/database/timezone';
-import { drainJobs, enqueueLateFees, enqueueReconciliations, type JobHandler, MAX_ATTEMPTS } from './infrastructure/jobs/queue';
+import { drainJobs, enqueueAutoIssues, enqueueLateFees, enqueueReconciliations, type JobHandler, MAX_ATTEMPTS } from './infrastructure/jobs/queue';
 import { log } from './infrastructure/logging/logger';
 import { initSentry } from './infrastructure/observability/sentry';
+import { autoIssue } from './modules/finance/auto-issue.service';
 import { applyLateFees } from './modules/finance/late-fees.service';
 import { analyzeBatch } from './modules/imports/imports.service';
 import { reconcile } from './modules/payments/reconcile.service';
@@ -38,6 +39,7 @@ export function createJobHandlers(services: Services): Record<string, JobHandler
     'finance.late-fees': async (job) => {
       await withTenant(job.organizationId, (tx) => applyLateFees(tx, job.organizationId), services.client, { timeoutMs: 60_000 });
     },
+    'finance.auto-issue': (job) => autoIssue(services.client!, job.organizationId),
     'payments.reconcile': (job) => reconcile(services, job.organizationId),
     'imports.analyze': (job) => analyzeBatch(services, job.organizationId, field(job.payload, 'id')),
     'transfers.suggest': (job) => suggestTransfer(services, job.organizationId, field(job.payload, 'id')),
@@ -63,6 +65,7 @@ async function main(): Promise<void> {
     });
     await enqueueReconciliations(client);
     await enqueueLateFees(client);
+    await enqueueAutoIssues(client);
     const count = await drainJobs(client, createJobHandlers(createServices(client)));
     log({ level: 'info', msg: `trabajos procesados: ${count}` });
   } finally {

@@ -113,6 +113,8 @@ export async function issueBillingPeriod(
   periodId: string,
   items: ChargeToIssue[],
   issuedByUserId: string | null,
+  /** Vencimiento de estas cuotas, si no es el del período. */
+  chargeDueDate?: Date,
 ): Promise<IssueResult> {
   await tx.$queryRaw`SELECT id FROM billing_periods WHERE id = ${periodId}::uuid AND organization_id = ${organizationId}::uuid FOR NO KEY UPDATE`;
   const period = await tx.billingPeriod.findFirst({ where: { id: periodId, organizationId } });
@@ -147,7 +149,7 @@ export async function issueBillingPeriod(
       type: 'FEE' as const,
       concept: item.concept,
       amountCents: item.amountCents,
-      dueDate: period.dueDate,
+      dueDate: chargeDueDate ?? period.dueDate,
       createdByUserId: issuedByUserId,
     })),
     skipDuplicates: true,

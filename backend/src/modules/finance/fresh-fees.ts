@@ -36,6 +36,11 @@ export interface FreshDisciplineFee {
   proration: ProrationDetail | null;
 }
 
+/** A quién no se le puede calcular la cuota porque falta un precio. */
+export interface Unpriced { accountId: string; personId: string; personName: string; label: string }
+const unpricedOf = (p: FeePerson, label: string): Unpriced =>
+  ({ accountId: p.accountId, personId: p.id, personName: `${p.lastName}, ${p.firstName}`, label });
+
 /** Cuotas por socio e inscripción. `people` son los socios activos; los que ingresaron después de ese mes no cuentan. */
 export function freshDisciplineFees({ period, people, enrollments, prices, issued, rule, priceFor = listPrice }: {
   period: FeeMonth; people: readonly FeePerson[]; enrollments: readonly FeeEnrollment[]; prices: readonly FeePrice[];
@@ -48,6 +53,7 @@ export function freshDisciplineFees({ period, people, enrollments, prices, issue
   const priceOf = new Map(prices.map((p) => [`${p.disciplineId ?? ''}|${p.categoryId}`, p]));
 
   const missing = new Set<string>();
+  const unpriced: Unpriced[] = [];
   let exemptCount = 0;
   let deferredCount = 0;
   const fees: FreshDisciplineFee[] = [];
@@ -58,6 +64,7 @@ export function freshDisciplineFees({ period, people, enrollments, prices, issue
     if (issuedKeys.has(key) || billedByAccount.has(person.accountId)) return;
     if (!price) {
       missing.add(missingLabel);
+      unpriced.push(unpricedOf(person, missingLabel));
       return;
     }
     if (!billsInMonth(price.months, period.month)) return;
@@ -110,7 +117,7 @@ export function freshDisciplineFees({ period, people, enrollments, prices, issue
     }, firstStartOf.get(slot)!);
   }
   return {
-    fees, exemptCount, deferredCount, categoriesWithoutPrice: [...missing].sort(),
+    fees, exemptCount, deferredCount, unpriced, categoriesWithoutPrice: [...missing].sort(),
     alreadyIssuedCount: issuedKeys.size + billedByAccount.size,
   };
 }
@@ -133,12 +140,16 @@ export function freshAccountFees({ period, people, prices, issued, rule, priceFo
   const priceOf = new Map(prices.filter((p) => p.disciplineId === null).map((p) => [p.categoryId, p]));
   const alreadyIssued = new Set(issued.map((c) => c.accountId));
   const missing = new Set<string>();
+  const unpriced: Unpriced[] = [];
   const byAccount = new Map<string, FreshAccountFee & { deferred: number }>();
   for (const p of people) {
     if (p.joinedOn > last) continue;
     const price = priceFor(p, null, priceOf.get(p.categoryId));
     const amount = price && (billsInMonth(price.months, period.month) ? price.cents : 0n);
-    if (amount === undefined) missing.add(p.categoryName);
+    if (amount === undefined) {
+      missing.add(p.categoryName);
+      if (!alreadyIssued.has(p.accountId)) unpriced.push(unpricedOf(p, p.categoryName));
+    }
     const entry = byAccount.get(p.accountId) ?? { accountId: p.accountId, accountName: p.accountName, cents: 0n, members: [], deferred: 0 };
     if (amount) {
       const join = chargeForJoin(rule, amount, p.joinedOn, period.year, period.month);
@@ -160,5 +171,5 @@ export function freshAccountFees({ period, people, prices, issued, rule, priceFo
     if (fee.cents > 0n) fees.push(fee);
     else if (deferred === 0) exemptCount += 1;
   }
-  return { fees, exemptCount, deferredCount, categoriesWithoutPrice: [...missing].sort(), alreadyIssuedCount: alreadyIssued.size };
+  return { fees, exemptCount, deferredCount, unpriced, categoriesWithoutPrice: [...missing].sort(), alreadyIssuedCount: alreadyIssued.size };
 }

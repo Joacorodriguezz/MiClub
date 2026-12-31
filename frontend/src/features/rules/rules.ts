@@ -8,6 +8,8 @@ export interface CollectionRules {
   joinProration: JoinRule;
   /** Quien adelanta una cuota no paga la diferencia si sube. */
   freezeAdvancePrice: boolean;
+  /** Las cuotas salen solas desde ese día de cada mes. */
+  autoIssue: { enabled: boolean; day: number };
   /** Adelantos que esperan su cuota: conservan la regla con la que se pagaron. */
   pendingAdvances: { keepPrice: number; payDifference: number };
 }

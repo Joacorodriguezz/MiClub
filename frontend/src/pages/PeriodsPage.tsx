@@ -13,6 +13,7 @@ export function PeriodsPage() {
   // Llega después de la lista: hay que recorrer el padrón mes por mes.
   const incomplete = useClubQuery<{ incomplete: { id: string; missingCount: number }[] }>('/billing-periods/incomplete');
   const settings = useClubQuery<{ dueDay: number }>('/organization');
+  const auto = useClubQuery<AutoStatus>('/billing-periods/auto');
   const [selected, setSelected] = useState<Period | null>(null);
   const [done, setDone] = useState('');
   const [preparing, setPreparing] = useState(false);
@@ -26,6 +27,7 @@ export function PeriodsPage() {
     <>
       <PageHeader title="Cuotas" back={MORE} actions={prepared && <button type="button" className="secondary" onClick={() => { setDone(''); setPreparing(true); }}>Preparar otro mes</button>} />
       <Notice kind="ok">{done && <>{done} <Link to="/deudores">Ver deudores</Link></>}</Notice>
+      {auto.data && <Automatic status={auto.data} />}
       {!prepared && newPeriod}
       <Loaded query={query}>
         {({ billingPeriods }) => billingPeriods.length === 0 ? <Empty title="Todavía no hay cuotas">Empezá por el mes que querés cobrar. Prepararlo no le cobra a nadie: antes de emitir ves a quiénes y cuánto.</Empty> : (
@@ -39,10 +41,34 @@ export function PeriodsPage() {
       {preparing && newPeriod && <Dialog title="Preparar otro mes" onClose={() => setPreparing(false)}>{newPeriod}</Dialog>}
       {selected && (
         <Dialog title={`Emitir cuota de ${periodName(selected)}`} onClose={() => setSelected(null)}>
-          <Issue period={selected} issued={(text) => { setDone(text); setSelected(null); query.reload(); incomplete.reload(); }} />
+          <Issue period={selected} issued={(text) => { setDone(text); setSelected(null); query.reload(); incomplete.reload(); auto.reload(); }} />
         </Dialog>
       )}
     </>
+  );
+}
+
+interface AutoStatus {
+  enabled: boolean;
+  nextDate: string | null;
+  month: { year: number; month: number; issuedCount: number; lastAutomaticAt: string | null; pendingCount: number };
+  blocked: { accountId: string; personName: string; reason: string }[];
+}
+
+/** Cuándo salen las próximas, qué salió este mes y a quién no se le pudo cobrar. */
+function Automatic({ status: { enabled, nextDate, month, blocked } }: { status: AutoStatus }) {
+  return (
+    <section className="sheet" aria-label="Emisión automática">
+      <p>{enabled ? <>Las cuotas salen solas. Las próximas, el <strong>{day(nextDate!)}</strong>.</> : 'La emisión automática está apagada.'} <Link to="/club/reglas">Cambiar</Link></p>
+      {month.issuedCount > 0 && <p>{capital(periodName(month))}: {plural(month.issuedCount, 'cuota emitida', 'cuotas emitidas')}{month.lastAutomaticAt && `, las últimas solas el ${day(month.lastAutomaticAt.slice(0, 10))}`}.</p>}
+      {month.pendingCount > 0 && <p>{plural(month.pendingCount, 'cuota sale', 'cuotas salen')} dentro de la próxima hora.</p>}
+      {blocked.length > 0 && (
+        <details open={blocked.length <= 10}>
+          <summary>No se le pudo cobrar a {plural(blocked.length, 'persona', 'personas')}</summary>
+          <ul className="rows">{blocked.map((b, i) => <li key={`${b.accountId}-${i}`} className="line"><div><b>{b.personName}</b><small>{b.reason}</small></div></li>)}</ul>
+        </details>
+      )}
+    </section>
   );
 }
 

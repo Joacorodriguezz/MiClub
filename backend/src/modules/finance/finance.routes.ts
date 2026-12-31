@@ -17,6 +17,7 @@ import {
   PERIOD_YEAR_MAX,
   PERIOD_YEAR_MIN,
 } from './billing-periods.service';
+import { autoIssueStatus } from './auto-issue.service';
 import { getCollectionRules, pendingAdvancePrices, updateCollectionRules } from './collection-rules.service';
 import { billingModeOf, issueDisciplineFees, planDisciplineFees } from './discipline-billing.service';
 import { adjustCharge, createCharge, previewFees } from './fees.service';
@@ -34,7 +35,8 @@ const collectionRules = z.object({
   }).optional(),
   joinProration: z.enum(['FULL_MONTH', 'PRORATED', 'NEXT_MONTH']).optional(),
   freezeAdvancePrice: z.boolean().optional(),
-}).refine((v) => v.lateFee !== undefined || v.joinProration !== undefined || v.freezeAdvancePrice !== undefined,
+  autoIssue: z.object({ enabled: z.boolean(), day: z.number().int().min(1).max(28) }).optional(),
+}).refine((v) => Object.values(v).some((x) => x !== undefined),
   'No hay nada para cambiar');
 const issueInput = z.object({ expectedTotalCents: cents(0) });
 const newCharge = z.object({
@@ -132,6 +134,12 @@ export function createFinanceRouter(auth?: SessionAuth): Router {
 
   // Meses ya emitidos en los que falta emitir alguna cuota (alguien se sumó después). Va aparte de la lista porque
   // recalcula cada mes desde el padrón: la lista se ve enseguida y esto llega un momento después.
+  router.get(
+    '/billing-periods/auto',
+    tenantRoute(auth, 'finance.view', ({ organizationId, run }) =>
+      run((tx) => autoIssueStatus(tx, organizationId), { timeoutMs: ISSUE_TRANSACTION_TIMEOUT_MS })),
+  );
+
   router.get(
     '/billing-periods/incomplete',
     tenantRoute(auth, 'billing.issue', ({ organizationId, run }) => run(async (tx) => ({
