@@ -442,7 +442,47 @@ describe('Mercado Pago', () => {
 });
 
 describe('conciliación de transferencias', () => {
+  it('nace apagada, rechaza sin llamar a la IA y permite prenderla; otro club no cambia', async () => {
+    const otherClub = apiAs(app, other, orgB);
+    expect((await ok(club.get('/access'))).transfersEnabled).toBe(false);
+    // Con un apellido del padrón: sin pistas la IA no se consulta nunca y la prueba no diría nada.
+    aiValue = { candidate: 0, confidence: 'high', reason: 'Coincide el apellido.' };
+    const calls = aiInputs.length;
+    const transferCount = await db.transfer.count({ where: { organizationId: orgA } });
+    const denied = await club.post('/transfers', { transfers: [{ description: 'TRANSF DE RUIZ', amountCents: 100, occurredOn: '2026-12-01' }] });
+    expect(denied.status).toBe(409);
+    expect(denied.body.code).toBe('TRANSFERS_DISABLED');
+    await runJobs();
+    expect(aiInputs.length).toBe(calls);
+    expect(await db.transfer.count({ where: { organizationId: orgA } })).toBe(transferCount);
+    await ok(club.put('/collection-rules', { transfersEnabled: true }));
+    expect((await ok(club.get('/access'))).transfersEnabled).toBe(true);
+    expect((await ok(otherClub.get('/access'))).transfersEnabled).toBe(false);
+    await ok(club.post('/transfers', { transfers: [{ description: 'TRANSF DE RUIZ', amountCents: 100, occurredOn: '2026-12-01' }] }), 201);
+    await runJobs();
+    expect(aiInputs.length).toBe(calls + 1);
+    await ok(club.put('/collection-rules', { transfersEnabled: false }));
+    const { transfers } = await ok(club.get('/transfers'));
+    const pending = transfers.find((t: { description: string }) => t.description === 'TRANSF DE RUIZ');
+    expect(pending).toBeDefined();
+    await ok(club.post(`/transfers/${pending.id}/discard`));
+  });
+
+  it('la carga y el cambio de regla respetan permisos', async () => {
+    const asAdmin = apiAs(app, admin, orgA);
+    const member = (await ok(club.get('/members'))).members.find((m: { email: string }) => m.email === admin.email);
+    const original = [...member.permissions];
+    try {
+      await ok(club.put(`/members/${member.id}/permissions`, { permissions: ['finance.view', 'transfers.reconcile'] }));
+      expect((await ok(asAdmin.get('/access'))).transfersEnabled).toBe(false);
+      expect((await asAdmin.put('/collection-rules', { transfersEnabled: true })).status).toBe(403);
+    } finally {
+      await ok(club.put(`/members/${member.id}/permissions`, { permissions: original }));
+    }
+  });
+
   const add = async (description: string, externalReference: string) => {
+    await ok(club.put('/collection-rules', { transfersEnabled: true }));
     await ok(club.post('/transfers', { transfers: [{ description, amountCents: 100_000, occurredOn: '2026-12-01', externalReference }] }), 201);
     await runJobs();
     const { transfers } = await ok(club.get('/transfers'));
@@ -574,7 +614,7 @@ describe('aislamiento de todas las tablas', () => {
     });
     await db.billingSettings.create({ data: { organizationId: orgA, stackDiscounts: false, updatedByUserId: owner.id } });
     await db.transferDetails.create({ data: { organizationId: orgA, alias: 'aislamiento.club', holder: 'Club A', updatedByUserId: owner.id } });
-    await db.collectionRules.create({ data: { organizationId: orgA, updatedByUserId: owner.id } });
+    await db.collectionRules.upsert({ where: { organizationId: orgA }, update: {}, create: { organizationId: orgA, updatedByUserId: owner.id } });
     // Adelantos de cuotas y revisiones de pagos: un caso por tabla nueva.
     const paid = await db.payment.findFirstOrThrow({ where: { organizationId: orgA } });
     const anyCharge = await db.charge.findFirstOrThrow({ where: { organizationId: orgA } });

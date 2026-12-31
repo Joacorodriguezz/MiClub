@@ -1,7 +1,7 @@
 /** Permisos del club en la pantalla. El catálogo y los nombres los define la API: acá solo hay lógica de tildado. */
 export interface PermissionInfo { key: string; label: string; description: string; requires: readonly string[] }
 export interface PermissionTemplate { id: string; label: string; description: string; permissions: readonly string[] }
-export interface Access { role: 'OWNER' | 'ADMIN'; permissions: string[]; labels: Record<string, string>; /** Null para quien no las concilia. */ pendingTransfers: number | null }
+export interface Access { role: 'OWNER' | 'ADMIN'; permissions: string[]; labels: Record<string, string>; /** Cantidad para el menú. Null para quien no las concilia. */ pendingTransfers: number | null; transfersEnabled: boolean }
 
 /** ¿Alcanza con lo que tiene? Una lista de permisos alternativos se cumple con cualquiera. */
 export function canDo(granted: readonly string[], needed: string | readonly string[]): boolean {

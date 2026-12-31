@@ -1318,6 +1318,7 @@ model CollectionRules {
   /// Las cuotas se emiten solas desde este día de cada mes.
   autoIssueEnabled Boolean       @default(true) @map("auto_issue_enabled")
   autoIssueDay     Int           @default(1) @map("auto_issue_day")
+  transfersEnabled Boolean       @default(false) @map("transfers_enabled")
   updatedByUserId  String        @map("updated_by_user_id") @db.Uuid
   updatedAt        DateTime      @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 

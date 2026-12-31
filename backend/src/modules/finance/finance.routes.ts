@@ -36,6 +36,7 @@ const collectionRules = z.object({
   joinProration: z.enum(['FULL_MONTH', 'PRORATED', 'NEXT_MONTH']).optional(),
   freezeAdvancePrice: z.boolean().optional(),
   autoIssue: z.object({ enabled: z.boolean(), day: z.number().int().min(1).max(28) }).optional(),
+  transfersEnabled: z.boolean().optional(),
 }).refine((v) => Object.values(v).some((x) => x !== undefined),
   'No hay nada para cambiar');
 const issueInput = z.object({ expectedTotalCents: cents(0) });
