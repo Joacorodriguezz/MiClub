@@ -1420,6 +1420,11 @@ familia y, en el celular, la lista «Qué debe». El color del club queda en el 
 - **Letra al 200 %:** nada se corta a 360 y 390 px.
 - **Aviso de la demo:** va en el flujo, pegado arriba, y publica su alto en `--franja`. Con alto fijo y en un solo renglón se cortaba al agrandar la letra.
 
+**Ampliación (avisos de cobro y cuentas anteriores)**
+- **Decidido:** los avisos van en «Medio de cobro», por cuenta y por motivo, con qué pasó y qué hacer. Por defecto se cierra uno; cerrar todos los de una cuenta es una acción aparte que enumera lo que incluye.
+- **Decidido:** sin dato del medio de cobro se dice que no se sabe si fue un pago o una devolución. Una devolución parcial no ofrece «Registrar devolución», porque la registraría entera.
+- **Descartado:** ofrecer «No recibir más avisos» con la cuenta todavía conectada: la API la ignora en ese caso.
+- **Validación:** el e2e registra una devolución, prueba el freno por coincidencia, cierra un aviso y después los de la cuenta, y quita una cuenta anterior. Los avisos se cargan en la base: el pago simulado no los genera.
 **Ampliación (DNI obligatorio y adelantos, AID-055 y AID-059, en pantalla)**
 
 - **Salida:** adelantar cuotas desde la app, el link público, la caja y las transferencias; pagos y recargos para revisar;
@@ -1891,3 +1896,21 @@ implementó en los tokens, el CSS y los componentes comunes, para que las pantal
 ```
 
 ---
+
+
+## AID-063 · Pago repetido: nunca ofrecer devolver el pago que quedó cubriendo la cuota
+
+- **Contexto:** la revisión encontró que, si una familia pagaba dos veces y el dueño devolvía el primer pago, el aviso
+  de repetido (del segundo) seguía abierto y permitía revertir también el que quedaba: la familia volvía a deber.
+- **Decisión:** toda reversión cierra, en la misma transacción y con la cuenta bloqueada, los avisos de repetido del
+  cobro que ya no tienen un pago de más. «Registrar devolución» desde un aviso manda `repeated: true` y el servidor
+  responde 409 si los otros pagos del cobro no lo cubren. Desde la cuenta de la familia se pueden seguir devolviendo
+  los dos: ahí la deuda es lo que se pide.
+- **Segunda vuelta:** el ledger puede estar atrasado respecto del proveedor. Antes de registrar una devolución a mano
+  se consulta al medio de cobro (`refund-check.ts`): una parcial se anota como parcial y no como total, y un repetido solo si el proveedor
+  confirma los otros pagos. Si no responde, no se registra. Sin acceso a la cuenta, solo se puede desde la ficha.
+- **De paso:** «Cerrar estos N» manda los ids que se vieron; el control a pedido informa cómo está el ya pedido en ese
+  minuto; los avisos y las cuentas anteriores solo se le mandan al dueño.
+- **Verificación:** pruebas de integración con la plata verificada (devolver el primero, el segundo, los dos y ambos
+  caminos a la vez).
+- **Asistente:** Claude.

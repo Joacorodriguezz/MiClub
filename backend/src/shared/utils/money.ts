@@ -11,9 +11,8 @@ const MAX_SAFE = BigInt(Number.MAX_SAFE_INTEGER);
 
 /** Valida un monto recibido por la API: entero positivo de centavos. */
 export function parseAmountCents(value: unknown, field = 'amountCents'): bigint {
-  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value <= 0) {
-    throw badRequest(fieldError(field, 'tiene que ser un número entero positivo, en centavos'));
-  }
+  if (typeof value !== 'number' || !Number.isSafeInteger(value)) throw badRequest(fieldError(field, 'no es válido'));
+  if (value <= 0) throw badRequest(fieldError(field, 'tiene que ser mayor que cero'));
   return BigInt(value);
 }
 

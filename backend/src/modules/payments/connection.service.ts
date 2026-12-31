@@ -27,7 +27,11 @@ export const activePaymentMethod = (services: Services, organizationId: string) 
   withTenant(organizationId, (tx) => activeMethod(tx, services, organizationId), services.client);
 
 /** Los medios que el club puede conectar y cómo está cada uno. Sin credenciales. */
-export async function listPaymentMethods(tx: TenantTransaction, services: Services, organizationId: string) {
+export async function listPaymentMethods(
+  tx: TenantTransaction, services: Services, organizationId: string,
+  /** Los avisos y las cuentas anteriores son cosa del dueño: al resto del equipo no se le mandan. */
+  owner: boolean,
+) {
   const rows = await tx.paymentIntegration.findMany({
     where: { organizationId },
     select: { provider: true, status: true, isActive: true, connectedAt: true, authFailedAt: true, providerUserId: true },
@@ -54,7 +58,8 @@ export async function listPaymentMethods(tx: TenantTransaction, services: Servic
       ready: Boolean(row?.isActive && row.status === 'CONNECTED'),
       connectedAt: row?.connectedAt ?? null,
       ...(await connectionAlerts(tx, organizationId, provider.id, row)),
-      retainedAccounts,
+      ...(owner ? {} : { pendingNotices: 0 }),
+      retainedAccounts: owner ? retainedAccounts : [],
       capabilities: provider.capabilities,
       lastReconciliation: await lastReconciliation(tx, organizationId, provider.id),
     });

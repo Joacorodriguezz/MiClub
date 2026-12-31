@@ -15,6 +15,7 @@ import { withAccessToken } from './access-token';
 import { UUID, type ApplyOutcome, providerReference } from './decisions';
 import { appMethodFor, isAppPayment } from './entry';
 import { attachIntentAdvances } from './intent-advances';
+import { closeSettledDuplicates } from './intent-payments';
 import { pendingVersions } from './notice-lines';
 import { routeToOwnerClub } from './notices.service';
 import { requireOnline, providersOf, providerById, legacyProvider, legacyProviderId } from './providers';
@@ -74,6 +75,8 @@ export async function applyProviderPayment(
       where: { organizationId, provider: provider.id, resourceId: payment.id, outcome: 'duplicate', processedAt: null },
       data: { processedAt: new Date(), outcome: 'reversed' },
     });
+    // Si se devolvió el otro, el aviso del repetido tampoco queda: ya no sobra ninguno.
+    await closeSettledDuplicates(tx, organizationId, intent.id);
     await audit(tx, organizationId, { userId: null, entity: 'payment', entityId: existing.id, action: 'provider-reversal' });
     return 'reversed';
   }

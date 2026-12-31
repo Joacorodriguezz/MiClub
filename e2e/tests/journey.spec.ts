@@ -758,6 +758,94 @@ test('si el medio de cobro perdió la conexión, el dueño lo ve en Inicio y en 
   await expectNoHorizontalScroll(page);
 });
 
+test('los avisos de pago sin procesar: el dueño registra una devolución, cierra uno y después los de una cuenta', async ({ page }) => {
+  // Un pago cargado que el proveedor informó dos veces, y cuatro avisos de una cuenta que el club ya no usa.
+  compose(['db', 'psql', '-q', '-U', 'postgres', '-d', 'miclub', '-v', 'ON_ERROR_STOP=1'], `
+    WITH club AS (SELECT id FROM organizations WHERE name = 'Club Atlético Los Alerces'),
+    family AS (SELECT a.organization_id, a.id FROM accounts a JOIN club ON club.id = a.organization_id ORDER BY a.name LIMIT 1),
+    intent AS (
+      INSERT INTO payment_intents (organization_id, account_id, charge_ids, amount_cents, provider, expires_at)
+      SELECT organization_id, id, '{}', 123400, 'simulated', now() FROM family RETURNING organization_id, account_id, id
+    ),
+    both_payments AS (
+      INSERT INTO payments (organization_id, account_id, intent_id, amount_cents, method, provider, paid_at, external_reference)
+      SELECT organization_id, account_id, id, 123400, 'ONLINE', 'simulated', now(), reference
+      FROM intent, (VALUES ('sim:00000000-0000-4000-8000-0000000000a1'), ('sim:00000000-0000-4000-8000-0000000000a2')) AS r(reference) RETURNING organization_id
+    ),
+    provider_side AS (
+      INSERT INTO simulated_payments (id, organization_id, intent_id, status, amount_cents)
+      SELECT '00000000-0000-4000-8000-0000000000a1'::uuid, organization_id, id, 'APPROVED', 123400 FROM intent
+    ),
+    paid AS (SELECT DISTINCT organization_id FROM both_payments)
+    INSERT INTO webhook_events (organization_id, provider, event_key, topic, resource_id, provider_user_id, outcome, payment_status)
+    SELECT organization_id, 'simulated', 'e2e:' || resource, 'payment', resource, account, outcome, status FROM paid, (VALUES
+      ('00000000-0000-4000-8000-0000000000a2', 'cuenta-vieja', 'duplicate', 'APPROVED'), ('1001', 'cuenta-vieja', NULL, NULL),
+      ('1002', 'cuenta-vieja', 'not-found', NULL), ('1003', 'cuenta-vieja', 'not-found', NULL), ('1004', 'cuenta-vieja', 'not-found', NULL)) AS e(resource, account, outcome, status);`);
+  await page.setViewportSize({ width: 360, height: 740 });
+  await login(page, OWNER);
+  await page.getByRole('link', { name: 'Hay 5 avisos de pago de Pago simulado para revisar.' }).click();
+  const section = page.getByRole('region', { name: 'Avisos sin procesar' });
+  await expect(section).toContainText('No se sabe si fue un pago o una devolución');
+  await expectNoHorizontalScroll(page);
+
+  const dialog = page.getByRole('dialog');
+  // Cerrar uno que coincide con un pago de una familia avisa y pide confirmar.
+  const repeated = section.getByRole('row').filter({ hasText: '00000000-0000-4000-8000-0000000000a2' });
+  await repeated.getByRole('button', { name: 'Cerrar aviso' }).click();
+  await dialog.getByLabel('Por qué lo cerrás').fill('Lo dejo para después');
+  await dialog.getByRole('button', { name: 'Cerrar aviso' }).click();
+  await expect(dialog.getByRole('alert')).toContainText('Un aviso coincide con un cobro de una familia');
+  await expect(dialog.getByRole('button', { name: 'Cerrar igual' })).toBeVisible();
+  await dialog.getByRole('button', { name: 'Cerrar', exact: true }).click();
+  await expect(repeated).toHaveCount(1);
+
+  await repeated.getByRole('button', { name: 'Registrar devolución' }).click();
+  await expect(dialog).toContainText('MiClub no mueve la plata');
+  await expect(dialog).toContainText('El pago a devolver es el número 00000000-0000-4000-8000-0000000000a2');
+  await dialog.getByLabel('Por qué se devuelve').fill('Pagó dos veces');
+  await dialog.getByRole('button', { name: /^Registrar devolución de \$\s1\.234$/ }).click();
+  await expect(section).toContainText(/Se registró la devolución de \$\s1\.234/);
+  await expect(section.getByRole('row').filter({ hasText: '00000000-0000-4000-8000-0000000000a2' })).toHaveCount(0);
+
+  await section.getByRole('row').filter({ hasText: '1002' }).getByRole('button', { name: 'Cerrar aviso' }).click();
+  await dialog.getByLabel('Por qué lo cerrás').fill('Era una prueba');
+  await dialog.getByRole('button', { name: 'Cerrar aviso' }).click();
+  await expect(section).toContainText('Se cerró el aviso.');
+  await expect(section).toContainText('1003');
+
+  // Con la pantalla abierta, 1004 se resuelve solo: al controlar los pagos se va, y su diálogo ya no deja actuar.
+  await expect(section.getByRole('row').filter({ hasText: '1004' })).toHaveCount(1);
+  compose(['db', 'psql', '-q', '-U', 'postgres', '-d', 'miclub', '-v', 'ON_ERROR_STOP=1'], "UPDATE webhook_events SET processed_at = now(), outcome = 'processed' WHERE event_key = 'e2e:1004';");
+  await expect(section.getByRole('row').filter({ hasText: '1004' })).toHaveCount(1);
+  await page.getByRole('button', { name: 'Controlar pagos ahora' }).click();
+  await section.getByRole('row').filter({ hasText: '1004' }).getByRole('button', { name: 'Cerrar aviso' }).click();
+  await expect(dialog).toContainText('Este aviso ya se resolvió');
+  await dialog.getByRole('button', { name: 'Cerrar', exact: true }).click();
+  await expect(section.getByRole('row').filter({ hasText: '1004' })).toHaveCount(0);
+  await expect(section).toContainText('1003');
+  await expect(page.getByText('Listo: se compararon los pagos de los últimos tres días.')).toBeVisible({ timeout: 30_000 });
+
+  // Cerrar los de la cuenta incluye los que no existen, y lo dice antes.
+  await section.getByRole('button', { name: 'Cerrar todos los de esta cuenta' }).click();
+  await expect(dialog).toContainText('Se cierran todos los avisos de Pago simulado, cuenta cuenta-vieja: de una cuenta sin conexión (1), no aparecen (1)');
+  await dialog.getByLabel('Por qué los cerrás').fill('Ya no usamos esa cuenta');
+  await dialog.getByRole('button', { name: 'Cerrar 2 avisos' }).click();
+  await expect(section).toContainText('No queda ninguno.');
+
+  // Una cuenta anterior. Se carga recién ahora: el control quita las que no se pueden consultar.
+  compose(['db', 'psql', '-q', '-U', 'postgres', '-d', 'miclub', '-v', 'ON_ERROR_STOP=1'], `INSERT INTO payment_retired_accounts (organization_id, provider, provider_user_id, access_token_enc, keep_until)
+    SELECT id, 'simulated', 'cuenta-anterior', 'sin-uso', now() + interval '3 days' FROM organizations WHERE name = 'Club Atlético Los Alerces';`);
+  await page.reload();
+  const previous = page.getByRole('listitem').filter({ hasText: 'cuenta-anterior' });
+  await expect(previous).toContainText('Sin cobros abiertos');
+  await previous.getByRole('button', { name: /^Quitar/ }).click();
+  await expect(previous).toHaveCount(0);
+  await page.goto('/club/actividad');
+  await expect(page.getByText('Quitó una cuenta de cobro anterior')).toBeVisible();
+  await expect(page.getByText('Registró la devolución de un pago hecho por la app')).toBeVisible();
+  await expect(page.getByText('Cerró avisos de pago').first()).toBeVisible();
+});
+
 test('un cobro vencido no se puede aprobar: ofrece empezar el pago de nuevo', async ({ page }) => {
   await login(page, FAMILY);
   await page.getByRole('link', { name: 'Pagar' }).click();
@@ -1019,8 +1107,18 @@ test.describe('club grande', () => {
     await page.setViewportSize({ width: 360, height: 740 });
     await login(page, 'dueno.gransur@demo.miclub.test');
     await expect(page.getByRole('heading', { name: 'Pendientes' })).toBeVisible();
+    // El link más largo de Cuotas: el mes ya emitido al que le faltan muchas.
+    let periodId = (_id: string) => {};
+    const period = new Promise<string>((resolve) => { periodId = resolve; });
+    await page.route('**/billing-periods', async (route) => {
+      const response = await route.fetch();
+      periodId(((await response.json()) as { billingPeriods: { id: string }[] }).billingPeriods[0]!.id);
+      await route.fulfill({ response });
+    });
+    await page.route('**/billing-periods/incomplete', async (route) => route.fulfill({ json: { incomplete: [{ id: await period, missingCount: 88 }] } }));
     for (const path of ['/', '/deudores', '/cuentas', '/cuotas', '/transferencias', '/disciplinas', '/club/cobro', '/club/actividad']) {
       await open(page, path);
+      if (path === '/cuotas') await expect(page.getByRole('button', { name: /^Emitir las 88 que faltan/ })).toBeVisible();
       expect(await cut(page), path).toEqual([]);
       await expectNoHorizontalScroll(page);
       await expect(page.getByRole('navigation', { name: 'Principal' }).getByRole('link', { name: 'Más' })).toBeInViewport({ ratio: 1 });

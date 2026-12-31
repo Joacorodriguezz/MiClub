@@ -21,9 +21,9 @@ test('la conexión perdida dice cuántos avisos esperan', () => {
   assert.match(connectionNotice({ name: 'Mercado Pago', reconnectRequired: true, pendingNotices: 3 }) ?? '', /Hay 3 avisos de pago en espera\.$/);
 });
 
-test('los avisos de una cuenta anterior se dicen aunque la conexión ande', () => {
+test('los avisos para revisar se dicen aunque la conexión ande', () => {
   const of = (pendingNotices: number) => connectionNotice({ name: 'Mercado Pago', reconnectRequired: false, pendingNotices });
   assert.equal(of(0), null);
-  assert.equal(of(1), 'Hay 1 aviso de pago de la cuenta de Mercado Pago que usabas antes. Para acreditarlo, volvé a conectarla.');
-  assert.equal(of(2), 'Hay 2 avisos de pago de la cuenta de Mercado Pago que usabas antes. Para acreditarlos, volvé a conectarla.');
+  assert.equal(of(1), 'Hay 1 aviso de pago de Mercado Pago para revisar.');
+  assert.equal(of(2), 'Hay 2 avisos de pago de Mercado Pago para revisar.');
 });

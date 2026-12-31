@@ -1,0 +1,4 @@
+/* Con la letra agrandada, una acción larga de una tabla pasa de renglón en vez de salirse (ver el umbral en index.css). */
+@container (max-width: 15rem) {
+  .stack .act button.link { white-space: normal; }
+}

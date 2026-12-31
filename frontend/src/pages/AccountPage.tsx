@@ -8,6 +8,7 @@ import { NoticeFlow } from '../features/debtors/NoticeFlow';
 import { adjustmentName, movements, type Libreta } from '../features/libreta/libreta';
 import { OwedList, YearTable } from '../features/libreta/LibretaView';
 import { AccountAdvances } from '../features/payments/AccountAdvances';
+import { RefundForm } from '../features/payments/RefundForm';
 import { useAccess } from '../features/permissions/AccessContext';
 import { Dialog } from '../shared/components/Dialog';
 import { Back, Done, useTitle } from '../shared/components/layout';
@@ -231,8 +232,10 @@ function ChargeDetail({ charge: c, saved }: { charge: Statement['charges'][numbe
 }
 
 function PaymentDetail({ accountId, payment: p, heldCents, saved }: { accountId: string; payment: Statement['payments'][number]; /** Reservado para cuotas adelantadas. */ heldCents: number; saved: Saved }) {
-  const { can } = useAccess();
+  const { can, role } = useAccess();
   const [reversing, setReversing] = useState(false);
+  /** Un pago de la app no se anula: se devuelve desde el medio de cobro y acá se registra. */
+  const [refunding, setRefunding] = useState(false);
   const left = p.amountCents - p.appliedCents - heldCents - p.refundedCents;
   return (
     <>
@@ -241,8 +244,9 @@ function PaymentDetail({ accountId, payment: p, heldCents, saved }: { accountId:
       {!p.reversal && heldCents > 0 && <p>{pesos(heldCents)} son de cuotas adelantadas.</p>}
       {!p.reversal && p.refundedCents > 0 && <p>Se devolvieron {pesos(p.refundedCents)}.</p>}
       {p.reversal && <Notice kind="info">Se revirtió: {p.reversal.reason}</Notice>}
-      {reversing ? <ReversalForm accountId={accountId} payment={p} saved={saved} /> : (
+      {reversing ? <ReversalForm accountId={accountId} payment={p} saved={saved} /> : refunding && p.providerName ? <RefundForm accountId={accountId} payment={p} providerName={p.providerName} saved={saved} /> : (
         <div className="dialog-actions">
+          {!p.reversal && p.provider !== null && role === 'OWNER' && <button type="button" className="secondary" onClick={() => setRefunding(true)}>Registrar devolución</button>}
           {!p.reversal && p.provider === null && can('payments.void') && <button type="button" className="secondary" onClick={() => setReversing(true)}>Revertir</button>}
           <Link className="button" to={`/pagos/${p.id}/constancia`}>Ver recibo</Link>
         </div>

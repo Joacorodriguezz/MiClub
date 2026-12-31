@@ -26,5 +26,7 @@ export function fieldError(path: string | readonly PropertyKey[], message: strin
   const field = parts.filter((p) => typeof p === 'string').at(-1);
   const row = parts.find((p) => typeof p === 'number');
   if (field === undefined) return message;
+  // «Dato inválido: no es válido» repite lo mismo.
+  if (!(field in LABELS) && message === 'no es válido') return `Hay un dato que no es válido${row === undefined ? '' : ` (fila ${row + 1})`}`;
   return `${fieldLabel(field)}${row === undefined ? '' : ` (fila ${row + 1})`}: ${message}`;
 }

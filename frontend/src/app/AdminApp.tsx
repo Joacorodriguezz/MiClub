@@ -39,6 +39,7 @@ import { TeamPage } from '../pages/TeamPage';
 import { TransfersPage } from '../pages/TransfersPage';
 import { ClubTwoFactorPage, MemberTwoFactorPage } from '../pages/TwoFactorPage';
 import './admin.css';
+import './large-text.css';
 
 export default function AdminApp() {
   return (
