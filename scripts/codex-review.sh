@@ -6,6 +6,8 @@ set -euo pipefail
 target=${1:?Uso: scripts/codex-review.sh <rama o SHA> [archivo con el foco]}
 focus=${2:-}
 base=${REVIEW_BASE:-origin/development}
+# El foco se le manda a Codex: que no sea por error un archivo con claves.
+case "${focus##*/}" in ''|*.md|*.txt) ;; *) echo "El foco tiene que ser un .md o .txt" >&2; exit 1 ;; esac
 [ -z "$focus" ] || [ -f "$focus" ] || { echo "No existe $focus" >&2; exit 1; }
 
 git fetch --quiet origin
