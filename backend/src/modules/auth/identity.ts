@@ -20,8 +20,10 @@ import { AUTH_BASE_PATH, JWT_AUDIENCE, JWT_LIFETIME } from './identityConstants'
 import { PASSWORD_MAX, PASSWORD_MIN, passwordProblem } from './password';
 import { BUSY_RETRY_SECONDS, trackExhaustion, undoIfBusy, undoPending, watchConnections } from './poolExhaustion';
 import { limitRequest, operationOf, secondsLeft, type Limit, type Rejection } from './requestLimit';
+import { claimNotice, clearFailures, reserveAttempt, revertAttempt } from './secondFactorLock';
+import { sendSecurityNotice, type SecurityNotice } from './securityNotice';
 import { twoFactorGuards } from './twoFactorGuards';
-import { newDeviceId, sessionRules } from './twoFactorSession';
+import { newDeviceId, sessionRules, type SecurityEvent } from './twoFactorSession';
 
 export { AUTH_BASE_PATH, JWT_AUDIENCE, JWT_LIFETIME };
 
@@ -117,6 +119,8 @@ export interface Identity extends IdentityPort {
    * siguen con el secreto viejo: si no es 0, NO retirar ese secreto. Ver el README del módulo.
    */
   reencryptTwoFactor(): Promise<{ changed: number; pending: number }>;
+  /** Avisa por mail a la dueña de la cuenta un cambio de su segundo factor. Nunca falla. */
+  notifySecurity(userId: string, notice: SecurityNotice): Promise<void>;
   /** Corre `purgeAttempts` ahora y cada `everyMs` (10 minutos por defecto). `close()` lo detiene. */
   startCleanup(everyMs?: number): void;
   /** Solo tests y el seed. */
@@ -133,6 +137,13 @@ export interface IdentityOptions {
   /** Tests: otro transporte de mail. Por defecto, el de `env.mailTransport`: sin él, no salen mails. */
   mailer?: (pool: Pool) => Mailer;
 }
+
+/** Cambios del segundo factor que se avisan por mail. */
+const NOTICE_OF: Partial<Record<SecurityEvent, SecurityNotice>> = {
+  'two_factor.enabled': 'enabled',
+  'two_factor.disabled': 'disabled',
+  'two_factor.backup_codes_regenerated': 'codes',
+};
 
 const sha = (value: string) => createHash('sha256').update(value).digest('hex');
 
@@ -340,6 +351,15 @@ export function createIdentity({ env, limits: overrides, mailer: makeMailer, sec
   const revokeTrustedDevices = async (userId: string): Promise<void> => {
     await pool.query("DELETE FROM auth.verification WHERE value = $1 AND identifier LIKE 'trust-device-%'", [userId]);
   };
+  const notifySecurity = (userId: string, notice: SecurityNotice) =>
+    sendSecurityNotice({ pool, mailer, frontendUrl: env.frontendUrl }, userId, notice);
+  const audit = async (userId: string, event: SecurityEvent): Promise<void> => {
+    // La acción ya ocurrió: si el registro falla se avisa, no se deshace.
+    await pool.query('INSERT INTO auth.security_event (user_id, event) VALUES ($1, $2)', [userId, event])
+      .catch(() => log({ level: 'error', msg: `No se pudo auditar ${event}` }));
+    const notice = NOTICE_OF[event];
+    if (notice) await notifySecurity(userId, notice);
+  };
   const guards = twoFactorGuards({
     enrollment: env.twoFactorEnrollment,
     hit,
@@ -348,14 +368,22 @@ export function createIdentity({ env, limits: overrides, mailer: makeMailer, sec
     forget: async (key) => {
       await pool.query('DELETE FROM auth.attempt_counter WHERE key = $1', [key]);
     },
+    failures: failuresOf,
+    reserve: (userId) => reserveAttempt(pool, userId),
+    clear: (userId) => clearFailures(pool, userId),
+    revert: (userId, locked) => revertAttempt(pool, userId, locked),
+    locked: async (userId) => {
+      // Cada bloqueo queda en la auditoría; el mail, a lo sumo uno por día.
+      await pool.query("INSERT INTO auth.security_event (user_id, event) VALUES ($1, 'two_factor.locked')", [userId])
+        .catch(() => log({ level: 'error', msg: 'No se pudo auditar two_factor.locked' }));
+      if (await claimNotice(pool, userId)) await notifySecurity(userId, 'locked');
+    },
+    ip: ipOf,
+    undoIfBusy,
   });
   const rules = sessionRules({
     enrollment: env.twoFactorEnrollment,
-    audit: async (userId, event) => {
-      // La acción ya ocurrió: si el registro falla se avisa, no se deshace.
-      await pool.query('INSERT INTO auth.security_event (user_id, event) VALUES ($1, $2)', [userId, event])
-        .catch(() => log({ level: 'error', msg: `No se pudo auditar ${event}` }));
-    },
+    audit,
     revokeTrustedDevices,
     revokeOtherSessions: async (userId, keepSessionId) => {
       await pool.query('DELETE FROM auth.session WHERE "userId" = $1 AND id <> $2', [userId, keepSessionId]);
@@ -475,6 +503,8 @@ export function createIdentity({ env, limits: overrides, mailer: makeMailer, sec
         issuer: 'MiClub',
         backupCodeOptions: { storeBackupCodes: 'encrypted' },
         trustDeviceMaxAge: TRUSTED_SECOND_FACTOR_SECONDS,
+        // Su bloqueo frena también el código de recuperación: se usa el propio (`secondFactorLock.ts`).
+        accountLockout: { enabled: false },
       }),
       // Siempre al final: decide con el resultado del segundo paso.
       rules,
@@ -567,8 +597,9 @@ export function createIdentity({ env, limits: overrides, mailer: makeMailer, sec
   });
   const nodeHandler = toNodeHandler(serve);
   const handler: RequestHandler = (req, res, next) => {
-    // Rutas de la librería que no se usan y no se exponen: administración y códigos por mail o SMS.
-    if (req.path.startsWith(`${AUTH_BASE_PATH}/admin`) || /\/two-factor\/(send|verify)-otp\/?$/.test(req.path)) {
+    // Rutas de la librería que no se usan y no se exponen: administración, códigos por mail o SMS, y la que
+    // devuelve el secreto TOTP a quien tenga la sesión y la contraseña.
+    if (req.path.startsWith(`${AUTH_BASE_PATH}/admin`) || /\/two-factor\/((send|verify)-otp|get-totp-uri)\/?$/.test(req.path)) {
       res.status(404).json({ error: 'Not Found' });
       return;
     }
@@ -628,6 +659,7 @@ export function createIdentity({ env, limits: overrides, mailer: makeMailer, sec
       return rows[0] ? { link: rows[0].link, expiresAt: rows[0].expires_at } : null;
     },
     purgeAttempts,
+    notifySecurity,
     async reencryptTwoFactor() {
       const { secretConfig } = await auth.$context;
       if (typeof secretConfig === 'string') throw new Error('Falta BETTER_AUTH_SECRETS: no hay una versión vigente');

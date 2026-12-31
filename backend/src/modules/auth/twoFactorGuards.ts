@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { APIError, getSessionFromCtx } from 'better-auth/api';
+import type { Reservation } from './secondFactorLock';
 
 /**
  * Lo que se decide ANTES de que el plugin `twoFactor` mire un código o una contraseña, y lo que se
@@ -17,12 +18,23 @@ export interface TwoFactorGuardDeps {
   retryAfter(key: string, windowSeconds: number): Promise<number>;
   /** Borra un contador (libera un código que no llegó a usarse). */
   forget(key: string): Promise<void>;
+  /** Cuántos intentos fallidos lleva un contador. */
+  failures(key: string, windowSeconds: number): Promise<number>;
+  /** La espera creciente del código de la app (`secondFactorLock.ts`). */
+  reserve(userId: string): Promise<Reservation>;
+  clear(userId: string): Promise<void>;
+  revert(userId: string, locked: boolean): Promise<void>;
+  /** La cuenta llegó al tope de códigos malos: se audita y se avisa. */
+  locked(userId: string): Promise<void>;
+  /** La IP del pedido, ya normalizada. */
+  ip(request: Request | undefined): string;
+  /** Deshacer si el pedido termina sin conexión a la base. */
+  undoIfBusy(undo: () => Promise<void>): void;
 }
 
 /**
- * Intentos fallidos (códigos de los dos tipos sumados; contraseña aparte). Los del ingreso van por cuenta; los de una
- * sesión abierta, por sesión: con una sesión robada no se puede frenar el ingreso de la persona. No da intentos de más
- * a quien adivina, porque abrir otra sesión exige pasar el ingreso.
+ * Fallas de contraseña (por cuenta), de códigos de recuperación al ingresar (por cuenta + IP) y de códigos con la sesión
+ * abierta (por sesión: con una sesión robada no se puede frenar el ingreso de la persona).
  */
 export const ACCOUNT_ATTEMPTS = { window: 900, max: 10 };
 /** Un código TOTP se acepta en tres pasos de 30 s (90 s): no se puede repetir en ese lapso. */
@@ -30,7 +42,7 @@ const USED_CODE_SECONDS = 120;
 
 const CODE_PATHS = new Set(['/two-factor/verify-totp', '/two-factor/verify-backup-code']);
 const PASSWORD_PATHS = new Set([
-  '/two-factor/enable', '/two-factor/disable', '/two-factor/get-totp-uri', '/two-factor/generate-backup-codes',
+  '/two-factor/enable', '/two-factor/disable', '/two-factor/generate-backup-codes',
 ]);
 
 // El contexto del hook de Better Auth: se usa solo lo que hace falta.
@@ -40,11 +52,18 @@ type HookContext = Parameters<typeof getSessionFromCtx>[0] & {
   context: object & { returned?: unknown };
 };
 
-interface Taken { counter?: string; claim?: string }
+interface Taken {
+  counter?: string;
+  claim?: string;
+  /** Cuenta con un intento reservado en la espera creciente. */
+  totp?: { userId: string; locks: boolean };
+  /** Cuenta con el segundo factor activo: un tope alcanzado se avisa. */
+  alert?: string;
+}
 
-const tooMany = (retryAfter: number) => new APIError(
+const tooMany = (retryAfter: number, message = 'Demasiados intentos. Esperá unos minutos y probá de nuevo.') => new APIError(
   'TOO_MANY_REQUESTS',
-  { code: 'ACCOUNT_TEMPORARILY_LOCKED', message: 'Demasiados intentos. Esperá unos minutos y probá de nuevo.' },
+  { code: 'ACCOUNT_TEMPORARILY_LOCKED', message },
   { 'Retry-After': String(retryAfter) },
 );
 const unavailable = () => new APIError('FORBIDDEN', {
@@ -56,7 +75,9 @@ async function challengedUser(ctx: HookContext): Promise<string | null> {
   const cookie = ctx.context.createAuthCookie('two_factor');
   const identifier = await ctx.getSignedCookie(cookie.name, ctx.context.secret);
   if (!identifier) return null;
-  return (await ctx.context.internalAdapter.findVerificationValue(identifier))?.value ?? null;
+  const challenge = await ctx.context.internalAdapter.findVerificationValue(identifier);
+  // Uno vencido lo rechaza la librería: no gasta intentos de la cuenta.
+  return challenge && new Date(challenge.expiresAt) > new Date() ? challenge.value : null;
 }
 
 export function twoFactorGuards(deps: TwoFactorGuardDeps) {
@@ -92,9 +113,31 @@ export function twoFactorGuards(deps: TwoFactorGuardDeps) {
       }
       const userId = session?.user.id ?? (await challengedUser(ctx));
       if (!userId) return; // Sin sesión ni desafío válido: la librería lo rechaza.
-      const counter = session ? `2fa:session:${session.session.id}` : `2fa:code:${userId}`;
-      await take(counter);
-      const state: Taken = { counter };
+      const state: Taken = {};
+      if (session) {
+        state.counter = `2fa:session:${session.session.id}`;
+        await take(state.counter);
+      } else if (ctx.path === '/two-factor/verify-backup-code') {
+        // Por cuenta + IP: quien prueba desde otro lado no le quita a la dueña su código de recuperación.
+        state.alert = userId;
+        state.counter = `2fa:backup:${userId}:${createHash('sha256').update(deps.ip(ctx.request)).digest('hex')}`;
+        await take(state.counter);
+      } else {
+        // Sin sesión hay un desafío: la cuenta lo tiene activo y alguien ya puso su contraseña.
+        state.alert = userId;
+        const reservation = await deps.reserve(userId);
+        if (reservation.waitSeconds) {
+          throw tooMany(reservation.waitSeconds, 'Demasiados códigos incorrectos. Esperá un rato o usá un código de recuperación.');
+        }
+        state.totp = { userId, locks: reservation.locks };
+      }
+      taken.set(ctx.context, state);
+      deps.undoIfBusy(async () => {
+        if (!taken.delete(ctx.context)) return;
+        if (state.counter) await deps.refund(state.counter, ACCOUNT_ATTEMPTS.window);
+        if (state.totp) await deps.revert(userId, state.totp.locks);
+      });
+
       const code = (ctx.body as { code?: unknown } | undefined)?.code;
       if (ctx.path === '/two-factor/verify-totp' && typeof code === 'string') {
         // Se reserva el código antes de verificarlo: de dos pedidos iguales a la vez, pasa uno.
@@ -104,19 +147,26 @@ export function twoFactorGuards(deps: TwoFactorGuardDeps) {
         }
         state.claim = claim;
       }
-      taken.set(ctx.context, state);
     },
 
-    /** Lo que salió bien no gasta intentos (pero no reinicia el contador); un código que no entró queda libre. */
+    /** Lo que salió bien no gasta intentos; un código que no entró queda libre. */
     async after(raw: unknown): Promise<void> {
       const ctx = raw as HookContext;
       const state = taken.get(ctx.context);
       if (!state) return;
       if (!(ctx.context.returned instanceof Error)) {
-        if (state.counter) await deps.refund(state.counter, ACCOUNT_ATTEMPTS.window);
-      } else if (state.claim) {
-        await deps.forget(state.claim);
+        taken.delete(ctx.context);
+        if (state.totp) await deps.clear(state.totp.userId);
+        else if (state.counter) await deps.refund(state.counter, ACCOUNT_ATTEMPTS.window);
+        return;
       }
+      if (state.claim) await deps.forget(state.claim);
+      if (!state.alert) return;
+      const reached = state.totp
+        ? state.totp.locks
+        : (state.counter?.startsWith('2fa:backup:') ?? false)
+          && (await deps.failures(state.counter!, ACCOUNT_ATTEMPTS.window)) === ACCOUNT_ATTEMPTS.max;
+      if (reached) await deps.locked(state.alert);
     },
   };
 }

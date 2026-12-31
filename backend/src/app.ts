@@ -25,6 +25,7 @@ import { createSportsRouter } from './modules/sports/sports.routes';
 import { createPaymentsRouter } from './modules/payments/payments.routes';
 import { errorHandler } from './shared/http/error-handler';
 import { assertRoutesDeclareAccess } from './shared/http/route-access';
+import { supportInfo } from './config/support';
 import { AUTH_BASE_PATH } from './modules/auth/identityConstants';
 import { readTrustedOrigins } from './config/auth';
 import { originGuard } from './shared/http/origin-guard';
@@ -157,6 +158,11 @@ export function createApp(options?: {
       });
       res.status(503).json({ status: 'unavailable' });
     }
+  });
+
+  // Público: la pantalla «perdí el acceso» dice a quién escribir.
+  app.get('/api/v1/public/support', (_req: Request, res: Response) => {
+    res.status(200).json(supportInfo());
   });
 
   app.use(createSessionRouter(options?.auth));

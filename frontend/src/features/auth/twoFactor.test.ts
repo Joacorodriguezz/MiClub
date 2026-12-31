@@ -64,7 +64,7 @@ test('cada error dice qué hacer, y solo algunos obligan a empezar de nuevo', as
     [401, 'INVALID_BACKUP_CODE', /una sola vez/, false],
     [401, 'INVALID_TWO_FACTOR_COOKIE', /Escribila de nuevo/, true],
     [400, 'TOO_MANY_ATTEMPTS_REQUEST_NEW_CODE', /Empezá de nuevo/, true],
-    [429, 'ACCOUNT_TEMPORARILY_LOCKED', /15 minutos/, false],
+    [429, 'ACCOUNT_TEMPORARILY_LOCKED', /código de recuperación/, false],
     [429, undefined, /Demasiados intentos/, false],
     [401, 'UNAUTHORIZED', /sesión venció/, false],
     [500, undefined, /Probá de nuevo/, false],

@@ -1863,6 +1863,32 @@ implementó en los tokens, el CSS y los componentes comunes, para que las pantal
 
 ---
 
+## AID-065 · Segundo factor: avisos, espera ante códigos malos y reinicio por consola
+
+**Fecha:** 2026-12-28 · **Responsable:** Joaquín (asistido por IA)
+
+**Problema abordado**
+Quien sabía la contraseña de una cuenta sin segundo factor podía activarlo y dejar afuera a la dueña sin que se enterara;
+los códigos malos no se auditaban y se podían probar unos 960 por día; `get-totp-uri` devolvía el secreto; y quien perdía
+el teléfono y los códigos dependía de tocar la base a mano.
+
+**Prompt / Herramienta**
+Claude Code, sobre las tareas de la revisión de seguridad: avisar por mail, auditar y frenar con espera creciente sin dejar
+afuera a la dueña, bloquear `get-totp-uri`, contacto de soporte configurable y un comando auditado sin endpoint web.
+
+**Salida de la IA**
+`npm run auth:reset-2fa` con confirmación y auditoría; avisos por el transporte de mails existente; espera creciente propia
+para el código de la app en lugar del bloqueo de la librería; recuperación con tope por cuenta + IP; `GET /api/v1/public/support`,
+conectado en la pantalla «perdí el acceso» (`features/auth/support.ts`).
+
+**Validación y corrección humana**
+- **Aceptado:** tests de cada punto contra Postgres real.
+- **Corregido:** —
+- **Descartado:** un endpoint web para reiniciar; bloquear la cuenta entera (dejaba a la dueña sin su código de recuperación).
+- **Pendiente:** un transporte de mails real.
+
+---
+
 ## Plantilla para nuevas entradas
 
 ```markdown

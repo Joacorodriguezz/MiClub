@@ -98,23 +98,32 @@ nunca traen el token de sesión.
 | `POST /two-factor/verify-totp` (sin sesión) | `{ code, trustDevice? }` | `200` y cookie de sesión. `trustDevice: true` no vuelve a pedir el código en ese navegador por 30 días |
 | `POST /two-factor/verify-backup-code` | `{ code, trustDevice? }` | Igual; el código queda gastado |
 | `POST /two-factor/generate-backup-codes` (con sesión) | `{ password }` | `{ backupCodes }` nuevos; los anteriores dejan de servir |
-| `POST /two-factor/get-totp-uri` (con sesión) | `{ password }` | `{ totpURI }` |
 | `POST /two-factor/disable` (con sesión) | `{ password }` | `200`: borra el secreto y cierra las demás sesiones |
 
 Errores del segundo paso: `401` código incorrecto (`INVALID_CODE`, `INVALID_BACKUP_CODE`) o desafío
 vencido (`INVALID_TWO_FACTOR_COOKIE`: volver a pedir la contraseña); `400`
 `TOO_MANY_ATTEMPTS_REQUEST_NEW_CODE` (5 códigos malos: volver a ingresar); `429` cuenta frenada
-(`ACCOUNT_TEMPORARILY_LOCKED`) o más de 30 pedidos por minuto desde la IP.
+(`ACCOUNT_TEMPORARILY_LOCKED`, con `Retry-After`) o más de 30 pedidos por minuto desde la IP.
+
+`/two-factor/get-totp-uri` **no se expone** (404): devolvía el secreto a quien tuviera la sesión y la contraseña.
+
+### Perdí el acceso
+
+`GET /api/v1/public/support` (público, sin sesión) responde `{ "contact": string | null, "message": string }`. `contact` sale de
+`SUPPORT_CONTACT`; sin configurar es `null` y `message` es «Pedile ayuda al administrador de tu club.».
 
 ### Topes de intentos
 
-- **Segundo paso al ingresar:** 10 fallas cada 15 minutos por cuenta, sumando `verify-totp` y `verify-backup-code`. Se cuenta **antes** de
-  verificar, de forma atómica en la base (`auth.hit_attempt`) y por la cuenta de la cookie firmada del desafío:
-  pedidos en paralelo o desafíos nuevos no dan intentos de más. Un acierto devuelve solo su propio intento.
-- **Código con la sesión abierta** (confirmar la activación): el mismo tope, **por sesión y aparte** del ingreso. Quien
-  roba una sesión no puede dejar a la persona sin ingresar.
-- **Contraseña con la sesión abierta** (`enable`, `disable`, `get-totp-uri`, `generate-backup-codes`): 10 fallas cada
-  15 minutos, contador aparte.
+- **Código de la app al ingresar** (`verify-totp` sin sesión): cada 5 fallas seguidas la cuenta espera 1, 5, 15 y después
+  60 minutos (`secondFactorLock.ts`, `auth.second_factor_guard`): unas 120 pruebas por día como máximo. Un acierto, o 24 h
+  sin fallas, vuelve a cero. Se cuenta **antes** de verificar y de forma atómica, por la cuenta de la cookie firmada del
+  desafío. El bloqueo de la librería está apagado.
+- **Código de recuperación al ingresar:** 10 fallas cada 15 minutos por **cuenta + IP**, aparte: quien tiene la contraseña
+  y frena el código de la app no le quita a la dueña su código de recuperación ni sus dispositivos de confianza.
+- **Código con la sesión abierta** (confirmar la activación): 10 fallas cada 15 minutos **por sesión y aparte** del
+  ingreso. Quien roba una sesión no puede dejar a la persona sin ingresar.
+- **Contraseña con la sesión abierta** (`enable`, `disable`, `generate-backup-codes`): 10 fallas cada 15 minutos,
+  contador aparte.
 - **Cada código TOTP sirve una sola vez** por cuenta: se reserva antes de verificarlo. Después de activar, el primer
   ingreso usa el código siguiente.
 
@@ -122,11 +131,40 @@ vencido (`INVALID_TWO_FACTOR_COOKIE`: volver a pedir la contraseña); `400`
 
 - La contraseña sola no crea sesión, no da JWT y no anota la IP ni el dispositivo como conocidos (`auth.trusted_login`).
 - Cambiar o recuperar la contraseña, activar y desactivar olvidan los dispositivos de confianza.
-- Recuperar la contraseña **no** saltea el segundo paso. Quien pierde el teléfono y los códigos necesita que
-  quien administra la base borre su fila de `auth."twoFactor"` y ponga `twoFactorEnabled = false` (no hay pantalla).
+- Recuperar la contraseña **no** saltea el segundo paso. Quien pierde el teléfono y los códigos le pide al equipo de
+  MiClub el reinicio (ver abajo).
 - Activar (solo con `verify-totp`; `verify-backup-code` antes de activar responde `400` y no gasta el código),
   desactivar, regenerar códigos y usar un código de recuperación quedan en `auth.security_event` (quién, cuándo,
   qué; sin secretos; el rol de identidad solo puede leer y agregar).
+- **Avisos por mail** (`securityNotice.ts`, con el transporte configurado; hoy `outbox`, no sale ningún mail): al activar,
+  desactivar, regenerar códigos y reiniciar, con qué hacer si no fue la persona. Al llegar al tope de códigos malos queda
+  `two_factor.locked` en la auditoría y sale **a lo sumo un mail por día**.
+
+### Reiniciar el segundo factor (equipo de MiClub)
+
+Para quien perdió el teléfono **y** los códigos de recuperación. No hay endpoint web: solo consola, con las variables
+`AUTH_DATABASE_URL` y `BETTER_AUTH_SECRET` del entorno.
+
+**Antes, confirmar la identidad.** El comando no puede saber quién lo pide: un mail o un mensaje no alcanzan, porque
+quien robó la contraseña puede escribirlos. Hace falta, como mínimo:
+
+1. Que el pedido llegue por un canal que ya se conocía de antes: el OWNER del club confirma por teléfono o en persona
+   que es esa persona (si quien perdió el teléfono es el OWNER, se confirma contra el contacto con el que se dio de
+   alta el club).
+2. Hablar con la persona por un número o un medio **registrado antes del pedido**, nunca el que trae el pedido.
+3. Ante cualquier duda, no reiniciar.
+
+Anotar en el motivo cómo se confirmó.
+
+```
+npm run auth:reset-2fa -- --email persona@club.com --motivo "Perdió el teléfono; confirmado por teléfono con el OWNER" --quien "Nombre Apellido"
+```
+
+En un contenedor: `node dist/modules/auth/resetTwoFactorCli.js` con los mismos argumentos. Muestra a quién afecta y pide
+escribir de nuevo su mail para confirmar. Borra el secreto y los códigos, cierra **todas** sus sesiones, olvida sus
+dispositivos de confianza y links de recuperación pendientes y anota en `auth.security_event`
+(`two_factor.reset_by_support`, con `actor` y `reason`). No imprime secretos. La persona después ingresa con su
+contraseña; si la contraseña también pudo quedar expuesta, que la cambie antes de reactivar.
 
 ### Sesiones
 

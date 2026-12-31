@@ -259,6 +259,8 @@ Static Web Apps necesitaría el plan Standard, pago, para enlazar la API
 La franja «Demo: datos inventados, no se cobra nada» aparece en todas las pantallas solo si el servidor dice que está
 en modo demo (`demo` en `/api/health`).
 
+La variable opcional `SUPPORT_CONTACT` del repositorio en GitHub (`supportContact` en `apps.bicep`) define el contacto de soporte que muestra la app (mail, teléfono o web); no pongas un correo personal.
+
 ### Copias
 
 PostgreSQL guarda copias automáticas 7 días, con restauración a un momento dado; cumple el "hasta un día de

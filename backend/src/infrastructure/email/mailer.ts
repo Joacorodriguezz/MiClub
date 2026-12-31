@@ -9,7 +9,7 @@ import { HttpError } from '../../shared/errors/http-error';
  * El `outbox` solo se usa con `MAIL_TRANSPORT=outbox` EXPLÍCITO: nunca por falta de configuración.
  * Sin transporte, los mails no salen (`createUnavailableMailer`) y las invitaciones responden 503.
  */
-export type MailKind = 'password-reset' | 'invitation-staff' | 'invitation-member';
+export type MailKind = 'password-reset' | 'invitation-staff' | 'invitation-member' | 'security-alert';
 
 export interface MailMessage {
   kind: MailKind;

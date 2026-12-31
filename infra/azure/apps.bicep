@@ -32,6 +32,10 @@ param seedLargeClub bool = false
 @description('Cron (UTC) de la reconciliación programada.')
 param jobsCron string = '*/15 * * * *'
 
+@description('Contacto de soporte opcional (mail, teléfono o web).')
+@maxLength(200)
+param supportContact string = ''
+
 param postgresAdminLogin string = 'miclubadmin'
 
 var suffix = take(uniqueString(resourceGroup().id), 6)
@@ -103,6 +107,7 @@ var apiEnv = concat(demoEnv, aiEnv, [
   { name: 'DB_POOL_MEMBER_MAX', value: '2' }
   { name: 'DB_POOL_AUTH_MAX', value: '3' }
   { name: 'AUTH_TWO_FACTOR_ENABLED', value: 'false' }
+  { name: 'SUPPORT_CONTACT', value: supportContact }
   { name: 'DATABASE_URL', secretRef: 'runtime-database-url' }
   { name: 'RUNTIME_DATABASE_URL', secretRef: 'runtime-database-url' }
   { name: 'AUTH_DATABASE_URL', secretRef: 'auth-database-url' }

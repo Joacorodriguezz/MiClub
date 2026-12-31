@@ -6,6 +6,7 @@ import { createApp } from '../../app';
 import { readAuthEnv } from '../../config/auth';
 import { adminClient, GENEROUS_LIMITS, randomSecret, runtimeClient, TEST_AUTH_SECRET } from '../../testing/helpers';
 import { createIdentity, type Identity, type IdentityOptions } from './identity';
+import { reserveAttempt, revertAttempt } from './secondFactorLock';
 
 /** Segundo factor opcional (TOTP + códigos de recuperación), de punta a punta contra Postgres real. */
 const db = adminClient();
@@ -182,18 +183,17 @@ describe('ingreso con segundo paso', () => {
     await second.post('/two-factor/verify-backup-code', { code: backupCodes[1] }).expect(200);
   });
 
-  it('cinco códigos malos queman el desafío y diez seguidos bloquean la cuenta un rato', async () => {
+  it('cinco códigos malos queman el desafío y frenan el código de la app un minuto', async () => {
     const { email, uri } = await enrolled('limite');
     const first = await challenge(email);
     for (let i = 0; i < 5; i += 1) await first.post('/two-factor/verify-totp', { code: wrongCode(uri) }).expect(401);
+    const early = await first.post('/two-factor/verify-totp', { code: totp(uri) }).expect(429);
+    expect(Number(early.headers['retry-after'])).toBeLessThanOrEqual(60);
+    // Pasada la espera, el desafío sigue quemado.
+    await unlock(email);
     const spent = await first.post('/two-factor/verify-totp', { code: totp(uri) });
     expect(spent.status).toBe(400);
     expect(await first.session()).toBeNull();
-    const second = await challenge(email);
-    // El tope por cuenta (10) cuenta todo pedido, incluido el del desafío quemado.
-    for (let i = 0; i < 4; i += 1) await second.post('/two-factor/verify-totp', { code: wrongCode(uri) }).expect(401);
-    const third = await challenge(email);
-    await third.post('/two-factor/verify-totp', { code: totp(uri) }).expect(429);
   });
 
   it('el segundo paso tiene además límite por IP', async () => {
@@ -306,30 +306,121 @@ const events = async (email: string) => (await identity.pool.query<{ event: stri
   'SELECT e.event FROM auth.security_event e JOIN auth."user" u ON u.id = e.user_id WHERE u.email = $1 ORDER BY e.id', [email],
 )).rows.map((r) => r.event);
 
+/** Como si hubiera pasado la espera. */
+const unlock = (email: string) => identity.pool.query(
+  `UPDATE auth.second_factor_guard SET locked_until = now() - interval '1 second'
+   WHERE user_id = (SELECT id FROM auth."user" WHERE email = $1)`, [email],
+);
+const lockSeconds = async (email: string) => (await identity.pool.query<{ s: number }>(
+  `SELECT round(extract(epoch FROM g.locked_until - now()))::int AS s FROM auth.second_factor_guard g
+   JOIN auth."user" u ON u.id = g.user_id WHERE u.email = $1`, [email],
+)).rows[0]!.s;
+const subjects = async (email: string) => (await identity.pool.query<{ subject: string; body: string }>(
+  'SELECT subject, body FROM email_outbox WHERE to_email = $1 ORDER BY created_at', [email],
+)).rows;
+
 describe('tope por cuenta con pedidos en paralelo', () => {
   it.each([
-    ['verify-totp', 'INVALID_CODE', (i: number) => String(100_000 + i)],
-    ['verify-backup-code', 'INVALID_BACKUP_CODE', (i: number) => `nada${i}-nada${i}`],
-  ])('%s: 25 desafíos a la vez dan a lo sumo 10 intentos evaluados', { timeout: 60_000 }, async (path, evaluated, code) => {
-    const { email, uri } = await enrolled('rafaga');
+    ['verify-totp', 'INVALID_CODE', 5, (i: number) => String(100_000 + i)],
+    ['verify-backup-code', 'INVALID_BACKUP_CODE', 10, (i: number) => `nada${i}-nada${i}`],
+  ])('%s: 25 desafíos a la vez dan a lo sumo los intentos del tope', { timeout: 60_000 }, async (path, evaluated, max, code) => {
+    const { email } = await enrolled('rafaga');
     const browsers = await challenges(email, 25);
     const results = await Promise.all(browsers.map((b, i) => b.post(`/two-factor/${path}`, { code: code(i) })));
-    expect(results.filter((r) => r.body.code === evaluated).length).toBeLessThanOrEqual(10);
-    expect(results.filter((r) => r.status === 429).length).toBeGreaterThanOrEqual(15);
-    // Tampoco con el código bueno: la cuenta queda frenada hasta que pase la ventana.
-    const after = await challenge(email);
-    await after.post('/two-factor/verify-totp', { code: totp(uri) }).expect(429);
+    expect(results.filter((r) => r.body.code === evaluated).length).toBeLessThanOrEqual(max);
+    expect(results.filter((r) => r.status === 429).length).toBeGreaterThanOrEqual(25 - max);
+  });
+});
+
+describe('códigos incorrectos: espera creciente, auditoría y aviso', () => {
+  it('la espera crece, se audita cada bloqueo, sale un solo mail y el código de recuperación sigue sirviendo', { timeout: 60_000 }, async () => {
+    const { email, uri, backupCodes } = await enrolled('espera');
+    const trusted = await challenge(email);
+    await trusted.post('/two-factor/verify-totp', { code: totp(uri, 1), trustDevice: true }).expect(200);
+    await trusted.post('/sign-out').expect(200);
+    const fail = async (n: number) => {
+      for (const b of await challenges(email, n)) await b.post('/two-factor/verify-totp', { code: wrongCode(uri) }).expect(401);
+    };
+    for (const expected of [60, 300, 900, 3600, 3600]) {
+      await fail(5);
+      expect(Math.abs((await lockSeconds(email)) - expected)).toBeLessThanOrEqual(5);
+      const blocked = await challenge(email);
+      await blocked.post('/two-factor/verify-totp', { code: totp(uri) }).expect(429);
+      await unlock(email);
+    }
+    expect((await events(email)).filter((e) => e === 'two_factor.locked')).toHaveLength(5);
+    const warnings = (await subjects(email)).filter((m) => m.subject === 'Varios códigos incorrectos en tu cuenta');
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]!.body).toMatch(/Si no fuiste vos/);
+
+    await fail(5);
+    const owner = await challenge(email);
+    await owner.post('/two-factor/verify-backup-code', { code: backupCodes[0] }).expect(200);
+    // El dispositivo de confianza entra sin que se le pida el código.
+    expect((await trusted.signIn(email).expect(200)).body.twoFactorRedirect).toBeUndefined();
   });
 
-  it('el tope es compartido entre los dos caminos y acertar no lo reinicia', { timeout: 60_000 }, async () => {
-    const { email, uri, backupCodes } = await enrolled('compartido');
-    for (const b of await challenges(email, 9)) await b.post('/two-factor/verify-totp', { code: wrongCode(uri) }).expect(401);
-    const good = await challenge(email);
-    await good.post('/two-factor/verify-backup-code', { code: backupCodes[0] }).expect(200);
-    const last = await challenge(email);
-    await last.post('/two-factor/verify-backup-code', { code: 'nadaa-nadaa' }).expect(401);
-    const locked = await challenge(email);
-    await locked.post('/two-factor/verify-totp', { code: totp(uri) }).expect(429);
+  it('diez códigos de recuperación malos también se anotan y avisan, sin frenar el código de la app', async () => {
+    const { email, uri } = await enrolled('recupero');
+    for (const b of await challenges(email, 10)) await b.post('/two-factor/verify-backup-code', { code: 'nadaa-nadaa' }).expect(401);
+    await (await challenge(email)).post('/two-factor/verify-backup-code', { code: 'nadaa-nadaa' }).expect(429);
+    expect(await events(email)).toContain('two_factor.locked');
+    expect((await subjects(email)).filter((m) => m.subject === 'Varios códigos incorrectos en tu cuenta')).toHaveLength(1);
+    await (await challenge(email)).post('/two-factor/verify-totp', { code: totp(uri, 1) }).expect(200);
+  });
+
+  it('deshacer un intento que no se respondió no saca la espera que puso otro', async () => {
+    const { email } = await enrolled('deshacer');
+    const { rows: [user] } = await identity.pool.query<{ id: string }>('SELECT id FROM auth."user" WHERE email = $1', [email]);
+    for (let i = 0; i < 3; i += 1) await reserveAttempt(identity.pool, user!.id);
+    const fourth = await reserveAttempt(identity.pool, user!.id);
+    const fifth = await reserveAttempt(identity.pool, user!.id);
+    expect([fourth.locks, fifth.locks]).toEqual([false, true]);
+    await revertAttempt(identity.pool, user!.id, fourth.locks);
+    expect((await reserveAttempt(identity.pool, user!.id)).waitSeconds).toBeGreaterThan(50);
+    // El que puso la espera sí la saca.
+    await revertAttempt(identity.pool, user!.id, fifth.locks);
+    expect((await reserveAttempt(identity.pool, user!.id)).waitSeconds).toBeUndefined();
+  });
+
+  it('un desafío vencido no gasta intentos de la cuenta', async () => {
+    const { email, uri } = await enrolled('vencido');
+    const stale = await challenge(email);
+    await identity.pool.query(
+      `UPDATE auth.verification SET "expiresAt" = now() - interval '1 minute'
+       WHERE value = (SELECT id::text FROM auth."user" WHERE email = $1)`, [email],
+    );
+    for (let i = 0; i < 6; i += 1) {
+      const { status } = await stale.post('/two-factor/verify-totp', { code: wrongCode(uri) });
+      expect(status).toBeLessThan(429);
+      expect(status).toBeGreaterThanOrEqual(400);
+    }
+    await (await challenge(email)).post('/two-factor/verify-totp', { code: totp(uri, 1) }).expect(200);
+  });
+
+  it('un acierto vuelve la espera a cero', async () => {
+    const { email, uri, backupCodes } = await enrolled('acierta');
+    for (const b of await challenges(email, 4)) await b.post('/two-factor/verify-totp', { code: wrongCode(uri) }).expect(401);
+    await (await challenge(email)).post('/two-factor/verify-backup-code', { code: backupCodes[0] }).expect(200);
+    await (await challenge(email)).post('/two-factor/verify-totp', { code: totp(uri, 1) }).expect(200);
+    for (const b of await challenges(email, 4)) await b.post('/two-factor/verify-totp', { code: wrongCode(uri) }).expect(401);
+    await (await challenge(email)).post('/two-factor/verify-totp', { code: wrongCode(uri) }).expect(401);
+  });
+
+  it('activar, regenerar y desactivar se avisan por mail', async () => {
+    const { email, device } = await enrolled('avisos');
+    await device.post('/two-factor/generate-backup-codes', { password: PASSWORD }).expect(200);
+    await device.post('/two-factor/disable', { password: PASSWORD }).expect(200);
+    expect((await subjects(email)).map((m) => m.subject)).toEqual([
+      'Se activó el segundo factor en tu cuenta',
+      'Se generaron códigos de recuperación nuevos',
+      'Se desactivó el segundo factor en tu cuenta',
+    ]);
+  });
+
+  it('el secreto no se puede volver a leer: get-totp-uri no existe', async () => {
+    const { device } = await enrolled('secreto');
+    await device.post('/two-factor/get-totp-uri', { password: PASSWORD }).expect(404);
   });
 });
 
@@ -348,7 +439,7 @@ describe('la sesión abierta y el ingreso tienen contadores aparte', () => {
 
   it('frenar el ingreso no frena a quien ya está adentro', { timeout: 60_000 }, async () => {
     const { email, uri, device } = await enrolled('adentro');
-    for (const b of await challenges(email, 10)) await b.post('/two-factor/verify-totp', { code: wrongCode(uri) }).expect(401);
+    for (const b of await challenges(email, 5)) await b.post('/two-factor/verify-totp', { code: wrongCode(uri) }).expect(401);
     const locked = await challenge(email);
     await locked.post('/two-factor/verify-totp', { code: totp(uri) }).expect(429);
     await device.post('/two-factor/verify-totp', { code: totp(uri) }).expect(200);
@@ -371,7 +462,7 @@ describe('cada código TOTP sirve una sola vez', () => {
 });
 
 describe('contraseña con la sesión abierta', () => {
-  it.each(['enable', 'disable', 'get-totp-uri'])('%s: tope por cuenta, aunque lleguen juntos', async (path) => {
+  it.each(['enable', 'disable', 'generate-backup-codes'])('%s: tope por cuenta, aunque lleguen juntos', async (path) => {
     const { device } = await enrolled('clave');
     const results = await Promise.all(Array.from({ length: 25 }, () => device.post(`/two-factor/${path}`, { password: randomSecret() })));
     expect(results.filter((r) => r.status !== 429).length).toBeLessThanOrEqual(10);
@@ -419,7 +510,7 @@ describe('auditoría', () => {
     await b.post('/two-factor/disable', { password: PASSWORD }).expect(200);
     expect(await events(email)).toEqual(['two_factor.enabled', 'two_factor.backup_codes_regenerated', 'two_factor.backup_code_used', 'two_factor.disabled']);
     const { rows } = await identity.pool.query('SELECT * FROM auth.security_event LIMIT 1');
-    expect(Object.keys(rows[0]).sort()).toEqual(['created_at', 'event', 'id', 'user_id']);
+    expect(Object.keys(rows[0]).sort()).toEqual(['actor', 'created_at', 'event', 'id', 'reason', 'user_id']);
     await expect(identity.pool.query('DELETE FROM auth.security_event')).rejects.toThrow(/permission denied/);
     await expect(identity.pool.query("UPDATE auth.security_event SET event = 'x'")).rejects.toThrow(/permission denied/);
   });

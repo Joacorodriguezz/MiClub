@@ -13,7 +13,7 @@ const MESSAGES: Record<string, string> = {
   INVALID_BACKUP_CODE: 'Ese código de recuperación no está en tu lista o ya lo usaste. Cada uno sirve una sola vez: probá con otro.',
   INVALID_TWO_FACTOR_COOKIE: 'Pasó mucho tiempo desde que pusiste la contraseña. Escribila de nuevo.',
   TOO_MANY_ATTEMPTS_REQUEST_NEW_CODE: 'Fueron varios códigos equivocados. Empezá de nuevo con tu contraseña.',
-  ACCOUNT_TEMPORARILY_LOCKED: 'Demasiados intentos. Esperá 15 minutos y probá de nuevo.',
+  ACCOUNT_TEMPORARILY_LOCKED: 'Demasiados intentos. Esperá un rato (hasta una hora) y probá de nuevo. Al ingresar también sirve un código de recuperación.',
   INVALID_PASSWORD: 'La contraseña no es correcta.',
   TWO_FACTOR_NOT_AVAILABLE: 'El ingreso en dos pasos todavía no está disponible.',
 };
