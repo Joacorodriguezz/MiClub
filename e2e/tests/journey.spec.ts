@@ -1083,6 +1083,15 @@ test.describe('club grande', () => {
     await page.getByRole('link', { name: `Ada ${surname}` }).click();
     await expect(page.getByText(/Comparte cuenta con/)).toContainText(`Beto ${surname}`);
     await expectNoHorizontalScroll(page);
+
+    // La demo queda como estaba: dos altas más dejarían cuotas del mes sin emitir.
+    for (const name of ['Ada', 'Beto']) {
+      await page.goto(`/socios?buscar=${surname}`);
+      await page.getByRole('link', { name: `${surname}, ${name}` }).click();
+      await page.getByRole('button', { name: 'Dar de baja' }).click();
+      await dialog.getByRole('button', { name: 'Dar de baja' }).click();
+      await expect(page.getByText(`${name} ${surname} ya no es parte del padrón.`)).toBeVisible();
+    }
   });
 
   test('en la ficha registra un pago, lo revierte y anota una promesa', async ({ page }) => {
