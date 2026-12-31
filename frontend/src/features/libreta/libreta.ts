@@ -93,29 +93,40 @@ export interface Movement {
   chargeId?: string; paymentId?: string;
 }
 
+const FREEZE = 'PRICE_FREEZE';
+/** Cómo se llama un ajuste. Uno negativo deshace otro: la cuota vuelve a su precio. */
+export const adjustmentName = (a: Pick<Statement['charges'][number]['adjustments'][number], 'type' | 'kind' | 'amountCents'>): string => {
+  if (a.kind === FREEZE) return a.amountCents < 0 ? 'Se quitó el precio congelado' : 'Precio congelado por adelantar';
+  if (a.type === 'VOID') return 'Anulación';
+  return a.amountCents < 0 ? 'Se quitó una bonificación' : 'Bonificación';
+};
+
 /**
  * Cuenta corriente de la familia, de lo más nuevo a lo más viejo. Los descuentos automáticos y las becas ya vienen
- * restados de su cuota; lo que hizo una persona (bonificar, anular, revertir) es un renglón aparte.
+ * restados de su cuota; lo que hizo una persona (bonificar, anular, revertir) y el precio congelado son un renglón aparte.
  */
 export function movements(statement: Pick<Statement, 'charges' | 'payments'>): Movement[] {
   const rows: (Omit<Movement, 'balanceCents'> & { order: number })[] = [];
   for (const c of statement.charges) {
     // Un recargo va en su fecha, no al principio del mes de la cuota.
     const date = c.period && !c.lateFee ? `${c.period.year}-${String(c.period.month).padStart(2, '0')}-01` : c.dueDate;
-    const automatic = c.adjustments.filter((a) => a.kind !== null).reduce((sum, a) => sum + a.amountCents, 0);
+    const automatic = c.adjustments.filter((a) => a.kind !== null && a.kind !== FREEZE).reduce((sum, a) => sum + a.amountCents, 0);
     if (c.amountCents - automatic > 0) rows.push({ key: c.id, date, order: 0, text: c.concept, amountCents: c.amountCents - automatic, chargeId: c.id });
     c.adjustments.forEach((a, i) => {
-      if (a.kind !== null) return;
+      if (a.kind !== null && a.kind !== FREEZE) return;
       const on = today(new Date(a.createdAt));
       rows.push({
         key: `${c.id}.${i}`, date: on < date ? date : on, order: 1, amountCents: -a.amountCents, chargeId: c.id,
-        text: `${a.type === 'VOID' ? 'Anulación' : 'Bonificación'}: ${c.concept}`,
+        text: `${adjustmentName(a)}: ${c.concept}`,
       });
     });
   }
   for (const p of statement.payments) {
     const date = today(new Date(p.paidAt));
     rows.push({ key: p.id, date, order: 2, text: 'Pago', amountCents: -p.amountCents, paymentId: p.id });
+    // Lo ya aplicado a cuotas lo ajusta el club a mano: acá cuenta lo que estaba sin usar, igual que en el saldo.
+    const returned = p.reversal ? 0 : Math.min(p.refundedCents, p.amountCents - p.appliedCents);
+    if (returned > 0) rows.push({ key: `${p.id}.d`, date, order: 3, text: 'Devolución de parte del pago', amountCents: returned, paymentId: p.id });
     if (p.reversal) {
       const on = today(new Date(p.reversal.createdAt));
       rows.push({ key: `${p.id}.r`, date: on < date ? date : on, order: 3, text: 'Pago revertido', amountCents: p.amountCents, paymentId: p.id });

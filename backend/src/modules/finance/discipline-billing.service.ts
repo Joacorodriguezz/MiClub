@@ -5,12 +5,17 @@ import type { TenantTransaction } from '../../infrastructure/database/tenant';
 import { conflict, notFound } from '../../shared/errors/http-error';
 import { formatDateOnly } from '../../shared/utils/dates';
 import { audit } from '../audit/audit.service';
+import { slotKey } from './advances';
 import { accountsWithCredit } from './balances.service';
+import { clockNow, recordEmission } from './emission-marks';
+import {
+  applyPriceFreeze, cutoffOf, freezeCents, frozenAdvances, frozenSlot, type PriceCutoffs, priceAsOf, type PriceRow,
+} from './price-freeze';
 import { monthBounds } from './billing-months';
 import { type AppliedDiscount, type BillLine, computeDiscounts, type DiscountValue } from './discounts';
 import { getJoinProration } from './collection-rules.service';
 import { feeEnrollments, feePeople, feePrices } from './fee-sources';
-import { feeKey, freshDisciplineFees } from './fresh-fees';
+import { feeKey, freshDisciplineFees, type PriceFor } from './fresh-fees';
 import { allocateOpenBalances } from './ledger.service';
 import { type ProrationDetail, prorationLabel } from './proration';
 
@@ -106,24 +111,42 @@ const valueOf = (r: { valueType: 'PERCENT' | 'FIXED'; percentBp: number | null; 
 const monthLabel = (period: { year: number; month: number }) =>
   `${String(period.month).padStart(2, '0')}/${period.year}`;
 
+/** Un mes que se cotiza para una cuenta antes de emitirlo (adelanto de cuotas). `id` null si no hay período. */
+export interface QuoteTarget {
+  id: string | null;
+  year: number;
+  month: number;
+  dueDate: Date;
+  accountId: string;
+}
+
 export async function planDisciplineFees(
   tx: TenantTransaction,
   organizationId: string,
-  periodId: string,
+  target: string | QuoteTarget,
+  /** Para estas cuotas se usa la lista de precios que regía entonces (precio congelado). */
+  cutoffs: PriceCutoffs = new Map(),
+  /** Cargos que se calculan como si no estuvieran emitidos. */
+  skipCharges: string[] = [],
 ): Promise<DisciplineFeePlan> {
-  const period = await tx.billingPeriod.findFirst({ where: { organizationId, id: periodId } });
+  const period = typeof target === 'string'
+    ? await tx.billingPeriod.findFirst({ where: { organizationId, id: target } })
+    : target;
   if (!period) throw notFound('Período inexistente');
+  const periodId = period.id ?? '00000000-0000-0000-0000-000000000000';
+  const accountId = typeof target === 'string' ? undefined : target.accountId;
+  const onlyAccount = accountId ? { accountId } : {};
   const dueDate = formatDateOnly(period.dueDate);
   const { first, last } = monthBounds(period.year, period.month);
   const firstDate = new Date(`${first}T00:00:00.000Z`);
   const lastDate = new Date(`${last}T00:00:00.000Z`);
 
   const [people, enrollments, prices, existing, scholarships, rules, settings] = await Promise.all([
-    feePeople(tx, organizationId),
-    feeEnrollments(tx, organizationId, first, last),
+    feePeople(tx, organizationId, accountId),
+    feeEnrollments(tx, organizationId, first, last, accountId),
     feePrices(tx, organizationId, dueDate),
     tx.charge.findMany({
-      where: { organizationId, billingPeriodId: periodId, type: 'FEE' },
+      where: { organizationId, ...onlyAccount, billingPeriodId: periodId, type: 'FEE', id: { notIn: skipCharges } },
       select: {
         personId: true, enrollmentId: true, disciplineId: true, accountId: true, amountCents: true,
         adjustments: { where: { type: 'VOID' }, select: { id: true } },
@@ -139,6 +162,15 @@ export async function planDisciplineFees(
 
   const birthOf = new Map(people.filter((p) => p.joinedOn <= last).map((p) => [p.id, p.birthDate]));
   const startOf = new Map(enrollments.map((e) => [e.id, e.startedOn]));
+  const history = cutoffs.size === 0 ? [] : await priceHistory(tx, organizationId);
+  /** Si esa cuota se adelantó con precio congelado, la lista que regía entonces. */
+  const priceFor: PriceFor = (person, disciplineId, current) => {
+    const cutoff = cutoffs.get(slotKey({ year: period.year, month: period.month, personId: person.id, disciplineId }));
+    if (!cutoff) return current;
+    const rows = history.filter((r) => r.category_id === person.categoryId && r.discipline_id === disciplineId);
+    const old = priceAsOf(rows, cutoff.at, cutoff.dueDate ?? dueDate);
+    return old ? { disciplineId, categoryId: person.categoryId, cents: old.amount_cents, months: old.billing_months } : current;
+  };
 
   // Lo que ya está emitido cuenta para decidir quién es "segunda disciplina" o "hermano", con su monto real.
   const lines: BillLine[] = [];
@@ -153,7 +185,7 @@ export async function planDisciplineFees(
 
   const label = monthLabel(period);
   const { fees, exemptCount, deferredCount, categoriesWithoutPrice, alreadyIssuedCount } =
-    freshDisciplineFees({ period, people, enrollments, prices, issued: existing, rule });
+    freshDisciplineFees({ period, people, enrollments, prices, issued: existing, rule, priceFor });
   const fresh: DisciplineFeeItem[] = fees.map(({ person, cents, proration, ...fee }) => ({
     ...fee, accountId: person.accountId, accountName: person.accountName, personId: person.id,
     personName: `${person.lastName}, ${person.firstName}`,
@@ -221,6 +253,12 @@ const chunks = <T>(list: T[]): T[][] => {
   return out;
 };
 
+/** Toda la lista de precios, con cuándo se cargó cada fila. */
+export const priceHistory = (tx: TenantTransaction, organizationId: string) =>
+  tx.$queryRaw<(PriceRow & { discipline_id: string | null; category_id: string })[]>`
+    SELECT discipline_id, category_id, amount_cents, billing_months, valid_from::text AS valid_from, created_at
+    FROM category_prices WHERE organization_id = ${organizationId}::uuid`;
+
 /**
  * Emite el período. `expectedTotalCents` es el total de precios base que vio quien confirma: si
  * el padrón, las inscripciones o los precios cambiaron en el medio, no se emite.
@@ -252,11 +290,18 @@ export async function issueDisciplineFees(
   const accountIds = [...new Set(plan.items.map((i) => i.accountId))];
   await tx.$queryRaw`SELECT 1 AS locked FROM app_lock_ledger_accounts(${accountIds}::uuid[])`;
 
+  // Antes de crear los cargos: la misma familia de hoy, con la lista de cuando se adelantó.
+  const frozen = new Map((await frozenAdvances(tx, organizationId, period)).map((a) => [frozenSlot(a), a]));
+  const before = frozen.size === 0 ? null : new Map((await planDisciplineFees(
+    tx, organizationId, periodId, new Map([...frozen].map(([slot, a]) => [slot, cutoffOf(a)])),
+  )).items.map((i) => [i.key, i.netCents]));
+
   const ids = new Map(plan.items.map((item) => [item.key, randomUUID()]));
+  const startedAt = await clockNow(tx);
   for (const group of chunks(plan.items)) {
     await tx.charge.createMany({
       data: group.map((item) => ({
-        id: ids.get(item.key)!, organizationId, accountId: item.accountId, billingPeriodId: period.id, type: 'FEE' as const,
+        id: ids.get(item.key)!, createdAt: startedAt, organizationId, accountId: item.accountId, billingPeriodId: period.id, type: 'FEE' as const,
         concept: item.concept, amountCents: item.amountCents, dueDate: period.dueDate, createdByUserId: userId,
         personId: item.personId, disciplineId: item.disciplineId, enrollmentId: item.enrollmentId,
       })),
@@ -274,6 +319,14 @@ export async function issueDisciplineFees(
       userId, kind: d.kind, discountRuleId: d.ruleId, scholarshipId: d.scholarshipId,
     })));
   for (const group of chunks(adjustments)) await tx.chargeAdjustment.createMany({ data: group });
+
+  await applyPriceFreeze(tx, organizationId, plan.items.flatMap((item) => {
+    const chargeId = ids.get(item.key)!;
+    const advance = frozen.get(slotKey({ year: period.year, month: period.month, personId: item.personId, disciplineId: item.disciplineId }));
+    if (!advance || !created.has(chargeId)) return [];
+    const cents = freezeCents(item.netCents, before!.get(item.key) ?? item.netCents);
+    return cents > 0n ? [{ chargeId, advanceId: advance.id, cents }] : [];
+  }), userId);
 
   const issuedPeriod = period.status === 'OPEN'
     ? await tx.billingPeriod.update({ where: { id: period.id, organizationId }, data: { status: 'ISSUED', issuedAt: new Date(), issuedByUserId: userId } })
@@ -301,6 +354,7 @@ export async function issueDisciplineFees(
         discountCents: result.discountCents,
       },
     });
+    await recordEmission(tx, organizationId, periodId, userId, startedAt);
   }
   return result;
 }

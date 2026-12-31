@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { useClub, useClubQuery } from '../features/auth/AuthContext';
 import { Needs, useAccess } from '../features/permissions/AccessContext';
-import { type CollectionRules, joinExample, type JoinRule, type LateFeeType, lateFeeExample } from '../features/rules/rules';
+import { advancesKept, type CollectionRules, freezeExample, joinExample, type JoinRule, type LateFeeType, lateFeeExample } from '../features/rules/rules';
 import { percentText, readDiscount } from '../features/sports/sports';
 import { Done, PageHeader, SETTINGS } from '../shared/components/layout';
 import { Field, Loaded, Notice, Section } from '../shared/components/ui';
@@ -37,7 +37,7 @@ function Rules() {
   );
 }
 
-function RulesForm({ rules: { lateFee, joinProration }, feeCents, dueDay, saved }: { rules: CollectionRules; feeCents: number; dueDay: number; saved: () => void }) {
+function RulesForm({ rules: { lateFee, joinProration, freezeAdvancePrice, pendingAdvances }, feeCents, dueDay, saved }: { rules: CollectionRules; feeCents: number; dueDay: number; saved: () => void }) {
   const { api } = useClub();
   const { can } = useAccess();
   const manage = can('pricing.manage');
@@ -47,6 +47,7 @@ function RulesForm({ rules: { lateFee, joinProration }, feeCents, dueDay, saved 
   const [percent, setPercent] = useState(lateFee.percentBp ? percentText(lateFee.percentBp) : '');
   const [days, setDays] = useState(String(lateFee.daysAfterDue ?? 10));
   const [join, setJoin] = useState(joinProration);
+  const [freeze, setFreeze] = useState(freezeAdvancePrice);
   const value = kind === 'OFF' ? null : readDiscount(kind, kind === 'FIXED' ? fixed : percent);
   const wait = /^\d{1,3}$/.test(days) && Number(days) >= 1 && Number(days) <= 365 ? Number(days) : null;
   // El próximo vencimiento: la primera cuota a la que le podría tocar.
@@ -65,7 +66,7 @@ function RulesForm({ rules: { lateFee, joinProration }, feeCents, dueDay, saved 
         body: {
           lateFee: value ? { enabled: true, type: kind, fixedCents: value.fixedCents, percentBp: value.percentBp, daysAfterDue: wait }
             : { enabled: false, type: lateFee.type, fixedCents: lateFee.fixedCents, percentBp: lateFee.percentBp, daysAfterDue: lateFee.daysAfterDue },
-          joinProration: join,
+          joinProration: join, freezeAdvancePrice: freeze,
         },
       });
       saved();
@@ -108,6 +109,11 @@ function RulesForm({ rules: { lateFee, joinProration }, feeCents, dueDay, saved 
           </div>
         </fieldset>
         <p className="muted">Los ejemplos son para una cuota de {pesos(feeCents)} y un alta el día 16 de un mes de 30. Vale para la cuota social y las disciplinas, desde la próxima emisión.</p>
+      </Section>
+      <Section title="Cuotas adelantadas">
+        <label className="choice"><input type="checkbox" checked={freeze} disabled={!manage} onChange={(e) => setFreeze(e.target.checked)} /><span>Quien adelanta conserva el precio</span></label>
+        <p role="status"><b>Ejemplo.</b> {freezeExample(freeze, feeCents)}</p>
+        {advancesKept(pendingAdvances) && <p>{advancesKept(pendingAdvances)}</p>}
       </Section>
       <Notice>{error}</Notice>
       {manage ? <button disabled={busy}>{busy ? 'Guardando…' : 'Guardar reglas'}</button> : <p>Para cambiarlas hace falta el permiso «Precios y disciplinas». Lo asigna el dueño del club.</p>}

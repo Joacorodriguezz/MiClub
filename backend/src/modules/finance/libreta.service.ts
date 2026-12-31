@@ -3,6 +3,7 @@ import { z } from 'zod';
 import type { TenantTransaction } from '../../infrastructure/database/tenant';
 import { notFound } from '../../shared/errors/http-error';
 import { formatDateOnly, todayInArgentina } from '../../shared/utils/dates';
+import { type AdvanceView, listAdvances } from './advances';
 import { arDate, withHashJoins } from './ledger-sql';
 import { type CellCharge, type LibretaCell, resolveCell, worstPerMonth } from './libreta-cell';
 
@@ -59,6 +60,8 @@ export interface Libreta {
   otherYears: Owed;
   /** Renglones + «De la cuenta» + otros años. En la libreta de la familia es la deuda de la cuenta corriente. */
   totals: Owed;
+  /** Cuotas del año adelantadas, para marcarlas en la grilla. */
+  advances: AdvanceView[];
 }
 
 interface CellRow {
@@ -258,7 +261,9 @@ async function personLibreta(
   const people = await buildLibretas(tx, organizationId, [person], year, today, rows);
   const otherYears = owed(rows.filter((r) => !(r.is_fee && r.year === year)), today);
   const totals = addOwed([...people.flatMap((p) => p.lines.map((l) => l.totals)), otherYears]);
-  return { year, today, accountId: person.accountId, people: people.map((p) => ({ ...p, totals })), accountLine: null, otherYears, totals };
+  const advances = (await listAdvances(tx, organizationId, { accountId: person.accountId, year }))
+    .filter((a) => a.personId === null || a.personId === person.id);
+  return { year, today, accountId: person.accountId, people: people.map((p) => ({ ...p, totals })), accountLine: null, otherYears, totals, advances };
 }
 
 /** Libreta de toda la familia (la cuenta). */
@@ -288,7 +293,8 @@ async function accountLibreta(
   const otherYears = owed(rows.filter((r) => r.year !== year), today);
   const totals = addOwed([...people.flatMap((p) => p.lines.map((l) => l.totals)), ...(accountLine ? [accountLine.totals] : []), otherYears]);
   const withTotals = people.map((p) => ({ ...p, totals: owed(rows.filter((r) => r.person_id === p.personId), today) }));
-  return { year, today, accountId, people: withTotals, accountLine, otherYears, totals };
+  const advances = await listAdvances(tx, organizationId, { accountId, year });
+  return { year, today, accountId, people: withTotals, accountLine, otherYears, totals, advances };
 }
 
 type LibretaOptions = { year?: number; today?: string };

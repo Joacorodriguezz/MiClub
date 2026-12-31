@@ -2,6 +2,8 @@ import type { Services } from '../../config/services';
 import { withTenant } from '../../infrastructure/database/tenant';
 import type { ProviderContext, ProviderPayment } from '../../infrastructure/payments/provider';
 import { conflict, type HttpError } from '../../shared/errors/http-error';
+import { allocateOpenBalance, lockAccount } from '../finance/ledger.service';
+import { registerRefund } from '../finance/refunds';
 import { withAccessToken } from './access-token';
 import { isAppPayment, providerOf } from './entry';
 import { getIntentPayments, isSurplus } from './intent-payments';
@@ -13,9 +15,9 @@ const pesos = new Intl.NumberFormat('es-AR', { style: 'currency', currency: 'ARS
 /**
  * Antes de registrar a mano una devolución se le pregunta al medio de cobro: el ledger puede no haber procesado todavía
  * un aviso. Corre fuera de la transacción (consulta por red); `recordAppRefund` vuelve a mirar el ledger con la cuenta
- * bloqueada. No escribe plata.
+ * bloqueada.
  *
- * - No registra como total un pago del que se devolvió una parte.
+ * - No registra como total un pago del que se devolvió una parte: anota esa parte (`registerRefund`) y avisa.
  * - `repeated`: solo si el medio de cobro confirma que los otros pagos del cobro siguen cubriendo la cuota.
  * - Sin acceso a la cuenta con la que se cobró, una devolución desde la ficha se acepta (es la única forma de
  *   registrarla); la de un repetido no.
@@ -68,9 +70,18 @@ export async function confirmRefund(
   };
   const partial = (p: ProviderPayment | null) => p !== null && p.status === 'APPROVED' && p.refundedCents > 0n;
 
+  /** La parte devuelta que informa el proveedor entra al ledger igual que si hubiera llegado el aviso. */
+  const note = (id: string, refundedCents: bigint) => withTenant(organizationId, async (tx) => {
+    await lockAccount(tx, accountId);
+    const live = await tx.payment.findFirst({ where: { organizationId, accountId, id, reversal: null }, select: { id: true } });
+    if (live && await registerRefund(tx, organizationId, id, refundedCents)) await allocateOpenBalance(tx, organizationId, accountId);
+  }, services.client!);
+
   const target = await consult(payment.externalReference);
   if (target && partial(target.payment)) {
-    throw conflict(`${name} informa que de este pago se devolvió una parte (${pesos.format(Number(target.payment!.refundedCents) / 100)}). MiClub todavía no registra devoluciones parciales: no se puede anotar como total.`);
+    const { refundedCents } = target.payment!;
+    await note(paymentId, refundedCents);
+    throw conflict(`${name} informa que de este pago se devolvió una parte (${pesos.format(Number(refundedCents) / 100)}). Quedó anotada como devolución parcial: no se puede registrar como total.`);
   }
   if (!repeated) return;
   if (!target) throw noAccess();
@@ -86,7 +97,10 @@ export async function confirmRefund(
       problem = conflict(`El pago número ${number} ${seen.payment.status === 'REVERSED' ? `ya figura devuelto en ${name}` : `no figura aprobado en ${name}`}. No devuelvas este: es el que cubre la cuota.`);
       continue;
     }
-    if (partial(seen.payment)) problem = conflict(`${name} informa que del pago número ${number} se devolvió una parte. Revisalo antes de devolver este.`);
+    if (partial(seen.payment)) {
+      await note(other.id, seen.payment.refundedCents);
+      problem = conflict(`${name} informa que del pago número ${number} se devolvió una parte. Revisalo antes de devolver este.`);
+    }
     covered += other.amountCents - seen.payment.refundedCents;
   }
   if (covered < intent!.amountCents) throw problem ?? unconfirmed();

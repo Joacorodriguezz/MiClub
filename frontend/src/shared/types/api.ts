@@ -35,12 +35,13 @@ export interface FeePreview {
 }
 export interface Statement {
   status: 'UP_TO_DATE' | 'IN_ARREARS';
-  totals: { debtCents: number; creditCents: number; overdueCents: number };
+  totals: { debtCents: number; /** Con lo adelantado. */ creditCents: number; overdueCents: number; advanceCents: number };
+  advances: Advance[];
   charges: {
     period: { year: number; month: number } | null; personId: string | null; disciplineId: string | null;
     id: string; concept: string; dueDate: string; amountCents: number; adjustedCents: number; paidCents: number;
     outstandingCents: number; overdue: boolean; status: 'PENDING' | 'PARTIAL' | 'PAID' | 'VOIDED' | 'WAIVED';
-    /** `kind` null: lo hizo una persona. Con valor, es un descuento automático o una beca. */
+    /** `kind` null: lo hizo una persona. Con valor, es automático o una beca. Un importe negativo deshace un descuento. */
     adjustments: { type: 'VOID' | 'DISCOUNT'; kind: string | null; amountCents: number; reason: string; createdAt: string }[];
     /** Es un recargo por mora. `sourcePaidInTime`: la cuota se pagó antes, pero el pago se cargó después. */
     lateFee?: { sourceChargeId: string; sourcePaidInTime: boolean };
@@ -48,8 +49,36 @@ export interface Statement {
   payments: {
     id: string; amountCents: number; appliedCents: number; method: PaymentMethod; provider: string | null; providerName: string | null;
     paidAt: string; externalReference: string | null; reversal: { reason: string; createdAt: string } | null;
+    /** Lo que devolvió el medio de cobro. */ refundedCents: number;
   }[];
 }
+/** Una cuota que se paga antes de que se emita. El importe lo calcula la API. */
+export interface AdvanceSlot { year: number; month: number; personId: string | null; disciplineId: string | null }
+export interface AdvanceOptions {
+  year: number; /** Si la cuota sube, no se paga la diferencia. */ priceFrozen: boolean;
+  options: (AdvanceSlot & { personName: string | null; disciplineName: string | null; amountCents: number; quotedDueDate: string; status: 'AVAILABLE' | 'ADVANCED' })[];
+}
+/**
+ * Una cuota adelantada. `PENDING`: todavía no se emitió. `SURPLUS`: costó menos y sobran `heldCents`. `NO_CHARGE`: esa cuota no
+ * se cobró. `RELEASED`: la plata volvió a la cuenta.
+ */
+export interface Advance extends AdvanceSlot {
+  id: string; paymentId: string; personName: string | null; disciplineName: string | null; amountCents: number; appliedCents: number; heldCents: number;
+  status: 'PENDING' | 'APPLIED' | 'SURPLUS' | 'NO_CHARGE' | 'RELEASED'; priceFrozen: boolean;
+}
+/** Lo que espera una decisión: plata de más, de menos o devuelta, y adelantos que no se usaron. */
+export interface PaymentReviews {
+  excess: {
+    paymentId: string; accountId: string; accountName: string; reason: string; /** Libre hoy. */ excessCents: number; /** Faltó para lo que quiso adelantar. */ shortCents: number;
+    refundedCents: number; amountCents: number; method: PaymentMethod; paidAt: string;
+    /** Con `PRICE_UNCONFIRMED`: cuánto más sale la cuota que lo que se adelantó. */ riseCents?: number;
+  }[];
+  advances: (Advance & { accountId: string; accountName: string })[];
+}
+/** Socios sin DNI y socios con el mismo DNI. */
+export interface PersonRef { id: string; firstName: string; lastName: string; status: Person['status']; accountId: string; accountName: string }
+export interface MissingDni { total: number; people: (PersonRef & { categoryName: string })[] }
+export interface DniConflicts { total: number; groups: { dni: string; people: (PersonRef & { dni: string })[] }[] }
 export interface Dashboard {
   period: { year: number; month: number; billedCents: number; collectedCents: number } | null;
   receivedThisMonthCents: number; debtCents: number; overdueCents: number; accountsInArrears: number;
@@ -61,7 +90,7 @@ export interface ClubHome {
   month: { year: number; month: number };
   tasks: {
     unidentifiedTransfers: { count: number; totalCents: number };
-    overduePromises: number; unnoticedFamilies: number; noPhoneFamilies: number; debtorFamilies: number; lateFeesToReview: number;
+    overduePromises: number; unnoticedFamilies: number; noPhoneFamilies: number; debtorFamilies: number; /** Null: no se pudo calcular. */ lateFeesToReview: number | null;
   };
   progress: { percent: number | null; previousPercent: number | null; chargedCents: number; previousChargedCents: number };
   collection: { collectedCents: number; missingThisMonthCents: number; /** Del mes, sin ser cuotas. */ otherMissingThisMonthCents: number; /** Recargos de las cuotas del mes. */ lateFeesMissingThisMonthCents: number; missingPreviousMonthsCents: number; receivedThisMonthCents: number };
@@ -127,8 +156,11 @@ export interface ImportPlan {
 export interface ImportBatch {
   id: string; fileName: string; status: 'ANALYZING' | 'READY' | 'CONFIRMED'; plan: ImportPlan; planSource: 'ai' | 'rules';
   notice: string | null; problem: string | null; sheets: { name: string; rowCount: number; head: string[][] }[];
-  report: { people: number; accounts: number; newCategories: string[]; excludedByUser: number; discarded: { row: number; reason: string }[] } | null;
+  report: { people: number; accounts: number; newCategories: string[]; excludedByUser: number; discarded: { row: number; reason: string }[]; /** Socios que no entraron por el DNI. `row`, desde 1. */ pendingCount: number; pending: { row: number; reason: string }[] } | null;
   preview: {
+    /** Lo que se está mirando. Va con cada cambio: si otra persona tocó la importación, la API lo rechaza. */ version: string;
+    /** Filas que no entran hasta corregir el DNI. */
+    pending: { row: number; firstName: string; lastName: string; rawDni: string | null; reason: string }[];
     people: {
       row: number; firstName: string; lastName: string; dni: string | null; birthDate: string | null; category: string;
       phone: string | null; email: string | null; group: number; warnings: string[];
@@ -174,7 +206,12 @@ export interface PublicStatement {
   paymentStatus: PaymentResult['status'] | null;
   receipt: PaymentResult['receipt'];
   charges: { id: string; concept: string; personId: string | null; personName: string | null; dueDate: string; overdue: boolean; outstandingCents: number; status: string }[];
+  advancePriceFrozen: boolean;
+  advances: PublicAdvance[];
+  /** `ref` es opaca: el link público no muestra identificadores. */
+  advanceOptions: { ref: string; year: number; month: number; firstName: string | null; disciplineName: string | null; amountCents: number; available: boolean }[];
 }
+export interface PublicAdvance { year: number; month: number; firstName: string | null; disciplineName: string | null; amountCents: number; priceFrozen: boolean }
 /** A dónde transferir por fuera de la app. */
 export interface TransferDetails { alias: string | null; cbu: string | null; holder: string; notes: string | null }
 /** Cómo se le puede pagar al club. */
@@ -188,7 +225,8 @@ export interface PaymentResult { status: 'PAID' | 'PENDING' | 'REVERSED'; receip
 export interface Receipt {
   id: string; organizationName: string; accountId: string; accountName: string; amountCents: number;
   method: PaymentMethod; provider: string | null; providerName: string | null; paidAt: string; externalReference: string | null;
-  reversal: { reason: string } | null; applied: { concept: string; amountCents: number }[]; /** Lo que no cubrió ninguna cuota todavía. */ creditCents: number;
+  reversal: { reason: string } | null; applied: { concept: string; amountCents: number }[]; /** Lo que no cubrió ninguna cuota ni está adelantado. */ creditCents: number;
+  refundedCents: number; advances: (Advance | PublicAdvance)[]; /** Lo que la cuota subió y no se cobra. */ bonuses: { concept: string; reason: string; amountCents: number }[];
 }
 
 /** Cuenta del socio (`/me/...`): solo lo suyo. */
@@ -204,7 +242,8 @@ export interface MemberCharge {
 export interface MemberPayment {
   id: string; amountCents: number; appliedCents: number; method: PaymentMethod; provider: string | null; providerName: string | null;
   paidAt: string; externalReference: string | null; reversal: { reason: string } | null;
-  applied: { concept: string; amountCents: number }[]; /** Lo que no cubrió ninguna cuota todavía. */ creditCents: number;
+  applied: { concept: string; amountCents: number }[]; /** Lo que no cubrió ninguna cuota ni está adelantado. */ creditCents: number; refundedCents: number;
+  advances: Advance[]; bonuses: Receipt['bonuses'];
 }
 export interface MemberCard {
   personId: string; accountId: string; firstName: string; lastName: string; status: Person['status']; categoryName: string;

@@ -24,6 +24,7 @@ que no está acá, o la usa con otro sentido, el código está mal.
 | **Pago** | Dinero efectivamente recibido. Inmutable. | Un pago puede no estar asignado a ningún cargo todavía. |
 | **Aplicación** | Vínculo pago ↔ cargo por un monto. Permite pagos parciales y pagos que cubren varios cargos. | — |
 | **Saldo a favor** | Pago recibido sin cargo al cual aplicarlo. | No es un cargo negativo. |
+| **Adelanto** | Parte de un pago reservada para la cuota de un mes y concepto que todavía no se emitió. | No se paga «de más»: se adelantan cuotas. |
 | **Emisión** | Acto de generar los cargos de un período para todas las cuentas activas. | Es un evento con fecha y responsable, no un cron invisible. |
 | **Mora** | Estado de una cuenta con cargos vencidos e impagos. | El **recargo** por mora es un cargo aparte, no una modificación del cargo original. |
 | **Ajuste** | Reducción autorizada de lo que se debe de un cargo: descuento por dos disciplinas, precio hermano, beca (total o parcial) o bonificación. Se registra como asiento aparte, visible en el ledger, con motivo y autor. | No se edita el cargo ni el precio base. |
@@ -339,8 +340,10 @@ del vencimiento. Lo aplica el job `finance.late-fees` (`npm run jobs` o el worke
   atraso dejaría corta la cuota siguiente y habría recargo todos los meses.
 - **Pagada en término según la fecha del pago** (transferencia identificada tarde, pago corregido): el recargo no se
   borra solo. «En término» cuenta, de los pagos con fecha anterior al recargo, lo que fue a esa cuota o quedó sin
-  aplicar; lo que la familia eligió pagar de otro cargo no cuenta. Queda en **recargos a revisar** (`GET /late-fees/review`, y su cantidad en «Pendientes» de Inicio) y
-  lo anula quien tiene «Anular pagos y cargos».
+  aplicar; lo que la familia eligió pagar de otro cargo no cuenta. La plata que ya justifica un recargo de la cuenta no
+  cuenta para otro, y lo adelantado para meses posteriores tampoco. Queda en **recargos a revisar** (`GET /late-fees/review`, y su cantidad en «Pendientes» de Inicio) y
+  lo anula o decide dejarlo quien tiene «Anular pagos y cargos». El que se deja vuelve a la lista solo si después se
+  carga un pago que cuenta para él.
 - **Pago revertido:** la cuota vuelve a deber; si no tenía recargo, la próxima corrida lo aplica sobre lo que falte.
   Un recargo ya aplicado no se recalcula.
 - **Anular** el recargo: `POST /charges/:id/adjustments` como cualquier cargo (`VOID` con «Anular pagos y cargos»,
@@ -368,6 +371,46 @@ social (fecha de ingreso del socio) y para la cuota de cada disciplina (inicio d
 - Las fechas de ingreso e inscripción valen como están cargadas. Importar el padrón o inscribir a socios antiguos sin
   fecha usa la de hoy, y con proporcional eso se cobra como alta de hoy: revisar el resumen antes de emitir.
 
+## DNI obligatorio
+
+- Todo socio tiene DNI, **único dentro de su club** entre los no dados de baja. Se normaliza (sin puntos, espacios,
+  guiones ni ceros a la izquierda) al crear, editar e importar. Los guardados antes se normalizan con una migración
+  donde no hay choque; los que chocan se listan (`GET /people/dni-conflicts`) para que alguien los resuelva: nada se
+  borra ni se fusiona solo.
+- Valen el DNI argentino (6 a 9 dígitos, incluidos los de extranjeros) y el documento o pasaporte extranjero con hasta
+  tres letras (`AAB123456`). Se rechazan todos los dígitos iguales y los rellenos como `12345678`.
+- Quien se cargó antes sin DNI no se rompe: se le emite y se le cobra igual, se lista como «falta el DNI», se puede
+  suspender o dar de baja, y **no se guarda una edición de sus datos sin completarlo**.
+- Importación: una fila sin DNI, con uno inválido, que ya está en el club o que comparten dos personas distintas queda
+  **pendiente** y no entra hasta que se corrija. Nunca se inventa ni se completa sola.
+
+## Adelanto de cuotas
+
+El caso principal es el socio que paga **desde la app** con el medio que conectó el club; efectivo y transferencia,
+cargados por el club, son el segundo camino. La regla es una sola para los dos.
+
+- **No se paga de más.** Un pago cargado por el club que supera la deuda se rechaza, salvo que diga qué cuotas se
+  adelantan; en ese caso es exactamente la deuda más esas cuotas (primero se cancela lo que se debe). Una
+  **transferencia**, que ya entró, puede cargarse además dejando el resto para revisar, si quien la carga lo indica.
+- Se adelantan cuotas de meses **sin emitir** desde el mes en curso hasta **diciembre**, solo en los meses de cobro de
+  cada concepto. El precio lo calcula el servidor como la emisión (con descuentos y becas vigentes para ese mes).
+- El adelanto queda atado a mes y concepto y **no se consume en otra deuda**. Se aplica al emitirse esa cuota. Si
+  costó más, queda la diferencia a pagar; si costó menos, o no se emitió (baja), el dinero queda a la vista para que
+  alguien decida: liberarlo (vuelve a ser saldo a favor) o revertir el pago. Lo mismo si el mes termina sin emitirse.
+- Una **beca, bonificación o anulación posterior** a una cuota pagada con adelanto se aplica con contraasiento: lo que
+  sobra queda a favor de la cuenta.
+- **Revertir el pago** (o la devolución informada por el medio de cobro) deshace el adelanto y lo aplicado: lo que
+  vuelve a deberse puede generar recargo.
+- Una cuota cubierta por un adelanto no genera recargo. Anular un recargo pago deja esa plata a favor y no toca lo
+  adelantado.
+- **Excedente técnico** (pago online duplicado, deuda que cambió antes de acreditarse, transferencia confirmada por más
+  de lo debido): no se rechaza porque la plata ya entró; queda como saldo a favor y marcado para revisar.
+- **Entra menos de lo cotizado** en un cobro en línea: primero se cubre la deuda; lo que no alcance para una cuota
+  adelantada no se reserva y queda para revisar.
+- **Devolución parcial** de un pago en línea: lo devuelto deja de estar disponible, se liberan los adelantos que ya no
+  quedan cubiertos (del último mes al primero) y queda para revisar. Lo que ya se había aplicado se ajusta a mano.
+- Los saldos a favor anteriores no se tocan: se siguen aplicando a los cargos que se emitan, del más viejo al más nuevo.
+
 ## Reglas de negocio a confirmar con clubes reales
 
 Cada una es configurable por club, pero necesitamos el **default correcto**:
@@ -390,3 +433,6 @@ Queda una:
 
 - [x] **Enero y febrero.** Resuelto por defecto: la cuota social se cobra todo el año; cada precio
       de disciplina trae sus meses de cobro (ver «Decisiones de implementación»). Falta confirmarlo con un club.
+
+**Precio congelado por pago adelantado.** Bonificación que cubre la suba de lista de una cuota ya adelantada. No edita el
+cargo y se revierte si el pago se anula o se devuelve. Detalle en `backend/src/modules/finance/README.md`.

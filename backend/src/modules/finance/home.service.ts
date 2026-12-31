@@ -1,5 +1,6 @@
 import { Prisma } from '@prisma/client';
 import type { TenantTransaction } from '../../infrastructure/database/tenant';
+import { log } from '../../infrastructure/logging/logger';
 import { todayInArgentina } from '../../shared/utils/dates';
 import { currentSeason } from '../sports/sports.service';
 import { derivedCategory } from './debtors.service';
@@ -149,11 +150,37 @@ export function sameHeightLastMonth(today: string): { first: string; last: strin
 }
 
 export async function getClubHome(tx: TenantTransaction, organizationId: string, options: { today?: string } = {}) {
-  const data = await withHashJoins(tx, () => home(tx, organizationId, options.today ?? todayInArgentina()));
-  // Los recargos a revisar se cuentan fuera de este bloque: la consulta maneja sola su planificación. Se prueba en
-  // `collection-rules.integration.test.ts`.
-  const lateFeesToReview = (await lateFeeIdsToReview(tx, organizationId)).length;
+  return withHashJoins(tx, () => home(tx, organizationId, options.today ?? todayInArgentina()));
+}
+
+/** Lo que puede tardar el conteo de recargos antes de darse por vencido: el Inicio no lo espera. */
+export const LATE_FEE_COUNT_TIMEOUT_MS = 4_000;
+
+type Run = <T>(fn: (tx: TenantTransaction) => Promise<T>, options?: { timeoutMs?: number }) => Promise<T>;
+
+/**
+ * El Inicio y, en una transacción aparte, cuántos recargos hay que revisar. Si el conteo falla o demora, la tarjeta
+ * llega con `null` y el resto de la pantalla sale igual.
+ */
+export async function getHomeWithReview(run: Run, organizationId: string, options: { today?: string; countTimeoutMs?: number } = {}) {
+  const [data, lateFeesToReview] = await Promise.all([
+    run((tx) => getClubHome(tx, organizationId, options)),
+    countLateFeesToReview(run, organizationId, options.countTimeoutMs ?? LATE_FEE_COUNT_TIMEOUT_MS),
+  ]);
   return { ...data, tasks: { ...data.tasks, lateFeesToReview } };
+}
+
+async function countLateFeesToReview(run: Run, organizationId: string, timeoutMs: number): Promise<number | null> {
+  try {
+    return await run(async (tx) => {
+      // La base corta la consulta: el límite de Prisma no la frena.
+      await tx.$executeRaw`SELECT set_config('statement_timeout', ${`${timeoutMs}ms`}, true)`;
+      return (await lateFeeIdsToReview(tx, organizationId)).length;
+    }, { timeoutMs: timeoutMs + 2_000 });
+  } catch {
+    log({ level: 'warn', msg: 'late-fee review count failed', club_id: organizationId });
+    return null;
+  }
 }
 
 async function home(tx: TenantTransaction, organizationId: string, today: string) {

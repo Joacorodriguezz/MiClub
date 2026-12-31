@@ -9,7 +9,7 @@ import { withTenant } from '../../infrastructure/database/tenant';
 import { drainJobs } from '../../infrastructure/jobs/queue';
 import { type PaymentProvider, ProviderAuthError, ProviderError, type ProviderPayment } from '../../infrastructure/payments/provider';
 import { createJobHandlers } from '../../jobs';
-import { adminClient, apiAs, createTokens, createUser, deleteOrganizations, runtimeClient, type TestUser } from '../../testing/helpers';
+import { adminClient, apiAs, createTokens, createUser, deleteOrganizations, runtimeClient, testDni, type TestUser } from '../../testing/helpers';
 import { getIntentPayments } from './intent-payments';
 import { reconcile } from './reconcile.service';
 import { startCheckout } from './checkout.service';
@@ -108,7 +108,7 @@ const notify = async (account: string, id: string, status = 'APPROVED') => {
 };
 const pay = (account: string, id: string, intent: { id: string; amountCents: bigint }, status: ProviderPayment['status'] = 'APPROVED') =>
   of(account).set(id, {
-    id, status, amountCents: intent.amountCents, refundedCents: 0n, currency: 'ARS', paidAt: new Date(), externalReference: intent.id,
+    id, status, amountCents: intent.amountCents, refundedCents: 0n, currency: 'ARS', paidAt: new Date(), approvedAt: new Date(), externalReference: intent.id,
   });
 const unique = (name: string) => `${name}-${randomUUID()}`;
 
@@ -120,7 +120,7 @@ async function club(account: string) {
   orgIds.push(id);
   const api = apiAs(app, owner, id);
   const { id: categoryId } = await ok(api.post('/categories', { name: 'Activo', amountCents: 100 }), 201);
-  const { id: accountId } = await ok(api.post('/accounts', { people: [{ firstName: 'Ana', lastName: 'Aviso', categoryId }] }), 201);
+  const { id: accountId } = await ok(api.post('/accounts', { people: [{ firstName: 'Ana', lastName: 'Aviso', categoryId, dni: testDni() }] }), 201);
   const charge = (amountCents: number) =>
     ok(api.post(`/accounts/${accountId}/charges`, { type: 'REGISTRATION', concept: `Cuota ${randomUUID()}`, amountCents, dueDate: '2026-08-20' }), 201);
   const connect = async (next: string) => {
@@ -899,6 +899,9 @@ describe('el mismo link pagado dos veces', () => {
     }
     expect(await live()).toBe(2);
     expect(await c.debt()).toBe(0);
+    // La parte quedó anotada una sola vez, por más que se intente dos veces.
+    const noted = await db.paymentRefund.findMany({ where: { organizationId: c.id } });
+    expect(noted.map((r) => r.amountCents)).toEqual([2_000n]);
   });
 
   it('con una parcial en el otro pago, el repetido no se devuelve', async () => {

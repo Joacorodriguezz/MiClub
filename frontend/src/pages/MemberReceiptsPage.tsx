@@ -61,7 +61,8 @@ function One({ account }: { account: MemberAccount }) {
     <Loaded query={usePayments(account)}>
       {({ payments }) => {
         const payment = payments.find((p) => p.id === id);
-        return payment ? <ReceiptView receipt={{ ...payment, organizationName: club.name, accountName: account.name }} /> : <Notice>No encontramos ese recibo.</Notice>;
+        if (!payment) return <Notice>No encontramos ese recibo.</Notice>;
+        return <ReceiptView receipt={{ ...payment, organizationName: club.name, accountName: account.name }} />;
       }}
     </Loaded>
   );

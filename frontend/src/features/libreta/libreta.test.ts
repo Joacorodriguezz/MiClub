@@ -22,8 +22,8 @@ test('los movimientos cierran con lo que debe la familia', () => {
       charge('c', 6, 20_000, { adjustments: [{ type: 'DISCOUNT', kind: 'SCHOLARSHIP', amountCents: 20_000, reason: 'Beca', createdAt: '2026-06-01T12:00:00Z' }] }),
     ],
     payments: [
-      { id: 'p', amountCents: 18_000, appliedCents: 18_000, method: 'CASH', provider: null, providerName: null, paidAt: '2026-04-05T15:00:00Z', externalReference: null, reversal: null },
-      { id: 'q', amountCents: 5_000, appliedCents: 0, method: 'CASH', provider: null, providerName: null, paidAt: '2026-05-05T15:00:00Z', externalReference: null, reversal: { reason: 'Era de otro', createdAt: '2026-05-06T15:00:00Z' } },
+      { id: 'p', amountCents: 18_000, appliedCents: 18_000, method: 'CASH', provider: null, providerName: null, paidAt: '2026-04-05T15:00:00Z', externalReference: null, refundedCents: 0, reversal: null },
+      { id: 'q', amountCents: 5_000, appliedCents: 0, method: 'CASH', provider: null, providerName: null, paidAt: '2026-05-05T15:00:00Z', externalReference: null, refundedCents: 0, reversal: { reason: 'Era de otro', createdAt: '2026-05-06T15:00:00Z' } },
     ],
   });
   assert.deepEqual(rows.map((r) => [r.date, r.text, r.amountCents, r.balanceCents]).reverse(), [
@@ -37,7 +37,7 @@ test('los movimientos cierran con lo que debe la familia', () => {
 });
 
 test('un pago cerca de la medianoche cuenta en el día de Argentina', () => {
-  const [row] = movements({ charges: [], payments: [{ id: 'p', amountCents: 1, appliedCents: 0, method: 'CASH', provider: null, providerName: null, paidAt: '2026-05-01T01:00:00Z', externalReference: null, reversal: null }] });
+  const [row] = movements({ charges: [], payments: [{ id: 'p', amountCents: 1, appliedCents: 0, method: 'CASH', provider: null, providerName: null, paidAt: '2026-05-01T01:00:00Z', externalReference: null, refundedCents: 0, reversal: null }] });
   assert.equal(row!.date, '2026-04-30');
 });
 
@@ -80,4 +80,29 @@ test('un mes con la cuota paga y el recargo sin pagar lo dice, y el recargo va e
   assert.deepEqual(owedRows({ key: 'p', name: 'Ana', debtCents: 1_600_000, lines: [owing] }).map((r) => [r.name, r.detail, r.cents]), [
     ['Fútbol', 'octubre', 1_500_000], ['Recargo por mora', 'Fútbol, septiembre', 100_000],
   ]);
+});
+
+test('el precio congelado es un renglón propio, y si se anula el pago la cuota vuelve a deber', () => {
+  const freeze = { type: 'DISCOUNT' as const, kind: 'PRICE_FREEZE', reason: 'Precio congelado por pago adelantado' };
+  const charge = {
+    id: 'c1', period: { year: 2027, month: 3 }, personId: null, disciplineId: null, concept: 'Cuota marzo 2027', dueDate: '2027-03-10',
+    amountCents: 2_200, adjustedCents: 0, paidCents: 0, outstandingCents: 2_200, overdue: false, status: 'PENDING' as const,
+    adjustments: [
+      { ...freeze, amountCents: 200, createdAt: '2027-03-01T15:00:00Z' },
+      { ...freeze, amountCents: -200, createdAt: '2027-03-05T15:00:00Z' },
+    ],
+  };
+  assert.deepEqual(movements({ charges: [charge], payments: [] }).map((m) => [m.text, m.amountCents, m.balanceCents]), [
+    ['Se quitó el precio congelado: Cuota marzo 2027', 200, 2_200],
+    ['Precio congelado por adelantar: Cuota marzo 2027', -200, 2_000],
+    ['Cuota marzo 2027', 2_200, 2_200],
+  ]);
+});
+
+test('lo que devolvió el medio de cobro deja de estar a favor', () => {
+  const payment = {
+    id: 'p1', amountCents: 5_000, appliedCents: 3_000, method: 'ONLINE' as const, provider: 'x', providerName: 'X', paidAt: '2027-03-05T15:00:00Z',
+    externalReference: null, reversal: null, refundedCents: 4_000,
+  };
+  assert.deepEqual(movements({ charges: [], payments: [payment] }).map((m) => [m.text, m.balanceCents]), [['Devolución de parte del pago', -3_000], ['Pago', -5_000]]);
 });

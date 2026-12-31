@@ -114,3 +114,6 @@ export function cookieHeader(res: { headers: Record<string, unknown> }): string 
 export function randomSecret(bytes = 18): string {
   return randomBytes(bytes).toString('base64url');
 }
+
+/** Un DNI distinto en cada llamada: es obligatorio y único por club. */
+export const testDni = () => String(10_000_000 + randomBytes(4).readUInt32BE() % 80_000_000);

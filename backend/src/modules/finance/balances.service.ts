@@ -38,8 +38,10 @@ const outstandingCharges = (organizationId: string) => Prisma.sql`
 
 const effectivePayments = (organizationId: string) => Prisma.sql`
   SELECT p.id, p.account_id, p.amount_cents, p.paid_at,
-         p.amount_cents - COALESCE(a.total, 0) AS available_cents
+         GREATEST(p.amount_cents - COALESCE(a.total, 0) - COALESCE(rf.total, 0), 0) AS available_cents
   FROM payments p
+  LEFT JOIN (SELECT payment_id, SUM(amount_cents) AS total FROM payment_refunds
+             WHERE organization_id = ${organizationId}::uuid GROUP BY payment_id) rf ON rf.payment_id = p.id
   LEFT JOIN (SELECT payment_id, SUM(amount_cents) AS total FROM payment_allocations
              WHERE organization_id = ${organizationId}::uuid GROUP BY payment_id) a ON a.payment_id = p.id
   WHERE p.organization_id = ${organizationId}::uuid
@@ -192,15 +194,36 @@ export async function getDashboard(
   };
 }
 
-/** Cuentas con dinero sin aplicar, entre las pedidas. */
+/**
+ * Cuentas con algo para hacer en el reparto, entre las pedidas: dinero sin aplicar que no esté reservado, o un adelanto
+ * cuya cuota ya se emitió.
+ */
 export async function accountsWithCredit(
   tx: TenantTransaction,
   organizationId: string,
   accountIds: string[],
 ): Promise<string[]> {
   const rows = await tx.$queryRaw<{ account_id: string }[]>`
-    WITH ep AS (${effectivePayments(organizationId)})
-    SELECT account_id FROM ep WHERE account_id = ANY(${accountIds}::uuid[])
-    GROUP BY account_id HAVING SUM(available_cents) > 0 ORDER BY account_id`;
+    WITH ep AS (${effectivePayments(organizationId)}),
+    held AS (
+      SELECT v.payment_id, SUM(v.amount_cents - COALESCE(s.applied_cents, 0)) AS total
+      FROM payment_advances v
+      LEFT JOIN payment_advance_settlements s ON s.advance_id = v.id
+      WHERE v.organization_id = ${organizationId}::uuid
+        AND NOT EXISTS (SELECT 1 FROM payment_advance_releases x WHERE x.advance_id = v.id)
+      GROUP BY v.payment_id)
+    SELECT ep.account_id FROM ep LEFT JOIN held ON held.payment_id = ep.id
+    WHERE ep.account_id = ANY(${accountIds}::uuid[])
+    GROUP BY ep.account_id HAVING SUM(ep.available_cents - COALESCE(held.total, 0)) > 0
+    UNION
+    SELECT v.account_id
+    FROM payment_advances v
+    JOIN billing_periods bp ON bp.organization_id = v.organization_id AND bp.year = v.year AND bp.month = v.month
+    JOIN charges c ON c.organization_id = v.organization_id AND c.billing_period_id = bp.id AND c.account_id = v.account_id
+      AND c.type = 'FEE' AND c.person_id IS NOT DISTINCT FROM v.person_id AND c.discipline_id IS NOT DISTINCT FROM v.discipline_id
+    WHERE v.organization_id = ${organizationId}::uuid AND v.account_id = ANY(${accountIds}::uuid[])
+      AND NOT EXISTS (SELECT 1 FROM payment_advance_settlements s WHERE s.advance_id = v.id)
+      AND NOT EXISTS (SELECT 1 FROM payment_advance_releases x WHERE x.advance_id = v.id)
+    ORDER BY account_id`;
   return rows.map((row) => row.account_id);
 }

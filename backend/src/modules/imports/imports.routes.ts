@@ -7,7 +7,7 @@ import { parseWith } from '../../shared/validation/body';
 import { parseUuid } from '../../shared/validation/ids';
 import type { SessionAuth } from '../../shared/types/session-auth';
 import { MAX_FILE_BYTES, readSpreadsheet } from './file';
-import { confirmBatch, correctPlan, createBatch, findBatch, previewBatch } from './imports.service';
+import { confirmBatch, correctPlan, correctRowDni, createBatch, findBatch, previewBatch } from './imports.service';
 import { planSchema } from './plan';
 
 /** Confirmar un padrón grande escribe miles de filas; el límite de 5 s de Prisma no alcanza. */
@@ -16,7 +16,11 @@ const CONFIRM_TRANSACTION_TIMEOUT_MS = 60_000;
 const rowList = z.array(z.number().int().min(0)).max(5000).default([]);
 const confirmation = z.object({
   excludedRows: rowList, splitGroups: rowList, expectedPeople: z.number('es obligatorio').int().min(1),
+  version: z.string('es obligatorio').max(64),
 });
+
+const rowNumber = z.coerce.number().int().min(0).max(1_000_000);
+const rowDni = z.object({ dni: z.string().max(30), version: z.string('es obligatorio').max(64) });
 
 /** Importador de padrón (IA-1): archivo → plan → previsualización → confirmación. */
 export function createImportsRouter(services: Services | undefined, auth?: SessionAuth): Router {
@@ -56,6 +60,15 @@ export function createImportsRouter(services: Services | undefined, auth?: Sessi
       const id = parseUuid(req.params.id, 'id');
       const plan = parseWith(planSchema, req.body);
       return run(async (tx) => previewBatch(tx, organizationId, await correctPlan(tx, organizationId, id, plan)));
+    }),
+  );
+  router.put(
+    '/imports/:id/rows/:row/dni',
+    tenantRoute(auth, 'members.edit', ({ req, organizationId, run }) => {
+      const id = parseUuid(req.params.id, 'id');
+      const row = parseWith(rowNumber, req.params.row);
+      const { dni, version } = parseWith(rowDni, req.body);
+      return run(async (tx) => previewBatch(tx, organizationId, await correctRowDni(tx, organizationId, id, row, dni, version)));
     }),
   );
   router.post(

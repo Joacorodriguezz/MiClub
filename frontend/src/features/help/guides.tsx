@@ -27,6 +27,7 @@ export const GUIDES: Guide[] = [
     notes: [
       { title: 'Si paga desde la app', text: 'No tenés que anotar nada: el pago se acredita solo y en la ficha dice que entró por la app.' },
       { title: 'Si paga una parte', text: 'Se descuenta de lo más viejo primero. En «Más datos» podés elegir a qué cuota va.' },
+      { title: 'Si quiere adelantar cuotas', text: 'Al registrar el pago, abrí «Adelantar cuotas» y marcá los meses. Primero se cubre todo lo que debe. Si te transfirió de más, elegí qué meses adelanta o dejá el resto para revisar: aparece en los pendientes de Inicio.' },
       { title: 'Si tiene un recargo por mora', text: 'El pago cubre primero las cuotas y después los recargos. Si no corresponde, abrilo en «Todos los movimientos» y tocá «Anular el recargo».' },
       { title: 'Si te equivocaste', text: 'Abrí el pago en la ficha y tocá «Revertir». Queda en la historia con el motivo y la deuda se vuelve a abrir. Hace falta el permiso para anular pagos.' },
     ],
@@ -52,12 +53,13 @@ export const GUIDES: Guide[] = [
     steps: [
       <>Subí la planilla como la tenés, en Excel o CSV, y tocá <b>Leer planilla</b>.</>,
       <>Mirá qué dato tomamos de cada columna. Si alguno no corresponde, cambialo y tocá <b>Aplicar cambios</b>.</>,
+      <>Si a alguien le falta el DNI o está repetido, escribilo en su fila y tocá <b>Guardar</b>.</>,
       <>Revisá los grupos familiares: cada uno comparte una cuenta. Desmarcá a los que no son familia.</>,
       <>Mirá las filas que quedan afuera y los avisos. Al final, confirmá la importación.</>,
     ],
     notes: [
       { title: 'Hasta que confirmás no se guarda nada', text: 'Podés salir y volver a empezar con otra planilla.' },
-      { title: 'Si falta el DNI', text: 'El socio figura en la lista con «Falta el DNI», para que lo completes después.' },
+      { title: 'Si falta el DNI', text: 'Ese socio no entra: cada uno necesita su DNI, y no puede ser el de otro. El resultado te dice cuántos quedaron afuera y en qué fila están.' },
       { title: 'Después de importar', text: 'Poné el precio de cada tipo de socio. Recién ahí podés emitir la primera cuota.' },
     ],
   },
@@ -72,6 +74,7 @@ export const GUIDES: Guide[] = [
     ],
     notes: [
       { title: 'La sugerencia puede fallar', text: 'Mirá los integrantes y lo que debe cada familia antes de confirmar: puede haber dos con el mismo apellido.' },
+      { title: 'Si mandó de más', text: 'Te decimos cuánto sobra. Elegí qué cuotas adelanta, o confirmá y el resto queda en «Pagos para revisar».' },
       { title: 'Si no es una cuota', text: 'Tocá «No es de un socio» y sale de la lista sin registrar ningún pago.' },
     ],
   },

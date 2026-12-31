@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../../app';
 import { type TenantTransaction, withTenant } from '../../infrastructure/database/tenant';
 import { parseDateOnly } from '../../shared/utils/dates';
-import { adminClient, apiAs, createTokens, createUser, deleteOrganizations, runtimeClient, type TestUser } from '../../testing/helpers';
+import { adminClient, apiAs, createTokens, createUser, deleteOrganizations, runtimeClient, type TestUser, testDni } from '../../testing/helpers';
 import { createBillingPeriod } from '../finance/billing-periods.service';
 import { disciplineSummary, listDebtors } from '../finance/debtors.service';
 import { issueDisciplineFees, planDisciplineFees } from '../finance/discipline-billing.service';
@@ -62,7 +62,7 @@ async function fam(c: Club, cat: string, label: string, kids: { first: string; b
   return c.as(async (tx) => {
     const account = await createAccount(tx, c.orgId, {
       name: `Familia ${label}`,
-      people: kids.map((k) => ({ firstName: k.first, lastName: label, categoryId: cat, birthDate: date(k.birth), joinedOn: date('2025-01-01') })),
+      people: kids.map((k) => ({ firstName: k.first, lastName: label, dni: testDni(), categoryId: cat, birthDate: date(k.birth), joinedOn: date('2025-01-01') })),
     }, c.userId);
     return { accountId: account.id, people: await tx.person.findMany({ where: { accountId: account.id }, orderBy: { firstName: 'asc' } }) };
   });
@@ -384,7 +384,7 @@ describe('pasaje de modo por la API', () => {
     };
     const category = (await ok(api.post('/categories', { name: 'Activo', amountCents: 5000, validFrom: '2026-01-01' }), 201)).id;
     const mk = async (name: string, birth: string) => {
-      const account = await ok(api.post('/accounts', { people: [{ firstName: name, lastName: 'Modo', categoryId: category, birthDate: birth, joinedOn: '2026-01-01' }] }), 201);
+      const account = await ok(api.post('/accounts', { people: [{ firstName: name, lastName: 'Modo', dni: testDni(), categoryId: category, birthDate: birth, joinedOn: '2026-01-01' }] }), 201);
       return { accountId: account.id as string, personId: (await ok(api.get(`/accounts/${account.id}`))).people[0].id as string };
     };
     const ana = await mk('Ana', '2014-02-02');

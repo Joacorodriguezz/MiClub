@@ -144,8 +144,19 @@ export interface ImportPerson {
   warnings: string[];
 }
 
+/** Fila que es un socio pero no entra hasta que se corrija su DNI. */
+export interface PendingRow {
+  row: number;
+  firstName: string;
+  lastName: string;
+  /** Lo que dice el archivo (o la corrección que no sirvió). */
+  rawDni: string;
+  reason: string;
+}
+
 export interface ImportPreview {
   people: ImportPerson[];
+  pending: PendingRow[];
   groups: { name: string; rows: number[]; reason: string | null }[];
   discarded: { row: number; reason: string; content: string }[];
   categories: { name: string; count: number }[];
@@ -205,8 +216,24 @@ function splitName(full: string, order: Plan['nameOrder']): [last: string, first
   return [words.slice(0, cut).join(' '), words.slice(cut).join(' ')];
 }
 
+/**
+ * A qué corrección de DNI corresponde una fila: hoja, fila y las columnas con las que se la leyó. El archivo no cambia,
+ * así que con la misma clave la fila se interpreta igual; si cambia la hoja o el mapeo, la corrección no se usa.
+ */
+export function correctionKey(plan: Plan, row: number): string {
+  const column = (field: Field) => plan.columns.find((c) => c.field === field)?.index ?? -1;
+  return [plan.sheet, row, column('dni'), column('fullName'), column('lastName'), column('firstName'), plan.nameOrder].join(':');
+}
+
 /** Aplica el plan al archivo completo. Mismo plan y mismo archivo, mismo resultado. */
-export function applyPlan(sheets: Sheet[], plan: Plan, existingDnis: ReadonlySet<string>, today: string): ImportPreview {
+export function applyPlan(
+  sheets: Sheet[],
+  plan: Plan,
+  existingDnis: ReadonlySet<string>,
+  today: string,
+  /** DNI corregidos a mano, por `correctionKey`. */
+  corrections: Readonly<Record<string, string>> = {},
+): ImportPreview {
   const rows = sheets[plan.sheet]!.rows;
   const columnOf = new Map(plan.columns.filter((c) => c.field !== 'ignore').map((c) => [c.field, c.index]));
   const get = (row: string[], field: Field) => {
@@ -225,6 +252,20 @@ export function applyPlan(sheets: Sheet[], plan: Plan, existingDnis: ReadonlySet
   const people: ImportPerson[] = [];
   const discarded: ImportPreview['discarded'] = [];
   const groupKeys: (string | null)[] = [];
+  const pending: PendingRow[] = [];
+  const nameOf = (row: string[]) => {
+    const [last, first] = columnOf.has('fullName')
+      ? splitName(get(row, 'fullName'), plan.nameOrder)
+      : [get(row, 'lastName'), get(row, 'firstName')];
+    return normalizeText(`${last} ${first}`);
+  };
+  const rawDniOf = (row: string[], index: number) => corrections[correctionKey(plan, index)] ?? get(row, 'dni');
+  // Con qué nombres aparece cada DNI en el archivo: si son de personas distintas, no se adivina cuál es el bueno.
+  const namesByDni = new Map<string, Set<string>>();
+  rows.forEach((row, index) => {
+    const dni = index > plan.headerRow ? normalizeDni(rawDniOf(row, index)) : null;
+    if (dni) namesByDni.set(dni, (namesByDni.get(dni) ?? new Set()).add(nameOf(row)));
+  });
   const seenDnis = new Set<string>();
 
   rows.forEach((row, index) => {
@@ -248,12 +289,6 @@ export function applyPlan(sheets: Sheet[], plan: Plan, existingDnis: ReadonlySet
     if (!/\p{L}{2}/u.test(last)) return void discard('No tiene nombre');
 
     const warnings: string[] = [];
-    const rawDni = get(row, 'dni');
-    const dni = normalizeDni(rawDni);
-    if (dni && existingDnis.has(dni)) return void discard('Ya hay un socio con ese DNI en el club');
-    if (dni && seenDnis.has(dni)) return void discard('DNI repetido en el archivo');
-    if (dni) seenDnis.add(dni);
-    if (columnOf.has('dni') && !dni) warnings.push(rawDni ? 'DNI no válido: se importa sin DNI' : 'Sin DNI');
     if (!first) {
       first = '-';
       warnings.push('Falta el nombre de pila');
@@ -277,6 +312,16 @@ export function applyPlan(sheets: Sheet[], plan: Plan, existingDnis: ReadonlySet
 
     const rawStatus = normalizeText(get(row, 'status'));
     if (/^(baja|inactivo|renuncio|fallecid|dado de baja)/.test(rawStatus)) return void discard('Está dado de baja en la planilla');
+    const rawDni = rawDniOf(row, index);
+    const dni = normalizeDni(rawDni);
+    const hold = (reason: string) =>
+      pending.push({ row: index, firstName: titleCase(first).slice(0, 100), lastName: titleCase(last).slice(0, 100), rawDni, reason });
+    if (!dni) return void hold(rawDni ? 'El DNI no es válido' : 'Falta el DNI');
+    if (existingDnis.has(dni)) return void hold('Ya hay un socio con ese DNI en el club');
+    if (namesByDni.get(dni)!.size > 1) return void hold('DNI repetido en el archivo en personas distintas');
+    // La misma persona dos veces: entra una sola.
+    if (seenDnis.has(dni)) return void discard('Fila repetida');
+    seenDnis.add(dni);
     const rawEmail = get(row, 'email').toLowerCase();
     const email = /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(rawEmail) ? rawEmail : null;
     if (rawEmail && !email) warnings.push('Email no válido');
@@ -317,5 +362,5 @@ export function applyPlan(sheets: Sheet[], plan: Plan, existingDnis: ReadonlySet
 
   const counts = new Map<string, number>();
   for (const p of people) counts.set(p.category, (counts.get(p.category) ?? 0) + 1);
-  return { people, groups, discarded, categories: [...counts].map(([name, count]) => ({ name, count })) };
+  return { people, pending, groups, discarded, categories: [...counts].map(([name, count]) => ({ name, count })) };
 }

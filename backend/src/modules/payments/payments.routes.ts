@@ -1,4 +1,5 @@
 import { type Request, type Response, Router } from 'express';
+import { z } from 'zod';
 import { badRequest, notFound } from '../../shared/errors/http-error';
 import { asyncHandler } from '../../shared/http/async-handler';
 import { tenantRoute } from '../../shared/http/routes';
@@ -7,11 +8,18 @@ import { tenantGuard } from '../auth/tenant-guard';
 import { requireAccess } from '../memberships/access';
 import { currentUserId, getTenant } from '../../shared/http/tenant-context';
 import { centsToNumber, parseAmountCents } from '../../shared/utils/money';
+import { advanceList } from '../../shared/validation/advance';
+import { parseWith, text } from '../../shared/validation/body';
 import { parseUuid } from '../../shared/validation/ids';
+import { advanceOptions, listPaymentReviews, releaseAdvance, resolvePaymentReview } from '../finance/advances.service';
+import { requireAccount } from '../people/people.service';
 import { fieldError } from '../../shared/validation/labels';
 import { providerOf } from './entry';
-import { receiptCredit, receiptLines } from './receipt';
+import { receiptLines } from './receipt';
+import { freeCredit, priceFreezeBonuses, receiptExtras } from './receipt-extras';
 import { type NewManualPayment, recordManualPayment, reverseManualPayment } from './payments.service';
+
+const reasonBody = z.object({ reason: text(1000) });
 
 const MANUAL_METHODS = ['CASH', 'TRANSFER', 'OTHER'] as const;
 // Fecha y hora ISO 8601 con zona explícita (Z u offset), para no adivinar el día.
@@ -50,6 +58,8 @@ function parseManualPayment(accountId: string, raw: Record<string, unknown>): Ne
     externalReference: optionalText(raw.externalReference, 'externalReference', 200),
     notes: optionalText(raw.notes, 'notes', 1000),
     ...(raw.chargeId ? { chargeId: parseUuid(raw.chargeId, 'chargeId') } : {}),
+    ...(raw.advance === undefined ? {} : { advance: parseWith(advanceList, raw.advance) }),
+    ...(raw.reviewExcess === true ? { reviewExcess: true } : {}),
   };
 }
 
@@ -119,6 +129,39 @@ export function createPaymentsRouter(auth?: SessionAuth): Router {
     }),
   );
 
+  // Lo que espera una decisión: dinero de más y adelantos con sobrante o sin cuota.
+  router.get(
+    '/payments/review',
+    tenantRoute(auth, 'finance.view', ({ organizationId, run }) => run((tx) => listPaymentReviews(tx, organizationId))),
+  );
+  router.post(
+    '/payments/:id/review/resolve',
+    tenantRoute(auth, 'payments.record', ({ req, organizationId, run, userId }) => {
+      const id = parseUuid(req.params.id, 'id');
+      const { reason } = parseWith(reasonBody, req.body);
+      return run(async (tx) => resolvePaymentReview(tx, organizationId, id, await userId(tx), reason));
+    }),
+  );
+  router.get(
+    '/accounts/:accountId/advance-options',
+    tenantRoute(auth, 'finance.view', ({ req, organizationId, run }) => {
+      const accountId = parseUuid(req.params.accountId, 'accountId');
+      return run(async (tx) => {
+        await requireAccount(tx, organizationId, accountId);
+        return advanceOptions(tx, organizationId, accountId);
+      });
+    }),
+  );
+  router.post(
+    '/accounts/:accountId/advances/:advanceId/release',
+    tenantRoute(auth, 'payments.record', ({ req, organizationId, run, userId }) => {
+      const accountId = parseUuid(req.params.accountId, 'accountId');
+      const advanceId = parseUuid(req.params.advanceId, 'advanceId');
+      const { reason } = parseWith(reasonBody, req.body);
+      return run(async (tx) => releaseAdvance(tx, organizationId, accountId, advanceId, await userId(tx), reason));
+    }),
+  );
+
   // Constancia de pago. Es un recibo interno del club, no una factura.
   router.get(
     '/payments/:id/receipt',
@@ -131,16 +174,21 @@ export function createPaymentsRouter(auth?: SessionAuth): Router {
             organization: { select: { name: true } },
             account: { select: { name: true } },
             reversal: { select: { reason: true, createdAt: true } },
+            refunds: { select: { amountCents: true } },
             allocations: { orderBy: { createdAt: 'asc' }, select: { chargeId: true, amountCents: true, charge: { select: { concept: true } } } },
           },
         });
         if (!payment) throw notFound('Pago inexistente');
         const applied = receiptLines(payment.allocations);
+        const extras = await receiptExtras(tx, organizationId, id);
+        const { advances, refundedCents } = extras;
+        const creditCents = freeCredit(payment, applied, extras);
+        const bonuses = await priceFreezeBonuses(tx, organizationId, id);
         return {
-          id, organizationName: payment.organization.name, accountId: payment.accountId, accountName: payment.account.name,
+          id, bonuses, organizationName: payment.organization.name, accountId: payment.accountId, accountName: payment.account.name,
           amountCents: payment.amountCents, method: payment.method, ...providerOf(payment), paidAt: payment.paidAt,
           externalReference: payment.externalReference, reversal: payment.reversal,
-          applied, creditCents: receiptCredit(payment, applied),
+          applied, advances, refundedCents, creditCents,
         };
       });
     }),
