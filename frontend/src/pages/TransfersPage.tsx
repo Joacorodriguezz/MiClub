@@ -1,6 +1,6 @@
 import { useDeferredValue, useEffect, useState } from 'react';
 import { useClub, useClubQuery } from '../features/auth/AuthContext';
-import { AdvanceDetails, AdvancePicker } from '../features/payments/AdvancePicker';
+import { AdvanceDetails, AdvancePicker, AdvanceUnavailable } from '../features/payments/AdvancePicker';
 import { balanceOf, fromOptions, slotsOf, totalOf } from '../features/payments/advances';
 import { dniEndingOf, whoIs } from '../features/payments/sameName';
 import { Dialog } from '../shared/components/Dialog';
@@ -117,6 +117,7 @@ function Identify({ transfer: t, saved }: { transfer: Transfer; saved: (text: st
           {over && (
             <div>
               <Notice kind="info">{debtCents === 0 ? 'No debe nada.' : `Debe ${pesos(debtCents)}.`} Sobran {pesos(t.amountCents - debtCents)}: elegí qué cuotas adelanta, o dejalo para revisar.</Notice>
+              <AdvanceUnavailable query={advance} />
               {items.some((i) => i.available) && advance.data && (
                 <AdvanceDetails><AdvancePicker key={accountId} forClub items={items} chosen={months} frozen={advance.data.priceFrozen} disabled={busy} onChange={setMonths} /></AdvanceDetails>
               )}

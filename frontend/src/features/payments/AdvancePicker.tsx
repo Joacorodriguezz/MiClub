@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { CheckIcon } from '../../shared/components/icons';
-import { Field, Money, Seal } from '../../shared/components/ui';
+import { Field, Money, Notice, Seal } from '../../shared/components/ui';
 import type { Advance, PublicAdvance } from '../../shared/types/api';
 import { advancedLabel, type Advanceable, monthsOf, peopleIn, waiting } from './advances';
 
@@ -14,6 +14,10 @@ export function AdvanceDetails({ needed = false, children }: { needed?: boolean;
   }
   return <details className="other-ways" open={open} onToggle={(e) => setOpen(e.currentTarget.open)}><summary>Adelantar cuotas</summary>{children}</details>;
 }
+
+/** No se pudieron traer los meses. Se dice, pero no frena el pago de la deuda. */
+export const AdvanceUnavailable = ({ query }: { query: { data: unknown; error: string; reload: () => void } }) =>
+  query.error && !query.data ? <Notice kind="info">No pudimos ver qué cuotas se pueden adelantar. <button type="button" className="link" onClick={query.reload}>Reintentar</button></Notice> : null;
 
 /** Elegir meses para adelantar, de toda la familia o de un integrante. No suma la deuda: eso lo muestra cada pantalla. */
 export function AdvancePicker({ items, chosen, onChange, frozen, disabled, forClub }: {

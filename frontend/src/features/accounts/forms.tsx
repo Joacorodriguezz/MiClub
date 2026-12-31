@@ -5,8 +5,8 @@ import { useAction } from '../../shared/hooks/useQuery';
 import type { Account, AdvanceOptions, Statement } from '../../shared/types/api';
 import { afterPayment, parsePesos, pesos, shortDay, today } from '../../shared/utils/format';
 import { useClub, useClubQuery } from '../auth/AuthContext';
-import { AdvanceDetails, AdvancePicker } from '../payments/AdvancePicker';
-import { balanceOf, fromOptions, slotsOf, totalOf } from '../payments/advances';
+import { AdvanceDetails, AdvancePicker, AdvanceUnavailable } from '../payments/AdvancePicker';
+import { amountShown, balanceOf, fromOptions, slotsOf, totalOf } from '../payments/advances';
 import { useAccess } from '../permissions/AccessContext';
 
 /** Motivo que se propone al anular un recargo que la API marcó para revisar. */
@@ -108,32 +108,28 @@ export function PaymentForm({ account, statement: s, saved }: { account: Account
   const key = useRef(crypto.randomUUID());
   const open = s.charges.filter((c) => c.outstandingCents > 0);
   const { debtCents } = s.totals;
-  const written = (cents: number) => pesos(cents).slice(2);
-  const [amount, setAmount] = useState(debtCents > 0 ? written(debtCents) : '');
-  const amountCents = parsePesos(amount);
+  // Null: vale el importe propuesto. Lo que escribió la persona es la plata que entró, y no se cambia solo.
+  const [typed, setTyped] = useState<string | null>(null);
   const [method, setMethod] = useState('CASH');
   const [months, setMonths] = useState<ReadonlySet<string>>(new Set());
   const [toReview, setToReview] = useState(false);
-  const options = useClubQuery<AdvanceOptions>(`/accounts/${account.id}/advance-options`).data;
+  const available = useClubQuery<AdvanceOptions>(`/accounts/${account.id}/advance-options`);
+  const options = available.data;
   const items = options ? fromOptions(options) : [];
   const advanceCents = totalOf(items, months);
+  const amount = amountShown(typed, debtCents + advanceCents);
+  const amountCents = parsePesos(amount);
   // Una transferencia ya entró: puede sobrar, y alguien decide después. En efectivo se cobra lo justo.
   const { excessCents, shortCents } = balanceOf({ amountCents: amountCents ?? 0, debtCents, advanceCents });
   const transfer = method === 'TRANSFER';
   const blocked = shortCents > 0 || (excessCents > 0 && !(transfer && toReview));
   const after = amountCents ? afterPayment(debtCents, amountCents) : null;
-  const pick = (next: ReadonlySet<string>) => {
-    const due = debtCents + totalOf(items, next);
-    setMonths(next);
-    setError('');
-    if (!transfer || (amountCents ?? 0) < due) setAmount(due > 0 ? written(due) : '');
-  };
   const oldest = open[0];
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     if (!amountCents) return setError(AMOUNT_HELP);
-    if (blocked) return setError(shortCents > 0 ? `Para adelantar esas cuotas faltan ${pesos(shortCents)}.` : `Sobran ${pesos(excessCents)}. Elegí qué meses adelanta${transfer ? ' o dejá el resto para revisar' : ' o cobrá solo lo que debe'}.`);
+    if (blocked) return setError(`Sobran ${pesos(excessCents)}. Elegí qué meses adelanta${transfer ? ' o dejá el resto para revisar' : ' o cobrá solo lo que debe'}.`);
     const date = String(form.get('paidOn'));
     void run(async () => {
       const { payment } = await api<{ payment: { id: string } }>(`/accounts/${account.id}/payments`, {
@@ -151,11 +147,11 @@ export function PaymentForm({ account, statement: s, saved }: { account: Account
   return (
     <form className="form" onSubmit={submit}>
       <div>
-        <Field label="Importe que recibiste"><input className="amount" required inputMode="decimal" autoComplete="off" value={amount} onChange={(e) => { setAmount(e.target.value); setError(''); }} /></Field>
+        <Field label="Importe que recibiste"><input className="amount" required inputMode="decimal" autoComplete="off" value={amount} onChange={(e) => { setTyped(e.target.value); setError(''); }} /></Field>
         {open.length > 1 && oldest && (
           <div className="results">
-            <button type="button" className="secondary" onClick={() => setAmount(written(debtCents))}>Toda la deuda</button>
-            <button type="button" className="secondary" onClick={() => setAmount(written(oldest.outstandingCents))}>Solo {oldest.concept}</button>
+            <button type="button" className="secondary" onClick={() => { setTyped(null); setMonths(new Set()); }}>Toda la deuda</button>
+            <button type="button" className="secondary" onClick={() => { setTyped(pesos(oldest.outstandingCents).slice(2)); setMonths(new Set()); }}>Solo {oldest.concept}</button>
           </div>
         )}
       </div>
@@ -171,8 +167,12 @@ export function PaymentForm({ account, statement: s, saved }: { account: Account
       {options && items.some((i) => i.available) && (
         <AdvanceDetails needed={excessCents > 0}>
           {debtCents > 0 && <p>Primero se cubre todo lo que debe, {pesos(debtCents)}.</p>}
-          <AdvancePicker forClub items={items} chosen={months} frozen={options.priceFrozen} disabled={busy} onChange={pick} />
+          <AdvancePicker forClub items={items} chosen={months} frozen={options.priceFrozen} disabled={busy} onChange={(next) => { setMonths(next); setError(''); }} />
         </AdvanceDetails>
+      )}
+      <AdvanceUnavailable query={available} />
+      {shortCents > 0 && amountCents && (
+        <Notice kind="info">Para adelantar {months.size === 1 ? 'esa cuota' : 'esas cuotas'} faltan {pesos(shortCents)}. Sacá meses o, si entró más plata, <button type="button" className="link" onClick={() => setTyped(null)}>poné {pesos(debtCents + advanceCents)}</button>.</Notice>
       )}
       {excessCents > 0 && (transfer
         ? <label className="choice"><input type="checkbox" checked={toReview} onChange={(e) => { setToReview(e.target.checked); setError(''); }} /><span>Dejar {pesos(excessCents)} para revisar<small>Es lo que sobra. Queda en Inicio hasta que alguien decida.</small></span></label>
@@ -200,7 +200,7 @@ export function PaymentForm({ account, statement: s, saved }: { account: Account
       )}
       <Notice>{error}</Notice>
       <div className="dialog-actions">
-        <button disabled={busy}>{busy ? 'Registrando…' : amountCents ? `Registrar ${pesos(amountCents)}` : 'Registrar pago'}</button>
+        <button disabled={busy || shortCents > 0}>{busy ? 'Registrando…' : amountCents ? `Registrar ${pesos(amountCents)}` : 'Registrar pago'}</button>
       </div>
     </form>
   );

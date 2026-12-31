@@ -24,16 +24,28 @@ export function freeCredit(
   return credit > 0n ? credit : 0n;
 }
 
-/** Bonificaciones por precio congelado de un pago. Solo para el personal: el socio no lee de qué adelanto salió cada ajuste. */
-export async function priceFreezeBonuses(tx: TenantTransaction, organizationId: string, paymentId: string) {
-  const freezes = await tx.chargeAdjustment.groupBy({
-    by: ['chargeId'], where: { organizationId, advance: { paymentId } }, _sum: { amountCents: true },
+/**
+ * Bonificaciones por precio congelado de varios pagos. Como club: el socio no lee de qué adelanto salió cada ajuste, así
+ * que quien llama ya comprobó que esos pagos son suyos.
+ */
+export async function bonusesByPayment(tx: TenantTransaction, organizationId: string, paymentIds: string[]) {
+  const freezes = await tx.chargeAdjustment.findMany({
+    where: { organizationId, advance: { paymentId: { in: paymentIds } } }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    select: { chargeId: true, amountCents: true, advance: { select: { paymentId: true } }, charge: { select: { concept: true } } },
   });
-  const concepts = new Map((await tx.charge.findMany({
-    where: { organizationId, id: { in: freezes.map((f) => f.chargeId) } }, select: { id: true, concept: true },
-  })).map((c) => [c.id, c.concept]));
-  return freezes.filter((f) => (f._sum.amountCents ?? 0n) > 0n).map((f) => ({
-    chargeId: f.chargeId, concept: concepts.get(f.chargeId)!, reason: 'Precio congelado por pago adelantado',
-    amountCents: f._sum.amountCents!,
-  }));
+  const byPayment = new Map<string, Map<string, { chargeId: string; concept: string; reason: string; amountCents: bigint }>>();
+  for (const f of freezes) {
+    const paymentId = f.advance!.paymentId;
+    const charges = byPayment.get(paymentId) ?? new Map();
+    byPayment.set(paymentId, charges);
+    const before = charges.get(f.chargeId)?.amountCents ?? 0n;
+    charges.set(f.chargeId, {
+      chargeId: f.chargeId, concept: f.charge.concept, reason: 'Precio congelado por pago adelantado', amountCents: before + f.amountCents,
+    });
+  }
+  // Un contraasiento deja la bonificación en cero: ya no se cuenta.
+  return new Map([...byPayment].map(([id, charges]) => [id, [...charges.values()].filter((b) => b.amountCents > 0n)]));
 }
+
+export const priceFreezeBonuses = async (tx: TenantTransaction, organizationId: string, paymentId: string) =>
+  (await bonusesByPayment(tx, organizationId, [paymentId])).get(paymentId) ?? [];

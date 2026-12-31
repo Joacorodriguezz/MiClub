@@ -1016,6 +1016,39 @@ describe('precio congelado por pago adelantado', () => {
     expect(s.advances).toMatchObject([{ status: 'SURPLUS', heldCents: 5_000n }]);
   });
 
+  it('el recibo del socio cuenta lo mismo que el del club, antes y después de emitir con suba', T, async () => {
+    const c = await club();
+    const { accountId, personId } = await member(c);
+    const other = await member(c);
+    const socio: TestUser = await createUser(tokens, 'socio');
+    authUsers.push(socio.authUserId);
+    const user = await db.user.create({ data: { authUserId: socio.authUserId, email: socio.email } });
+    await db.personUserLink.create({ data: { organizationId: c.orgId, personId, userId: user.id, relation: 'TITULAR' } });
+    const receipts = async (id = accountId) => (await apiAs(app, socio, c.orgId).get(`/me/accounts/${id}/payments`));
+    await pay(c, accountId, PRICE, [slot(currentMonth)]);
+    await pay(c, other.accountId, PRICE, [slot(currentMonth)]);
+    const before = (await receipts()).body.payments;
+    expect(before).toMatchObject([{ applied: [], creditCents: 0, bonuses: [], advances: [{ month: currentMonth, amountCents: 10_000, status: 'PENDING', priceFrozen: true }] }]);
+
+    await raise(c, 12_000n);
+    await issue(c, currentMonth);
+    const [after] = (await receipts()).body.payments;
+    expect(after).toMatchObject({
+      creditCents: 0, applied: [{ amountCents: 10_000 }], bonuses: [{ amountCents: 2_000 }],
+      advances: [{ month: currentMonth, amountCents: 10_000, status: 'APPLIED' }],
+    });
+    const club_ = (await c.api.get(`/payments/${after.id}/receipt`).expect(200)).body;
+    expect(after.bonuses).toEqual(club_.bonuses);
+    // Sin la cuenta ni quién lo cargó, y nada de otra familia.
+    expect(Object.keys(after.advances[0])).not.toContain('accountId');
+    expect(JSON.stringify(after)).not.toContain(c.userId);
+    expect((await receipts(other.accountId)).status).toBe(404);
+
+    // Al revertirse, el beneficio deja de figurar.
+    await c.as((tx) => reverseManualPayment(tx, c.orgId, accountId, after.id, c.userId, 'Error'));
+    expect((await receipts()).body.payments).toMatchObject([{ bonuses: [], advances: [] }]);
+  });
+
   it('pantallas: la cuota congelada figura pagada en la libreta, los períodos cierran y el recibo del intento la cuenta', T, async () => {
     const c = await club();
     const { accountId, personId } = await member(c);

@@ -560,15 +560,19 @@ test('importar con DNI faltante y adelantar cuotas: el link de pago, la caja, lo
       await club.goto(`/cuentas?buscar=${name}`);
       await club.locator('tbody .open').first().click();
     };
+    const charge = async (concept: string, amount: string) => {
+      await club.getByRole('button', { name: 'Más', exact: true }).first().click();
+      await club.getByRole('button', { name: 'Agregar cargo' }).click();
+      await dialog.getByLabel('Concepto').fill(concept);
+      await dialog.getByLabel('Importe').fill(amount);
+      await dialog.getByRole('button', { name: 'Agregar cargo' }).click();
+      await expect(club.getByText(/Se agregó el cargo/)).toBeVisible();
+    };
     const month = club.getByRole('group', { name: 'Meses para adelantar' }).getByRole('checkbox');
 
     await test.step('desde el link: adelantar suma toda la deuda', async () => {
       await ficha('Prueba');
-      await club.getByRole('button', { name: 'Más', exact: true }).first().click();
-      await club.getByRole('button', { name: 'Agregar cargo' }).click();
-      await dialog.getByLabel('Concepto').fill('Camiseta');
-      await dialog.getByLabel('Importe').fill('1.000');
-      await dialog.getByRole('button', { name: 'Agregar cargo' }).click();
+      await charge('Camiseta', '1.000');
       await club.getByRole('button', { name: 'Avisar', exact: true }).click();
       const payLink = /\/pagar\/[\w.-]+/.exec((await dialog.locator('.quote').textContent())!)![0];
       const payer = await context.newPage();
@@ -594,10 +598,19 @@ test('importar con DNI faltante y adelantar cuotas: el link de pago, la caja, lo
 
     await test.step('en el club: una transferencia de más adelanta un mes y el resto queda para revisar', async () => {
       await ficha('Duda');
+      await charge('Matrícula', '10.000');
       await club.getByRole('button', { name: 'Registrar pago' }).click();
       await dialog.getByText('Transferencia', { exact: true }).click();
       await dialog.getByLabel('Importe que recibiste').fill('12.500');
       await month.first().check({ force: true });
+      // Lo que entró no se cambia solo: si no alcanza, no se puede registrar.
+      await expect(dialog.getByLabel('Importe que recibiste')).toHaveValue('12.500');
+      await expect(dialog.getByText(/Para adelantar esa cuota faltan \$\s7\.500/)).toBeVisible();
+      await expect(dialog.getByRole('button', { name: /^Registrar \$/ })).toBeDisabled();
+      await expectNoHorizontalScroll(club);
+      await dialog.getByRole('button', { name: /^poné \$\s20\.000/ }).click();
+      await expect(dialog.getByLabel('Importe que recibiste')).toHaveValue('20.000');
+      await dialog.getByLabel('Importe que recibiste').fill('22.500');
       await dialog.getByRole('button', { name: /^Registrar \$/ }).click();
       await expect(dialog.getByRole('alert')).toContainText(/Sobran \$\s2\.500/);
       await dialog.getByText(/^Dejar \$\s2\.500 para revisar/).click();
@@ -612,6 +625,26 @@ test('importar con DNI faltante y adelantar cuotas: el link de pago, la caja, lo
       await dialog.getByLabel('Qué decidiste').fill('Queda para la próxima cuota');
       await dialog.getByRole('button', { name: 'Marcar como revisado' }).click();
       await expect(club.getByText('No hay pagos para revisar')).toBeVisible();
+    });
+
+    const guest = await context.browser()!.newContext({ viewport: { width: 390, height: 844 }, locale: 'es-AR' });
+    const socio = await guest.newPage();
+    const receipt = socio.locator('.receipt');
+    await test.step('el recibo del socio cuenta lo que adelantó', async () => {
+      await ficha('Prueba');
+      await club.getByRole('button', { name: 'Opciones de Ana' }).click();
+      await club.getByRole('button', { name: 'Acceso del socio' }).click();
+      await dialog.getByLabel('Email de quien va a ver las cuotas').fill(`e2e-${Date.now()}@demo.miclub.test`);
+      await dialog.getByRole('button', { name: 'Invitar', exact: true }).click();
+      await socio.goto(await dialog.getByLabel('Link de la invitación').inputValue());
+      await socio.getByLabel('Elegí tu contraseña').fill('una-clave-propia-2026');
+      await socio.getByRole('button', { name: 'Crear mi cuenta y aceptar' }).click();
+      await expect(socio).toHaveURL(/\/socio$/);
+      await socio.goto('/socio/recibos');
+      await socio.locator('.open').first().click();
+      await expect(receipt).toContainText('Si la cuota sube, no se cobra la diferencia');
+      await expect(receipt).toContainText('20.000');
+      await expectNoHorizontalScroll(socio);
     });
 
     await test.step('quien quedó sin DNI de antes se completa desde Socios', async () => {
@@ -648,11 +681,40 @@ test('importar con DNI faltante y adelantar cuotas: el link de pago, la caja, lo
       await dialog.getByRole('link', { name: 'Ver recibo' }).click();
       await expect(club.getByRole('heading', { name: 'Bonificado por pagar antes' })).toBeVisible();
       await expectNoHorizontalScroll(club);
+      await socio.reload();
+      await expect(receipt).toContainText('Ya se usó para pagar esa cuota');
+      await expect(receipt.getByRole('heading', { name: 'Bonificado por pagar antes' })).toBeVisible();
+      await expect(receipt).toContainText('4.000');
+      await expectNoHorizontalScroll(socio);
+      await guest.close();
     });
   } finally {
     await context.close();
   }
   await remove();
+});
+
+test('si algo de adelantos o DNI no se puede consultar, lo dice en vez de mostrar cero, y la deuda se paga igual', async ({ page, browser }) => {
+  const down = { status: 500, contentType: 'application/json', body: '{"error":"Falló"}' };
+  for (const path of ['**/payments/review', '**/people/missing-dni', '**/people/dni-conflicts']) await page.route(path, (route) => route.fulfill(down));
+  await login(page, OWNER);
+  for (const text of ['Pagos para revisar', 'Socios sin DNI', 'DNI repetidos']) await expect(page.getByRole('link', { name: `${text}: no se pudo calcular` })).toBeVisible();
+
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: 'es-AR' });
+  try {
+    const family = await context.newPage();
+    await family.route('**/advance-options', (route) => route.fulfill(down));
+    await login(family, FAMILY);
+    await expect(family).toHaveURL(/\/socio$/);
+    await family.goto('/socio/pagar');
+    await expect(family.getByText('No pudimos ver qué cuotas se pueden adelantar.')).toBeVisible();
+    await expect(family.getByRole('button', { name: PAY })).toBeEnabled();
+    await family.unroute('**/advance-options');
+    await family.getByRole('button', { name: 'Reintentar' }).click();
+    await expect(family.getByText('No pudimos ver qué cuotas se pueden adelantar.')).toHaveCount(0);
+  } finally {
+    await context.close();
+  }
 });
 
 test('la ayuda: cada persona ve las guías de lo que puede hacer, y el socio cómo pagarle a su club', async ({ page, browser }) => {

@@ -1,5 +1,5 @@
 import type { Advance, AdvanceOptions, AdvanceSlot, PublicAdvance, PublicStatement } from '../../shared/types/api';
-import { capital, monthName, plural } from '../../shared/utils/format.ts';
+import { capital, monthName, pesos, plural } from '../../shared/utils/format.ts';
 
 /** Una cuota que se puede adelantar, igual para el club, el socio y el link público. */
 export interface Advanceable { key: string; year: number; month: number; who: string; name: string | null; discipline: string | null; cents: number; available: boolean }
@@ -61,6 +61,24 @@ export const advancedLabel = (a: Advance | PublicAdvance) => ({
 /** Las que siguen a la espera: las aplicadas ya figuran como cuota paga y las liberadas dejaron de ser un adelanto. */
 export const waiting = <T extends Advance | PublicAdvance>(advances: readonly T[]): T[] =>
   advances.filter((a) => !('status' in a) || (a.status !== 'APPLIED' && a.status !== 'RELEASED'));
+
+/** Lo que un recibo cuenta de cada adelanto: siempre lo que se pagó, aunque la cuota ya se haya emitido, y qué pasó después. */
+export const receiptAdvances = (advances: readonly (Advance | PublicAdvance)[]) => advances.map((a) => {
+  const { month, fee } = advancedLabel(a);
+  const status = 'status' in a ? a.status : 'PENDING';
+  const used = 'status' in a ? a.appliedCents : 0;
+  return {
+    name: [month, fee].filter(Boolean).join(', '), cents: a.amountCents,
+    note: {
+      PENDING: a.priceFrozen ? 'Si la cuota sube, no se cobra la diferencia' : 'Si la cuota sube, después se cobra la diferencia',
+      APPLIED: 'Ya se usó para pagar esa cuota', SURPLUS: `La cuota costó ${pesos(used)}. El club revisa qué hacer con el resto`,
+      NO_CHARGE: 'Esa cuota no se cobró. El club lo está revisando', RELEASED: 'Lo que no se usó volvió a la cuenta de la familia',
+    }[status],
+  };
+});
+
+/** El importe que se propone cobrar: la deuda y lo que se adelanta. Lo que la persona escribió nunca se cambia solo. */
+export const amountShown = (typed: string | null, dueCents: number): string => typed ?? (dueCents > 0 ? pesos(dueCents).slice(2) : '');
 
 /** Qué falta o sobra entre lo que entró y lo que se quiere cubrir. */
 export function balanceOf({ amountCents, debtCents, advanceCents }: { amountCents: number; debtCents: number; advanceCents: number }) {

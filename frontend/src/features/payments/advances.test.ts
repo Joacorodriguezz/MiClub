@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Advance, AdvanceOptions } from '../../shared/types/api';
-import { advancedLabel, balanceOf, feeOf, fromOptions, fromPublic, monthsOf, peopleIn, slotsOf, totalOf, waiting } from './advances.ts';
+import { advancedLabel, amountShown, balanceOf, feeOf, fromOptions, fromPublic, monthsOf, peopleIn, receiptAdvances, slotsOf, totalOf, waiting } from './advances.ts';
 
 const option = (month: number, personId: string | null, disciplineId: string | null, status: 'AVAILABLE' | 'ADVANCED' = 'AVAILABLE') => ({
   year: 2027, month, personId, disciplineId, personName: personId && `Ibarra, ${personId}`, disciplineName: disciplineId,
@@ -43,6 +43,22 @@ test('una cuota adelantada se nombra igual en los dos lados, y la ya aplicada no
   assert.deepEqual(advancedLabel(advance), { month: 'Mayo 2027', fee: 'Fútbol (Camila)' });
   assert.deepEqual(advancedLabel({ year: 2027, month: 5, firstName: 'Camila', disciplineName: null, amountCents: 1, priceFrozen: true }), { month: 'Mayo 2027', fee: 'Cuota social (Camila)' });
   assert.equal(waiting([advance, { ...advance, status: 'APPLIED' }, { ...advance, status: 'RELEASED' }, { ...advance, status: 'NO_CHARGE' }]).length, 2);
+});
+
+test('el importe se propone, pero lo que la persona escribió no se toca', () => {
+  // Deuda de 10.000 y un mes de 10.000 elegido; llegó una transferencia de 12.500.
+  assert.equal(amountShown(null, 1_000_000), '10.000');
+  assert.equal(amountShown(null, 2_000_000), '20.000');
+  assert.equal(amountShown('12.500', 2_000_000), '12.500');
+  assert.equal(amountShown('', 2_000_000), '');
+  assert.deepEqual(balanceOf({ amountCents: 1_250_000, debtCents: 1_000_000, advanceCents: 1_000_000 }), { excessCents: 0, shortCents: 750_000 });
+});
+
+test('el recibo cuenta lo adelantado antes y después de emitir la cuota', () => {
+  const advance = { year: 2027, month: 5, personName: 'Ibarra, Camila', disciplineName: 'Fútbol', amountCents: 1_000_000, appliedCents: 0, heldCents: 1_000_000, priceFrozen: true, status: 'PENDING' } as Advance;
+  assert.deepEqual(receiptAdvances([advance]), [{ name: 'Mayo 2027, Fútbol (Camila)', cents: 1_000_000, note: 'Si la cuota sube, no se cobra la diferencia' }]);
+  assert.deepEqual(receiptAdvances([{ ...advance, status: 'APPLIED', appliedCents: 1_000_000, heldCents: 0 }]),
+    [{ name: 'Mayo 2027, Fútbol (Camila)', cents: 1_000_000, note: 'Ya se usó para pagar esa cuota' }]);
 });
 
 test('sobra o falta: pagar menos que la deuda está bien, adelantar sin cubrirla no', () => {

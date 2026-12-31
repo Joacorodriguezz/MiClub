@@ -53,9 +53,14 @@ interface Task { to: string; count: number | null; text: string; cents?: number 
 function useTasks({ tasks: t, month }: ClubHome): Task[] {
   const { can } = useAccess();
   const { categories, periods, online, lost, notices } = useSetupData();
-  const reviews = useClubQuery<PaymentReviews>('/payments/review').data;
-  const missing = useClubQuery<MissingDni>(can('members.view') ? '/people/missing-dni' : null).data?.total ?? 0;
-  const repeated = useClubQuery<DniConflicts>(can('members.view') ? '/people/dni-conflicts' : null).data?.total ?? 0;
+  const review = useClubQuery<PaymentReviews>('/payments/review');
+  const reviews = review.data;
+  const noDni = useClubQuery<MissingDni>(can('members.view') ? '/people/missing-dni' : null);
+  const sameDni = useClubQuery<DniConflicts>(can('members.view') ? '/people/dni-conflicts' : null);
+  const missing = noDni.data?.total ?? 0;
+  const repeated = sameDni.data?.total ?? 0;
+  // Una consulta que falla no es un cero.
+  const failed = (q: { data: unknown; error: string }) => q.data === null && q.error !== '';
   const toReview = reviews ? reviews.excess.length + reviews.advances.length : 0;
   const unpriced = categories?.filter((c) => c.peopleCount > 0 && c.currentPriceCents === null).length ?? 0;
   const one = (n: number, single: string, many: string) => ({ count: n, text: n === 1 ? single : many });
@@ -66,12 +71,15 @@ function useTasks({ tasks: t, month }: ClubHome): Task[] {
       && { to: '/cuotas', count: 1, text: `mes sin emitir: ${periodName(month)}` },
     can('transfers.reconcile') && t.unidentifiedTransfers.count > 0
       && { to: '/transferencias', ...one(t.unidentifiedTransfers.count, 'transferencia sin identificar', 'transferencias sin identificar'), cents: t.unidentifiedTransfers.totalCents },
+    failed(review) && { to: '/pagos/revisar', count: null, text: 'Pagos para revisar: no se pudo calcular' },
     toReview > 0 && { to: '/pagos/revisar', ...one(toReview, 'pago para revisar', 'pagos para revisar') },
     t.lateFeesToReview === null && { to: '/recargos', count: null, text: 'Recargos por mora para revisar: no se pudo calcular' },
     t.lateFeesToReview !== null && t.lateFeesToReview > 0 && { to: '/recargos', ...one(t.lateFeesToReview, 'recargo por mora para revisar', 'recargos por mora para revisar') },
     t.overduePromises > 0 && { to: '/deudores?aviso=promesa', ...one(t.overduePromises, 'promesa de pago vencida', 'promesas de pago vencidas') },
     can('debtors.notify') && t.unnoticedFamilies > 0 && { to: '/deudores?aviso=sin', ...one(t.unnoticedFamilies, 'familia debe y no fue avisada', 'familias que deben y no fueron avisadas') },
     t.noPhoneFamilies > 0 && { to: '/deudores?aviso=sintel', ...one(t.noPhoneFamilies, 'familia debe y no tiene teléfono', 'familias que deben y no tienen teléfono') },
+    failed(sameDni) && { to: '/socios/dni', count: null, text: 'DNI repetidos: no se pudo calcular' },
+    failed(noDni) && { to: '/socios/dni', count: null, text: 'Socios sin DNI: no se pudo calcular' },
     repeated > 0 && { to: '/socios/dni', ...one(repeated, 'DNI repetido en más de un socio', 'DNI repetidos en más de un socio') },
     missing > 0 && { to: '/socios/dni', ...one(missing, 'socio sin DNI', 'socios sin DNI') },
     online === false && !lost && { to: '/club/cobro', count: 1, text: 'medio de cobro sin conectar: los socios no pueden pagar desde la app' },

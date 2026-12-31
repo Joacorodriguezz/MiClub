@@ -229,6 +229,7 @@ export interface MemberPayment {
   id: string; amountCents: number; appliedCents: number; method: PaymentMethod; provider: string | null; providerName: string | null;
   paidAt: string; externalReference: string | null; reversal: { reason: string } | null;
   applied: { concept: string; amountCents: number }[]; /** Lo que no cubrió ninguna cuota ni está adelantado. */ creditCents: number; refundedCents: number;
+  advances: Advance[]; bonuses: Receipt['bonuses'];
 }
 export interface MemberCard {
   personId: string; accountId: string; firstName: string; lastName: string; status: Person['status']; categoryName: string;

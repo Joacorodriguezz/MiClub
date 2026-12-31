@@ -95,7 +95,8 @@ El resumen de emisión suma `deferredCount` y, en el modo por disciplinas, `item
   `lateFeeDebtCents`.
 - `GET /payments/:id/receipt`: `applied` va sumado por cargo y sin ceros, y suma `creditCents` (lo que queda a favor, sin contar lo
   reservado por adelantos, que va en `advances`).
-  Toda otra vista de recibo usa `payments/receipt.ts`.
+  Toda otra vista de recibo usa `payments/receipt.ts`. `GET /me/accounts/:accountId/payments` trae en cada pago los mismos
+  `advances` (vista del socio) y `bonuses`, así el recibo del socio cuenta lo mismo que el del club.
 - `GET /home`: suma `tasks.lateFeesToReview` y `collection.lateFeesMissingThisMonthCents`.
 
 ### Adelanto de cuotas y revisión de pagos

@@ -3,7 +3,7 @@ import { z } from 'zod';
 import type { Services } from '../../config/services';
 import { listAdvances } from '../finance/advances';
 import { receiptLines } from '../payments/receipt';
-import { freeCredit } from '../payments/receipt-extras';
+import { bonusesByPayment, freeCredit } from '../payments/receipt-extras';
 import { type TenantTransaction, withTenant } from '../../infrastructure/database/tenant';
 import { HttpError, notFound } from '../../shared/errors/http-error';
 import { asyncHandler } from '../../shared/http/async-handler';
@@ -158,11 +158,18 @@ export function createMemberRouter(services: Services | undefined, auth?: Sessio
           select: { paymentId: true, chargeId: true, amountCents: true, charge: { select: { concept: true } } },
         }),
       }));
+      // Solo los pagos que la política ya le dejó ver.
+      const bonuses = await withTenant(
+        member.organizationId, (tx) => bonusesByPayment(tx, member.organizationId, payments.map((p) => p.id)), auth!.runtimeClient,
+      );
       res.json(serialize({
         payments: payments.map((p) => {
           const lines = receiptLines(applied.filter((a) => a.paymentId === p.id));
           const extras = { advances: advances.filter((a) => a.paymentId === p.id), refundedCents: p.refundedCents };
-          return { ...publicPayment(p), applied: lines, refundedCents: p.refundedCents, creditCents: freeCredit(p, lines, extras) };
+          return {
+            ...publicPayment(p), applied: lines, refundedCents: p.refundedCents, creditCents: freeCredit(p, lines, extras),
+            advances: extras.advances.map(memberAdvance), bonuses: p.reversal ? [] : bonuses.get(p.id) ?? [],
+          };
         }),
       }));
     }),

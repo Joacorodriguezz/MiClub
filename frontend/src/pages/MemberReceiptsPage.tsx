@@ -4,7 +4,7 @@ import { useMember, useMemberQuery } from '../features/auth/MemberContext';
 import { ReceiptView } from '../features/payments/ReceiptView';
 import { Empty, PageHeader } from '../shared/components/layout';
 import { Loaded, Notice, Table } from '../shared/components/ui';
-import type { Advance, MemberAccount, MemberPayment } from '../shared/types/api';
+import type { MemberAccount, MemberPayment } from '../shared/types/api';
 import { paidThrough, pesos, shortDay, today } from '../shared/utils/format';
 
 const usePayments = (account: MemberAccount) => useMemberQuery<{ payments: MemberPayment[] }>(`/me/accounts/${account.id}/payments`);
@@ -57,17 +57,12 @@ export function MemberReceiptPage() {
 function One({ account }: { account: MemberAccount }) {
   const { id } = useParams();
   const { club } = useMember();
-  const statement = useMemberQuery<{ advances: Advance[] }>(`/me/accounts/${account.id}/statement`);
   return (
     <Loaded query={usePayments(account)}>
       {({ payments }) => {
         const payment = payments.find((p) => p.id === id);
         if (!payment) return <Notice>No encontramos ese recibo.</Notice>;
-        return (
-          <Loaded query={statement}>
-            {({ advances }) => <ReceiptView receipt={{ ...payment, advances: advances.filter((a) => a.paymentId === payment.id), bonuses: [], organizationName: club.name, accountName: account.name }} />}
-          </Loaded>
-        );
+        return <ReceiptView receipt={{ ...payment, organizationName: club.name, accountName: account.name }} />;
       }}
     </Loaded>
   );
