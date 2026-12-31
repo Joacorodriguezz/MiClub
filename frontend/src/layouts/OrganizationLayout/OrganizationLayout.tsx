@@ -5,6 +5,7 @@ import { ClubProvider, useAuth, useClub, useRequest } from '../../features/auth/
 import { SignOut } from '../../features/auth/SignOut';
 import { ColorField, type ClubColors } from '../../features/organizations/ColorField';
 import { AccessProvider, useAccess } from '../../features/permissions/AccessContext';
+import { ClubBar } from '../../shared/components/layout';
 import { ClubLine, Field, Loading, Notice } from '../../shared/components/ui';
 import { useBottomNav } from '../../shared/hooks/useBottomNav';
 import { useClubColor } from '../../shared/hooks/useClubColor';
@@ -64,6 +65,7 @@ function Shell() {
         <Link to={MORE.to} className="narrow-item" aria-current={current(MORE)}>{MORE.label}</Link>
         <SignOut className="leave" />
       </nav>
+      <ClubBar name={club.name} />
       {/* Cambiar de club reinicia la pantalla: ningún dato queda del anterior. */}
       <main ref={focusOnEntry} id="contenido" tabIndex={-1} key={club.id}><Outlet /></main>
     </div>

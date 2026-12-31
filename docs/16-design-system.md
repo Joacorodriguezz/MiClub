@@ -1,7 +1,8 @@
 # 16 — Sistema visual del frontend
 
-**Primero el dato.** Texto, líneas finas y blanco: nada decorativo tapa un número. El dueño aprobó esta organización
-sobre una maqueta (AID-046); reemplaza a la libreta de casilleros y sellos (AID-045).
+**Primero el dato, con la cara del club.** La información se organiza como aprobó el dueño (AID-046). La identidad sale de la
+libreta de socio (AID-062): tapa del color del club, escudo con iniciales, línea de margen y sello en lo pagado. El color
+está alrededor de los números, nunca detrás.
 
 Código: `frontend/src/app/index.css` (tokens y lo que ve quien paga), `app/admin.css` (club, cuenta del socio e ingreso),
 `shared/components/` y `shared/utils/theme.ts`.
@@ -20,23 +21,40 @@ club: el socio lo tiene al pie de Inicio, y no aparece si la API dice que no est
 
 ## Color y tipografía
 
-El color del club va en tres lugares: el ítem activo del menú, los links y el botón principal. El carnet es la única
-pantalla con ese color de fondo. **La deuda va siempre en tinta**, nunca en rojo ni en el color del club: hay clubes rojos.
+El color del club va en la tapa: el menú, el encabezado y el escudo, además de los links y el botón principal. El papel es casi
+blanco, apenas teñido. **La deuda va siempre en tinta sobre papel**, nunca en rojo ni en el color del club: hay clubes rojos, y
+a esos les toca papel y líneas neutras.
+
+| Dónde | Tapa |
+|---|---|
+| Club, celular | Encabezado compacto y menú al pie |
+| Club, computadora | Solo el menú lateral: el encabezado va en tinta, para no repetir el color |
+| Cuenta del socio y link de pago | Encabezado en cualquier tamaño, más grande en Inicio |
+| Carnet | Rodea la hoja; el QR va siempre negro sobre blanco |
+| Ingreso | Los colores de MiClub, en `MICLUB` (`theme.ts`). El favicon los repite y un test lo controla |
+
+El encabezado se hereda: alcanza con que la pantalla sea `.page` y empiece con `Back`, `header` o `h1`. La banda de lado a
+lado es `border-image: var(--tapa)` (`--tapa-pie` suma la franja del segundo color).
 
 El club elige un color obligatorio y otro opcional. `clubTheme(color, segundo)` calcula el resto y garantiza AA (4,5:1)
 con cualquier par, incluidos amarillo y blanco. Lo verifica `theme.test.ts`.
 
 | Token | Uso |
 |---|---|
-| `--fuerte`, `--tenue` | Links, botón principal e ítem activo; fondo del ítem activo |
-| `--club`, `--sobre-club`, `--segundo` | Solo el carnet: fondo, texto encima y borde |
+| `--club`, `--sobre-club`, `--segundo` | Tapa, texto encima y franja que la remata |
+| `--fuerte` | El color del club oscurecido hasta leerse sobre el papel: links, sello y raya de las tablas |
+| `--boton`, `--sobre-boton`, `--filo` | Botón principal, su texto y su borde |
+| `--papel`, `--raya` | Fondo de la pantalla; línea de margen de las listas |
 | `--tinta`, `--gris` | Texto y deuda; texto secundario |
 | `--linea`, `--linea-fuerte`, `--suelo` | Divisores; bordes; fondo de lo elegido y de los avisos |
-| `--control` | Borde de lo que se completa (3:1 contra el blanco) |
+| `--control` | Borde de lo que se completa (3:1 contra el papel) |
+| `--foco` | Contorno del foco. Sobre la tapa pasa a `--sobre-club` |
 | `--error` | Errores y acciones sin vuelta. No cambia con el club |
 | `--e1` a `--e6`, `--lado`, `--pie`, `--toque` | Espacios, aire a los costados, alto del menú al pie y de lo que se toca |
 
-Tipografía: **Chivo** (Omnibus-Type, licencia OFL), servida por la app, con cifras tabulares en toda la interfaz.
+Tipografía: **Chivo** para todo lo que se lee y todos los importes, con cifras tabulares. **Grenze** (`--titulo`, un solo peso)
+para títulos, escudo y nombre del club; nunca un importe. Las dos son de Omnibus-Type (licencia OFL) y las sirve la app.
+Mientras baja Grenze se usa una letra del sistema ajustada a su medida («Grenze espera»), para que nada se corra.
 
 ## Tablas
 
@@ -61,8 +79,10 @@ abre algo lleva `row-link` y un solo link o botón `open`, que ocupa todo el ren
 ## Piezas
 
 - `ui.tsx`: `Table`, `Section`, `Money`, `Field`, `Notice`, `Loading`, `Loaded` (cargando, error con reintento o datos),
-  `ClubLine`.
-- `layout.tsx`: `PageHeader`, `Back`, `Empty`, `Done`. Volver: `SETTINGS` para lo que está en Configuración y `MORE` para
+  `ClubLine` (escudo y nombre), `Crest` (escudo con iniciales, `initials.ts`; no hay logos), `Seal` (tilde sellado de lo pagado)
+  y `Stamp` («Al día»).
+- `layout.tsx`: `PageHeader`, `Back`, `Empty` (con `settled` lleva el sello), `Done`, `ClubBar` (escudo y club arriba
+  del encabezado). Volver: `SETTINGS` para lo que está en Configuración y `MORE` para
   lo que en la computadora está en el menú (se ve solo en el celular).
 - `Dialog.tsx`: `Dialog` y `Confirm`. `lists.tsx`: `SearchBar` y `Chips` (filtros activos). `Menu.tsx`: acciones
   secundarias. `Split.tsx`: lista y ficha, una por vez; al volver, la lista queda donde estaba.
@@ -84,7 +104,8 @@ abre algo lleva `row-link` y un solo link o botón `open`, que ocupa todo el ren
 2. «La cuota de un mes» son las cuotas de ese período, venzan cuando venzan. Los recargos y los demás cargos se cuentan
    aparte. Un mes con la cuota paga y el recargo sin pagar dice cuánto falta de «recargo»: el tilde solo no alcanza.
    Una regla que cambia lo que se cobra muestra un ejemplo en pesos antes de guardar.
-3. Un botón principal por pantalla. Sin tarjetas apiladas, sellos, bloques negros ni íconos que no agreguen información.
+3. Un botón principal por pantalla. Sin tarjetas apiladas, bloques negros ni íconos que no agreguen información. El sello
+   va solo en lo pagado o al día, acompañado de texto.
 4. Celular primero: 390 y 360 px sin desborde y 44 px para lo que se toca (`tap` en un link suelto dentro de un texto).
    Con la letra al 200 % no se corta nada: `@container (max-width: 15rem)` pone uno abajo del otro lo que iba lado a lado,
    y la barra del pie crece (`useBottomNav` guarda su alto en `--pie`). Lo que se pega arriba o llena el alto de la
