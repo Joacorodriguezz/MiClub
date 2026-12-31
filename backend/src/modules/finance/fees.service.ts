@@ -11,7 +11,7 @@ import { priceHistory } from './discipline-billing.service';
 import { priceAsOf, type PriceCutoffs } from './price-freeze';
 import type { QuoteTarget } from './discipline-billing.service';
 import { feePeople, feePrices } from './fee-sources';
-import { freshAccountFees, type PriceFor } from './fresh-fees';
+import { freshAccountFees, type PriceFor, type Unpriced } from './fresh-fees';
 import { allocateOpenBalance, lockAccount } from './ledger.service';
 import { prorationLabel } from './proration';
 
@@ -28,6 +28,7 @@ export interface FeePreview {
   deferredCount: number;
   /** Categorías con socios activos y sin precio: bloquean la emisión. */
   categoriesWithoutPrice: string[];
+  unpriced: Unpriced[];
 }
 
 /**

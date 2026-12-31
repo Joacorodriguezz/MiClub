@@ -15,7 +15,7 @@ import { monthBounds } from './billing-months';
 import { type AppliedDiscount, type BillLine, computeDiscounts, type DiscountValue } from './discounts';
 import { getJoinProration } from './collection-rules.service';
 import { feeEnrollments, feePeople, feePrices } from './fee-sources';
-import { feeKey, freshDisciplineFees, type PriceFor } from './fresh-fees';
+import { feeKey, freshDisciplineFees, type PriceFor, type Unpriced } from './fresh-fees';
 import { allocateOpenBalances } from './ledger.service';
 import { type ProrationDetail, prorationLabel } from './proration';
 
@@ -81,6 +81,7 @@ export interface DisciplineFeePlan {
   deferredCount: number;
   /** Precios que faltan cargar (tipo de socio, o disciplina · tipo de socio): bloquean la emisión. */
   categoriesWithoutPrice: string[];
+  unpriced: Unpriced[];
 }
 
 /** El club cobra por disciplinas desde que tiene al menos una. Si no, rige la emisión por cuenta. */
@@ -117,7 +118,8 @@ export interface QuoteTarget {
   year: number;
   month: number;
   dueDate: Date;
-  accountId: string;
+  /** Sin cuenta, el mes de todo el club. */
+  accountId?: string;
 }
 
 export async function planDisciplineFees(
@@ -184,7 +186,7 @@ export async function planDisciplineFees(
   }
 
   const label = monthLabel(period);
-  const { fees, exemptCount, deferredCount, categoriesWithoutPrice, alreadyIssuedCount } =
+  const { fees, exemptCount, deferredCount, categoriesWithoutPrice, alreadyIssuedCount, unpriced } =
     freshDisciplineFees({ period, people, enrollments, prices, issued: existing, rule, priceFor });
   const fresh: DisciplineFeeItem[] = fees.map(({ person, cents, proration, ...fee }) => ({
     ...fee, accountId: person.accountId, accountName: person.accountName, personId: person.id,
@@ -233,6 +235,7 @@ export async function planDisciplineFees(
     joinedLaterCount: people.filter((p) => p.joinedOn > last).length,
     deferredCount,
     categoriesWithoutPrice,
+    unpriced,
   };
 }
 
@@ -268,7 +271,9 @@ export async function issueDisciplineFees(
   organizationId: string,
   periodId: string,
   expectedTotalCents: bigint | null,
-  userId: string,
+  userId: string | null,
+  /** La emisión automática: por tandas, y emite lo que puede aunque falte un precio. */
+  auto?: { accountIds: ReadonlySet<string>; chargeDueDate: Date },
 ): Promise<DisciplineIssueResult> {
   // El lock va antes del cálculo: una emisión simultánea ve los cargos de la primera. NO KEY UPDATE y no UPDATE:
   // el trabajo de recargos tiene el lock de la cuenta e inserta un cargo del período (FOR KEY SHARE); con FOR UPDATE
@@ -278,11 +283,12 @@ export async function issueDisciplineFees(
   const period = await tx.billingPeriod.findFirst({ where: { organizationId, id: periodId } });
   if (!period) throw notFound('Período inexistente');
   if (period.status === 'CLOSED') throw conflict('El período está cerrado: no se pueden emitir cargos');
-  if (plan.categoriesWithoutPrice.length > 0) {
+  if (auto) plan.items = plan.items.filter((i) => auto.accountIds.has(i.accountId));
+  else if (plan.categoriesWithoutPrice.length > 0) {
     throw conflict(`Falta cargar el precio de: ${plan.categoriesWithoutPrice.join(', ')}`);
   }
   if (plan.items.length === 0) {
-    if (plan.alreadyIssuedCount === 0 && plan.exemptCount === 0 && plan.deferredCount === 0) throw conflict('No hay socios activos con cuota para emitir');
+    if (!auto && plan.alreadyIssuedCount === 0 && plan.exemptCount === 0 && plan.deferredCount === 0) throw conflict('No hay socios activos con cuota para emitir');
   } else if (expectedTotalCents !== null && plan.totalCents !== expectedTotalCents) {
     throw conflict('El padrón, las inscripciones o los precios cambiaron desde el resumen. Revisalo de nuevo antes de emitir');
   }
@@ -302,7 +308,7 @@ export async function issueDisciplineFees(
     await tx.charge.createMany({
       data: group.map((item) => ({
         id: ids.get(item.key)!, createdAt: startedAt, organizationId, accountId: item.accountId, billingPeriodId: period.id, type: 'FEE' as const,
-        concept: item.concept, amountCents: item.amountCents, dueDate: period.dueDate, createdByUserId: userId,
+        concept: item.concept, amountCents: item.amountCents, dueDate: auto?.chargeDueDate ?? period.dueDate, createdByUserId: userId,
         personId: item.personId, disciplineId: item.disciplineId, enrollmentId: item.enrollmentId,
       })),
       skipDuplicates: true,
@@ -351,7 +357,7 @@ export async function issueDisciplineFees(
       userId, entity: 'billing_period', entityId: periodId, action: 'issue',
       after: {
         createdCount: result.createdCount, totalCents: result.totalCents, discountCount: result.discountCount,
-        discountCents: result.discountCents,
+        discountCents: result.discountCents, ...(auto ? { automatic: true } : {}),
       },
     });
     await recordEmission(tx, organizationId, periodId, userId, startedAt);

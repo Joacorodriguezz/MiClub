@@ -22,6 +22,7 @@ export interface CollectionRulesInput {
   lateFee?: LateFeeInput;
   joinProration?: JoinProration;
   freezeAdvancePrice?: boolean;
+  autoIssue?: { enabled: boolean; day: number };
 }
 
 export function serializeRules(rules: CollectionRules | null) {
@@ -38,6 +39,8 @@ export function serializeRules(rules: CollectionRules | null) {
     joinProration: (rules?.joinProration ?? 'FULL_MONTH') as JoinProration,
     /** Una cuota adelantada respeta el precio pagado. Vale la regla vigente al pagar. */
     freezeAdvancePrice: rules?.freezeAdvancePrice ?? true,
+    /** Las cuotas salen solas desde ese día de cada mes. */
+    autoIssue: { enabled: rules?.autoIssueEnabled ?? true, day: rules?.autoIssueDay ?? 1 },
   };
 }
 
@@ -110,6 +113,7 @@ export async function updateCollectionRules(
       : {}),
     ...(input.joinProration ? { joinProration: input.joinProration } : {}),
     ...(input.freezeAdvancePrice === undefined ? {} : { freezeAdvancePrice: input.freezeAdvancePrice }),
+    ...(input.autoIssue ? { autoIssueEnabled: input.autoIssue.enabled, autoIssueDay: input.autoIssue.day } : {}),
     updatedByUserId: userId,
   };
   const after = await tx.collectionRules.upsert({
