@@ -1,7 +1,13 @@
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import type { Express } from 'express';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../../app';
+import type { Services } from '../../config/services';
+import { createCrypto } from '../../infrastructure/crypto/crypto';
+import { MERCADO_PAGO } from '../../infrastructure/payments/info';
+import type { PaymentProvider } from '../../infrastructure/payments/provider';
+import { startAccountCheckout } from '../payments/checkout.service';
+import { applyProviderPayment } from '../payments/sync.service';
 import { type TenantTransaction, withTenant } from '../../infrastructure/database/tenant';
 import { drainJobs, enqueueAutoIssues } from '../../infrastructure/jobs/queue';
 import { createJobHandlers } from '../../jobs';
@@ -13,6 +19,8 @@ import { enroll } from '../sports/enrollments.service';
 import { addEquivalence, confirmEquivalences, createDiscipline, createLeague, createSeason } from '../sports/sports.service';
 import type { AdvanceSlot } from './advances';
 import { autoIssue } from './auto-issue.service';
+import { adjustCharge } from './fees.service';
+import { grantScholarship, setDisciplinePrice } from './pricing.service';
 import { getAccountStatement } from './ledger.service';
 
 /** Emisión automática contra Postgres real. */
@@ -25,10 +33,30 @@ const authUsers: string[] = [];
 const T = { timeout: 60_000 };
 const PRICE = 10_000n;
 
+const payments: PaymentProvider = {
+  ...MERCADO_PAGO,
+  capabilities: { notifications: true, reconciliation: true },
+  refreshBeforeMs: 60_000,
+  authorizationUrl: () => '',
+  exchangeCode: async () => { throw new Error('no se usa'); },
+  refresh: async () => { throw new Error('no se usa'); },
+  createCheckout: async (_token, { intentId }) => ({ id: intentId, url: `https://mp.test/${intentId}` }),
+  getPayment: async () => null,
+  listPayments: async () => [],
+  readNotification: () => ({ kind: 'forged' }),
+};
+const crypto = createCrypto(randomBytes(32).toString('base64'))!;
+const services: Services = { client: runtime, crypto, payments, ai: null, frontendUrl: 'https://miclub.test', wakeWorker: () => undefined };
+
 let app: Express;
 let tokens: Awaited<ReturnType<typeof createTokens>>;
 
-async function club() {
+/** El club ya emitió alguna vez (hace años): desde ahí las cuotas salen solas. */
+const issuedOnce = (organizationId: string) => db.billingPeriod.create({
+  data: { organizationId, year: 2001, month: 1, dueDate: date('2001-01-10'), status: 'ISSUED', issuedAt: date('2001-01-01') },
+});
+
+async function club(issuedBefore = true) {
   const org = await db.organization.create({ data: { name: 'Emisión', slug: `auto-${randomUUID().slice(0, 12)}` } });
   orgs.push(org.id);
   const owner: TestUser = await createUser(tokens, 'duena');
@@ -37,6 +65,7 @@ async function club() {
   await db.organizationMembership.create({ data: { organizationId: org.id, userId: user.id, role: 'OWNER' } });
   const as = <R>(fn: (tx: TenantTransaction) => Promise<R>) => withTenant(org.id, fn, runtime, { timeoutMs: 60_000 });
   const category = (await as((tx) => createCategory(tx, org.id, { name: 'Activo', amountCents: PRICE, validFrom: date('2000-01-01') }, user.id))).id;
+  if (issuedBefore) await issuedOnce(org.id);
   return { orgId: org.id, userId: user.id, as, category, api: apiAs(app, owner, org.id) };
 }
 type Club = Awaited<ReturnType<typeof club>>;
@@ -74,7 +103,7 @@ const fees = async (c: Club) => (await db.charge.findMany({
   account: x.accountId, month: `${x.billingPeriod!.year}-${x.billingPeriod!.month}`, cents: x.amountCents,
   due: x.dueDate.toISOString().slice(0, 10), by: x.createdByUserId,
 }));
-const periods = (c: Club) => db.billingPeriod.count({ where: { organizationId: c.orgId } });
+const periods = (c: Club) => db.billingPeriod.count({ where: { organizationId: c.orgId, year: { gt: 2001 } } });
 const settings = (c: Club, enabled: boolean, day = 1) =>
   c.api.put('/collection-rules', { autoIssue: { enabled, day } }).expect(200);
 
@@ -111,6 +140,109 @@ describe('emisión automática de cuotas', () => {
     expect(audits.every((a) => a.userId === null)).toBe(true);
   });
 
+  it('un club que nunca emitió no recibe nada solo, hasta que alguien confirma la primera', T, async () => {
+    const c = await club(false);
+    await member(c);
+    await run(c, new Date());
+    expect([await periods(c), (await fees(c)).length, await db.auditLog.count({ where: { organizationId: c.orgId, entity: 'billing_period' } })]).toEqual([0, 0, 0]);
+    expect((await c.api.get('/billing-periods/auto').expect(200)).body)
+      .toMatchObject({ enabled: true, started: false, nextDate: null, month: { pendingCount: 0 } });
+    // Preparar el mes sin emitirlo tampoco la habilita.
+    const month = todayInArgentina().slice(0, 7);
+    const period = (await c.api.post('/billing-periods', { year, month: currentMonth, dueDate: `${month}-10` }).expect(201)).body;
+    await run(c, new Date());
+    expect(await fees(c)).toHaveLength(0);
+    await c.api.post(`/billing-periods/${period.id}/issue`, { expectedTotalCents: Number(PRICE) }).expect(200);
+    await member(c);
+    expect((await c.api.get('/billing-periods/auto').expect(200)).body)
+      .toMatchObject({ started: true, nextDate: `${month}-01`, month: { pendingCount: 1 } });
+    await run(c, new Date());
+    expect(await fees(c)).toHaveLength(2);
+    const after = (await c.api.get('/billing-periods/auto').expect(200)).body;
+    expect(after.month.pendingCount).toBe(0);
+    expect(after.nextDate > `${month}-31`).toBe(true);
+  });
+
+  it('la pasada de cada hora no vuelve a cobrar lo anulado, lo becado ni por cambios después de emitir', T, async () => {
+    const c = await club();
+    const [voided, inactive, suspended, scholar, changed] =
+      [await member(c), await member(c), await member(c), await member(c), await member(c)];
+    const { discipline } = await c.as(async (tx) => {
+      const disciplineId = (await createDiscipline(tx, c.orgId, 'Vóley', c.userId)).id;
+      const leagueId = (await createLeague(tx, c.orgId, disciplineId, 'Liga', c.userId)).id;
+      const season = (await createSeason(tx, c.orgId, { year }, c.userId)).id;
+      await addEquivalence(tx, c.orgId, leagueId, season, { name: 'Sub', birthYearFrom: year - 12, birthYearTo: year - 12 }, c.userId);
+      await confirmEquivalences(tx, c.orgId, leagueId, season, c.userId);
+      await setDisciplinePrice(tx, c.orgId, { categoryId: c.category, disciplineId, amountCents: 6_000n, validFrom: date('2000-01-01') }, c.userId);
+      await tx.person.update({ where: { id: scholar.personId, organizationId: c.orgId }, data: { birthDate: date(`${year - 12}-05-05`) } });
+      await enroll(tx, c.orgId, scholar.personId, { disciplineId, leagueId, startedOn: date('2000-01-01') }, c.userId);
+      await grantScholarship(tx, c.orgId, scholar.personId, {
+        disciplineId, valueType: 'PERCENT', percentBp: 10_000, validFrom: date('2000-01-01'), reason: 'Beca completa',
+      }, c.userId);
+      return { discipline: disciplineId };
+    });
+    await db.person.update({ where: { id: inactive.personId }, data: { status: 'INACTIVE' } });
+    await db.person.update({ where: { id: suspended.personId }, data: { status: 'SUSPENDED' } });
+    await run(c, new Date());
+    // Las tres sociales que corresponden, más la social y la disciplina (becada) de quien tiene beca.
+    const issued = await fees(c);
+    expect(issued).toHaveLength(4);
+    const fee = await db.charge.findFirstOrThrow({ where: { organizationId: c.orgId, personId: voided.personId } });
+    await c.as((tx) => adjustCharge(tx, c.orgId, fee.id, { type: 'VOID', reason: 'No corresponde' }, c.userId));
+    const other = (await c.as((tx) => createCategory(tx, c.orgId, { name: 'Cadete', amountCents: 7_000n }, c.userId))).id;
+    await db.person.update({ where: { id: changed.personId }, data: { categoryId: other } });
+    await newPrice(c, 12_000n);
+    await c.as((tx) => setDisciplinePrice(tx, c.orgId, { categoryId: c.category, disciplineId: discipline, amountCents: 9_000n, validFrom: date(`${year}-01-01`) }, c.userId));
+    await run(c, new Date());
+    await run(c, new Date());
+    expect(await fees(c)).toHaveLength(4);
+    expect(await db.chargeAdjustment.count({ where: { organizationId: c.orgId } })).toBe(2);
+    expect((await statement(c, voided.accountId)).totals.debtCents).toBe(0n);
+    expect((await statement(c, scholar.accountId)).totals.debtCents).toBe(PRICE);
+
+    // La base acepta un descuento sin persona solo sobre una cuota que salió sola.
+    await c.api.post(`/accounts/${scholar.accountId}/charges`, { type: 'EXTRAORDINARY', concept: 'Rifa', amountCents: 1_000, dueDate: '2030-01-10' }).expect(201);
+    const raffle = await db.charge.findFirstOrThrow({ where: { organizationId: c.orgId, type: 'EXTRAORDINARY' } });
+    const { id: scholarshipId } = await db.scholarship.findFirstOrThrow({ where: { organizationId: c.orgId } });
+    await expect(c.as((tx) => tx.chargeAdjustment.create({
+      data: { organizationId: c.orgId, chargeId: raffle.id, type: 'DISCOUNT', kind: 'SCHOLARSHIP', scholarshipId, amountCents: 500n, reason: 'x', userId: null },
+    }))).rejects.toThrow(/permiso/);
+  });
+
+  it('con dos tandas, el precio se corta al salir la cuota de cada uno', T, async () => {
+    const c = await club();
+    const two = [await member(c), await member(c)];
+    await db.paymentIntegration.create({
+      data: {
+        organizationId: c.orgId, providerUserId: `mp-${randomUUID()}`, accessTokenEnc: crypto.encrypt('ACCESS', c.orgId),
+        tokenExpiresAt: new Date(Date.now() + 180 * 86400_000), connectedByUserId: c.userId,
+      },
+    });
+    const intents: { id: string; accountId: string | null }[] = [];
+    for (const { accountId } of two) {
+      await startAccountCheckout(services, c.orgId, accountId, undefined, (id) => id, [slot(currentMonth)]);
+      intents.push(await db.paymentIntent.findFirstOrThrow({ where: { accountId } }));
+    }
+    await newPrice(c, 12_000n);
+    await run(c, new Date(), 1);
+    const marks = (await db.auditLog.findMany({ where: { organizationId: c.orgId, action: 'issue-finished' } }))
+      .map((m) => m.after as { chargesAt: string; finishedAt: string })
+      .sort((a, b) => a.finishedAt.localeCompare(b.finishedAt));
+    expect(marks).toHaveLength(2);
+    const charged = await db.charge.findMany({ where: { organizationId: c.orgId, type: 'FEE' }, orderBy: { createdAt: 'asc' } });
+    const intentOf = (accountId: string) => intents.find((i) => i.accountId === accountId)!;
+    const notice = (accountId: string, approvedAt: Date) => c.as((tx) => applyProviderPayment(tx, c.orgId, payments, {
+      id: randomUUID(), status: 'APPROVED', amountCents: PRICE, refundedCents: 0n, currency: 'ARS', paidAt: approvedAt, approvedAt,
+      externalReference: intentOf(accountId).id,
+    }));
+    // La primera tanda ya salió (la segunda todavía no): quien paga ahí ya la vio y paga la diferencia.
+    await notice(charged[0]!.accountId, new Date(new Date(marks[0]!.finishedAt).getTime() + 1));
+    // La segunda paga mientras sale la suya: conserva el precio.
+    await notice(charged[1]!.accountId, new Date(marks[1]!.chargesAt));
+    expect((await statement(c, charged[0]!.accountId)).totals.debtCents).toBe(2_000n);
+    expect((await statement(c, charged[1]!.accountId)).totals.debtCents).toBe(0n);
+  });
+
   it('quien se suma después recibe su cuota en la pasada siguiente, con la regla de alta', T, async () => {
     const c = await club();
     await member(c);
@@ -131,7 +263,7 @@ describe('emisión automática de cuotas', () => {
     const month = todayInArgentina().slice(0, 7);
     const manual = async () => {
       const created = await c.api.post('/billing-periods', { year, month: currentMonth, dueDate: `${month}-10` });
-      const id = created.body.id ?? (await db.billingPeriod.findFirstOrThrow({ where: { organizationId: c.orgId } })).id;
+      const id = created.body.id ?? (await db.billingPeriod.findFirstOrThrow({ where: { organizationId: c.orgId, year } })).id;
       // Puede chocar con la automática: no tiene que duplicar.
       await c.api.post(`/billing-periods/${id}/issue`, { expectedTotalCents: Number(PRICE) * 5 });
     };

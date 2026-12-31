@@ -50,16 +50,25 @@ export function PeriodsPage() {
 
 interface AutoStatus {
   enabled: boolean;
+  started: boolean;
   nextDate: string | null;
   month: { year: number; month: number; issuedCount: number; lastAutomaticAt: string | null; pendingCount: number };
   blocked: { accountId: string; personName: string; reason: string }[];
 }
 
 /** Cuándo salen las próximas, qué salió este mes y a quién no se le pudo cobrar. */
-function Automatic({ status: { enabled, nextDate, month, blocked } }: { status: AutoStatus }) {
+function Automatic({ status: { enabled, started, nextDate, month, blocked } }: { status: AutoStatus }) {
+  if (enabled && !started) {
+    return (
+      <section className="sheet" aria-labelledby="empezar">
+        <h2 id="empezar">Empezar a cobrar</h2>
+        <p>La primera vez preparás el mes, mirás a quiénes y cuánto, y confirmás. Desde ahí las cuotas salen solas cada mes. <Link to="/club/reglas">Cambiar el día</Link></p>
+      </section>
+    );
+  }
   return (
     <section className="sheet" aria-label="Emisión automática">
-      <p>{enabled ? <>Las cuotas salen solas. Las próximas, el <strong>{day(nextDate!)}</strong>.</> : 'La emisión automática está apagada.'} <Link to="/club/reglas">Cambiar</Link></p>
+      <p>{!enabled ? 'La emisión automática está apagada.' : month.pendingCount > 0 ? 'Las cuotas salen solas.' : <>Las cuotas salen solas. Las próximas, el <strong>{day(nextDate!)}</strong>.</>} <Link to="/club/reglas">Cambiar</Link></p>
       {month.issuedCount > 0 && <p>{capital(periodName(month))}: {plural(month.issuedCount, 'cuota emitida', 'cuotas emitidas')}{month.lastAutomaticAt && `, las últimas solas el ${day(month.lastAutomaticAt.slice(0, 10))}`}.</p>}
       {month.pendingCount > 0 && <p>{plural(month.pendingCount, 'cuota sale', 'cuotas salen')} dentro de la próxima hora.</p>}
       {blocked.length > 0 && (

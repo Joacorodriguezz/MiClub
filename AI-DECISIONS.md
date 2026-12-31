@@ -1904,7 +1904,11 @@ El dueño no ve un caso real para emitir las cuotas a mano.
 - «A quién no se le cobró» se calcula al momento, sin tabla nueva.
 - La pantalla para preparar y emitir a mano no se quitó.
 
-**Límite:** un club recién encendido emite el mes en curso apenas pasa el proceso, también si venía sin emitir a propósito.
+- La automática empieza cuando el club ya emitió una vez: la primera la confirma una persona viendo el resumen.
+- Cada tanda deja su `issue-finished`: el corte del precio de cada cuota es el fin de su propia tanda, que es cuando esa
+  persona la ve (se descartó la observación de Codex de usar el fin de toda la emisión).
+
+**Límite:** un club que ya emitió alguna vez recibe el mes en curso apenas pasa el proceso, salvo que la apague.
 **Validación:** `auto-issue.integration.test.ts`.
 
 ---

@@ -46,6 +46,10 @@ async function currentMonth(tx: TenantTransaction, organizationId: string, today
   return { year, month, period, dueDate, disciplines, accountIds, pending, unpriced };
 }
 
+/** Sale sola recién cuando el club ya emitió una vez: la primera la confirma una persona viendo el resumen. */
+const hasIssued = async (tx: TenantTransaction, organizationId: string) =>
+  (await tx.billingPeriod.findFirst({ where: { organizationId, status: { not: 'OPEN' } }, select: { id: true } })) !== null;
+
 function chargeDueDate(periodDueDate: Date, today: string): Date {
   const base = parseDateOnly(today, 'hoy');
   if (periodDueDate >= base) return periodDueDate;
@@ -54,7 +58,8 @@ function chargeDueDate(periodDueDate: Date, today: string): Date {
 }
 
 /**
- * Trabajo `finance.auto-issue`: emite lo que falte del mes en curso, con las mismas funciones que la emisión manual.
+ * Trabajo `finance.auto-issue`: emite lo que falte del mes en curso, con las mismas funciones que la emisión manual. No
+ * hace nada en un club que nunca emitió.
  * Nunca un mes pasado. Repetirlo, o correrlo a la vez que otro o que la emisión manual, no duplica: el período se
  * bloquea y hay una cuota por cuenta (o inscripción) y mes. Un mes sin nada que cobrar no crea período.
  */
@@ -66,7 +71,7 @@ export async function autoIssue(
 
   const found = await run(async (tx) => {
     const { autoIssue: rule } = await getCollectionRules(tx, organizationId);
-    if (!rule.enabled || Number(today.slice(8)) < rule.day) return null;
+    if (!rule.enabled || Number(today.slice(8)) < rule.day || !(await hasIssued(tx, organizationId))) return null;
     const month = await currentMonth(tx, organizationId, today);
     if (month.period?.status === 'CLOSED' || month.accountIds.length === 0) return null;
     if (month.period) return { ...month, periodId: month.period.id };
@@ -116,7 +121,10 @@ export async function autoIssueStatus(tx: TenantTransaction, organizationId: str
   const { autoIssue: rule } = await getCollectionRules(tx, organizationId);
   const { year, month, period, pending, unpriced } = await currentMonth(tx, organizationId, today);
   const waiting = Number(today.slice(8)) < rule.day;
-  const next = waiting ? { year, month } : { year: month === 12 ? year + 1 : year, month: (month % 12) + 1 };
+  const started = await hasIssued(tx, organizationId);
+  const pendingCount = rule.enabled && started && !waiting && period?.status !== 'CLOSED' ? pending : 0;
+  // Con cuotas del mes todavía por salir, las próximas son las de este mes.
+  const next = waiting || pendingCount > 0 ? { year, month } : { year: month === 12 ? year + 1 : year, month: (month % 12) + 1 };
   const last = period && await tx.auditLog.findFirst({
     where: { organizationId, entity: 'billing_period', entityId: period.id, action: EMISSION_MARK, userId: null },
     orderBy: { createdAt: 'desc' }, select: { createdAt: true },
@@ -124,13 +132,15 @@ export async function autoIssueStatus(tx: TenantTransaction, organizationId: str
   return {
     enabled: rule.enabled,
     day: rule.day,
-    nextDate: rule.enabled ? `${next.year}-${pad(next.month)}-${pad(rule.day)}` : null,
+    /** El club ya emitió alguna vez: desde ahí salen solas. */
+    started,
+    nextDate: rule.enabled && started ? `${next.year}-${pad(next.month)}-${pad(rule.day)}` : null,
     month: {
       year, month,
       issuedCount: period ? await tx.charge.count({ where: { organizationId, billingPeriodId: period.id, type: 'FEE' } }) : 0,
       lastAutomaticAt: last?.createdAt.toISOString() ?? null,
       /** Cuotas de este mes que van a salir en la próxima pasada. */
-      pendingCount: rule.enabled && !waiting && period?.status !== 'CLOSED' ? pending : 0,
+      pendingCount,
     },
     blocked: unpriced.map((u) => ({ accountId: u.accountId, personName: u.personName, reason: `Falta el precio de ${u.label.replace(' · ', ', ')}` })),
   };

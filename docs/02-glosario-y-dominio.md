@@ -388,6 +388,7 @@ social (fecha de ingreso del socio) y para la cuota de cada disciplina (inicio d
 
 - Las cuotas **se emiten solas**, encendido por defecto: desde el día que elija el club (por defecto el 1, hora de
   Argentina), con la misma función que la emisión manual. La manual queda como respaldo.
+- **La primera emisión de un club la confirma una persona:** hasta que no emitió al menos un mes, no sale nada solo.
 - Solo el **mes en curso**: si el proceso estuvo caído, se pone al día; los meses pasados no se emiten solos. Un mes sin
   nada que cobrar no crea período.
 - La pasada se repite cada hora: quien se suma después recibe su cuota según la regla de alta a mitad de mes. Si el
