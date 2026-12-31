@@ -1,31 +1,17 @@
-import type { Payment, PaymentMethod } from '@prisma/client';
+import type { Payment } from '@prisma/client';
 import type { TenantTransaction } from '../../infrastructure/database/tenant';
 import { badRequest, conflict, isUniqueViolation, notFound } from '../../shared/errors/http-error';
-import { type AdvanceSlot, flagExcess } from '../finance/advances';
+import { flagExcess } from '../finance/advances';
 import { attachAdvances, checkAmountCovers, resolveAdvances } from '../finance/advances.service';
 import type { Allocation } from '../finance/allocation';
 import { requireAccount } from '../people/people.service';
 import { allocateOpenBalance, allocateToCharges, lockAccount } from '../finance/ledger.service';
 import { isAppPayment, providerOf } from './entry';
 import { audit } from '../audit/audit.service';
+import type { NewManualPayment } from './manual-payment';
 import { normalizeRequest, type PaymentRequest, sameRequest } from './request';
 
-export interface NewManualPayment {
-  requestId?: string;
-  accountId: string;
-  amountCents: bigint;
-  method: Exclude<PaymentMethod, 'MERCADO_PAGO' | 'ONLINE'>;
-  /** `null` si el cliente no mandó `paidAt`: se usa la hora del servidor al crear. */
-  paidAt: Date | null;
-  externalReference: string | null;
-  notes: string | null;
-  /** Cargo a cancelar primero. Lo que sobre se aplica del más viejo al más nuevo. */
-  chargeId?: string;
-  /** Cuotas futuras que este pago adelanta. */
-  advance?: AdvanceSlot[];
-  /** Solo transferencias: la plata ya entró y lo que sobre queda para revisar. */
-  reviewExcess?: boolean;
-}
+export type { NewManualPayment };
 
 export interface RecordedPayment {
   payment: Payment;

@@ -1,21 +1,13 @@
 import type { TenantTransaction } from '../../infrastructure/database/tenant';
 import { todayInArgentina } from '../../shared/utils/dates';
+import { type AdvanceSlot, planIntentAdvances, slotKey } from './advance-slot';
 
 /**
  * Lectura de los adelantos de cuotas. El estado se deriva (regla 5): no se guarda. Los de un pago
  * revertido no existen. No importa el ledger, así el ledger puede usarlo.
  */
 
-export interface AdvanceSlot {
-  year: number;
-  month: number;
-  /** Null en la cuota por cuenta (club sin disciplinas). */
-  personId: string | null;
-  /** Null en la cuota social y en la cuota por cuenta. */
-  disciplineId: string | null;
-}
-
-export const slotKey = (s: AdvanceSlot) => `${s.year}-${s.month}|${s.personId ?? ''}|${s.disciplineId ?? ''}`;
+export { type AdvanceSlot, planIntentAdvances, slotKey };
 
 /**
  * - PENDING: la cuota de ese mes todavía no se emitió.
@@ -87,34 +79,6 @@ export async function listAdvances(
       priceFrozen: freezePrice && payment.refunds.length === 0,
     };
   });
-}
-
-/**
- * Qué cuotas cotizadas se reservan con lo que de verdad entró. Primero se cubre la deuda; lo que no alcance para una
- * cuota no se reserva y se informa como faltante. Una cuota ya emitida e impaga es parte de esa deuda.
- */
-export function planIntentAdvances<T extends AdvanceSlot & { amountCents: bigint }>(
-  quoted: readonly T[],
-  taken: ReadonlySet<string>,
-  owedSlots: ReadonlySet<string>,
-  amountCents: bigint,
-  debtCents: bigint,
-): { reserve: T[]; shortCents: bigint } {
-  let left = amountCents > debtCents ? amountCents - debtCents : 0n;
-  let shortCents = 0n;
-  const reserve: T[] = [];
-  for (const quote of quoted) {
-    const key = slotKey(quote);
-    if (taken.has(key)) continue;
-    if (owedSlots.has(key)) {
-      if (amountCents < debtCents) shortCents += quote.amountCents;
-    } else if (quote.amountCents > left) shortCents += quote.amountCents;
-    else {
-      left -= quote.amountCents;
-      reserve.push(quote);
-    }
-  }
-  return { reserve, shortCents };
 }
 
 /** Lo devuelto por el medio de cobro, por pago. */

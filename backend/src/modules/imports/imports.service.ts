@@ -82,12 +82,17 @@ export async function previewBatch(tx: TenantTransaction, organizationId: string
   };
   if (batch.status === 'CONFIRMED' || problem) return { ...base, preview: null };
   const preview = applyPlan(sheets, plan, await existingDnis(tx, organizationId), todayInArgentina(), correctionsOf(batch));
-  return { ...base, preview: { ...preview, version: versionOf(preview) } };
+  return { ...base, preview: { ...preview, version: versionOf(plan, preview) } };
 }
 
-/** Identifica exactamente lo que se mostró: se confirma esa versión o ninguna. */
-const versionOf = (preview: ImportPreview) =>
-  createHash('sha256').update(JSON.stringify(preview)).digest('hex').slice(0, 32);
+/**
+ * Identifica exactamente lo que se mostró, incluida la hoja y el mapeo con el que se leyó: se corrige y se confirma
+ * sobre esa versión o no se hace nada.
+ */
+const versionOf = (plan: Plan, preview: ImportPreview) =>
+  createHash('sha256').update(JSON.stringify([correctionKey(plan, 0), preview])).digest('hex').slice(0, 32);
+
+const stale = () => conflict('El padrón cambió desde la previsualización. Revisala de nuevo antes de continuar');
 
 /** Serializa las ediciones de una importación entre sí y con su confirmación. */
 const lockBatch = (tx: TenantTransaction, organizationId: string, id: string) =>
@@ -116,11 +121,20 @@ export async function correctPlan(tx: TenantTransaction, organizationId: string,
   });
 }
 
-/** Una persona corrige el DNI de una fila del archivo. Vacío deshace la corrección. */
-export async function correctRowDni(tx: TenantTransaction, organizationId: string, id: string, row: number, dni: string) {
+/**
+ * Una persona corrige el DNI de una fila del archivo. Vacío deshace la corrección. `version` es la de la
+ * previsualización que miraba: si otra persona cambió la hoja o el mapeo, el número de fila ya es de otra gente.
+ */
+export async function correctRowDni(
+  tx: TenantTransaction, organizationId: string, id: string, row: number, dni: string, version: string,
+) {
   await lockBatch(tx, organizationId, id);
 const batch = await findBatch(tx, organizationId, id);
   if (batch.status === 'CONFIRMED') throw conflict('La importación ya se confirmó');
+  // Se compara con el bloqueo tomado: lo que se vea acá es lo que se va a corregir.
+  const { preview, problem } = await previewBatch(tx, organizationId, batch);
+  if (!preview) throw badRequest(problem ?? 'La importación no está lista');
+  if (version !== preview.version) throw stale();
   if (!sheetsOf(batch)[planOf(batch).sheet]?.rows[row]) throw badRequest('La fila no existe');
   const corrections = { ...correctionsOf(batch) };
   const key = correctionKey(planOf(batch), row);
@@ -145,7 +159,6 @@ const batch = await findBatch(tx, organizationId, id);
   if (batch.status === 'CONFIRMED') throw conflict('La importación ya se confirmó');
   const { preview, problem } = await previewBatch(tx, organizationId, batch);
   if (!preview) throw badRequest(problem ?? 'La importación no está lista');
-  const stale = () => conflict('El padrón cambió desde la previsualización. Revisala de nuevo antes de confirmar');
   if (input.version !== preview.version) throw stale();
   const excluded = new Set(input.excludedRows);
   const split = new Set(input.splitGroups);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { NewManualPayment } from './payments.service';
+import type { NewManualPayment } from './manual-payment';
 import { normalizeRequest, sameRequest } from './request';
 
 const input = (over: Partial<NewManualPayment> = {}): NewManualPayment => ({

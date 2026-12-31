@@ -11,7 +11,7 @@ qué, cómo se escriben los nombres y qué filas no son socios.
 
 ## Correcciones de DNI y confirmación
 
-`PUT /imports/:id/rows/:row/dni` guarda la corrección para esa hoja, fila y mapeo de columnas: si cambia la hoja o la
+`PUT /imports/:id/rows/:row/dni` (`{ dni, version }`, con la `version` de la vista previa que se miraba; 409 si cambió) guarda la corrección para esa hoja, fila y mapeo de columnas: si cambia la hoja o la
 columna del DNI o del nombre, no se aplica. `preview.version` identifica exactamente lo que se mostró y
 `POST /imports/:id/confirm` la exige (`{ version, expectedPeople, excludedRows?, splitGroups? }`): si algo cambió
 responde 409 aunque la cantidad coincida. Editar y confirmar se serializan con un bloqueo de la importación.

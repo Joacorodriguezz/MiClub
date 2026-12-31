@@ -24,19 +24,24 @@ const sheets = [
   sheet('Dos', ['Gomez', 'Luis', ''], ['Ruiz', 'Juan', '29111222']),
 ];
 
-async function batch() {
+async function batch(content = sheets) {
   const org = await db.organization.create({ data: { name: 'Imp', slug: `imp-${randomUUID().slice(0, 12)}` } });
   orgs.push(org.id);
   const user = await db.user.create({ data: { authUserId: randomUUID(), email: `${randomUUID()}@test.local` } });
   users.push(user.id);
   const as = <R>(fn: (tx: TenantTransaction) => Promise<R>) => withTenant(org.id, fn, runtime, { timeoutMs: 60_000 });
-  const { id } = await as((tx) => createBatch(tx, { ai: null } as Services, org.id, { fileName: 'p.xlsx', sheets }, user.id));
+  const { id } = await as((tx) => createBatch(tx, { ai: null } as Services, org.id, { fileName: 'p.xlsx', sheets: content }, user.id));
   const preview = () => as(async (tx) => (await previewBatch(tx, org.id, await findBatch(tx, org.id, id))).preview!);
-  const onSheet = (index: number) => as((tx) => correctPlan(tx, org.id, id, { ...rulesPlan(sheets), sheet: index }));
-  const fix = (row: number, dni: string) => as((tx) => correctRowDni(tx, org.id, id, row, dni));
+  const onSheet = (index: number) => as((tx) => correctPlan(tx, org.id, id, { ...rulesPlan(content), sheet: index }));
+  /** Sin `version`, corrige lo que se ve ahora; con ella, lo que alguien había visto antes. */
+  const fix = async (row: number, dni: string, version?: string) => {
+    const seen = version ?? (await preview()).version;
+    return as((tx) => correctRowDni(tx, org.id, id, row, dni, seen));
+  };
+  const corrections = async () => (await db.importBatch.findUniqueOrThrow({ where: { id } })).dniCorrections;
   const confirm = (version: string, expectedPeople: number) =>
     as((tx) => confirmBatch(tx, org.id, id, { excludedRows: [], splitGroups: [], expectedPeople, version }, user.id));
-  return { orgId: org.id, preview, onSheet, fix, confirm };
+  return { orgId: org.id, preview, onSheet, fix, confirm, corrections };
 }
 
 describe('importación: correcciones y versión revisada', () => {
@@ -64,9 +69,29 @@ describe('importación: correcciones y versión revisada', () => {
   it('confirmar a la vez que alguien corrige no deja entrar lo que no se revisó', async () => {
     const b = await batch();
     const seen = await b.preview();
-    const [confirmed, fixed] = await Promise.allSettled([b.confirm(seen.version, 1), b.fix(1, '30111222')]);
+    const [confirmed, fixed] = await Promise.allSettled([b.confirm(seen.version, 1), b.fix(1, '30111222', seen.version)]);
     // Gana uno: o se confirmó lo revisado, o la corrección entró antes y la confirmación quedó vieja.
     expect([confirmed.status, fixed.status].filter((s) => s === 'fulfilled')).toHaveLength(1);
     expect(await db.person.count({ where: { organizationId: b.orgId } })).toBe(confirmed.status === 'fulfilled' ? 1 : 0);
+  });
+
+  it.each([['guardar', '30999888'], ['borrar', '']])(
+    'con dos personas a la vez, %s sobre una hoja que otra ya cambió responde 409 y no toca las correcciones', async (_, dni) => {
+      const b = await batch();
+      await b.fix(1, '30111222');
+      const ana = await b.preview(); // Ana mira la hoja «Uno».
+      await b.onSheet(1); // Otra persona pasa a la hoja «Dos»: la fila 1 es de Luis.
+      const stored = await b.corrections();
+      await expect(b.fix(1, dni, ana.version)).rejects.toMatchObject({ status: 409 });
+      expect(await b.corrections()).toEqual(stored);
+      expect((await b.preview()).pending).toMatchObject([{ row: 1, firstName: 'Luis', rawDni: '' }]);
+    });
+
+  it('dos hojas con las mismas filas no comparten versión', async () => {
+    const b = await batch([sheets[0]!, { ...sheets[0]!, name: 'Copia' }]);
+    const first = await b.preview();
+    await b.onSheet(1);
+    expect((await b.preview()).version).not.toBe(first.version);
+    await expect(b.fix(1, '30111222', first.version)).rejects.toMatchObject({ status: 409 });
   });
 });

@@ -1,5 +1,5 @@
-import { slotKey } from '../finance/advances';
-import type { NewManualPayment } from './payments.service';
+import { slotKey } from '../finance/advance-slot';
+import type { NewManualPayment } from './manual-payment';
 
 /**
  * El pedido original de un pago cargado con Idempotency-Key, normalizado. Se guarda tal cual: no se deduce de las

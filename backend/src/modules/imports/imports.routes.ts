@@ -20,7 +20,7 @@ const confirmation = z.object({
 });
 
 const rowNumber = z.coerce.number().int().min(0).max(1_000_000);
-const rowDni = z.object({ dni: z.string().max(30) });
+const rowDni = z.object({ dni: z.string().max(30), version: z.string('es obligatorio').max(64) });
 
 /** Importador de padrón (IA-1): archivo → plan → previsualización → confirmación. */
 export function createImportsRouter(services: Services | undefined, auth?: SessionAuth): Router {
@@ -67,8 +67,8 @@ export function createImportsRouter(services: Services | undefined, auth?: Sessi
     tenantRoute(auth, 'members.edit', ({ req, organizationId, run }) => {
       const id = parseUuid(req.params.id, 'id');
       const row = parseWith(rowNumber, req.params.row);
-      const { dni } = parseWith(rowDni, req.body);
-      return run(async (tx) => previewBatch(tx, organizationId, await correctRowDni(tx, organizationId, id, row, dni)));
+      const { dni, version } = parseWith(rowDni, req.body);
+      return run(async (tx) => previewBatch(tx, organizationId, await correctRowDni(tx, organizationId, id, row, dni, version)));
     }),
   );
   router.post(

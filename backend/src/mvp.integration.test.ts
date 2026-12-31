@@ -186,9 +186,11 @@ describe('importación, padrón y emisión', () => {
     expect(batch.preview.pending).toHaveLength(50);
     expect(batch.preview.discarded).toHaveLength(1);
     const { row } = batch.preview.pending[0];
-    const repeated = await ok(club.put(`/imports/${id}/rows/${row}/dni`, { dni: '30.100.101' }));
+    const repeated = await ok(club.put(`/imports/${id}/rows/${row}/dni`, { dni: '30.100.101', version: batch.preview.version }));
     expect(repeated.preview.pending.map((p: { reason: string }) => p.reason)).toContain('DNI repetido en el archivo en personas distintas');
-    const fixed = await ok(club.put(`/imports/${id}/rows/${row}/dni`, { dni: '33.999.888' }));
+    const fixed = await ok(club.put(`/imports/${id}/rows/${row}/dni`, { dni: '33.999.888', version: repeated.preview.version }));
+    await ok(club.put(`/imports/${id}/rows/${row}/dni`, { dni: '33.999.000', version: repeated.preview.version }), 409);
+    await ok(club.put(`/imports/${id}/rows/${row}/dni`, { dni: '33.999.000' }), 400);
     expect(fixed.preview.people).toHaveLength(451);
 
     const { version } = fixed.preview;
