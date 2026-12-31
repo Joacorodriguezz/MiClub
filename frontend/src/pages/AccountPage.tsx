@@ -5,8 +5,9 @@ import { AdjustForm, PAID_IN_TIME, VoidLateFeeForm, ChargeForm, ContactForm, Pay
 import { useList } from '../features/accounts/ListContext';
 import { People } from '../features/accounts/People';
 import { NoticeFlow } from '../features/debtors/NoticeFlow';
-import { movements, type Libreta } from '../features/libreta/libreta';
+import { adjustmentName, movements, type Libreta } from '../features/libreta/libreta';
 import { OwedList, YearTable } from '../features/libreta/LibretaView';
+import { AccountAdvances } from '../features/payments/AccountAdvances';
 import { useAccess } from '../features/permissions/AccessContext';
 import { Dialog } from '../shared/components/Dialog';
 import { Back, Done, useTitle } from '../shared/components/layout';
@@ -86,6 +87,7 @@ function Record({ id }: { id: string }) {
                 <>
                   <Balance statement={s} />
                   <Loaded query={libreta}>{(l) => <Fees account={a} libreta={l} wide={wide} onYear={setYear} />}</Loaded>
+                  <AccountAdvances accountId={id} advances={s.advances} saved={saved} />
                   <Payments accountId={id} statement={s} saved={saved} />
                 </>
               )}
@@ -112,7 +114,8 @@ function contact({ promises, notices }: AccountCollection): string {
 }
 
 function Balance({ statement: { totals, charges } }: { statement: Statement }) {
-  const { debtCents, overdueCents, creditCents } = totals;
+  const { debtCents, overdueCents, advanceCents } = totals;
+  const free = totals.creditCents - advanceCents;
   const open = charges.filter((c) => c.outstandingCents > 0);
   const overdue = open.filter((c) => c.overdue);
   const first = (overdue.length > 0 ? overdue : open).map((c) => c.dueDate).sort()[0];
@@ -125,7 +128,7 @@ function Balance({ statement: { totals, charges } }: { statement: Statement }) {
         {debtCents === 0 ? 'Al día' : overdue.length === 0 ? `Vence el ${shortDay(first!)}`
           : months > 0 ? `Debe ${plural(months, 'mes', 'meses')}, desde el ${shortDay(first!)}` : overdue.every((c) => c.lateFee) ? 'Debe solo recargos por mora' : `Debe desde el ${shortDay(first!)}`}
         {overdueCents > 0 && overdueCents < debtCents && `. ${pesos(debtCents - overdueCents)} todavía no venció`}
-        {creditCents > 0 && `. Pagó ${pesos(creditCents)} por adelantado`}
+        {free > 0 && `. Tiene ${pesos(free)} a cuenta de la próxima cuota`}
       </p>
     </div>
   );
@@ -195,7 +198,7 @@ function Payments({ accountId, statement: s, saved }: { accountId: string; state
         </details>
       )}
       {charge && <Dialog title={charge.concept} onClose={() => setDetail(null)}><ChargeDetail charge={charge} saved={finish} /></Dialog>}
-      {payment && <Dialog title={payment.reversal ? 'Pago revertido' : 'Pago'} onClose={() => setDetail(null)}><PaymentDetail accountId={accountId} payment={payment} saved={finish} /></Dialog>}
+      {payment && <Dialog title={payment.reversal ? 'Pago revertido' : 'Pago'} onClose={() => setDetail(null)}><PaymentDetail accountId={accountId} payment={payment} heldCents={s.advances.reduce((sum, a) => (a.paymentId === payment.id ? sum + a.heldCents : sum), 0)} saved={finish} /></Dialog>}
     </Section>
   );
 }
@@ -211,7 +214,7 @@ function ChargeDetail({ charge: c, saved }: { charge: Statement['charges'][numbe
     <>
       <dl className="sum">
         <div><dt>Importe</dt><dd><Money cents={c.amountCents} /></dd></div>
-        {c.adjustments.map((a, i) => <div key={i}><dt>{a.type === 'VOID' ? 'Anulado' : 'Descuento'}: {a.reason}</dt><dd><Money cents={-a.amountCents} /></dd></div>)}
+        {c.adjustments.map((a, i) => <div key={i}><dt>{a.kind === 'PRICE_FREEZE' ? adjustmentName(a) : `${a.type === 'VOID' ? 'Anulado' : a.amountCents < 0 ? 'Se quitó un descuento' : 'Descuento'}: ${a.reason}`}</dt><dd><Money cents={-a.amountCents} /></dd></div>)}
         {c.paidCents > 0 && <div><dt>Pagado</dt><dd><Money cents={-c.paidCents} /></dd></div>}
         <div><dt>{c.outstandingCents > 0 ? 'Falta pagar' : 'No falta nada'}</dt><dd><Money cents={c.outstandingCents} /></dd></div>
       </dl>
@@ -227,14 +230,16 @@ function ChargeDetail({ charge: c, saved }: { charge: Statement['charges'][numbe
   );
 }
 
-function PaymentDetail({ accountId, payment: p, saved }: { accountId: string; payment: Statement['payments'][number]; saved: Saved }) {
+function PaymentDetail({ accountId, payment: p, heldCents, saved }: { accountId: string; payment: Statement['payments'][number]; /** Reservado para cuotas adelantadas. */ heldCents: number; saved: Saved }) {
   const { can } = useAccess();
   const [reversing, setReversing] = useState(false);
-  const left = p.amountCents - p.appliedCents;
+  const left = p.amountCents - p.appliedCents - heldCents - p.refundedCents;
   return (
     <>
       <p><Money cents={p.amountCents} big /></p>
       <p>{paidThrough(p)}, {moment(p.paidAt)}.{p.externalReference && ` Comprobante ${p.externalReference}.`}{!p.reversal && left > 0 && ` ${pesos(left)} quedaron para las próximas cuotas.`}</p>
+      {!p.reversal && heldCents > 0 && <p>{pesos(heldCents)} son de cuotas adelantadas.</p>}
+      {!p.reversal && p.refundedCents > 0 && <p>Se devolvieron {pesos(p.refundedCents)}.</p>}
       {p.reversal && <Notice kind="info">Se revirtió: {p.reversal.reason}</Notice>}
       {reversing ? <ReversalForm accountId={accountId} payment={p} saved={saved} /> : (
         <div className="dialog-actions">

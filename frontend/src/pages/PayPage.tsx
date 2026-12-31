@@ -1,6 +1,8 @@
 import { useEffect, type ReactNode } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
 import { returnedAs } from '../features/payments/checkout';
+import { Advanced } from '../features/payments/AdvancePicker';
+import { fromPublic } from '../features/payments/advances';
 import { Dues, Settled } from '../features/payments/Dues';
 import { PaymentReturn } from '../features/payments/PaymentReturn';
 import { request } from '../shared/api/client';
@@ -33,12 +35,13 @@ export function PayPage() {
         </PaymentReturn>
       );
     }
-    if (s.charges.length === 0) return <><h1>{s.accountName}</h1><Settled title="No tenés nada pendiente">¡Gracias!</Settled></>;
     return (
       <>
         <h1>{s.accountName}</h1>
+        {s.charges.length === 0 && <Settled title="No tenés nada pendiente">¡Gracias!</Settled>}
         <Dues dues={s.charges.map(({ personId, personName, ...c }) => ({ ...c, person: personId && personName ? { id: personId, name: personName } : null }))} options={s}
-          start={async (chargeIds) => (await (await request(`${path}/checkout`, { method: 'POST', body: { chargeIds } })).json()) as { url: string }} />
+          advance={{ items: fromPublic(s), frozen: s.advancePriceFrozen }}
+          start={async (chargeIds, months) => (await (await request(`${path}/checkout`, { method: 'POST', body: { chargeIds, ...(months.size > 0 && { advance: [...months] }) } })).json()) as { url: string }}><Advanced advances={s.advances} /></Dues>
       </>
     );
   }

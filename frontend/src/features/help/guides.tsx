@@ -27,6 +27,7 @@ export const GUIDES: Guide[] = [
     notes: [
       { title: 'Si paga desde la app', text: 'No tenés que anotar nada: el pago se acredita solo y en la ficha dice que entró por la app.' },
       { title: 'Si paga una parte', text: 'Se descuenta de lo más viejo primero. En «Más datos» podés elegir a qué cuota va.' },
+      { title: 'Si quiere adelantar cuotas', text: 'Al registrar el pago, abrí «Adelantar cuotas» y marcá los meses. Primero se cubre todo lo que debe. Si te transfirió de más, elegí qué meses adelanta o dejá el resto para revisar: aparece en los pendientes de Inicio.' },
       { title: 'Si tiene un recargo por mora', text: 'El pago cubre primero las cuotas y después los recargos. Si no corresponde, abrilo en «Todos los movimientos» y tocá «Anular el recargo».' },
       { title: 'Si te equivocaste', text: 'Abrí el pago en la ficha y tocá «Revertir». Queda en la historia con el motivo y la deuda se vuelve a abrir. Hace falta el permiso para anular pagos.' },
     ],
@@ -72,6 +73,7 @@ export const GUIDES: Guide[] = [
     ],
     notes: [
       { title: 'La sugerencia puede fallar', text: 'Mirá los integrantes y lo que debe cada familia antes de confirmar: puede haber dos con el mismo apellido.' },
+      { title: 'Si mandó de más', text: 'Te decimos cuánto sobra. Elegí qué cuotas adelanta, o confirmá y el resto queda en «Pagos para revisar».' },
       { title: 'Si no es una cuota', text: 'Tocá «No es de un socio» y sale de la lista sin registrar ningún pago.' },
     ],
   },

@@ -1,0 +1,52 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import type { Advance, AdvanceOptions } from '../../shared/types/api';
+import { advancedLabel, balanceOf, feeOf, fromOptions, fromPublic, monthsOf, peopleIn, slotsOf, totalOf, waiting } from './advances.ts';
+
+const option = (month: number, personId: string | null, disciplineId: string | null, status: 'AVAILABLE' | 'ADVANCED' = 'AVAILABLE') => ({
+  year: 2027, month, personId, disciplineId, personName: personId && `Ibarra, ${personId}`, disciplineName: disciplineId,
+  amountCents: 1000 * month, quotedDueDate: '2027-01-10', status,
+});
+const options: AdvanceOptions = {
+  year: 2027, priceFrozen: true,
+  options: [option(3, 'Camila', 'Fútbol'), option(2, 'Camila', 'Fútbol'), option(2, 'Tomás', null), option(1, 'Tomás', null, 'ADVANCED')],
+};
+
+test('un renglón por mes, en orden, con lo que queda por adelantar', () => {
+  const items = fromOptions(options);
+  const rows = monthsOf(items);
+  assert.deepEqual(rows.map((r) => [r.label, r.cents, r.detail]), [
+    ['Enero 2027', 0, 'Ya está adelantada'],
+    ['Febrero 2027', 4000, 'Fútbol (Camila), Cuota social (Tomás)'],
+    ['Marzo 2027', 3000, 'Fútbol (Camila)'],
+  ]);
+  assert.deepEqual(peopleIn(items), [{ who: 'Camila', name: 'Camila' }, { who: 'Tomás', name: 'Tomás' }]);
+  assert.deepEqual(monthsOf(items, 'Tomás').map((r) => [r.label, r.cents]), [['Enero 2027', 0], ['Febrero 2027', 2000]]);
+});
+
+test('lo elegido se manda sin importe, y el total se calcula sobre lo elegido', () => {
+  const items = fromOptions(options);
+  const chosen = new Set(monthsOf(items, 'Camila')[0]!.items.map((i) => i.key));
+  assert.deepEqual(slotsOf(options, chosen), [{ year: 2027, month: 2, personId: 'Camila', disciplineId: 'Fútbol' }]);
+  assert.equal(totalOf(items, chosen), 2000);
+});
+
+test('el link público usa su referencia, y una cuota de la familia entera no nombra a nadie', () => {
+  const [item] = fromPublic({ advanceOptions: [{ ref: 'abc', year: 2027, month: 4, firstName: null, disciplineName: null, amountCents: 500, available: true }] });
+  assert.equal(item!.key, 'abc');
+  assert.equal(feeOf(item!), '');
+  assert.deepEqual(peopleIn([item!]), []);
+});
+
+test('una cuota adelantada se nombra igual en los dos lados, y la ya aplicada no sigue a la espera', () => {
+  const advance = { year: 2027, month: 5, personName: 'Ibarra, Camila', disciplineName: 'Fútbol', status: 'PENDING' } as Advance;
+  assert.deepEqual(advancedLabel(advance), { month: 'Mayo 2027', fee: 'Fútbol (Camila)' });
+  assert.deepEqual(advancedLabel({ year: 2027, month: 5, firstName: 'Camila', disciplineName: null, amountCents: 1, priceFrozen: true }), { month: 'Mayo 2027', fee: 'Cuota social (Camila)' });
+  assert.equal(waiting([advance, { ...advance, status: 'APPLIED' }, { ...advance, status: 'RELEASED' }, { ...advance, status: 'NO_CHARGE' }]).length, 2);
+});
+
+test('sobra o falta: pagar menos que la deuda está bien, adelantar sin cubrirla no', () => {
+  assert.deepEqual(balanceOf({ amountCents: 500, debtCents: 1000, advanceCents: 0 }), { excessCents: 0, shortCents: 0 });
+  assert.deepEqual(balanceOf({ amountCents: 1500, debtCents: 1000, advanceCents: 0 }), { excessCents: 500, shortCents: 0 });
+  assert.deepEqual(balanceOf({ amountCents: 1500, debtCents: 1000, advanceCents: 700 }), { excessCents: 0, shortCents: 200 });
+});

@@ -2,9 +2,11 @@ import { useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { Field, Money, Notice } from '../../shared/components/ui';
 import { useAction } from '../../shared/hooks/useQuery';
-import type { Account, Statement } from '../../shared/types/api';
+import type { Account, AdvanceOptions, Statement } from '../../shared/types/api';
 import { afterPayment, parsePesos, pesos, shortDay, today } from '../../shared/utils/format';
-import { useClub } from '../auth/AuthContext';
+import { useClub, useClubQuery } from '../auth/AuthContext';
+import { AdvanceDetails, AdvancePicker } from '../payments/AdvancePicker';
+import { balanceOf, fromOptions, slotsOf, totalOf } from '../payments/advances';
 import { useAccess } from '../permissions/AccessContext';
 
 /** Motivo que se propone al anular un recargo que la API marcó para revisar. */
@@ -105,16 +107,33 @@ export function PaymentForm({ account, statement: s, saved }: { account: Account
   // Una clave por formulario: reintentar tras un corte no registra el pago dos veces.
   const key = useRef(crypto.randomUUID());
   const open = s.charges.filter((c) => c.outstandingCents > 0);
-  const { debtCents, creditCents } = s.totals;
+  const { debtCents } = s.totals;
   const written = (cents: number) => pesos(cents).slice(2);
   const [amount, setAmount] = useState(debtCents > 0 ? written(debtCents) : '');
   const amountCents = parsePesos(amount);
-  const after = amountCents ? afterPayment(debtCents, creditCents, amountCents) : null;
+  const [method, setMethod] = useState('CASH');
+  const [months, setMonths] = useState<ReadonlySet<string>>(new Set());
+  const [toReview, setToReview] = useState(false);
+  const options = useClubQuery<AdvanceOptions>(`/accounts/${account.id}/advance-options`).data;
+  const items = options ? fromOptions(options) : [];
+  const advanceCents = totalOf(items, months);
+  // Una transferencia ya entró: puede sobrar, y alguien decide después. En efectivo se cobra lo justo.
+  const { excessCents, shortCents } = balanceOf({ amountCents: amountCents ?? 0, debtCents, advanceCents });
+  const transfer = method === 'TRANSFER';
+  const blocked = shortCents > 0 || (excessCents > 0 && !(transfer && toReview));
+  const after = amountCents ? afterPayment(debtCents, amountCents) : null;
+  const pick = (next: ReadonlySet<string>) => {
+    const due = debtCents + totalOf(items, next);
+    setMonths(next);
+    setError('');
+    if (!transfer || (amountCents ?? 0) < due) setAmount(due > 0 ? written(due) : '');
+  };
   const oldest = open[0];
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     if (!amountCents) return setError(AMOUNT_HELP);
+    if (blocked) return setError(shortCents > 0 ? `Para adelantar esas cuotas faltan ${pesos(shortCents)}.` : `Sobran ${pesos(excessCents)}. Elegí qué meses adelanta${transfer ? ' o dejá el resto para revisar' : ' o cobrá solo lo que debe'}.`);
     const date = String(form.get('paidOn'));
     void run(async () => {
       const { payment } = await api<{ payment: { id: string } }>(`/accounts/${account.id}/payments`, {
@@ -122,6 +141,7 @@ export function PaymentForm({ account, statement: s, saved }: { account: Account
         body: {
           amountCents, method: form.get('method'), externalReference: form.get('reference'), notes: form.get('notes'),
           chargeId: form.get('chargeId') || undefined,
+          ...(options && months.size > 0 && { advance: slotsOf(options, months) }), ...(excessCents > 0 && { reviewExcess: true }),
           paidAt: date === today() ? undefined : `${date}T12:00:00-03:00`,
         },
       });
@@ -142,29 +162,39 @@ export function PaymentForm({ account, statement: s, saved }: { account: Account
       <fieldset>
         <legend>Cómo pagó</legend>
         <div className="segments">
-          <label><input type="radio" name="method" value="CASH" defaultChecked />Efectivo</label>
-          <label><input type="radio" name="method" value="TRANSFER" />Transferencia</label>
-          <label><input type="radio" name="method" value="OTHER" />Otro</label>
+          <label><input type="radio" name="method" value="CASH" checked={method === 'CASH'} onChange={() => setMethod('CASH')} />Efectivo</label>
+          <label><input type="radio" name="method" value="TRANSFER" checked={transfer} onChange={() => setMethod('TRANSFER')} />Transferencia</label>
+          <label><input type="radio" name="method" value="OTHER" checked={method === 'OTHER'} onChange={() => setMethod('OTHER')} />Otro</label>
         </div>
       </fieldset>
       <Field label="Fecha"><input name="paidOn" type="date" required max={today()} defaultValue={today()} /></Field>
+      {options && items.some((i) => i.available) && (
+        <AdvanceDetails needed={excessCents > 0}>
+          {debtCents > 0 && <p>Primero se cubre todo lo que debe, {pesos(debtCents)}.</p>}
+          <AdvancePicker forClub items={items} chosen={months} frozen={options.priceFrozen} disabled={busy} onChange={pick} />
+        </AdvanceDetails>
+      )}
+      {excessCents > 0 && (transfer
+        ? <label className="choice"><input type="checkbox" checked={toReview} onChange={(e) => { setToReview(e.target.checked); setError(''); }} /><span>Dejar {pesos(excessCents)} para revisar<small>Es lo que sobra. Queda en Inicio hasta que alguien decida.</small></span></label>
+        : <Notice kind="info">Son {pesos(excessCents)} más de lo que {months.size > 0 ? 'hace falta' : 'debe'}. Elegí qué meses adelanta o cobrá {pesos(debtCents + advanceCents)}.</Notice>)}
       <details>
         <summary>Más datos (opcional)</summary>
         <div className="grid">
-          <Field label="Aplicar a">
+          {months.size === 0 && <Field label="Aplicar a">
             <select name="chargeId"><option value="">Lo más viejo primero</option>{open.map((c) => <option key={c.id} value={c.id}>{c.concept}</option>)}</select>
-          </Field>
+          </Field>}
           <Field label="Número de comprobante"><input name="reference" maxLength={200} /></Field>
           <Field label="Nota"><input name="notes" maxLength={1000} /></Field>
         </div>
       </details>
-      {after && amountCents && (
+      {after !== null && amountCents && (
         <dl className="sum">
           <div><dt>Debe hoy</dt><dd><Money cents={debtCents} /></dd></div>
+          {advanceCents > 0 && <div><dt>Cuotas que adelanta</dt><dd><Money cents={advanceCents} /></dd></div>}
           <div><dt>Este pago</dt><dd><Money cents={amountCents} /></dd></div>
           <div>
-            <dt>{after.debtCents > 0 ? 'Va a quedar debiendo' : after.creditCents > 0 ? 'Queda para las próximas cuotas' : 'La cuenta queda'}</dt>
-            <dd>{after.debtCents > 0 ? <Money cents={after.debtCents} /> : after.creditCents > 0 ? <Money cents={after.creditCents} /> : 'sin deuda'}</dd>
+            <dt>{after > 0 ? 'Va a quedar debiendo' : shortCents > 0 ? 'Falta' : excessCents > 0 ? 'Sobra' : 'La cuenta queda'}</dt>
+            <dd>{after > 0 ? <Money cents={after} /> : shortCents > 0 ? <Money cents={shortCents} /> : excessCents > 0 ? <Money cents={excessCents} /> : 'sin deuda'}</dd>
           </div>
         </dl>
       )}
