@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { cardUrl, qrPath } from './qr.ts';
+import { cardUrl } from './cardUrl.ts';
+import { qrPath } from './qr.ts';
 
 const CODE = '44b2f55a-94c9-4ce5-9049-9bd01da503a0';
 

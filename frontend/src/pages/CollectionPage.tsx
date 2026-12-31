@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useClub, useClubQuery } from '../features/auth/AuthContext';
 import { TransferData } from '../features/payments/OfflineWays';
 import { NoticesSection } from '../features/payments/NoticesSection';
@@ -9,7 +9,7 @@ import { Confirm } from '../shared/components/Dialog';
 import { PageHeader } from '../shared/components/layout';
 import { Field, Loaded, Money, Notice, Section, Table } from '../shared/components/ui';
 import { useAction } from '../shared/hooks/useQuery';
-import type { CollectionMethod, TransferDetails } from '../shared/types/api';
+import type { CollectionMethod, NoticeAccount, TransferDetails } from '../shared/types/api';
 import { moment, plural, shortDay } from '../shared/utils/format';
 
 /** Cómo le pagan al club: el medio de cobro de la app y los datos para transferir por fuera. */
@@ -32,15 +32,34 @@ function state(m: CollectionMethod): string {
   return m.active ? 'En uso' : 'Conectado, sin uso';
 }
 
+/** El control corre en el servidor: se mira cada 2 segundos, hasta medio minuto, si ya hay uno nuevo. */
+const CHECK_MS = 2000;
+const CHECKS = 15;
+const lastChecks = (methods: CollectionMethod[] | undefined) => (methods ?? []).map((m) => m.lastReconciliation?.at ?? '').join();
+
 function Methods({ owner }: { owner: boolean }) {
   const { api } = useClub();
   const { can } = useAccess();
   const query = useClubQuery<{ methods: CollectionMethod[] }>('/payment-methods');
+  // Los avisos dependen de los mismos cambios que los medios: se piden acá para recargar siempre los dos.
+  const notices = useClubQuery<{ accounts: NoticeAccount[] }>(owner ? '/payment-methods/notices' : null);
+  const { reload: reloadMethods } = query;
+  const { reload: reloadNotices } = notices;
+  const reload = useCallback(() => { reloadMethods(); reloadNotices(); }, [reloadMethods, reloadNotices]);
   const { run, busy, error } = useAction();
-  const [checking, setChecking] = useState(false);
+  const [check, setCheck] = useState<{ before: string; looks: number } | 'done' | 'slow' | null>(null);
+  const checked = lastChecks(query.data?.methods);
+  useEffect(() => {
+    if (check === null || typeof check === 'string') return;
+    // Una recarga más al terminar: lo último que se pidió pudo salir antes que el resultado.
+    if (checked !== check.before) { reload(); setCheck('done'); return; }
+    if (check.looks >= CHECKS) { setCheck('slow'); return; }
+    const timer = setTimeout(() => { reload(); setCheck({ ...check, looks: check.looks + 1 }); }, CHECK_MS);
+    return () => clearTimeout(timer);
+  }, [check, checked, reload]);
   const change = (path: string, body: object) => void run(async () => {
     await api(path, { method: 'PUT', body });
-    query.reload();
+    reload();
   });
   const connecting = useOpenCheckouts({ title: 'Cambiar de cuenta', action: 'Cambiar igual' });
   const disconnecting = useOpenCheckouts({ title: 'Hay cobros abiertos', action: 'Desconectar igual' });
@@ -51,7 +70,7 @@ function Methods({ owner }: { owner: boolean }) {
   // Si ya vio cuántos cobros hay abiertos, no se le pregunta dos veces.
   const disconnect = (m: CollectionMethod) => void run(async () => {
     await disconnecting.guard((q) => api(`/payment-methods/${m.id}${m.openCheckouts > 0 ? '?confirm=true' : q}`, { method: 'DELETE' }));
-    query.reload();
+    reload();
   });
   return (
     <Section title="Pagos desde la app">
@@ -84,20 +103,20 @@ function Methods({ owner }: { owner: boolean }) {
                   </li>
                 ))}
               </ul>
-              <Retained methods={methods} owner={owner} reload={query.reload} />
+              <Retained methods={methods} owner={owner} reload={reload} />
               {owner && methods.length > 1 && <p className="muted">Se usa uno por vez. Al conectar otro, ese pasa a ser el que ven los socios y el anterior queda conectado, para que se acrediten los pagos en camino.</p>}
               <Notice>{error}</Notice>
               {connecting.dialog}{disconnecting.dialog}
               {current?.capabilities.reconciliation && can('transfers.reconcile') && (
-                <p><button type="button" className="secondary" disabled={busy} onClick={() => void run(async () => {
+                <p><button type="button" className="secondary" disabled={busy || (check !== null && typeof check === 'object')} onClick={() => void run(async () => {
                   await api('/payment-methods/reconcile', { method: 'POST', body: {} });
-                  setChecking(true);
-                  setTimeout(query.reload, 5000);
+                  setCheck({ before: checked, looks: 0 });
                 })}>Controlar pagos ahora</button></p>
               )}
-              {checking && <Notice kind="ok">Estamos comparando los pagos de los últimos tres días.</Notice>}
+              {check !== null && <Notice kind={check === 'done' ? 'ok' : 'info'}>{check === 'done' ? 'Listo: se compararon los pagos de los últimos tres días.'
+                : check === 'slow' ? 'El control todavía no terminó. Volvé a mirar en unos minutos.' : 'Estamos comparando los pagos de los últimos tres días.'}</Notice>}
               {methods.map((m) => m.lastReconciliation && <LastCheck key={m.id} name={m.name} last={m.lastReconciliation} />)}
-              {owner && <NoticesSection changed={query.reload} />}
+              {owner && <NoticesSection query={notices} changed={reload} />}
             </>
           );
         }}

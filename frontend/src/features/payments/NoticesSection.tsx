@@ -7,7 +7,7 @@ import { Field, Loaded, Money, Notice, Section, Table } from '../../shared/compo
 import { useAction } from '../../shared/hooks/useQuery';
 import type { NoticeAccount, NoticeReason, PaymentNotice } from '../../shared/types/api';
 import { moment, plural } from '../../shared/utils/format';
-import { useClub, useClubQuery } from '../auth/AuthContext';
+import { useClub } from '../auth/AuthContext';
 import { byReason, canRefund, whatHappened } from './notices';
 import { RefundForm } from './RefundForm';
 import './notices.css';
@@ -16,8 +16,7 @@ import './notices.css';
 interface Closing { account: NoticeAccount; notice?: PaymentNotice; reason?: NoticeReason; count: number }
 
 /** Avisos de pago que MiClub no pudo resolver solo. Solo para el dueño; sin avisos no ocupa lugar. */
-export function NoticesSection({ changed }: { changed: () => void }) {
-  const query = useClubQuery<{ accounts: NoticeAccount[] }>('/payment-methods/notices');
+export function NoticesSection({ query, changed }: { query: Parameters<typeof Loaded<{ accounts: NoticeAccount[] }>>[0]['query']; /** Recarga los avisos y los medios. */ changed: () => void }) {
   const [closing, setClosing] = useState<Closing | null>(null);
   const [refunding, setRefunding] = useState<{ account: NoticeAccount; notice: PaymentNotice } | null>(null);
   const [done, setDone] = useState('');
@@ -25,12 +24,14 @@ export function NoticesSection({ changed }: { changed: () => void }) {
     setClosing(null);
     setRefunding(null);
     setDone(message);
-    query.reload();
     changed();
   };
   const accounts = query.data?.accounts ?? [];
   if (query.data && accounts.length === 0 && !done) return null;
   const match = refunding?.notice.match;
+  // Con el diálogo abierto, el aviso se puede resolver solo.
+  const gone = (notice: PaymentNotice | undefined) => notice !== undefined && query.data !== null && !accounts.some((a) => a.notices.some((n) => n.id === notice.id));
+  const resolved = <p role="status">Este aviso ya se resolvió. No hace falta que hagas nada.</p>;
   return (
     <Section title="Avisos sin procesar">
       <Done>{done}</Done>
@@ -41,13 +42,13 @@ export function NoticesSection({ changed }: { changed: () => void }) {
             refund={(notice) => { setDone(''); setRefunding({ account, notice }); }} />
         ))}
       </Loaded>
-      {closing && <Dialog title={closing.count === 1 ? 'Cerrar el aviso' : `Cerrar ${closing.count} avisos`} onClose={() => setClosing(null)}><CloseForm {...closing} saved={finish} /></Dialog>}
+      {closing && <Dialog title={closing.count === 1 ? 'Cerrar el aviso' : `Cerrar ${closing.count} avisos`} onClose={() => setClosing(null)}>{gone(closing.notice) ? resolved : <CloseForm {...closing} saved={finish} />}</Dialog>}
       {refunding && match?.paymentId && (
         <Dialog title="Registrar devolución" onClose={() => setRefunding(null)}>
-          <p>{match.family.name}, <Money cents={match.amountCents} strong /></p>
+          {gone(refunding.notice) ? resolved : <><p>{match.family.name}, <Money cents={match.amountCents} strong /></p>
           <RefundForm accountId={match.family.id} payment={{ id: match.paymentId, amountCents: match.amountCents }}
             providerName={refunding.account.providerName} repeated={refunding.notice.reason === 'duplicate'}
-            status={refunding.notice.paymentStatus === 'PARTIAL_REFUND' ? null : refunding.notice.paymentStatus} saved={finish} />
+            status={refunding.notice.paymentStatus === 'PARTIAL_REFUND' ? null : refunding.notice.paymentStatus} saved={finish} /></>}
         </Dialog>
       )}
     </Section>

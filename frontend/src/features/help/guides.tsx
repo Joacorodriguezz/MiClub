@@ -1,11 +1,12 @@
 import type { ReactNode } from 'react';
+import { LostAccess } from '../auth/LostAccess';
 
 export interface Guide {
   slug: string;
   title: string;
   detail: string;
-  /** Solo se ofrece a quien puede hacerlo. */
-  permission: string;
+  /** Solo se ofrece a quien puede hacerlo. Sin permiso, es de la cuenta propia. */
+  permission: string | null;
   steps: ReactNode[];
   /** Lo que suele preguntarse después. */
   notes: { title: string; text: ReactNode }[];
@@ -75,3 +76,22 @@ export const GUIDES: Guide[] = [
     ],
   },
 ];
+
+/** De cualquier persona, del club o socio. Se muestra solo si se puede activar o ya lo tiene. */
+export const TWO_FACTOR_GUIDE: Guide = {
+  slug: 'ingreso', title: 'Ingresar en dos pasos', detail: 'Cuidar tu cuenta con un código del teléfono', permission: null,
+  action: { to: '/club/ingreso', label: 'Ir a Ingreso en dos pasos' },
+  steps: [
+    <>Instalá en tu teléfono una aplicación de códigos, como Google Authenticator o Microsoft Authenticator.</>,
+    <>En <b>Ingreso en dos pasos</b>, tocá <b>Activar</b> y escribí tu contraseña.</>,
+    <>Escaneá el código QR con la aplicación, o copiá la clave si estás en el mismo teléfono.</>,
+    <>Guardá los códigos de recuperación fuera del teléfono y marcá <b>Ya los guardé</b>.</>,
+    <>Escribí el código de 6 números que muestra la aplicación. Desde ahí te lo pedimos cada vez que ingreses.</>,
+  ],
+  notes: [
+    { title: 'Es opcional', text: 'Lo decide cada persona para su cuenta, y se apaga desde la misma pantalla con la contraseña.' },
+    { title: 'Si el código no sirve', text: 'Cambia cada 30 segundos y sirve una sola vez: esperá el siguiente. Si sigue fallando, poné la hora del teléfono en automático.' },
+    { title: 'Si perdés el teléfono', text: 'Al ingresar, tocá «Usar un código de recuperación». Una vez adentro, desactivalo y volvé a activarlo con el teléfono nuevo.' },
+    { title: 'Si perdés el teléfono y los códigos', text: <LostAccess /> },
+  ],
+};

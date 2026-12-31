@@ -31,6 +31,8 @@ x-backend: &backend
     BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?Falta BETTER_AUTH_SECRET - corré npm run local:init (genera el .env con valores aleatorios)}
     FRONTEND_URL: http://localhost:${WEB_PORT:-5180}
     CORS_ORIGIN: http://localhost:${WEB_PORT:-5180},http://127.0.0.1:${WEB_PORT:-5180}
+    # Segundo factor opcional: encendido en local. Sin la variable, la API lo deja apagado.
+    AUTH_TWO_FACTOR_ENABLED: ${AUTH_TWO_FACTOR_ENABLED:-true}
     # Clave de cifrado local (32 bytes en base64), generada por npm run local:init.
     APP_ENCRYPTION_KEY: ${APP_ENCRYPTION_KEY:?Falta APP_ENCRYPTION_KEY - corré npm run local:init (genera el .env con valores aleatorios)}
     # Cobro simulado: no hay Mercado Pago. Los links de invitación se ven en la app (outbox).
