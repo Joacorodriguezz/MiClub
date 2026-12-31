@@ -1,8 +1,10 @@
 import { useEffect } from 'react';
 import { Link, NavLink, Navigate, Outlet, useLocation } from 'react-router-dom';
+import { focusOnEntry } from '../../features/auth/entry';
 import { useAuth, useRequest } from '../../features/auth/AuthContext';
 import { SignOut } from '../../features/auth/SignOut';
 import { MemberProvider, useMember } from '../../features/auth/MemberContext';
+import { useTwoFactor } from '../../features/auth/useTwoFactor';
 import { ClubBar } from '../../shared/components/layout';
 import { Loading, Notice } from '../../shared/components/ui';
 import { useBottomNav } from '../../shared/hooks/useBottomNav';
@@ -55,18 +57,20 @@ function Shell() {
       {/* El inicio y el carnet ya tienen el nombre del club en grande. */}
       {pathname !== '/socio' && pathname !== '/socio/carnet' && <ClubBar name={club.name} />}
       {/* Cambiar de club reinicia la pantalla: ningún dato queda del anterior. */}
-      <main id="contenido" tabIndex={-1} key={club.id}><Outlet /></main>
+      <main ref={focusOnEntry} id="contenido" tabIndex={-1} key={club.id}><Outlet /></main>
     </div>
   );
 }
 
-/** Salir, y volver a la administración para quien además trabaja en un club. */
+/** El ingreso en dos pasos, salir, y volver a la administración para quien además trabaja en un club. */
 export function OwnLinks() {
   const asUser = useRequest(null);
   const staff = useQuery('staff-clubs', async (signal) =>
     ((await (await asUser('/me/organizations', { signal })).json()) as { organizations: unknown[] }).organizations.length);
+  const { offered } = useTwoFactor();
   return (
     <div className="own-links no-print">
+      {offered && <Link to="/socio/ingreso">Ingreso en dos pasos</Link>}
       {(staff.data ?? 0) > 0 && <Link to="/">Administrar el club</Link>}
       <SignOut />
     </div>
