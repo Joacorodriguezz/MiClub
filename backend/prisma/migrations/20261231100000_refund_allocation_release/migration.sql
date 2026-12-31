@@ -72,3 +72,35 @@ BEGIN
     RETURN NEW;
 END
 $$;
+
+-- El tope de adelantos de un pago cuenta solo las reservas vigentes: una liberada ya no ocupa su plata.
+CREATE OR REPLACE FUNCTION "app_check_payment_advance"() RETURNS trigger LANGUAGE plpgsql SET search_path = public AS $$
+DECLARE
+    v_payment "payments"%ROWTYPE;
+    v_total BIGINT;
+    v_taken BIGINT;
+BEGIN
+    SELECT * INTO v_payment FROM "payments"
+        WHERE "organization_id" = NEW."organization_id" AND "id" = NEW."payment_id";
+    IF NOT FOUND OR v_payment."account_id" <> NEW."account_id" THEN
+        RAISE EXCEPTION 'El adelanto tiene que ser de la cuenta del pago' USING ERRCODE = 'check_violation';
+    END IF;
+    PERFORM app_lock_ledger_accounts(ARRAY[NEW."account_id"]);
+    SELECT COALESCE(SUM(v.amount_cents), 0) INTO v_total FROM "payment_advances" v
+        WHERE v.payment_id = NEW."payment_id"
+          AND NOT EXISTS (SELECT 1 FROM "payment_advance_releases" x WHERE x.advance_id = v.id);
+    IF v_total + NEW."amount_cents" > v_payment."amount_cents" THEN
+        RAISE EXCEPTION 'Los adelantos superan el importe del pago' USING ERRCODE = 'check_violation';
+    END IF;
+    SELECT (SELECT COALESCE(SUM(amount_cents), 0) FROM payment_allocations WHERE payment_id = NEW.payment_id)
+         + (SELECT COALESCE(SUM(v.amount_cents - COALESCE(s.applied_cents, 0)), 0) FROM payment_advances v
+            LEFT JOIN payment_advance_settlements s ON s.advance_id = v.id
+            WHERE v.payment_id = NEW.payment_id
+              AND NOT EXISTS (SELECT 1 FROM payment_advance_releases x WHERE x.advance_id = v.id))
+         + (SELECT COALESCE(SUM(amount_cents), 0) FROM payment_refunds WHERE payment_id = NEW.payment_id)
+      INTO v_taken;
+    IF v_taken + NEW."amount_cents" > v_payment."amount_cents" THEN
+        RAISE EXCEPTION 'El adelanto solo puede reservar plata libre del pago' USING ERRCODE = 'check_violation';
+    END IF;
+    RETURN NEW;
+END $$;

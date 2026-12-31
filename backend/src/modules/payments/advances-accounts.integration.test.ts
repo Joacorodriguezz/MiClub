@@ -453,6 +453,42 @@ describe('devolver un pago del que colgaba algo', () => {
 
   const covered = { status: 'PAID', outstanding: 0 };
 
+  /**
+   * Cuota de 6.000 y deuda de 4.000, el cobro de 10.000 pagado dos veces. El segundo usa 4.000 en otra deuda y le
+   * devuelven una parte, lo que libera su adelanto; un tercero mantiene el cobro cubierto. Se devuelve el primero.
+   */
+  for (const [name, part, third, heirs] of [
+    ['hereda aunque ya hubiera tenido un adelanto liberado', 1_000, 1_000, true],
+    ['nadie puede heredar: la devolución se registra igual y queda para revisar', 5_000, 5_000, false],
+  ] as const) {
+    it(`devolución del primero con el adelanto del segundo liberado: ${name}`, T, async () => {
+      const s = await scenario({ fee: 6_000, debt: 4_000 });
+      const [first, second, last] = [randomUUID(), randomUUID(), randomUUID()];
+      for (const id of [first, second]) {
+        pay(s.a, id, s.intent, 10_000);
+        await notify(s.a, id);
+      }
+      await ok(s.api.post(`/accounts/${s.accountId}/charges`, { type: 'REGISTRATION', concept: 'Indumentaria', amountCents: 4_000, dueDate: '2026-08-20' }), 201);
+      pay(s.a, second, s.intent, 10_000, 'APPROVED', part);
+      await notify(s.a, second);
+      pay(s.a, last, s.intent, third);
+      await notify(s.a, last);
+
+      pay(s.a, first, s.intent, 10_000, 'REVERSED');
+      await notify(s.a, first);
+      await notify(s.a, first);
+      await reconcile(services, s.id);
+
+      expect(await db.paymentReversal.count({ where: { paymentId: (await s.payment(first)).id } })).toBe(1);
+      expect((await s.money()).reserved).toBe(heirs ? 6_000 : 0);
+      const lost = (await s.reviews()).filter((r: { reason: string }) => r.reason === 'ADVANCE_SHORT');
+      expect(lost.map((r: { shortCents: number }) => Number(r.shortCents))).toEqual(heirs ? [] : [6_000]);
+      await closes(s);
+      await s.issue();
+      await closes(s);
+    });
+  }
+
   for (const when of ['before', 'after'] as const) {
     for (const how of ['aviso', 'conciliación', 'a mano'] as const) {
       it(`doble pago, se devuelve el primero por ${how} (${when === 'before' ? 'antes' : 'después'} de emitir)`, T, async () => {
