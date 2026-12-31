@@ -20,6 +20,23 @@ Identidad propia de MiClub, dentro de la API (Better Auth 1.7.32, fijada). Ver e
 - `requireTenant`/`tenantGuard`: el club llega en `X-Organization-Id`; hace falta ser miembro activo. `requireUser`
   identifica sin exigir club. `requireMember` (rutas `/me/...`) exige un vínculo vigente con una persona del padrón.
 - `clientIp.ts`: la IP para los límites sale de `req.ip` según `TRUST_PROXY`; un `X-Forwarded-For` falsificado no cambia el conteo.
+- **Tope por IP lleno, quien ya es conocido igual ingresa** (`signInOverCap`): el dispositivo de confianza de la cuenta,
+  o la cuenta que ya ingresó desde esa IP, tiene 10 intentos propios por minuto; el segundo paso, con un desafío vigente,
+  también. Las claves malas que entran por ahí cuentan aparte (10 cada 10 min por cuenta e IP), para no dejar en los
+  contadores de siempre una huella que solo tendrían las cuentas que existen. Los desconocidos reciben 429 sin crear contadores. Pasado el tope, una clave mala responde el mismo 429 que
+  una cuenta inexistente y ningún rechazo de ingreso vuelve antes de 1 s, para no delatar cuentas.
+- **Tope general** (`requestLimit.ts`): ventana **fija** de un minuto en Postgres (`auth.hit_attempt`, atómica entre
+  réplicas). El de Better Auth está apagado: su contador volvía a cero recién tras 60 s sin pedidos, y un club con varias
+  personas detrás de la misma conexión terminaba bloqueado.
+  - Leer (`/get-session`) o renovar (`/token`) una **sesión válida**: 120 por minuto **por sesión**, sin cupo compartido
+    con el resto de la red. Sin sesión válida (token inventado, cerrado o vencido) cuenta por IP.
+  - Lo demás, por IP y operación (un conjunto fijo; las rutas desconocidas comparten `otra`): 120 por minuto en general y en el ingreso; recuperar contraseña 5; restablecerla 10; segundo
+    factor 30; cambiar contraseña 3 cada 10 s. Los topes por cuenta de abajo van aparte.
+  - Pasado el tope: `429` con `Retry-After` y `code: RATE_LIMITED`; la sesión sigue abierta. Con ventana fija, en el
+    cambio de minuto puede pasar hasta el doble del tope.
+- **Sin conexión libre** (ráfaga: pool de identidad agotado, demora o límite del rol): `503` con `Retry-After` y
+  `code: SERVICE_BUSY`, nunca `500` ni `401` (`poolExhaustion.ts`). La cola de turnos del ingreso espera sin tener
+  ninguna conexión tomada. El pool no se agranda: en Azure el rol de identidad tiene 9 conexiones en total.
 - Límites de intentos en la base (`auth.attempt_counter`, `auth.account_turn` y `auth.trusted_login`, compartidos por todas las réplicas).
   **Nadie puede dejar afuera a otra persona usando su mail**, y la respuesta es la misma exista o no la cuenta:
   - Cuentan **solo las fallas** de credenciales: cada intento se cuenta antes (atómico) y un ingreso correcto lo devuelve.

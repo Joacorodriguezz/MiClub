@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import type { RequestHandler } from 'express';
 import { createLocalJWKSet, errors as joseErrors, type JSONWebKeySet, type JWTVerifyGetKey } from 'jose';
@@ -17,12 +18,13 @@ import type { IdentityPort } from '../../shared/types/identity';
 import { CLIENT_IP_HEADER, stampClientIp } from './clientIp';
 import { AUTH_BASE_PATH, JWT_AUDIENCE, JWT_LIFETIME } from './identityConstants';
 import { PASSWORD_MAX, PASSWORD_MIN, passwordProblem } from './password';
+import { BUSY_RETRY_SECONDS, trackExhaustion, undoIfBusy, undoPending, watchConnections } from './poolExhaustion';
+import { limitRequest, operationOf, secondsLeft, type Limit, type Rejection } from './requestLimit';
 import { twoFactorGuards } from './twoFactorGuards';
 import { newDeviceId, sessionRules } from './twoFactorSession';
 
 export { AUTH_BASE_PATH, JWT_AUDIENCE, JWT_LIFETIME };
 
-interface Limit { window: number; max: number }
 /** Tope que no corta: pasado `max`, cada intento espera su turno (`spacingMs` entre uno y otro, hasta `maxWaitMs`). */
 interface SoftLimit extends Limit { spacingMs: number; maxWaitMs: number }
 
@@ -42,8 +44,16 @@ interface SoftLimit extends Limit { spacingMs: number; maxWaitMs: number }
  * La cuenta de cuánto cuesta atacar está en el README del módulo.
  */
 export interface IdentityLimits {
-  /** Cualquier pedido a `/api/auth/*` por IP: tope general contra inundación (cuenta aciertos también). */
+  /** Pedidos a `/api/auth/*` por IP y ruta, con ventana fija: tope general contra inundación (cuenta aciertos también). */
   requestsPerIp: Limit;
+  /** Lecturas y renovaciones de UNA sesión válida: no comparten cupo con el resto de la red. */
+  requestsPerSession: Limit;
+  /**
+   * Pasado `requestsPerIp`, el ingreso de alguien ya conocido (dispositivo de esa cuenta, o cuenta que ya entró desde esa
+   * IP) tiene su propio cupo por cuenta e IP: quien llene el tope de una red compartida no deja afuera a los demás.
+   * Los rechazos de ingreso tardan `minResponseMs`, sean de una cuenta conocida o no.
+   */
+  signInOverCap: Limit & { minResponseMs: number };
   signInPerAccountAndIp: Limit;
   signInPerIp: Limit;
   signInPerAccount: SoftLimit;
@@ -63,6 +73,8 @@ export interface IdentityLimits {
 
 export const DEFAULT_LIMITS: IdentityLimits = {
   requestsPerIp: { window: 60, max: 120 },
+  requestsPerSession: { window: 60, max: 120 },
+  signInOverCap: { window: 60, max: 10, minResponseMs: 1000 },
   signInPerAccountAndIp: { window: 600, max: 10 },
   signInPerIp: { window: 600, max: 100 },
   signInPerAccount: { window: 3600, max: 100, spacingMs: 3000, maxWaitMs: 15_000 },
@@ -124,6 +136,16 @@ export interface IdentityOptions {
 
 const sha = (value: string) => createHash('sha256').update(value).digest('hex');
 
+function cookieOf(request: Request, name: string): string | null {
+  const found = request.headers.get('cookie')?.split(';').map((c) => c.trim()).find((c) => c.startsWith(`${name}=`));
+  if (!found) return null;
+  try {
+    return decodeURIComponent(found.slice(name.length + 1));
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Better Auth con las tablas en el esquema `auth` (conexión `pg` propia del rol
  * `miclub_auth`), ids UUID, registro público cerrado, ES256 con JWKS propio y JWT de
@@ -137,6 +159,7 @@ export function createIdentity({ env, limits: overrides, mailer: makeMailer, sec
     // Sin esto el driver espera una conexión libre para siempre.
     connectionTimeoutMillis: settings.connectionTimeoutMs, idleTimeoutMillis: settings.idleTimeoutMs,
   });
+  watchConnections(pool);
   // El outbox solo con MAIL_TRANSPORT=outbox explícito: nunca por falta de configuración.
   const mailer = makeMailer ? makeMailer(pool) : env.mailTransport === 'outbox' ? createOutboxMailer(pool) : createUnavailableMailer();
   if (!mailer.available) log({ level: 'warn', msg: 'Mails desactivados: falta MAIL_TRANSPORT=outbox (solo desarrollo). No salen recuperaciones ni invitaciones.' });
@@ -153,13 +176,19 @@ export function createIdentity({ env, limits: overrides, mailer: makeMailer, sec
       [key, windowSeconds],
     );
   };
-  const tooMany = () => new APIError('TOO_MANY_REQUESTS', { message: 'Demasiados intentos. Esperá unos minutos y probá de nuevo.' });
+  const tooMany = (retryAfter: number) => new APIError(
+    'TOO_MANY_REQUESTS',
+    { message: 'Demasiados intentos. Esperá unos minutos y probá de nuevo.' },
+    { 'Retry-After': String(retryAfter) },
+  );
+  const tooManyFor = async (key: string, windowSeconds: number) => tooMany(await secondsLeft(pool, key, windowSeconds));
 
   // Turnos del tope por cuenta (en memoria de esta réplica): demora, nunca corta.
   // Un contador vencido no cuenta para nada: se guarda el doble de la ventana más larga y se borra el resto.
   const retentionSeconds = 2 * Math.max(
     limits.signInPerAccountAndIp.window, limits.signInPerIp.window, limits.signInPerAccount.window,
-    limits.resetPerAccountAndIp.window, limits.resetPerAccount.window, limits.resetPerIp.window, limits.requestsPerIp.window, 600,
+    limits.resetPerAccountAndIp.window, limits.resetPerAccount.window, limits.resetPerIp.window, limits.requestsPerIp.window,
+    limits.requestsPerSession.window, 600,
     // Las invitaciones y el resto de los usos de `hit` (ventanas de hasta una hora).
     3600,
   );
@@ -250,13 +279,30 @@ export function createIdentity({ env, limits: overrides, mailer: makeMailer, sec
     const ipKey = sha(ip);
     const hits: { key: string; window: number }[] = [];
     counted.set(ctx.context, hits);
+    // Un intento que termina en 503 no se le dijo a nadie si acertó: no puede quedar contado como falla.
+    undoIfBusy(async () => {
+      for (const counter of hits.splice(0)) await refund(counter.key, counter.window);
+    });
     const take = async (key: string, window: number, max: number) => {
       const ok = await hit(key, window, max);
       hits.push({ key, window });
       return ok;
     };
 
-    if (!(await take(`fail:ai:${sha(`${email}|${ip}`)}`, limits.signInPerAccountAndIp.window, limits.signInPerAccountAndIp.max))) throw tooMany();
+    const pairKey = `fail:ai:${sha(`${email}|${ip}`)}`;
+    // Por la exención (tope general lleno) las fallas van a un contador aparte: a una cuenta inexistente no se le cuenta
+    // nada ahí, así que si sumaran a los de siempre, el minuto siguiente delataría cuáles existen. El bloqueo que ya
+    // hubiera se respeta.
+    if (overCapSignIn.getStore()) {
+      const { window, max } = limits.signInPerAccountAndIp;
+      if ((await failuresOf(pairKey, window)) >= max) throw await tooManyFor(pairKey, window);
+      const overKey = `fail:over:${sha(`${email}|${ip}`)}`;
+      if (!(await take(overKey, window, max))) throw await tooManyFor(overKey, window);
+      return;
+    }
+    if (!(await take(pairKey, limits.signInPerAccountAndIp.window, limits.signInPerAccountAndIp.max))) {
+      throw await tooManyFor(pairKey, limits.signInPerAccountAndIp.window);
+    }
     const trusted = await trustedBefore(account, ipKey, readDevice(ctx));
     const accountKey = `fail:acct:${account}`;
     const ownFailures = await failuresOf(accountKey, limits.signInPerAccount.window);
@@ -265,7 +311,7 @@ export function createIdentity({ env, limits: overrides, mailer: makeMailer, sec
     if (!trusted) {
       ipOver = !(await take(`fail:ip:${ipKey}`, limits.signInPerIp.window, limits.signInPerIp.max));
       // IP pasada de tope: solo entra, por la cola, una cuenta que no tiene fallas propias (no se prueban cuentas ya atacadas).
-      if (ipOver && ownFailures > 0) throw tooMany();
+      if (ipOver && ownFailures > 0) throw await tooManyFor(`fail:ip:${ipKey}`, limits.signInPerIp.window);
     }
     const accountOver = !(await hit(accountKey, limits.signInPerAccount.window, limits.signInPerAccount.max));
     hits.push({ key: accountKey, window: limits.signInPerAccount.window });
@@ -274,7 +320,7 @@ export function createIdentity({ env, limits: overrides, mailer: makeMailer, sec
     // Cola de turnos en la base. Llena (o esta réplica ya espera demasiado): 429 sin esperar y sin dejar contadores de falla.
     const reject = async (): Promise<never> => {
       for (const counter of hits.filter((h) => h.key !== accountKey)) await refund(counter.key, counter.window);
-      throw tooMany();
+      throw tooMany(60);
     };
     if (pending >= limits.signInMaxPending) return reject();
     pending++;
@@ -298,6 +344,7 @@ export function createIdentity({ env, limits: overrides, mailer: makeMailer, sec
     enrollment: env.twoFactorEnrollment,
     hit,
     refund,
+    retryAfter: (key, windowSeconds) => secondsLeft(pool, key, windowSeconds),
     forget: async (key) => {
       await pool.query('DELETE FROM auth.attempt_counter WHERE key = $1', [key]);
     },
@@ -373,20 +420,8 @@ export function createIdentity({ env, limits: overrides, mailer: makeMailer, sec
           .catch(() => log({ level: 'error', msg: 'No se pudo guardar el mail de recuperación' }));
       },
     },
-    rateLimit: {
-      enabled: true,
-      storage: 'database',
-      window: limits.requestsPerIp.window,
-      max: limits.requestsPerIp.max,
-      customRules: {
-        // La librería limita el ingreso a 3 por 10 s por defecto y cuenta los aciertos: acá solo hay un tope general
-        // contra inundación (los topes de fallas están en los hooks).
-        '/sign-in/email': limits.requestsPerIp,
-        '/request-password-reset': limits.resetPerIp,
-        '/reset-password': { window: 60, max: 10 },
-        '/two-factor/*': limits.twoFactorPerIp,
-      },
-    },
+    // El tope general es propio (`requestLimit.ts`): el de la librería no tiene una ventana real.
+    rateLimit: { enabled: false },
     hooks: {
       before: createAuthMiddleware(async (ctx) => {
         await guards.before(ctx);
@@ -398,7 +433,8 @@ export function createIdentity({ env, limits: overrides, mailer: makeMailer, sec
         if (ctx.path === '/request-password-reset') {
           const email = emailOf(body);
           const { window, max } = limits.resetPerAccountAndIp;
-          if (email && !(await hit(`reset:ai:${sha(`${email}|${ipOf(ctx.request)}`)}`, window, max))) throw tooMany();
+          const key = `reset:ai:${sha(`${email}|${ipOf(ctx.request)}`)}`;
+          if (email && !(await hit(key, window, max))) throw await tooManyFor(key, window);
         }
         if (ctx.path === '/reset-password' || ctx.path === '/change-password') {
           const problem = passwordProblem(body.newPassword);
@@ -417,7 +453,7 @@ export function createIdentity({ env, limits: overrides, mailer: makeMailer, sec
         // Solo cuentan las fallas de credenciales. Todo lo demás (ingreso correcto, pedido mal formado) devuelve el intento.
         const failed = returned instanceof APIError && (returned.statusCode === 401 || returned.statusCode === 403);
         if (email && !failed) {
-          for (const counter of counted.get(ctx.context) ?? []) await refund(counter.key, counter.window);
+          for (const counter of counted.get(ctx.context)?.splice(0) ?? []) await refund(counter.key, counter.window);
         }
       }),
     },
@@ -445,7 +481,91 @@ export function createIdentity({ env, limits: overrides, mailer: makeMailer, sec
     ],
   });
 
-  const nodeHandler = toNodeHandler(auth);
+  /** Ingresos sobre el tope en curso en esta réplica. */
+  let held = 0;
+  /** El ingreso en curso entró por la exención. */
+  const overCapSignIn = new AsyncLocalStorage<true>();
+  /** Los rechazos no vuelven antes de `deadline`, para que no se note por el tiempo si la cuenta es conocida. */
+  const holdUntil = (deadline: number) =>
+    new Promise<void>((resolve) => setTimeout(resolve, Math.max(0, deadline - performance.now())));
+  /** ¿Este ingreso es de alguien conocido y le queda cupo propio? Los desconocidos no crean ningún contador. */
+  const knownSignIn = async (request: Request): Promise<boolean> => {
+    // Pasado el tope solo se lee un cuerpo chico: el de un ingreso.
+    const length = Number(request.headers.get('content-length'));
+    if (!(length > 0 && length <= 4096)) return false;
+    const body = await request.clone().json().catch(() => null) as Record<string, unknown> | null;
+    const email = emailOf(body ?? {});
+    if (!email) return false;
+    const ip = ipOf(request);
+    const device = readDevice({ getCookie: (name) => cookieOf(request, name) });
+    if (!(await trustedBefore(sha(email), sha(ip), device))) return false;
+    const { window, max } = limits.signInOverCap;
+    return hit(`rl:known:${sha(`${email}|${ip}`)}`, window, max);
+  };
+  /** El segundo paso de quien ya puso bien la contraseña: un desafío vigente, que solo emite el ingreso. */
+  const pendingSecondStep = async (request: Request): Promise<boolean> => {
+    const signed = cookieOf(request, 'better-auth.two_factor') ?? cookieOf(request, '__Secure-better-auth.two_factor');
+    const challenge = signed?.slice(0, signed.lastIndexOf('.'));
+    if (!challenge) return false;
+    const { window, max } = limits.signInOverCap;
+    const { rows } = await pool.query<{ ok: boolean }>(
+      `SELECT auth.hit_attempt('rl:known2:' || value || ':' || $2, $3, $4) AS ok
+       FROM auth.verification WHERE identifier = $1 AND "expiresAt" > now() LIMIT 1`,
+      [challenge, sha(ipOf(request)), window, max],
+    );
+    return rows[0]?.ok === true;
+  };
+  /** Pasado el tope general: deja terminar el ingreso a quien ya es conocido. El resto recibe el 429. */
+  const overCap = async (request: Request, rejected: Rejection): Promise<Response> => {
+    const reject = () => Response.json(
+      { code: 'RATE_LIMITED', message: rejected.message },
+      { status: 429, headers: { 'Retry-After': String(rejected.retryAfter) } },
+    );
+    const operation = operationOf(new URL(request.url).pathname.slice(AUTH_BASE_PATH.length));
+    if (operation === '/sign-in/email') {
+      // Sin lugar para retener, se rechaza a todos antes de verificar: conocidos y desconocidos tardan lo mismo.
+      if (held >= limits.signInMaxPending) return reject();
+      held++;
+      try {
+        const deadline = performance.now() + limits.signInOverCap.minResponseMs;
+        if (await knownSignIn(request)) {
+          const response = await overCapSignIn.run(true, () => auth.handler(request));
+          // Una clave mala se responde igual que una cuenta desconocida: el 401 delataría que la cuenta existe.
+          if (response.ok) return response;
+        }
+        await holdUntil(deadline);
+        return reject();
+      } finally {
+        held--;
+      }
+    }
+    const secondStep = operation === '/two-factor/verify-totp' || operation === '/two-factor/verify-backup-code';
+    return secondStep && await pendingSecondStep(request) ? auth.handler(request) : reject();
+  };
+
+  const busy = () => {
+    undoPending();
+    return Response.json(
+      { code: 'SERVICE_BUSY', message: 'Hay muchos pedidos a la vez. Probá de nuevo en unos segundos.' },
+      { status: 503, headers: { 'Retry-After': String(BUSY_RETRY_SECONDS) } },
+    );
+  };
+  /** Tope general, después la librería. Sin conexión a la base es un 503 para reintentar: nunca 500, y nunca un 401. */
+  const serve = (request: Request): Promise<Response> => trackExhaustion(async (exhausted) => {
+    try {
+      const rejected = await limitRequest(pool, limits, {
+        url: new URL(request.url).pathname,
+        cookies: request.headers.get('cookie') ?? undefined,
+        ip: ipOf(request),
+      });
+      const response = rejected ? await overCap(request, rejected) : await auth.handler(request);
+      return exhausted() && response.status >= 400 && response.status !== 429 ? busy() : response;
+    } catch (error) {
+      if (exhausted()) return busy();
+      throw error;
+    }
+  });
+  const nodeHandler = toNodeHandler(serve);
   const handler: RequestHandler = (req, res, next) => {
     // Rutas de la librería que no se usan y no se exponen: administración y códigos por mail o SMS.
     if (req.path.startsWith(`${AUTH_BASE_PATH}/admin`) || /\/two-factor\/(send|verify)-otp\/?$/.test(req.path)) {

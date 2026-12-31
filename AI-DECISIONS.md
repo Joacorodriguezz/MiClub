@@ -1179,7 +1179,6 @@ Claude Code (agente implementador, modelo Sonnet 5.5), con el encargo del coordi
 - **Pendiente humano:** repetir CSP, TRUST_PROXY y la rotación del secreto en Azure; revisar que el dominio final comparta origen entre web y API; elegir un transporte de mail real.
   Las sesiones abiertas se cierran al rotar el secreto. El socio sigue leyendo otras columnas de `payment_reversals` (p. ej. el autor de una reversa): queda fuera de este PR.
 
-
 ## AID-042 · Revisión de seguridad independiente del PR #37
 
 **Fecha:** 2026-12-26 · **Responsable:** Joaquín (revisión hecha por un asistente de IA distinto del que escribió el PR)
@@ -1767,6 +1766,39 @@ códigos TOTP calculados en la prueba. Contador por sesión, aparte del de ingre
   `features/auth/support.ts`; mientras no haya uno, el texto no lo inventa.
 
 ---
+
+## AID-061 · Tope de ingreso con ventana real y pool de identidad agotado
+
+**Fecha:** 2026-12-28 · **Responsable:** Joaquín (asistido por IA)
+
+**Problema abordado**
+El tope de `/api/auth` de Better Auth no era «120 por minuto»: su contador volvía a cero recién tras 60 s sin pedidos, y un
+club con varias personas en la misma conexión terminaba viendo «No se pudo renovar la sesión». Con una ráfaga de ingresos,
+el pool de identidad se agotaba y respondía `500`.
+
+**Prompt / Herramienta**
+Claude Code: confirmar con un test que falle, ventana real por minuto y por sesión sin aflojar los topes por cuenta, y
+`503` en lugar de `500` sin pasar los límites de conexiones de Azure.
+
+**Salida de la IA**
+Límite propio (`requestLimit.ts`) sobre `auth.hit_attempt` en lugar del de la librería; sesión válida contada por sesión;
+marca por pedido cuando no se consigue conexión, para responder `503`.
+
+**Validación y corrección humana**
+- **Aceptado:** los tests de 5 y 30 personas en la misma conexión y la ráfaga, que fallaban antes del cambio.
+- **Corregido:** un ingreso cortado por falta de conexión quedaba contado como falla; ahora se devuelve el intento.
+- **Descartado:** agrandar el pool (Azure da 9 conexiones a identidad); ventana deslizante (más escrituras por pedido;
+  la fija admite como mucho el doble en el cambio de minuto).
+- **Pendiente:** el límite de `/api/v1` (600 por minuto por IP) no cambió.
+
+---
+
+**Revisión posterior**
+El tope genérico por IP actuaba antes que la exención de conocidos: alguien en el wifi del club podía llenarlo con
+direcciones inventadas y dejar a todos sin ingresar. Pasado el tope, los ingresos de quien ya es conocido pasan con un
+cupo propio; solo un ingreso correcto se distingue del 429. Se descartó un cupo compartido por IP para los conocidos: el
+tope por cuenta (10 cada 10 minutos) ya acota, y uno compartido permitiría otra vez dejar afuera a todos. Las fallas por
+la exención cuentan en un contador aparte: sumadas a los de siempre delataban, al minuto siguiente, qué cuentas existían.
 
 ## AID-064 · Precio congelado cuando el aviso del cobro llega después de emitir
 
