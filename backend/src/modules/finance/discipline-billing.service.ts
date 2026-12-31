@@ -7,6 +7,7 @@ import { formatDateOnly } from '../../shared/utils/dates';
 import { audit } from '../audit/audit.service';
 import { slotKey } from './advances';
 import { accountsWithCredit } from './balances.service';
+import { clockNow, recordEmission } from './emission-marks';
 import {
   applyPriceFreeze, cutoffOf, freezeCents, frozenAdvances, frozenSlot, type PriceCutoffs, priceAsOf, type PriceRow,
 } from './price-freeze';
@@ -296,10 +297,11 @@ export async function issueDisciplineFees(
   )).items.map((i) => [i.key, i.netCents]));
 
   const ids = new Map(plan.items.map((item) => [item.key, randomUUID()]));
+  const startedAt = await clockNow(tx);
   for (const group of chunks(plan.items)) {
     await tx.charge.createMany({
       data: group.map((item) => ({
-        id: ids.get(item.key)!, organizationId, accountId: item.accountId, billingPeriodId: period.id, type: 'FEE' as const,
+        id: ids.get(item.key)!, createdAt: startedAt, organizationId, accountId: item.accountId, billingPeriodId: period.id, type: 'FEE' as const,
         concept: item.concept, amountCents: item.amountCents, dueDate: period.dueDate, createdByUserId: userId,
         personId: item.personId, disciplineId: item.disciplineId, enrollmentId: item.enrollmentId,
       })),
@@ -352,6 +354,7 @@ export async function issueDisciplineFees(
         discountCents: result.discountCents,
       },
     });
+    await recordEmission(tx, organizationId, periodId, userId, startedAt);
   }
   return result;
 }

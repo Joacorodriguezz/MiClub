@@ -75,9 +75,9 @@ const notify = async (account: string, id: string) => {
 };
 const pay = (
   account: string, id: string, intent: { id: string }, amountCents: number,
-  status: ProviderPayment['status'] = 'APPROVED', refundedCents = 0, approvedAt = new Date(),
+  status: ProviderPayment['status'] = 'APPROVED', refundedCents = 0, approvedAt: Date | null = new Date(),
 ) => of(account).set(id, {
-  id, status, amountCents: BigInt(amountCents), refundedCents: BigInt(refundedCents), currency: 'ARS', paidAt: approvedAt,
+  id, status, amountCents: BigInt(amountCents), refundedCents: BigInt(refundedCents), currency: 'ARS', paidAt: approvedAt ?? new Date(),
   approvedAt, externalReference: intent.id,
 });
 /** El reloj de la base: con el que quedan fechados los cargos y la auditoría. */
@@ -353,5 +353,57 @@ describe('el aviso llega después de emitida la cuota', () => {
     expect(await s.fee()).toEqual({ status: 'PAID', outstanding: 0, frozen: [RISE] });
     const lateFee = await db.charge.findFirstOrThrow({ where: { organizationId: s.id, type: 'LATE_FEE', sourceChargeId: { not: null } } });
     expect(await withTenant(s.id, (tx) => lateFeeIdsToReview(tx, s.id), client)).toContain(lateFee.id);
+  });
+
+  it('aprobado mientras la emisión estaba en curso: cuenta como anterior', T, async () => {
+    const s = await scenario();
+    const id = randomUUID();
+    await s.price(RAISED);
+    await s.issue();
+    // Después de que la emisión empezó (así queda fechada la cuota) y antes de que terminara.
+    const { createdAt } = await db.charge.findFirstOrThrow({ where: { organizationId: s.id, type: 'FEE' } });
+    pay(s.a, id, s.intent, DEBT + PRICE, 'APPROVED', 0, new Date(createdAt.getTime() + 1));
+    await notify(s.a, id);
+    expect(await s.fee()).toEqual({ status: 'PAID', outstanding: 0, frozen: [RISE] });
+    // La marca interna no aparece en la actividad del club.
+    const actions = (await ok(s.api.get('/audit-logs?limit=100'))).entries.map((e: { action: string }) => e.action);
+    expect(actions).not.toContain('issue-finished');
+  });
+
+  it('sin fecha de aprobación: se acredita sin congelar y, con una suba en juego, queda para revisar', T, async () => {
+    const issued = await scenario();
+    const first = randomUUID();
+    await lateNotice(issued, first);
+    pay(issued.a, first, issued.intent, DEBT + PRICE, 'APPROVED', 0, null);
+    await notify(issued.a, first);
+    expect(await issued.fee()).toEqual({ status: 'PARTIAL', outstanding: RISE, frozen: [] });
+    expect(await issued.reviews()).toMatchObject([{ reason: 'PRICE_UNCONFIRMED', riseCents: RISE, shortCents: 0 }]);
+
+    const pending = await scenario();
+    const second = randomUUID();
+    await pending.price(RAISED);
+    pay(pending.a, second, pending.intent, DEBT + PRICE, 'APPROVED', 0, null);
+    await notify(pending.a, second);
+    expect(await pending.money()).toMatchObject({ debt: 0, reserved: PRICE });
+    expect(await pending.reviews()).toMatchObject([{ reason: 'PRICE_UNCONFIRMED', riseCents: RISE }]);
+    await pending.issue();
+    expect(await pending.fee()).toEqual({ status: 'PARTIAL', outstanding: RISE, frozen: [] });
+
+    const same = await scenario();
+    const third = randomUUID();
+    pay(same.a, third, same.intent, DEBT + PRICE, 'APPROVED', 0, null);
+    await notify(same.a, third);
+    expect(await same.reviews()).toEqual([]);
+  });
+
+  it('una fecha futura vale como ahora: se acredita igual', T, async () => {
+    const s = await scenario();
+    const id = randomUUID();
+    pay(s.a, id, s.intent, DEBT + PRICE, 'APPROVED', 0, new Date(Date.now() + 86400_000));
+    await notify(s.a, id);
+    expect((await s.payment(id)).paidAt.getTime()).toBeLessThanOrEqual(Date.now());
+    await s.price(RAISED);
+    await s.issue();
+    expect(await s.fee()).toEqual({ status: 'PAID', outstanding: 0, frozen: [RISE] });
   });
 });

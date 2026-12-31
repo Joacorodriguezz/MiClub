@@ -1,7 +1,8 @@
 import type { TenantTransaction } from '../../infrastructure/database/tenant';
 import { type AdvanceSlot, listAdvances, planIntentAdvances, slotKey } from '../finance/advances';
-import { attachAdvances } from '../finance/advances.service';
-import { freezeRuleAt } from '../finance/collection-rules.service';
+import { advanceOptions, attachAdvances } from '../finance/advances.service';
+import { freezeRuleAt, getCollectionRules } from '../finance/collection-rules.service';
+import { emittedAt } from '../finance/emission-marks';
 import { type LateCharge, lateCharges } from '../finance/late-freeze';
 import { applyPriceFreeze } from '../finance/price-freeze';
 import { getAccountStatement } from '../finance/ledger.service';
@@ -48,9 +49,12 @@ export async function attachIntentAdvances(
     : new Map<string, LateCharge>();
   let debtCents = totals.debtCents;
   if (late.size > 0) {
-    const since = new Set((await tx.charge.findMany({
-      where: { organizationId, accountId: intent.accountId, createdAt: { gt: approvedAt! } }, select: { id: true },
-    })).map((c) => c.id));
+    const current = await tx.charge.findMany({
+      where: { organizationId, accountId: intent.accountId },
+      select: { id: true, createdAt: true, billingPeriod: { select: { id: true, issuedAt: true } } },
+    });
+    const issuedAt = await emittedAt(tx, organizationId, current.flatMap((c) => c.billingPeriod?.id ?? []));
+    const since = new Set(current.filter((c) => issuedAt(c) > approvedAt!).map((c) => c.id));
     debtCents = charges.reduce((acc, c) => (since.has(c.id) ? acc : acc + c.outstandingCents), 0n);
   }
   const owed = new Set(
@@ -60,22 +64,44 @@ export async function attachIntentAdvances(
       .filter((key) => !late.has(key)),
   );
   const { reserve, shortCents } = planIntentAdvances(quoted, taken, owed, amountCents, debtCents);
-  if (shortCents > 0n) {
+  // Sin fecha de aprobación no se sabe si pagó antes de una suba: no se congela y, si hay una en juego, se revisa.
+  const rise = approvedAt || refunded ? 0n : await riseAtStake(tx, organizationId, intent.accountId, quoted, taken, charges);
+  const review = rise > 0n ? { reason: 'PRICE_UNCONFIRMED', excessCents: rise }
     // La plata ya entró: se toma, y alguien mira por qué no alcanzó para lo que se quiso adelantar.
-    await tx.paymentReview.create({
-      data: { organizationId, paymentId, reason: 'ADVANCE_SHORT', excessCents: shortCents },
-    });
-  }
+    : shortCents > 0n ? { reason: 'ADVANCE_SHORT', excessCents: shortCents } : null;
+  if (review) await tx.paymentReview.create({ data: { organizationId, paymentId, ...review } });
   const quotes = reserve.map((a) => ({ ...a, personName: null, disciplineName: null }));
-  // Con menos plata que la cotizada no se congela el precio.
+  // Cada cuota reservada quedó cubierta entera y conserva su precio, aunque las demás no hayan alcanzado.
   await attachAdvances(tx, organizationId, intent.accountId, paymentId, quotes, {
-    quotedAt: intent.createdAt, paidAt: approvedAt, freeze: shortCents === 0n,
+    quotedAt: intent.createdAt, paidAt: approvedAt, freeze: !refunded && approvedAt !== null,
   });
-  if (shortCents > 0n || late.size === 0) return;
+  if (late.size === 0) return;
   // La emisión ya pasó: la bonificación que habría puesto se agrega ahora, antes de aplicar el pago.
   const created = await tx.paymentAdvance.findMany({ where: { organizationId, paymentId } });
   await applyPriceFreeze(tx, organizationId, created.flatMap((advance) => {
     const found = late.get(slotKey(advance));
     return found && found.cents > 0n ? [{ chargeId: found.chargeId, advanceId: advance.id, cents: found.cents }] : [];
   }), null);
+}
+
+/** Cuánto más que lo cotizado salen hoy las cuotas elegidas, con el congelado encendido. */
+async function riseAtStake(
+  tx: TenantTransaction,
+  organizationId: string,
+  accountId: string,
+  quoted: readonly (AdvanceSlot & { amountCents: bigint })[],
+  taken: ReadonlySet<string>,
+  charges: Awaited<ReturnType<typeof getAccountStatement>>['charges'],
+): Promise<bigint> {
+  if (!(await getCollectionRules(tx, organizationId)).freezeAdvancePrice) return 0n;
+  const today = new Map((await advanceOptions(tx, organizationId, accountId)).options.map((o) => [slotKey(o), o.amountCents]));
+  for (const c of charges) {
+    if (c.type === 'FEE' && c.period && c.outstandingCents > 0n) {
+      today.set(slotKey({ ...c.period, personId: c.personId, disciplineId: c.disciplineId }), c.outstandingCents);
+    }
+  }
+  return quoted.reduce((acc, q) => {
+    const now = taken.has(slotKey(q)) ? undefined : today.get(slotKey(q));
+    return now !== undefined && now > q.amountCents ? acc + now - q.amountCents : acc;
+  }, 0n);
 }

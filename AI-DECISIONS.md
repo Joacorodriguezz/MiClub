@@ -1753,7 +1753,7 @@ códigos TOTP calculados en la prueba. Contador por sesión, aparte del de ingre
 
 ---
 
-## AID-061 · Precio congelado cuando el aviso del cobro llega después de emitir
+## AID-064 · Precio congelado cuando el aviso del cobro llega después de emitir
 
 **Fecha:** 2026-12-31 · **Responsable:** pendiente de revisión por el equipo y el dueño
 
@@ -1765,6 +1765,9 @@ la suba.
 - Quien pagó antes de la emisión conserva el precio, sin importar cuándo se procese el aviso.
 - La fecha es la de aprobación que informa el proveedor; sin ella no se bonifica.
 - La regla del congelado es la que regía al pagar (se reconstruye desde la auditoría).
+- Cada cuota reservada que quedó cubierta entera conserva el precio, aunque otras no hayan alcanzado.
+- «Antes de la emisión» es hasta que la emisión termina, también en la que completa un mes.
+- Una fecha futura del proveedor vale como ahora. Sin fecha, se acredita sin congelar y, si hay una suba, se revisa.
 - Pagar después de emitida, una cuota ya cubierta por otra vía o una devolución parcial no bonifican.
 - El recargo por mora generado mientras tanto no se anula solo: queda en la revisión de recargos.
 

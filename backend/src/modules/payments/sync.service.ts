@@ -87,6 +87,9 @@ export async function applyProviderPayment(
   }
   if (reversedReferences.includes(externalReference)) return 'reversed-but-approved';
   if (payment.currency !== CURRENCY || payment.amountCents <= 0n) return 'wrong-currency';
+  // Una fecha futura no se le cree al proveedor: como mucho, ahora. La plata se acredita igual.
+  const now = new Date();
+  const atMostNow = (date: Date) => (date > now ? now : date);
 
   // Repetido si lo ya cobrado de esta intención cubría su monto (dos partes de un cobro no lo son).
   const { _sum: before } = await tx.payment.aggregate({
@@ -95,12 +98,12 @@ export async function applyProviderPayment(
   const created = await tx.payment.create({
     data: {
       organizationId, accountId: intent.accountId, intentId: intent.id, amountCents: payment.amountCents,
-      method: appMethodFor(provider.id), provider: provider.id, paidAt: payment.paidAt, externalReference,
+      method: appMethodFor(provider.id), provider: provider.id, paidAt: atMostNow(payment.paidAt), externalReference,
     },
   });
   // Primero se reserva lo adelantado (sin lo ya devuelto); después se aplica el resto.
   await attachIntentAdvances(tx, organizationId, intent, created.id, created.amountCents - payment.refundedCents, {
-    approvedAt: payment.approvedAt, refunded: payment.refundedCents > 0n,
+    approvedAt: payment.approvedAt && atMostNow(payment.approvedAt), refunded: payment.refundedCents > 0n,
   });
   await registerRefund(tx, organizationId, created.id, payment.refundedCents);
   await allocateToCharges(tx, organizationId, intent.accountId, created.id, intent.chargeIds);
