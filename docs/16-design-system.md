@@ -134,6 +134,9 @@ abre algo lleva `row-link` y un solo link o botón `open`, que ocupa todo el ren
     qué categoría, qué se puede hacer y qué debe. Las otras personas de la cuenta aparecen solo si las hay («Comparte cuenta
     con…»): con una sola no se habla de familia ni de grupo. Cada uno muestra lo suyo; el total de la cuenta va aparte, y lo que
     se le cobró a la cuenta es de quien figura como responsable, así nada se suma dos veces.
+    Dónde va lo que falta cargar: contacto propio y de emergencia, en `Facts`; la posición, en el renglón de cada disciplina
+    (`.plays`), porque es de la inscripción; la foto, en el encabezado, y la carga el socio; el apto médico, en `Facts`, solo
+    «vigente» o «vencido» salvo para quien tenga su permiso. Sin el dato no se muestra nada.
 14. Algo que la persona tiene que guardar (códigos de recuperación) se muestra antes de activar lo que depende de eso, y no
     se sigue sin marcar que lo guardó. Salir a la mitad deja todo como estaba.
 14. Adelantar cuotas va siempre después de lo que se debe y plegado (`AdvancePicker`): elegir un mes marca toda la deuda, y
