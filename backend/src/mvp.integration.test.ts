@@ -445,9 +445,11 @@ describe('conciliación de transferencias', () => {
   it('nace apagada, rechaza sin llamar a la IA y permite prenderla; otro club no cambia', async () => {
     const otherClub = apiAs(app, other, orgB);
     expect((await ok(club.get('/access'))).transfersEnabled).toBe(false);
+    // Con un apellido del padrón: sin pistas la IA no se consulta nunca y la prueba no diría nada.
+    aiValue = { candidate: 0, confidence: 'high', reason: 'Coincide el apellido.' };
     const calls = aiInputs.length;
     const transferCount = await db.transfer.count({ where: { organizationId: orgA } });
-    const denied = await club.post('/transfers', { transfers: [{ description: 'Banco', amountCents: 100, occurredOn: '2026-12-01' }] });
+    const denied = await club.post('/transfers', { transfers: [{ description: 'TRANSF DE RUIZ', amountCents: 100, occurredOn: '2026-12-01' }] });
     expect(denied.status).toBe(409);
     expect(denied.body.code).toBe('TRANSFERS_DISABLED');
     await runJobs();
@@ -456,11 +458,12 @@ describe('conciliación de transferencias', () => {
     await ok(club.put('/collection-rules', { transfersEnabled: true }));
     expect((await ok(club.get('/access'))).transfersEnabled).toBe(true);
     expect((await ok(otherClub.get('/access'))).transfersEnabled).toBe(false);
-    await ok(club.post('/transfers', { transfers: [{ description: 'Banco', amountCents: 100, occurredOn: '2026-12-01' }] }), 201);
+    await ok(club.post('/transfers', { transfers: [{ description: 'TRANSF DE RUIZ', amountCents: 100, occurredOn: '2026-12-01' }] }), 201);
+    await runJobs();
     expect(aiInputs.length).toBe(calls + 1);
     await ok(club.put('/collection-rules', { transfersEnabled: false }));
     const { transfers } = await ok(club.get('/transfers'));
-    const pending = transfers.find((t: { description: string }) => t.description === 'Banco');
+    const pending = transfers.find((t: { description: string }) => t.description === 'TRANSF DE RUIZ');
     expect(pending).toBeDefined();
     await ok(club.post(`/transfers/${pending.id}/discard`));
   });
