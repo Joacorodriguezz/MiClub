@@ -652,6 +652,7 @@ describe('API de reglas de cobro', () => {
       lateFee: { enabled: false, type: null, fixedCents: null, percentBp: null, daysAfterDue: null, enabledOn: null },
       joinProration: 'FULL_MONTH',
       freezeAdvancePrice: true,
+      autoIssue: { enabled: true, day: 1 },
       pendingAdvances: { keepPrice: 0, payDifference: 0, months: [] },
     });
     expect((await api.put('/collection-rules', {})).status).toBe(400);

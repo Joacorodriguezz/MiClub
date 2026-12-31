@@ -177,3 +177,9 @@ Decisión del dueño del producto (28/12): una cuota adelantada respeta el preci
   revisión `PRICE_UNCONFIRMED` con `riseCents`.
 - No congela si el pago se anuló o tiene algo devuelto. Si eso pasa después de emitir, la
   base inserta el contraasiento (`amount_cents` negativo) junto con la reversión o la devolución.
+
+## Emisión automática
+
+`auto-issue.service.ts`: `autoIssue` (trabajo `finance.auto-issue`, encolado por `app_enqueue_auto_issues`) emite lo que
+falte del mes en curso; `GET /billing-periods/auto` dice cuándo salen las próximas, qué salió y a quién no se le pudo
+cobrar. Se configura en `PUT /collection-rules` con `autoIssue: { enabled, day }`.
