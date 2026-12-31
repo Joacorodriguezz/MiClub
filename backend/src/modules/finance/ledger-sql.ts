@@ -103,6 +103,21 @@ export const latestPromises = (organizationId: string, today: string, accountFil
            OR ((p.paid_at AT TIME ZONE ${TZ})::time = TIME '12:00' AND ${arDate(Prisma.sql`p.paid_at`)} = ${arDate(Prisma.sql`lp.created_at`)}))
       AND NOT EXISTS (SELECT 1 FROM payment_reversals r WHERE r.payment_id = p.id)) pp ON true`;
 
+/**
+ * A quién se le atribuye lo que es de la cuenta y no de una persona: si es la única, a ella; si no, el mismo criterio
+ * del carnet (`accountHolder`): el titular adulto o el adulto de más edad, nunca un menor. Sin fila, no se sabe.
+ */
+export const accountHolders = (organizationId: string, today: string) => Prisma.sql`
+  SELECT DISTINCT ON (m.account_id) m.account_id, m.id AS person_id
+  FROM (SELECT q.id, q.account_id, q.status, q.birth_date,
+               count(*) OVER (PARTITION BY q.account_id) AS everyone,
+               count(*) FILTER (WHERE q.status <> 'INACTIVE') OVER (PARTITION BY q.account_id) AS current,
+               EXISTS (SELECT 1 FROM person_user_links k WHERE k.organization_id = q.organization_id AND k.person_id = q.id
+                         AND k.relation = 'TITULAR' AND k.revoked_at IS NULL) AS titular
+        FROM people q WHERE q.organization_id = ${organizationId}::uuid) m
+  WHERE m.everyone = 1 OR (m.status <> 'INACTIVE' AND (m.current = 1 OR m.birth_date <= ${`${Number(today.slice(0, 4)) - 18}${today.slice(4)}`}::date))
+  ORDER BY m.account_id, m.titular DESC, m.birth_date, m.id`;
+
 /** Último aviso de cada cuenta. */
 export const lastNotices = (organizationId: string, accountFilter: Prisma.Sql = Prisma.empty) => Prisma.sql`
   SELECT DISTINCT ON (account_id) id AS notice_id, account_id, channel, created_by_user_id, created_at

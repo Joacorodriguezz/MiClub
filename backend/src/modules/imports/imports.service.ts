@@ -151,7 +151,7 @@ export async function confirmBatch(
   tx: TenantTransaction,
   organizationId: string,
   id: string,
-  input: { excludedRows: number[]; splitGroups: number[]; expectedPeople: number; version: string },
+  input: { excludedRows: number[]; joinGroups: number[]; expectedPeople: number; version: string },
   userId: string,
 ) {
   await lockBatch(tx, organizationId, id);
@@ -161,7 +161,8 @@ const batch = await findBatch(tx, organizationId, id);
   if (!preview) throw badRequest(problem ?? 'La importación no está lista');
   if (input.version !== preview.version) throw stale();
   const excluded = new Set(input.excludedRows);
-  const split = new Set(input.splitGroups);
+  // Cada fila es un socio con su cuenta. Compartirla es una elección: solo se juntan los grupos que se marcaron.
+  const join = new Set(input.joinGroups);
   const people = preview.people.filter((p) => !excluded.has(p.row));
   if (people.length === 0) throw badRequest('No hay socios para importar');
   if (people.length !== input.expectedPeople) throw stale();
@@ -178,7 +179,7 @@ const batch = await findBatch(tx, organizationId, id);
   const accounts = new Map<string, { id: string; organizationId: string; name: string; phone: string | null; email: string | null }>();
   const today = todayInArgentina();
   const rows = people.map((p) => {
-    const key = split.has(p.group) ? `row:${p.row}` : `group:${p.group}`;
+    const key = join.has(p.group) ? `group:${p.group}` : `row:${p.row}`;
     let account = accounts.get(key);
     if (!account) {
       account = { id: randomUUID(), organizationId, name: `${p.lastName}, ${p.firstName}`, phone: null, email: null };

@@ -124,6 +124,54 @@ describe('padrón por persona', () => {
     expect((await api.get(`/people/${ids.Sola}`).expect(200)).body).toMatchObject({ debtCents: 150, accountLevelCents: 50, accountDebtCents: 150, sharesWith: [] });
   });
 
+  it('Deudores, Inicio y el ledger dan lo mismo aunque compartan cuenta, y cuentan los mismos socios', async () => {
+    const api = apiAs(app, owner, a);
+    const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Argentina/Buenos_Aires' });
+    const [ledger] = await db.$queryRaw<{ cents: bigint }[]>`
+      SELECT SUM(app_charge_outstanding(organization_id, id))::bigint AS cents FROM charges WHERE organization_id = ${a}::uuid AND due_date < ${today}::date`;
+    const debtors = (await api.get('/debtors/families').expect(200)).body;
+    const home = (await api.get('/home').expect(200)).body;
+    expect(Number(ledger!.cents)).toBe(891);
+    expect(debtors.totalOverdueCents).toBe(891);
+    expect(debtors.tabs.all).toEqual({ families: 3, people: 4, overdueCents: 891 });
+    expect(home.disciplines.reduce((sum: number, d: { overdueCents: number }) => sum + d.overdueCents, home.socialFee.overdueCents + home.accountCharges.overdueCents)).toBe(891);
+    // Sola, Madre, Hijo y uno de los menores, que no se sabe cuál.
+    expect([debtors.totalPeople, home.tasks.debtorPeople]).toEqual([4, 4]);
+    // Quienes comparten cuenta son un solo renglón, con la deuda una sola vez.
+    const rows = debtors.families as { overdueCents: number; members: { name: string }[] }[];
+    expect(rows.map((f) => [f.overdueCents, f.members.map((m) => m.name.split(', ')[1]).sort()])).toEqual([[730, ['Hijo', 'Madre']], [150, ['Sola']], [11, ['Dos', 'Uno']]]);
+  });
+
+  it('Deudores filtra también por sin disciplina, tipo de socio, situación y DNI con puntos', async () => {
+    const api = apiAs(app, owner, a);
+    const found = async (query: string) => {
+      const { body } = await api.get(`/debtors/families?${query}`).expect(200);
+      return [body.families.map((f: { name: string }) => f.name).sort(), body.totalPeople];
+    };
+    expect(await found('withoutDiscipline=true')).toEqual([['Grupo'], 1]);
+    expect(await found('memberStatus=ACTIVE')).toEqual([['Grupo', 'Solari'], 3]);
+    expect(await found('memberStatus=SUSPENDED')).toEqual([[], 0]);
+    expect(await found('search=40.000.000')).toEqual([['Solari'], 1]);
+    const type = await db.category.findFirstOrThrow({ where: { organizationId: a } });
+    expect(await found(`categoryId=${type.id}`)).toEqual([['Grupo', 'Solari'], 3]);
+  });
+
+  it('la cuenta de una sola persona lleva su nombre: al quedar solo y al corregirlo', async () => {
+    const api = apiAs(app, owner, a);
+    const type = await db.category.findFirstOrThrow({ where: { organizationId: a } });
+    const person = (firstName: string, dni: string) => ({ firstName, lastName: 'Junta', categoryId: type.id, dni });
+    const { body } = await api.post('/accounts', { people: [person('Eva', '41000001'), person('Leo', '41000002')] }).expect(201);
+    const name = async () => (await db.account.findUniqueOrThrow({ where: { id: body.id } })).name;
+    expect(await name()).toBe('Familia Junta');
+    const [eva, leo] = await db.person.findMany({ where: { organizationId: a, accountId: body.id }, orderBy: { firstName: 'asc' } });
+    await api.patch(`/people/${leo!.id}`, { status: 'INACTIVE' }).expect(200);
+    expect(await name()).toBe('Junta, Eva');
+    await api.patch(`/people/${eva!.id}`, { firstName: 'Eva María' }).expect(200);
+    expect(await name()).toBe('Junta, Eva María');
+    expect(await db.auditLog.count({ where: { organizationId: a, entity: 'account', entityId: body.id, action: 'update' } })).toBe(2);
+    await api.patch(`/people/${eva!.id}`, { status: 'INACTIVE' }).expect(200);
+  });
+
   it('no muestra personas de otro club', async () => {
     const api = apiAs(app, owner, a);
     await api.get(`/people/${ids.Ajena}`).expect(404);

@@ -6,7 +6,7 @@ import { currentSeason } from '../sports/sports.service';
 import { derivedCategory } from './debtors.service';
 import { monthBounds } from './billing-months';
 import { lateFeeIdsToReview } from './late-fee-review';
-import { arDate, chargeLedger, lastNotices, latestPromises, withHashJoins } from './ledger-sql';
+import { accountHolders, arDate, chargeLedger, lastNotices, latestPromises, withHashJoins } from './ledger-sql';
 
 /**
  * Inicio del club: lo que hay que resolver hoy y cómo viene el mes, en una sola llamada. Todo se deriva del ledger
@@ -24,7 +24,8 @@ import { arDate, chargeLedger, lastNotices, latestPromises, withHashJoins } from
  *  - Una categoría está "fuera de lo normal" si tiene al menos {@link OUTLIER_MIN_ENROLLED} inscriptos vigentes y su
  *    atraso es al menos {@link OUTLIER_FACTOR_PERCENT} % del atraso de todo el club Y supera al del club por
  *    {@link OUTLIER_MIN_GAP_BP} puntos básicos o más. Se informan las tres con mayor diferencia.
- *  - Una familia deudora es la que tiene algún cargo vencido sin pagar. Ver `families.service` para "sin avisar",
+ *  - Un socio deudor es el que tiene algún cargo vencido sin pagar. Lo que es de la cuenta y no de una persona se le
+ *    atribuye como en el padrón (`accountHolders`). Los avisos y el teléfono son de la cuenta. Ver `families.service` para "sin avisar",
  *    "sin teléfono" y "promesa vencida".
  */
 
@@ -197,13 +198,15 @@ async function home(tx: TenantTransaction, organizationId: string, today: string
   const ledgerRows = await tx.$queryRaw<{
     kind: 'H' | 'E' | 'A'; enrollment_id: string | null;
     cur_net: bigint | null; cur_paid: bigint | null; cur_missing: bigint | null; other_missing: bigint | null; late_missing: bigint | null; before_missing: bigint | null; prev_net: bigint | null;
-    debtor_families: number | null; unnoticed: number | null; no_phone: number | null; promise_overdue: number | null;
+    debtor_families: number | null; debtor_people: number | null; unnoticed: number | null; no_phone: number | null; promise_overdue: number | null;
     billed: bigint | null; overdue: bigint | null; month_net: bigint | null; month_paid: bigint | null;
     debtors: number | null;
   }[]>`
-    WITH led AS MATERIALIZED (
-      SELECT l.*, (l.type = 'FEE' AND bp.id IS NOT NULL) AS is_fee, COALESCE(make_date(bp.year, bp.month, 1), l.month_date) AS month_of
+    WITH holder AS MATERIALIZED (${accountHolders(organizationId, today)}),
+    led AS MATERIALIZED (
+      SELECT l.*, COALESCE(l.person_id, holder.person_id) AS owner_id, (l.type = 'FEE' AND bp.id IS NOT NULL) AS is_fee, COALESCE(make_date(bp.year, bp.month, 1), l.month_date) AS month_of
       FROM (${chargeLedger(organizationId)}) l
+      LEFT JOIN holder ON holder.account_id = l.account_id
       LEFT JOIN billing_periods bp ON bp.organization_id = ${org} AND bp.id = l.billing_period_id),
     m AS (
       SELECT COALESCE(SUM(net) FILTER (WHERE is_fee AND month_of BETWEEN ${cur.first}::date AND ${cur.last}::date), 0)::bigint AS cur_net,
@@ -215,10 +218,10 @@ async function home(tx: TenantTransaction, organizationId: string, today: string
              COALESCE(SUM(net) FILTER (WHERE is_fee AND month_of BETWEEN ${prev.first}::date AND ${prev.last}::date), 0)::bigint AS prev_net
       FROM led),
     late AS (
-      SELECT account_id, MAX(due_date) AS latest_due FROM led
+      SELECT account_id, MAX(due_date) AS latest_due, GREATEST(count(DISTINCT owner_id), 1) AS people FROM led
       WHERE outstanding > 0 AND due_date < ${today}::date GROUP BY account_id),
     st AS (
-      SELECT (a.phone IS NOT NULL AND btrim(a.phone) <> '') AS has_phone,
+      SELECT late.people, (a.phone IS NOT NULL AND btrim(a.phone) <> '') AS has_phone,
              (ln.created_at IS NOT NULL AND ${arDate(Prisma.sql`ln.created_at`)} > late.latest_due) AS noticed,
              lp.status AS promise_status
       FROM late
@@ -227,19 +230,20 @@ async function home(tx: TenantTransaction, organizationId: string, today: string
       LEFT JOIN (${latestPromises(organizationId, today)}) lp ON lp.account_id = a.id)
     SELECT 'H'::text AS kind, NULL::uuid AS enrollment_id, m.cur_net, m.cur_paid, m.cur_missing, m.other_missing, m.late_missing, m.before_missing, m.prev_net,
            (SELECT count(*) FROM st)::int AS debtor_families,
-           (SELECT count(*) FROM st WHERE has_phone AND NOT noticed)::int AS unnoticed,
-           (SELECT count(*) FROM st WHERE NOT has_phone)::int AS no_phone,
+           (SELECT COALESCE(SUM(people), 0) FROM st)::int AS debtor_people,
+           (SELECT COALESCE(SUM(people), 0) FROM st WHERE has_phone AND NOT noticed)::int AS unnoticed,
+           (SELECT COALESCE(SUM(people), 0) FROM st WHERE NOT has_phone)::int AS no_phone,
            (SELECT count(*) FROM st WHERE promise_status = 'OVERDUE')::int AS promise_overdue,
            NULL::bigint AS billed, NULL::bigint AS overdue, NULL::bigint AS month_net, NULL::bigint AS month_paid,
            NULL::int AS debtors
     FROM m
     UNION ALL
-    SELECT CASE WHEN enrollment_id IS NULL AND person_id IS NULL THEN 'A' ELSE 'E' END, enrollment_id, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
+    SELECT CASE WHEN enrollment_id IS NULL AND person_id IS NULL THEN 'A' ELSE 'E' END, enrollment_id, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
            COALESCE(SUM(net) FILTER (WHERE net > 0 AND due_date < ${today}::date), 0)::bigint,
            COALESCE(SUM(outstanding) FILTER (WHERE outstanding > 0 AND due_date < ${today}::date), 0)::bigint,
            COALESCE(SUM(net) FILTER (WHERE is_fee AND month_of BETWEEN ${cur.first}::date AND ${cur.last}::date), 0)::bigint,
            COALESCE(SUM(paid) FILTER (WHERE is_fee AND month_of BETWEEN ${cur.first}::date AND ${cur.last}::date), 0)::bigint,
-           (count(DISTINCT COALESCE(person_id, account_id)) FILTER (WHERE outstanding > 0 AND due_date < ${today}::date))::int
+           (count(DISTINCT COALESCE(owner_id, account_id)) FILTER (WHERE outstanding > 0 AND due_date < ${today}::date))::int
     FROM led GROUP BY enrollment_id, (enrollment_id IS NULL AND person_id IS NULL)`;
   const headline = ledgerRows.find((r) => r.kind === 'H')!;
   const perEnrollment = ledgerRows.filter((r) => r.kind === 'E');
@@ -299,8 +303,10 @@ async function home(tx: TenantTransaction, organizationId: string, today: string
     tasks: {
       unidentifiedTransfers: { count: transfers._count._all, totalCents: transfers._sum.amountCents ?? 0n },
       overduePromises: h.promise_overdue,
-      unnoticedFamilies: h.unnoticed,
-      noPhoneFamilies: h.no_phone,
+      unnoticedPeople: h.unnoticed,
+      noPhonePeople: h.no_phone,
+      debtorPeople: h.debtor_people,
+      /** Filas de Deudores: quienes comparten cuenta son una sola. */
       debtorFamilies: h.debtor_families,
     },
     progress: {
@@ -326,7 +332,7 @@ async function home(tx: TenantTransaction, organizationId: string, today: string
     disciplines,
     /** Cuota social: cargos de un socio sin disciplina. `debtors` son socios. */
     socialFee: undisciplined(owed.get(null)),
-    /** Cargos a la cuenta entera, sin socio (cuota familiar, matrícula). `debtors` son familias. */
+    /** Cargos a la cuenta entera, sin socio (cuota familiar, matrícula). `debtors` son socios. */
     accountCharges: undisciplined(ledgerRows.find((r) => r.kind === 'A')),
     outliers,
     outlierRule: OUTLIER_RULE,

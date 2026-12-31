@@ -383,19 +383,19 @@ describe('deudores por familia', () => {
     const page = (filter: Parameters<typeof listDebtorFamilies>[2], today = TODAY) =>
       c.as((tx) => listDebtorFamilies(tx, c.orgId, filter, { today }));
     const all = await page({ limit: 2 });
-    expect(all.tabs!.byMonths).toEqual([{ months: 3, families: 8, overdueCents: all.totalOverdueCents }]);
-    expect(all.tabs!.all).toEqual({ families: 8, overdueCents: all.totalOverdueCents });
+    expect(all.tabs!.byMonths).toEqual([{ months: 3, families: 8, people: all.totalPeople, overdueCents: all.totalOverdueCents }]);
+    expect(all.tabs!.all).toEqual({ families: 8, people: all.totalPeople, overdueCents: all.totalOverdueCents });
     // Elegir una pestaña cambia la lista, no los totales de las otras.
     const empty = await page({ minMonthsOwed: 1, maxMonthsOwed: 1 });
     expect(empty.total).toBe(0);
     expect(empty.tabs).toEqual(all.tabs);
     // Los otros filtros sí los cambian.
-    expect((await page({ search: 'mayor' })).tabs!.all).toEqual({ families: 1, overdueCents: 126_000n });
+    expect((await page({ search: 'mayor' })).tabs!.all).toMatchObject({ families: 1, overdueCents: 126_000n });
     // Quien solo debe un cargo suelto no debe ningún mes: tiene su grupo, para que la suma cierre.
     const loose = await fam(c, w, 'Suelta', [{ first: 'Solo', birth: '2014-06-01' }]);
     await db.charge.create({ data: { organizationId: c.orgId, accountId: loose.accountId, type: 'REGISTRATION', concept: 'Matrícula', amountCents: 700n, dueDate: date('2026-05-02') } });
     const withLoose = await page({});
-    expect(withLoose.tabs!.byMonths[0]).toEqual({ months: 0, families: 1, overdueCents: 700n });
+    expect(withLoose.tabs!.byMonths[0]).toEqual({ months: 0, families: 1, people: 1, overdueCents: 700n });
     expect(withLoose.tabs!.all.families).toBe(9);
     expect((await page({ maxMonthsOwed: 0 })).families.map((f) => f.name)).toEqual(['Familia Suelta']);
     // Con cursor no se recalculan.
@@ -432,8 +432,9 @@ describe('inicio del club', () => {
     expect(home.tasks).toEqual({
       unidentifiedTransfers: { count: 1, totalCents: 5_000n },
       overduePromises: 1, // la casa 3 prometió para el 15
-      unnoticedFamilies: 1, // la casa 3 tiene teléfono y nadie la avisó (la 2 sí, y la 1 no debe nada)
-      noPhoneFamilies: 1, // la casa 4
+      unnoticedPeople: 1, // la casa 3 tiene teléfono y nadie la avisó (la 2 sí, y la 1 no debe nada)
+      noPhonePeople: 1, // la casa 4
+      debtorPeople: 3,
       debtorFamilies: 3,
     });
     expect(home.progress).toMatchObject({ percent: 25, previousPercent: 50, deltaPoints: -25, chargedCents: 4_000n });

@@ -47,6 +47,22 @@ export function accountName(people: { firstName: string; lastName: string }[]): 
   return people.length === 1 ? `${first.lastName}, ${first.firstName}` : `Familia ${first.lastName}`;
 }
 
+/**
+ * Deja el nombre de la cuenta como el de su única persona: «Familia Acosta» no queda para quien está solo, y un nombre
+ * corregido en la ficha se corrige también en los avisos y los comprobantes. Un nombre puesto a mano no se toca.
+ */
+async function syncAccountName(tx: TenantTransaction, organizationId: string, accountId: string, userId: string, previous?: string) {
+  const account = await tx.account.findFirst({ where: { organizationId, id: accountId, deletedAt: null } });
+  const people = await tx.person.findMany({ where: { organizationId, accountId }, select: { firstName: true, lastName: true, status: true } });
+  const current = people.filter((p) => p.status !== 'INACTIVE');
+  const [only, ...others] = current.length > 0 ? current : people;
+  if (!account || !only || others.length > 0) return;
+  const name = accountName([only]);
+  if (account.name === name || !(account.name === previous || /^familia\s/i.test(account.name))) return;
+  const after = await tx.account.update({ where: { organizationId_id: { organizationId, id: accountId } }, data: { name } });
+  await audit(tx, organizationId, { userId, entity: 'account', entityId: accountId, action: 'update', before: account, after });
+}
+
 export async function addPerson(
   tx: TenantTransaction,
   organizationId: string,
@@ -155,6 +171,9 @@ export async function updatePerson(
       },
     });
     await audit(tx, organizationId, { userId, entity: 'person', entityId: id, action: 'update', before, after });
+    for (const accountId of new Set([before.accountId, after.accountId])) {
+      await syncAccountName(tx, organizationId, accountId, userId, accountName([before]));
+    }
     return after;
   } catch (err) {
     if (isUniqueViolation(err)) throw duplicatedDni();

@@ -134,7 +134,7 @@ export async function dismissNotices(
   if (matched > 0 && !input.confirmed) {
     throw new HttpError(
       409,
-      `${matched === 1 ? 'Un aviso coincide' : `${matched} avisos coinciden`} con un cobro de una familia. Revisalo antes; si igual querés cerrarlos, confirmá.`,
+      `${matched === 1 ? 'Un aviso coincide' : `${matched} avisos coinciden`} con el cobro de un socio. Revisalo antes; si igual querés cerrarlos, confirmá.`,
       { matchedNotices: matched },
     );
   }

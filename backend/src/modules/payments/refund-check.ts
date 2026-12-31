@@ -59,7 +59,7 @@ export async function confirmRefund(
   const name = provider?.displayName ?? 'el medio de cobro';
   const unconfirmed = () => conflict(`No pudimos confirmarlo con ${name}. Probá en unos minutos.`);
   const noAccess = () => conflict(
-    `No pudimos confirmarlo con ${name}: no tenemos acceso a la cuenta con la que se cobró. Volvé a conectarla, o registrá la devolución desde la ficha de la familia.`,
+    `No pudimos confirmarlo con ${name}: no tenemos acceso a la cuenta con la que se cobró. Volvé a conectarla, o registrá la devolución desde la ficha del socio.`,
   );
 
   /** `null`: no hay acceso a la cuenta. `{ payment: null }`: el medio de cobro no lo encuentra. */

@@ -77,7 +77,7 @@ export const PERMISSIONS: readonly PermissionInfo[] = [
   },
   {
     key: 'people.invite', label: 'Invitar a socios',
-    description: 'Invitar a un socio o a su familia a ver sus cuotas y pagarlas desde su cuenta.', requires: ['members.view'],
+    description: 'Invitar a un socio, o a quien lo tiene a cargo, a ver sus cuotas y pagarlas desde su cuenta.', requires: ['members.view'],
   },
 ] as const;
 
@@ -103,7 +103,7 @@ export const PERMISSION_TEMPLATES: readonly { id: string; label: string; descrip
     permissions: ['members.view', 'finance.view', 'payments.record', 'debtors.notify'],
   },
   {
-    id: 'secretary', label: 'Secretaría', description: 'Cuida el padrón y suma a las familias a la app.',
+    id: 'secretary', label: 'Secretaría', description: 'Cuida el padrón y suma a los socios a la app.',
     permissions: ['members.view', 'members.edit', 'people.invite'],
   },
 ];

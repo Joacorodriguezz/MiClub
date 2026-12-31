@@ -2,7 +2,7 @@ import { Prisma } from '@prisma/client';
 import type { TenantTransaction } from '../../infrastructure/database/tenant';
 import { formatDateOnly, todayInArgentina } from '../../shared/utils/dates';
 import { derivedCategory } from '../finance/debtors.service';
-import { chargeLedger, likeOf, plain, withHashJoins } from '../finance/ledger-sql';
+import { accountHolders, chargeLedger, likeOf, plain, withHashJoins } from '../finance/ledger-sql';
 import { currentSeason } from '../sports/sports.service';
 
 /**
@@ -92,7 +92,6 @@ async function directoryPage(
   if (filter.status === 'IN_ARREARS') where.push(Prisma.sql`COALESCE(o.overdue, 0) > 0`);
   if (filter.status === 'UP_TO_DATE') where.push(Prisma.sql`COALESCE(o.overdue, 0) = 0`);
   if (filter.status === 'WITH_DEBT') where.push(Prisma.sql`COALESCE(o.debt, 0) > 0`);
-  const adultBefore = `${Number(today.slice(0, 4)) - 18}${today.slice(4)}`;
 
   const rows = await tx.$queryRaw<{
     id: string; account_id: string; first_name: string; last_name: string; dni: string | null; status: string;
@@ -100,18 +99,7 @@ async function directoryPage(
     debt: bigint; overdue: bigint; months: number; oldest: string | null; account_level: bigint; account_debt: bigint; unassigned: bigint; total: number;
   }[]>`
     WITH ld AS MATERIALIZED (SELECT * FROM (${chargeLedger(organizationId)}) l WHERE l.outstanding > 0),
-    -- A quién se le atribuye lo que es de la cuenta y no de una persona: si es la única, a ella; si no, el mismo
-    -- criterio del carnet (accountHolder): el titular adulto o el adulto de más edad, nunca un menor.
-    holder AS MATERIALIZED (
-      SELECT DISTINCT ON (m.account_id) m.account_id, m.id AS person_id
-      FROM (SELECT q.id, q.account_id, q.status, q.birth_date,
-                   count(*) OVER (PARTITION BY q.account_id) AS everyone,
-                   count(*) FILTER (WHERE q.status <> 'INACTIVE') OVER (PARTITION BY q.account_id) AS current,
-                   EXISTS (SELECT 1 FROM person_user_links k WHERE k.organization_id = q.organization_id AND k.person_id = q.id
-                             AND k.relation = 'TITULAR' AND k.revoked_at IS NULL) AS titular
-            FROM people q WHERE q.organization_id = ${organizationId}::uuid) m
-      WHERE m.everyone = 1 OR (m.status <> 'INACTIVE' AND (m.current = 1 OR m.birth_date <= ${adultBefore}::date))
-      ORDER BY m.account_id, m.titular DESC, m.birth_date, m.id),
+    holder AS MATERIALIZED (${accountHolders(organizationId, today)}),
     mine AS MATERIALIZED (
       SELECT ld.*, COALESCE(ld.person_id, h.person_id) AS owner_id
       FROM ld LEFT JOIN holder h ON h.account_id = ld.account_id),

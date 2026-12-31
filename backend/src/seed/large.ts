@@ -180,6 +180,7 @@ export async function seedLargeClub(
         birthDate: day(birthYear, rng.int(1, 12), rng.int(1, 28)), joinedOn,
       });
     }
+    if (size === 1) accounts.at(-1)!.name = `${last}, ${people.at(-1)!.firstName}`;
   }
   await run(async (tx) => {
     for (let i = 0; i < accounts.length; i += 2000) {
