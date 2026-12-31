@@ -371,7 +371,7 @@ export function createIdentity({ env, limits: overrides, mailer: makeMailer, sec
     failures: failuresOf,
     reserve: (userId) => reserveAttempt(pool, userId),
     clear: (userId) => clearFailures(pool, userId),
-    revert: (userId) => revertAttempt(pool, userId),
+    revert: (userId, locked) => revertAttempt(pool, userId, locked),
     locked: async (userId) => {
       // Cada bloqueo queda en la auditoría; el mail, a lo sumo uno por día.
       await pool.query("INSERT INTO auth.security_event (user_id, event) VALUES ($1, 'two_factor.locked')", [userId])

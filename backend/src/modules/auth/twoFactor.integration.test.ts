@@ -6,6 +6,7 @@ import { createApp } from '../../app';
 import { readAuthEnv } from '../../config/auth';
 import { adminClient, GENEROUS_LIMITS, randomSecret, runtimeClient, TEST_AUTH_SECRET } from '../../testing/helpers';
 import { createIdentity, type Identity, type IdentityOptions } from './identity';
+import { reserveAttempt, revertAttempt } from './secondFactorLock';
 
 /** Segundo factor opcional (TOTP + códigos de recuperación), de punta a punta contra Postgres real. */
 const db = adminClient();
@@ -365,6 +366,35 @@ describe('códigos incorrectos: espera creciente, auditoría y aviso', () => {
     await (await challenge(email)).post('/two-factor/verify-backup-code', { code: 'nadaa-nadaa' }).expect(429);
     expect(await events(email)).toContain('two_factor.locked');
     expect((await subjects(email)).filter((m) => m.subject === 'Varios códigos incorrectos en tu cuenta')).toHaveLength(1);
+    await (await challenge(email)).post('/two-factor/verify-totp', { code: totp(uri, 1) }).expect(200);
+  });
+
+  it('deshacer un intento que no se respondió no saca la espera que puso otro', async () => {
+    const { email } = await enrolled('deshacer');
+    const { rows: [user] } = await identity.pool.query<{ id: string }>('SELECT id FROM auth."user" WHERE email = $1', [email]);
+    for (let i = 0; i < 3; i += 1) await reserveAttempt(identity.pool, user!.id);
+    const fourth = await reserveAttempt(identity.pool, user!.id);
+    const fifth = await reserveAttempt(identity.pool, user!.id);
+    expect([fourth.locks, fifth.locks]).toEqual([false, true]);
+    await revertAttempt(identity.pool, user!.id, fourth.locks);
+    expect((await reserveAttempt(identity.pool, user!.id)).waitSeconds).toBeGreaterThan(50);
+    // El que puso la espera sí la saca.
+    await revertAttempt(identity.pool, user!.id, fifth.locks);
+    expect((await reserveAttempt(identity.pool, user!.id)).waitSeconds).toBeUndefined();
+  });
+
+  it('un desafío vencido no gasta intentos de la cuenta', async () => {
+    const { email, uri } = await enrolled('vencido');
+    const stale = await challenge(email);
+    await identity.pool.query(
+      `UPDATE auth.verification SET "expiresAt" = now() - interval '1 minute'
+       WHERE value = (SELECT id::text FROM auth."user" WHERE email = $1)`, [email],
+    );
+    for (let i = 0; i < 6; i += 1) {
+      const { status } = await stale.post('/two-factor/verify-totp', { code: wrongCode(uri) });
+      expect(status).toBeLessThan(429);
+      expect(status).toBeGreaterThanOrEqual(400);
+    }
     await (await challenge(email)).post('/two-factor/verify-totp', { code: totp(uri, 1) }).expect(200);
   });
 

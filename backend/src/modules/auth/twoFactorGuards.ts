@@ -23,7 +23,7 @@ export interface TwoFactorGuardDeps {
   /** La espera creciente del código de la app (`secondFactorLock.ts`). */
   reserve(userId: string): Promise<Reservation>;
   clear(userId: string): Promise<void>;
-  revert(userId: string): Promise<void>;
+  revert(userId: string, locked: boolean): Promise<void>;
   /** La cuenta llegó al tope de códigos malos: se audita y se avisa. */
   locked(userId: string): Promise<void>;
   /** La IP del pedido, ya normalizada. */
@@ -75,7 +75,9 @@ async function challengedUser(ctx: HookContext): Promise<string | null> {
   const cookie = ctx.context.createAuthCookie('two_factor');
   const identifier = await ctx.getSignedCookie(cookie.name, ctx.context.secret);
   if (!identifier) return null;
-  return (await ctx.context.internalAdapter.findVerificationValue(identifier))?.value ?? null;
+  const challenge = await ctx.context.internalAdapter.findVerificationValue(identifier);
+  // Uno vencido lo rechaza la librería: no gasta intentos de la cuenta.
+  return challenge && new Date(challenge.expiresAt) > new Date() ? challenge.value : null;
 }
 
 export function twoFactorGuards(deps: TwoFactorGuardDeps) {
@@ -133,7 +135,7 @@ export function twoFactorGuards(deps: TwoFactorGuardDeps) {
       deps.undoIfBusy(async () => {
         if (!taken.delete(ctx.context)) return;
         if (state.counter) await deps.refund(state.counter, ACCOUNT_ATTEMPTS.window);
-        if (state.totp) await deps.revert(userId);
+        if (state.totp) await deps.revert(userId, state.totp.locks);
       });
 
       const code = (ctx.body as { code?: unknown } | undefined)?.code;

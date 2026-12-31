@@ -1291,21 +1291,18 @@ test('el ingreso en dos pasos: activarlo, ingresar con el código, quedar frenad
     await expect(phone.getByRole('main')).toBeFocused();
     await phone.context().clearCookies();
 
-    // Cinco códigos equivocados: vuelve a pedir la contraseña. Y si insiste, frena un rato.
+    // Cinco códigos equivocados: hay que esperar, también si vuelve a poner la contraseña.
     await login(phone, EMAIL);
     for (let i = 0; i < 5; i += 1) {
       await attempt(wrongCode(key));
       await expect(phone.getByRole('alert')).toContainText('Ese código no sirve');
     }
     await attempt(wrongCode(key));
-    await expect(phone.getByRole('heading', { name: 'Ingresar' })).toBeVisible();
-    await expect(phone.getByRole('alert')).toContainText('Empezá de nuevo con tu contraseña');
-    await expect(phone.getByLabel('Contraseña', { exact: true })).toBeFocused();
+    await expect(phone.getByRole('alert')).toContainText('también sirve un código de recuperación');
+    await expect(phone.getByRole('heading', { name: 'Escribí tu código' })).toBeVisible();
     await login(phone, EMAIL);
-    await expect(async () => {
-      await attempt(wrongCode(key));
-      await expect(phone.getByRole('alert')).toContainText('Esperá 15 minutos', { timeout: 1000 });
-    }).toPass({ timeout: 30_000 });
+    await attempt(wrongCode(key));
+    await expect(phone.getByRole('alert')).toContainText('también sirve un código de recuperación');
 
     // Quien ya estaba adentro no se entera, y puede pedir códigos nuevos: los guarda antes de terminar.
     await page.goto('/club/ingreso');

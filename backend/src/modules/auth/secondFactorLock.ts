@@ -42,11 +42,12 @@ export async function clearFailures(pool: Pool, userId: string): Promise<void> {
   await pool.query('UPDATE auth.second_factor_guard SET failures = 0, locked_until = NULL WHERE user_id = $1', [userId]);
 }
 
-/** El intento no llegó a responderse (sin conexión): no cuenta. */
-export async function revertAttempt(pool: Pool, userId: string): Promise<void> {
+/** El intento no llegó a responderse (sin conexión): no cuenta. Solo saca la espera si la puso él, no la de otro. */
+export async function revertAttempt(pool: Pool, userId: string, locked: boolean): Promise<void> {
   await pool.query(
-    'UPDATE auth.second_factor_guard SET failures = GREATEST(failures - 1, 0), locked_until = NULL WHERE user_id = $1',
-    [userId],
+    `UPDATE auth.second_factor_guard SET failures = GREATEST(failures - 1, 0),
+       locked_until = CASE WHEN $2 THEN NULL ELSE locked_until END WHERE user_id = $1`,
+    [userId, locked],
   );
 }
 
