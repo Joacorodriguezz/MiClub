@@ -1940,3 +1940,20 @@ conectado en la pantalla «perdí el acceso» (`features/auth/support.ts`).
 - **Verificación:** pruebas de integración con la plata verificada (devolver el primero, el segundo, los dos y ambos
   caminos a la vez).
 - **Asistente:** Claude.
+
+## AID-066 · El padrón y la ficha, por persona y no por familia
+
+- **Contexto:** el dueño del producto marcó que la interfaz giraba alrededor de la familia, cuando la mayoría de los socios
+  son individuales, y que la ficha mostraba poco del deportista y escondía las acciones en un menú.
+- **Decisión:** Socios lista personas, con filtros por disciplina y categoría. La ficha del socio pasa a ser la pantalla
+  principal; la de la cuenta queda para cuando la comparten varios. El modelo y el ledger no cambian: se suman lecturas
+  (`GET /people`, `/people/sports`, `/people/export.csv`, `/people/:id`) con «Ver padrón», y los importes solo con «Ver
+  deudas y pagos».
+- **La deuda de cada uno:** es la de sus cargos. Lo que se cobró a la cuenta y no a una persona se atribuye con el criterio
+  del carnet (la única persona, el titular adulto o el adulto de más edad). Si no se puede saber, no se le carga a nadie y
+  se dice en la ficha. La suma de las personas más lo no atribuido da la deuda de las cuentas.
+- **Descartado:** repartir los cargos de la cuenta en partes iguales (nadie debe eso) y mostrar a cada uno el total del
+  grupo (se cuenta varias veces). También dejar lugares vacíos para datos que todavía no se piden.
+- **Verificación:** pruebas de integración de la suma contra las cuentas, los filtros, el aislamiento entre clubes y los
+  permisos; recorrido en el navegador del alta y de la cuenta compartida.
+- **Asistente:** Claude, sobre el pedido textual del dueño del producto.

@@ -52,6 +52,7 @@ thead select { min-width: 10rem; }
 tbody th { font-weight: 600; overflow-wrap: break-word; }
 .num + :is(th, td):not(.num) { padding-left: 22px; }
 tbody small { font-size: 0.8125rem; }
+.wrap { overflow-wrap: anywhere; }
 .num { text-align: right; }
 td.num, .nowrap { white-space: nowrap; }
 .row-link { position: relative; }
@@ -171,7 +172,7 @@ tfoot :is(th, td) { border-top: 2px solid var(--fuerte); border-bottom: 0; font-
 .person dl.data dt { color: var(--gris); }
 .person dl.data a { display: inline-block; margin: -9px 0; padding: 9px 0; }
 .person dl.data dd { min-width: 0; margin: 0; overflow-wrap: anywhere; }
-.pickers { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--e2); flex: 1 1 100%; max-width: 30rem; }
+.pickers { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); gap: var(--e2); flex: 1 1 100%; max-width: 30rem; }
 
 /* Cuenta del socio */
 .account-pick { margin-top: var(--e4); }

@@ -86,7 +86,11 @@ abre algo lleva `row-link` y un solo link o botón `open`, que ocupa todo el ren
   lo que en la computadora está en el menú (se ve solo en el celular).
 - `Dialog.tsx`: `Dialog` y `Confirm`. `lists.tsx`: `SearchBar` y `Chips` (filtros activos). `Menu.tsx`: acciones
   secundarias. `Split.tsx`: lista y ficha, una por vez; al volver, la lista queda donde estaba.
-- `features/libreta/LibretaView.tsx`: `YearTable` (la familia mes por mes) y `OwedList` (qué debe cada integrante).
+- `features/libreta/LibretaView.tsx`: `YearTable` (mes por mes) y `OwedList` (qué falta pagar). Con `flat` son de una sola
+  persona y no repiten su nombre.
+- `pages/PersonPage.tsx`: la ficha del socio. `.plays` (disciplina, con la categoría como título), `.deeds` (acciones con
+  ícono y texto) y `Facts` (datos: uno nuevo es un renglón más de la lista, y el que falta no deja hueco). Lo que comparte
+  con la ficha de una cuenta está en `features/accounts/record.tsx`.
 - `features/accounts/forms.tsx`: `VoidLateFeeForm`, anular un recargo (dice qué pasa con lo ya pagado), y los demás formularios
   de la cuenta. `features/rules/rules.ts`: los ejemplos en pesos de las reglas de cobro.
 - `features/payments/`: `Dues` (elegir y pagar), `PaymentReturn` (cómo terminó un pago), `OfflineWays` (transferencia y
@@ -126,7 +130,11 @@ abre algo lleva `row-link` y un solo link o botón `open`, que ocupa todo el ren
     pagar». Con cuotas vencidas el carnet vale y avisa, salvo que el club elija lo contrario.
 12. Se escribe en rioplatense con «vos», en frases llanas. Se dice «recibo», nunca «factura», y «por adelantado» o «a
     favor para la próxima cuota», nunca «saldo a favor». Los roles van en castellano (`roles.ts`): ADMIN no equivale a tesorero.
-13. Algo que la persona tiene que guardar (códigos de recuperación) se muestra antes de activar lo que depende de eso, y no
+13. El centro es la persona, no la cuenta. Socios tiene un renglón por persona, y su ficha dice arriba quién es, qué juega y en
+    qué categoría, qué se puede hacer y qué debe. Las otras personas de la cuenta aparecen solo si las hay («Comparte cuenta
+    con…»): con una sola no se habla de familia ni de grupo. Cada uno muestra lo suyo; el total de la cuenta va aparte, y lo que
+    se le cobró a la cuenta es de quien figura como responsable, así nada se suma dos veces.
+14. Algo que la persona tiene que guardar (códigos de recuperación) se muestra antes de activar lo que depende de eso, y no
     se sigue sin marcar que lo guardó. Salir a la mitad deja todo como estaba.
 14. Adelantar cuotas va siempre después de lo que se debe y plegado (`AdvancePicker`): elegir un mes marca toda la deuda, y
     sacar una deuda quita los meses. Lo que sobra de una transferencia se muestra en pesos antes de confirmar. Un dato que

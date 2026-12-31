@@ -171,7 +171,7 @@ export function History({ collection: { notices, promises } }: { collection: Acc
     <Section title="Avisos y promesas">
       <table>
         <thead><tr><th scope="col">Fecha</th><th scope="col">Qué pasó</th></tr></thead>
-        <tbody>{rows.slice(0, 10).map((r) => <tr key={r.id}><td>{shortDay(r.at)}</td><td>{r.text}{r.note && `. ${r.note}`}<small>{r.by}</small></td></tr>)}</tbody>
+        <tbody>{rows.slice(0, 10).map((r) => <tr key={r.id}><td>{shortDay(r.at)}</td><td className="wrap">{r.text}{r.note && `. ${r.note}`}<small>{r.by}</small></td></tr>)}</tbody>
       </table>
     </Section>
   );
