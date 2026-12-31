@@ -54,8 +54,16 @@ export function debtorLabel({ name, members }: Pick<DebtorFamily, 'name' | 'memb
   const current = members.filter((m) => m.status !== 'INACTIVE' || m.overdueCents > 0);
   const shown = current.length > 0 ? current : members;
   const sports = shown.flatMap((m) => m.enrollments.filter((e) => e.active));
-  const text = sportsText([...new Map(sports.map((s) => [`${s.disciplineName}|${s.category}`, s])).values()]);
-  return shown.length === 1 ? { name: shown[0]!.name, names: '', sports: text } : { name: shortName(name), names: firstNames(shown), sports: text };
+  if (shown.length === 1) return { name: shown[0]!.name, names: '', sports: sportsText(sports) };
+  // Entre varios, cada disciplina una vez con sus categorías: «Fútbol Octava y Novena. Vóley».
+  const played = new Map<string, Set<string>>();
+  for (const s of sports) {
+    const categories = played.get(s.disciplineName) ?? new Set();
+    if (s.category) categories.add(s.category);
+    played.set(s.disciplineName, categories);
+  }
+  const text = [...played].map(([discipline, categories]) => `${discipline} ${[...categories].join(', ').replace(/, (?=[^,]*$)/, ' y ')}`.trim()).join('. ');
+  return { name: shortName(name), names: firstNames(shown), sports: text || sportsText([]) };
 }
 
 /** En qué está la cobranza con esta cuenta, en pocas palabras. */

@@ -24,6 +24,8 @@ test('un socio se lista con su nombre; quienes comparten cuenta, una vez y con l
   const other = { ...member, name: 'Acosta, Juan Cruz', overdueCents: 0 };
   assert.deepEqual(debtorLabel({ name: 'Familia Acosta', members: [member] }), { name: 'Acosta, Ana', names: '', sports: 'Fútbol Sub 12' });
   assert.deepEqual(debtorLabel({ name: 'Familia Acosta', members: [member, other] }), { name: 'Acosta', names: 'Ana, Juan Cruz', sports: 'Fútbol Sub 12' });
+  const both = [{ ...futbol, category: 'Sub 14' }, { ...futbol, disciplineName: 'Vóley', category: null }];
+  assert.equal(debtorLabel({ name: 'x', members: [member, { ...other, enrollments: both }] }).sports, 'Fútbol Sub 12 y Sub 14. Vóley');
   // De baja y sin deuda: el que queda está solo.
   assert.equal(debtorLabel({ name: 'Familia Acosta', members: [member, { ...other, status: 'INACTIVE' }] }).name, 'Acosta, Ana');
   assert.equal(debtorLabel({ name: 'x', members: [{ ...member, enrollments: [{ ...futbol, active: false }] }] }).sports, 'Sin disciplina');
