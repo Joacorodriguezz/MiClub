@@ -1216,13 +1216,16 @@ test.describe('club grande', () => {
 
   test('Deudores va primero por meses, y por monto si se pide', async ({ page }) => {
     await login(page, BIG_OWNER);
+    await expect(page.getByRole('heading', { name: 'Pendientes' })).toBeVisible();
     await page.goto('/deudores');
     const rows = page.locator('table:not(.stale) tbody tr');
     await expect(rows.first()).toBeVisible();
     const read = () => rows.evaluateAll((all) => all.slice(0, 30).map((tr) => [parseInt(tr.querySelector('.side')!.textContent!, 10) || 0, Number(tr.querySelector('.money')!.textContent!.replace(/[^\d,]/g, '').replace(',', '.'))] as const));
     const byMonths = await read();
     expect(byMonths).toEqual([...byMonths].sort((a, b) => b[0] - a[0] || b[1] - a[1]));
-    await page.getByRole('columnheader', { name: 'Deuda', exact: false }).last().getByRole('button').click();
+    await page.getByRole('button', { name: /^Filtros/ }).click();
+    await page.getByRole('dialog').getByLabel('Orden').selectOption({ label: 'Mayor deuda' });
+    await page.getByRole('dialog').getByRole('button', { name: /^Ver [\d.]+ socio/ }).click();
     await expect(page).toHaveURL(/orden=deuda/);
     await expect(page.locator('table:not(.stale)')).toBeVisible();
     const byAmount = (await read()).map((r) => r[1]);
