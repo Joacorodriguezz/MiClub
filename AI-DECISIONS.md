@@ -1730,10 +1730,12 @@ pagado, línea de margen), con dos cambios: el encabezado de color de la 3 en el
 implementó en los tokens, el CSS y los componentes comunes, para que las pantallas nuevas la hereden.
 
 **Validación y corrección humana**
-- **Aceptado:** el dueño eligió la 2 con esos dos cambios (28/12). El PR espera revisión humana.
+- **Aceptado:** el dueño eligió la 2 con esos dos cambios (28/12) y, al ver la primera versión funcionando, dijo «están bien,
+  van por buen camino» (31/12). El PR espera revisión humana.
 - **Corregido:** en la computadora, la cuenta del socio había quedado casi toda blanca, con el color solo en la barra de abajo:
   el mismo reclamo. Ahora lleva el encabezado de color; la regla de no repetirlo vale para el panel del club, que ya tiene el menú.
-- **Corregido:** las líneas rosadas de un club rojo parecían una alerta: con rojo, papel y líneas son neutros.
+- **Corregido:** los renglones rosados de un club rojo parecían una alerta: con rojo, papel y renglones son neutros. Solo la
+  línea de margen conserva el tono.
 - **Corregido:** el encabezado del recibo heredaba la banda de color y dejaba un texto en 4,15:1. Al imprimir quedaba el
   papel teñido. Los dos aparecieron al medir la app, no las maquetas.
 - **Descartado:** logos de clubes; el escudo son las iniciales. Tampoco se tiñe el fondo detrás de los números.
