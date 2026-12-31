@@ -3,6 +3,7 @@ import { Link, NavLink, Navigate, Outlet, useLocation } from 'react-router-dom';
 import { useAuth, useRequest } from '../../features/auth/AuthContext';
 import { SignOut } from '../../features/auth/SignOut';
 import { MemberProvider, useMember } from '../../features/auth/MemberContext';
+import { ClubBar } from '../../shared/components/layout';
 import { Loading, Notice } from '../../shared/components/ui';
 import { useBottomNav } from '../../shared/hooks/useBottomNav';
 import { useClubColor } from '../../shared/hooks/useClubColor';
@@ -51,6 +52,8 @@ function Shell() {
         <NavLink to="/socio/carnet">Carnet</NavLink>
         <NavLink to="/socio/ayuda">Ayuda</NavLink>
       </nav>
+      {/* El inicio y el carnet ya tienen el nombre del club en grande. */}
+      {pathname !== '/socio' && pathname !== '/socio/carnet' && <ClubBar name={club.name} />}
       {/* Cambiar de club reinicia la pantalla: ningún dato queda del anterior. */}
       <main id="contenido" tabIndex={-1} key={club.id}><Outlet /></main>
     </div>

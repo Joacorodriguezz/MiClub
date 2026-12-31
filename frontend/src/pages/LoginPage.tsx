@@ -5,7 +5,9 @@ import { requestPasswordReset } from '../features/auth/identity';
 import { PasswordField } from '../features/auth/PasswordField';
 import { safeReturn } from '../features/auth/return';
 import { ClubLine, Field, Notice } from '../shared/components/ui';
+import { useClubColor } from '../shared/hooks/useClubColor';
 import { useAction } from '../shared/hooks/useQuery';
+import { MICLUB } from '../shared/utils/theme';
 
 type Mode = 'login' | 'recover';
 const TITLES = { login: 'Ingresar', recover: 'Recuperar contraseña' };
@@ -69,9 +71,10 @@ export function LoginPage() {
 
 /** Marco de ingreso e invitaciones. Todavía no se sabe de qué club es la persona. */
 export function Gate({ children }: { children: ReactNode }) {
+  useClubColor(MICLUB.color, MICLUB.secondaryColor);
   return (
     <div className="gate">
-      <header><ClubLine name="MiClub" /></header>
+      <header><ClubLine name="MiClub" letters="MC" /></header>
       <main>{children}</main>
     </div>
   );
