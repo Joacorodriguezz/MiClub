@@ -1,6 +1,7 @@
 import type { TenantTransaction } from '../../infrastructure/database/tenant';
 import { audit } from '../audit/audit.service';
 import { listAdvances, refundedByPayment } from './advances';
+import { PARTIAL_REFUND_RELEASE, passAdvances } from '../payments/pass-advances';
 import { unapply } from './unapply';
 
 /**
@@ -31,13 +32,15 @@ export async function registerRefund(
   for (const advance of advances.reverse()) {
     if (held <= free) break;
     await tx.paymentAdvanceRelease.create({
-      data: { organizationId, advanceId: advance.id, userId: null, reason: 'Devolución parcial del medio de cobro' },
+      data: { organizationId, advanceId: advance.id, userId: null, reason: PARTIAL_REFUND_RELEASE },
     });
     held -= advance.heldCents;
   }
 
   // Lo que se devolvió de más respecto de lo libre ya estaba aplicado: deja de cubrirlo.
   await unapply(tx, organizationId, paymentId, -free);
+  // Devuelto entero en partes: el beneficio pasa a otro pago del cobro, como en una devolución de una sola vez.
+  if (refundedCents >= payment.amountCents) await passAdvances(tx, organizationId, paymentId);
 
   // Una sola revisión por pago: si ya había una (o se había resuelto), vuelve a quedar pendiente.
   const reopened = await tx.paymentReview.updateMany({

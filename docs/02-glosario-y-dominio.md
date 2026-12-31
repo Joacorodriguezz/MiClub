@@ -413,7 +413,7 @@ cargados por el club, son el segundo camino. La regla es una sola para los dos.
   a favor y, si no hay, queda como deuda. Con precio congelado, devolver una parte del pago que lo ganó quita toda la
   bonificación, también con contraasiento.
 - **Cobro pagado dos veces y devuelto el que tenía el adelanto:** si los otros pagos del cobro lo siguen cubriendo (netos
-  de devoluciones parciales), el adelanto y el precio congelado pasan a uno de ellos. Si no queda ninguno, se pierden.
+  de devoluciones parciales), el adelanto y el precio congelado pasan a uno de ellos, también si se lo devolvió en partes. Si no queda ninguno, se pierden.
 - Los saldos a favor anteriores no se tocan: se siguen aplicando a los cargos que se emitan, del más viejo al más nuevo.
 
 ## Reglas de negocio a confirmar con clubes reales

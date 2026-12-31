@@ -485,6 +485,76 @@ describe('devolver un pago del que colgaba algo', () => {
       });
     }
 
+    for (const total of ['reverso', 'última parte'] as const) {
+      it(`doble pago, el primero se devuelve en dos partes, por ${total} (${when === 'before' ? 'antes' : 'después'} de emitir)`, T, async () => {
+        const { s, account, intent, first } = await twice(when);
+        pay(account, first, intent, PRICE, 'APPROVED', 1_000);
+        await notify(account, first);
+        await closes(s);
+        if (total === 'reverso') pay(account, first, intent, PRICE, 'REVERSED');
+        else pay(account, first, intent, PRICE, 'APPROVED', PRICE);
+        await Promise.all([notify(account, first), reconcile(services, s.id)]);
+        await reconcile(services, s.id);
+        if (when === 'before') await s.issue();
+        expect(await s.fee()).toMatchObject(covered);
+        expect((await s.fee()).frozen.reduce((a, b) => a + b, 0)).toBe(2_000);
+        expect(await s.money()).toMatchObject({ debt: 0, credit: 0, reserved: 0 });
+        await closes(s);
+      });
+    }
+
+    it(`parciales sucesivas y después total sobre el mismo pago (${when === 'before' ? 'antes' : 'después'} de emitir)`, T, async () => {
+      const s = await scenario({ fee: 70_500, debt: 0 });
+      const id = randomUUID();
+      pay(s.a, id, s.intent, 70_500);
+      await notify(s.a, id);
+      if (when === 'after') await s.issue();
+      for (const refunded of [500, 20_000]) {
+        pay(s.a, id, s.intent, 70_500, 'APPROVED', refunded);
+        await notify(s.a, id);
+        await notify(s.a, id);
+        if (when === 'before' && refunded === 500) await s.issue();
+        expect(await s.money()).toMatchObject({ debt: refunded, credit: 0, reserved: 0 });
+        expect((await s.receipt(id)).refundedCents).toBe(refunded);
+        await closes(s);
+      }
+      pay(s.a, id, s.intent, 70_500, 'REVERSED');
+      await notify(s.a, id);
+      await reconcile(services, s.id);
+      expect(await s.money()).toMatchObject({ debt: 70_500, credit: 0, reserved: 0 });
+      expect(await s.receipt(id)).toMatchObject({ refundedCents: 20_000, creditCents: 0, reversal: { reason: expect.any(String) } });
+      await closes(s);
+      // Los contraasientos quedan: nada se edita.
+      const rows = await db.paymentAllocation.findMany({ where: { organizationId: s.id, paymentId: (await s.payment(id)).id } });
+      expect(rows.filter((r) => r.amountCents < 0n).length).toBeGreaterThan(0);
+    });
+
+    it(`la base no deja desaplicar lo que no se devolvió, después de heredar (${when === 'before' ? 'antes' : 'después'} de emitir)`, T, async () => {
+      const { s, account, intent, first, second } = await twice(when);
+      const third = randomUUID();
+      pay(account, third, intent, PRICE);
+      await notify(account, third);
+      pay(account, first, intent, PRICE, 'REVERSED');
+      await notify(account, first);
+      if (when === 'before') await s.issue();
+      await ok(s.api.post(`/accounts/${s.accountId}/charges`, { type: 'EXTRAORDINARY', concept: 'Rifa', amountCents: PRICE, dueDate: '2030-01-10' }), 201);
+      const applied = async (externalId: string, type: 'FEE' | 'EXTRAORDINARY') => (await db.paymentAllocation.aggregate({
+        where: { paymentId: (await s.payment(externalId)).id, charge: { type } }, _sum: { amountCents: true },
+      }))._sum.amountCents;
+      // La cuota la paga el que heredó; la rifa, el otro.
+      expect([await applied(second, 'FEE'), await applied(third, 'EXTRAORDINARY')]).toEqual([BigInt(PRICE), BigInt(PRICE)]);
+      const insert = async (externalId: string, type: 'FEE' | 'EXTRAORDINARY') => {
+        const { id: paymentId } = await s.payment(externalId);
+        const charge = await db.charge.findFirstOrThrow({ where: { organizationId: s.id, type } });
+        return withTenant(s.id, (tx) => tx.paymentAllocation.create({
+          data: { organizationId: s.id, paymentId, chargeId: charge.id, amountCents: -BigInt(PRICE) },
+        }), client);
+      };
+      await expect(insert(third, 'EXTRAORDINARY')).rejects.toThrow(/desaplicar/);
+      await expect(insert(second, 'EXTRAORDINARY')).rejects.toThrow(/desaplicar/);
+      await expect(insert(third, 'FEE')).rejects.toThrow(/desaplicar/);
+    });
+
     it(`parcial de un pago aplicado, con otro a favor (${when === 'before' ? 'antes' : 'después'} de emitir)`, T, async () => {
       const s = await scenario({ fee: 70_500, debt: 0 });
       const [first, second] = [randomUUID(), randomUUID()];

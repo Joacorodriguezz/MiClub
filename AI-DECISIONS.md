@@ -1903,7 +1903,8 @@ una devolución parcial de un pago ya aplicado dejaba plata a favor que ya no ex
 - Lo devuelto que supera lo libre se desaplica del cargo más nuevo al más viejo.
 - Devolver una parte del pago que ganó el precio congelado quita toda la bonificación (lo más simple, sin prorrateo).
 
-**Límite:** el adelanto pasa entero a un solo pago; si ninguno lo cubre solo, se pierde.
+**Límites:** el adelanto pasa entero a un solo pago; si ninguno lo cubre solo, se pierde. La base sigue dejando desaplicar
+lo que aplicó un adelanto (regla de #45, para becas y anulaciones), también el heredado.
 **Implementación (IA):** `payments/pass-advances.ts`, `finance/unapply.ts`; la base solo deja desaplicar lo devuelto.
 **Validación:** pruebas en `advances-accounts.integration.test.ts`.
 
