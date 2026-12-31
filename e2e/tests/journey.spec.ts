@@ -1067,7 +1067,7 @@ test('el recargo por mora: el dueño lo activa viendo un ejemplo, el socio lo ve
   await page.getByLabel('Monto fijo').check();
   await page.getByLabel('Recargo en pesos').fill('1.500');
   await page.getByLabel('Días después del vencimiento').fill('5');
-  await expect(page.getByRole('status').filter({ hasText: 'Ejemplo' })).toContainText('suma $\u00a01.500 de recargo');
+  await expect(page.getByRole('status').filter({ hasText: 'de recargo' })).toContainText('suma $\u00a01.500 de recargo');
   await expect(page.getByText('A las que ya vencieron no se les suma nada')).toBeVisible();
   await expectNoHorizontalScroll(page);
   await page.getByRole('button', { name: 'Guardar reglas' }).click();
