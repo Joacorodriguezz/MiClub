@@ -547,10 +547,16 @@ test('los avisos de pago sin procesar: el dueño registra una devolución, cierr
   compose(['db', 'psql', '-q', '-U', 'postgres', '-d', 'miclub', '-v', 'ON_ERROR_STOP=1'], `
     WITH club AS (SELECT id FROM organizations WHERE name = 'Club Atlético Los Alerces'),
     family AS (SELECT a.organization_id, a.id FROM accounts a JOIN club ON club.id = a.organization_id ORDER BY a.name LIMIT 1),
-    paid AS (
-      INSERT INTO payments (organization_id, account_id, amount_cents, method, provider, paid_at, external_reference)
-      SELECT organization_id, id, 123400, 'ONLINE', 'simulated', now(), 'sim:repetido-e2e' FROM family RETURNING organization_id
-    )
+    intent AS (
+      INSERT INTO payment_intents (organization_id, account_id, charge_ids, amount_cents, provider, expires_at)
+      SELECT organization_id, id, '{}', 123400, 'simulated', now() FROM family RETURNING organization_id, account_id, id
+    ),
+    both_payments AS (
+      INSERT INTO payments (organization_id, account_id, intent_id, amount_cents, method, provider, paid_at, external_reference)
+      SELECT organization_id, account_id, id, 123400, 'ONLINE', 'simulated', now(), reference
+      FROM intent, (VALUES ('sim:original-e2e'), ('sim:repetido-e2e')) AS r(reference) RETURNING organization_id
+    ),
+    paid AS (SELECT DISTINCT organization_id FROM both_payments)
     INSERT INTO webhook_events (organization_id, provider, event_key, topic, resource_id, provider_user_id, outcome, payment_status)
     SELECT organization_id, 'simulated', 'e2e:' || resource, 'payment', resource, account, outcome, status FROM paid, (VALUES
       ('repetido-e2e', 'cuenta-vieja', 'duplicate', 'APPROVED'), ('1001', 'cuenta-vieja', NULL, NULL),
@@ -575,6 +581,7 @@ test('los avisos de pago sin procesar: el dueño registra una devolución, cierr
 
   await repeated.getByRole('button', { name: 'Registrar devolución' }).click();
   await expect(dialog).toContainText('MiClub no mueve la plata');
+  await expect(dialog).toContainText('El pago a devolver es el número repetido-e2e');
   await dialog.getByLabel('Por qué se devuelve').fill('Pagó dos veces');
   await dialog.getByRole('button', { name: /^Registrar devolución de \$\s1\.234$/ }).click();
   await expect(section).toContainText(/Se registró la devolución de \$\s1\.234/);

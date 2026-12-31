@@ -27,9 +27,9 @@ const collection = z.object({ accountIds: z.array(uuid).min(1).max(500).optional
 
 const dismissal = z.object({
   provider: text(32), providerAccountId: text(200).nullable(), reason: text(500), stopNotices: z.boolean().default(false),
-  noticeId: uuid.optional(), onlyReason: z.enum(NOTICE_REASONS).optional(),
+  noticeId: uuid.optional(), noticeIds: z.array(uuid).min(1).max(1000).optional(), onlyReason: z.enum(NOTICE_REASONS).optional(),
 });
-const refund = z.object({ reason: text(1000) });
+const refund = z.object({ reason: text(1000), repeated: z.boolean().default(false) });
 
 /** Desconectar o reconectar con cobros abiertos pide `?confirm=true`. */
 const confirmed = (req: Request) => req.query.confirm === 'true';
@@ -56,18 +56,23 @@ export function createCollectionRouter(services: Services | undefined, auth?: Se
       requireOnline(deps());
       // Una a pedido por minuto alcanza.
       const minute = new Date().toISOString().slice(0, 16);
-      await run((tx) =>
-        enqueue(tx, organizationId, { type: 'payments.reconcile', payload: {}, dedupeKey: `reconcile:manual:${minute}` }),
-      );
+      const dedupeKey = `reconcile:manual:${minute}`;
+      // Si ya se pidió en este minuto, se dice cómo está ese: no que hay uno corriendo cuando no lo hay.
+      const state = await run(async (tx) => {
+        if (await enqueue(tx, organizationId, { type: 'payments.reconcile', payload: {}, dedupeKey })) return 'running';
+        const job = await tx.job.findFirst({ where: { organizationId, dedupeKey }, select: { status: true } });
+        return job?.status === 'DONE' ? 'done' : job?.status === 'FAILED' ? 'failed' : 'running';
+      });
       deps().wakeWorker();
+      return { ok: true, state };
     },
     { status: 202 },
   );
 
   router.get(
     '/payment-methods',
-    tenantRoute(auth, 'finance.view', ({ organizationId, run }) =>
-      run(async (tx) => ({ methods: await listPaymentMethods(tx, deps(), organizationId) })),
+    tenantRoute(auth, 'finance.view', ({ req, organizationId, run }) =>
+      run(async (tx) => ({ methods: await listPaymentMethods(tx, deps(), organizationId, req.auth?.role === 'OWNER') })),
     ),
   );
   router.get(
@@ -102,8 +107,8 @@ export function createCollectionRouter(services: Services | undefined, auth?: Se
     tenantRoute(auth, 'owner', ({ req, organizationId, run, userId }) => {
       const accountId = parseUuid(req.params.accountId, 'accountId');
       const paymentId = parseUuid(req.params.paymentId, 'paymentId');
-      const { reason } = parseWith(refund, req.body);
-      return run(async (tx) => recordAppRefund(tx, organizationId, accountId, paymentId, await userId(tx), reason));
+      const { reason, repeated } = parseWith(refund, req.body);
+      return run(async (tx) => recordAppRefund(tx, organizationId, accountId, paymentId, await userId(tx), reason, repeated));
     }),
   );
   router.post('/payment-methods/callback', complete);
@@ -133,9 +138,12 @@ export function createCollectionRouter(services: Services | undefined, auth?: Se
   // Las rutas anteriores a ADR 0003, que usa el frontend actual: Mercado Pago (o el simulado en local).
   router.get(
     '/mercado-pago',
-    tenantRoute(auth, 'finance.view', ({ organizationId, run }) =>
+    tenantRoute(auth, 'finance.view', ({ req, organizationId, run }) =>
       run(async (tx) => {
         const id = legacyProviderId(deps());
+        const alerts = await connectionAlerts(tx, organizationId, id, await tx.paymentIntegration.findFirst({
+          where: { organizationId, provider: id }, select: { status: true, providerUserId: true, authFailedAt: true },
+        }));
         const integration = await tx.paymentIntegration.findFirst({
           where: { organizationId, provider: id },
           select: { status: true, providerUserId: true, connectedAt: true, authFailedAt: true },
@@ -145,7 +153,9 @@ export function createCollectionRouter(services: Services | undefined, auth?: Se
           status: integration?.status ?? 'NOT_CONNECTED',
           providerUserId: integration?.providerUserId ?? null,
           connectedAt: integration?.connectedAt ?? null,
-          ...(await connectionAlerts(tx, organizationId, id, integration)),
+          ...alerts,
+          // Los avisos los resuelve el dueño: solo él sabe cuántos hay.
+          pendingNotices: req.auth?.role === 'OWNER' ? alerts.pendingNotices : 0,
           lastReconciliation: await lastReconciliation(tx, organizationId, id),
         };
       }),

@@ -161,7 +161,10 @@ export interface PaymentNotice {
   id: string; /** Número del pago en el medio de cobro. */ resourceId: string; topic: string; receivedAt: string; reason: NoticeReason;
   /** Null: no se sabe si fue un pago o una devolución. */ paymentStatus: 'APPROVED' | 'REVERSED' | 'PARTIAL_REFUND' | null; refundedCents: number | null;
   /** Con qué pago cargado, o cobro iniciado (`paymentId` null), coincide. */
-  match: { family: { id: string; name: string }; amountCents: number; paymentId: string | null; reversed: boolean } | null;
+  match: {
+    family: { id: string; name: string }; amountCents: number; paymentId: string | null; reversed: boolean; paidAt: string | null;
+    /** Los otros pagos del mismo cobro lo cubren: este está de más y devolverlo no deja deuda. */ surplus: boolean;
+  } | null;
 }
 export interface NoticeAccount { provider: string; providerName: string; providerAccountId: string | null; count: number; notices: PaymentNotice[] }
 export interface PublicStatement {

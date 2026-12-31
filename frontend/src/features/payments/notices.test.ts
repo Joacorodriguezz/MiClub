@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import type { PaymentNotice } from '../../shared/types/api';
 import { byReason, canRefund, whatHappened } from './notices.ts';
 
-const match = { family: { id: 'f', name: 'Ibarra' }, amountCents: 100_00, paymentId: 'p', reversed: false };
+const match = { family: { id: 'f', name: 'Ibarra' }, amountCents: 100_00, paymentId: 'p', reversed: false, paidAt: '2026-12-28T12:00:00Z', surplus: true };
 const notice = (over: Partial<PaymentNotice>): PaymentNotice =>
   ({ id: 'n', resourceId: '1', topic: 'payment', receivedAt: '2026-12-28T12:00:00Z', reason: 'not-found', paymentStatus: null, refundedCents: null, match: null, ...over });
 
@@ -26,4 +26,6 @@ test('la devolución se ofrece solo con un pago cargado, en pie y devuelto enter
   assert.equal(canRefund(notice({ match: { ...match, paymentId: null } })), false);
   assert.equal(canRefund(notice({ match: { ...match, reversed: true } })), false);
   assert.equal(canRefund(notice({ match, paymentStatus: 'PARTIAL_REFUND', refundedCents: 1 })), false);
+  assert.equal(canRefund(notice({ reason: 'duplicate', match })), true);
+  assert.equal(canRefund(notice({ reason: 'duplicate', match: { ...match, surplus: false } })), false);
 });

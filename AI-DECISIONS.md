@@ -1741,3 +1741,17 @@ códigos TOTP calculados en la prueba. Contador por sesión, aparte del de ingre
 
 ---
 
+
+## AID-063 · Pago repetido: nunca ofrecer devolver el pago que quedó cubriendo la cuota
+
+- **Contexto:** la revisión encontró que, si una familia pagaba dos veces y el dueño devolvía el primer pago, el aviso
+  de repetido (del segundo) seguía abierto y permitía revertir también el que quedaba: la familia volvía a deber.
+- **Decisión:** toda reversión cierra, en la misma transacción y con la cuenta bloqueada, los avisos de repetido del
+  cobro que ya no tienen un pago de más. «Registrar devolución» desde un aviso manda `repeated: true` y el servidor
+  responde 409 si los otros pagos del cobro no lo cubren. Desde la cuenta de la familia se pueden seguir devolviendo
+  los dos: ahí la deuda es lo que se pide.
+- **De paso:** «Cerrar estos N» manda los ids que se vieron; el control a pedido informa cómo está el ya pedido en ese
+  minuto; los avisos y las cuentas anteriores solo se le mandan al dueño.
+- **Verificación:** pruebas de integración con la plata verificada (devolver el primero, el segundo, los dos y ambos
+  caminos a la vez).
+- **Asistente:** Claude.

@@ -5,6 +5,7 @@ import { providerName } from '../../infrastructure/payments/info';
 import type { PaymentProvider, ProviderPayment } from '../../infrastructure/payments/provider';
 import { badRequest, HttpError, notFound } from '../../shared/errors/http-error';
 import { audit } from '../audit/audit.service';
+import { isSurplus } from './intent-payments';
 import { closeAccount } from './retired.service';
 
 export const NOTICE_REASONS = ['account-unavailable', 'not-found', 'provider-error', 'duplicate'] as const;
@@ -51,20 +52,36 @@ async function matchNotices(
   };
   const payments = await tx.payment.findMany({
     where: { organizationId, externalReference: { in: notices.flatMap((n) => reference(n) ?? []) } },
-    select: { id: true, externalReference: true, amountCents: true, account: { select: { id: true, name: true } }, reversal: { select: { paymentId: true } } },
+    select: { id: true, externalReference: true, amountCents: true, paidAt: true, intentId: true, account: { select: { id: true, name: true } }, reversal: { select: { paymentId: true } } },
   });
   const intents = await tx.paymentIntent.findMany({
     where: { organizationId, id: { in: notices.flatMap((n) => n.intentId ?? []) } },
     select: { id: true, amountCents: true, account: { select: { id: true, name: true } } },
   });
+  // Los pagos de cada cobro repetido, para saber si el del aviso sigue estando de más.
+  const cobros = payments.flatMap((p) => p.intentId ?? []);
+  const siblings = await tx.payment.findMany({
+    where: { organizationId, intentId: { in: cobros } },
+    select: { id: true, intentId: true, amountCents: true, reversal: { select: { paymentId: true } } },
+  });
+  const totals = await tx.paymentIntent.findMany({
+    where: { organizationId, id: { in: cobros } }, select: { id: true, amountCents: true },
+  });
+  const surplus = ({ id, intentId }: { id: string; intentId: string | null }) => {
+    const total = totals.find((t) => t.id === intentId);
+    return total !== undefined && isSurplus(total.amountCents, siblings.filter((p) => p.intentId === intentId), id);
+  };
   return new Map(notices.map((n) => {
     const payment = payments.find((p) => p.externalReference === reference(n));
     const intent = intents.find((i) => i.id === n.intentId);
     const match = payment
-      ? { family: payment.account, amountCents: payment.amountCents, paymentId: payment.id, reversed: Boolean(payment.reversal) }
+      ? {
+        family: payment.account, amountCents: payment.amountCents, paymentId: payment.id, reversed: Boolean(payment.reversal),
+        paidAt: payment.paidAt, surplus: surplus(payment),
+      }
       : intent
         ? {
-          family: intent.account, paymentId: null, reversed: false,
+          family: intent.account, paymentId: null, reversed: false, paidAt: null, surplus: false,
           amountCents: n.paymentStatus === 'PARTIAL_REFUND' ? intent.amountCents : n.amountCents ?? intent.amountCents,
         }
         : null;
@@ -99,15 +116,16 @@ export async function dismissNotices(
   providers: readonly PaymentProvider[],
   input: {
     provider: string; providerAccountId: string | null; reason: string; stopNotices: boolean; confirmed: boolean;
-    noticeId?: string; onlyReason?: (typeof NOTICE_REASONS)[number];
+    noticeId?: string; noticeIds?: string[]; onlyReason?: (typeof NOTICE_REASONS)[number];
   },
   userId: string,
 ) {
-  const { noticeId, onlyReason } = input;
+  const { noticeId, noticeIds, onlyReason } = input;
   // Dejar de recibir los de la cuenta es de la cuenta entera: no va con una selección.
-  if (input.stopNotices && (noticeId || onlyReason)) throw badRequest('Para dejar de recibir sus avisos, cerrá los de toda la cuenta');
+  if (input.stopNotices && (noticeId || noticeIds || onlyReason)) throw badRequest('Para dejar de recibir sus avisos, cerrá los de toda la cuenta');
   const notices = (await stuckNotices(tx, organizationId, input.provider)).filter((n) =>
-    n.providerUserId === input.providerAccountId && (!noticeId || n.id === noticeId) && (!onlyReason || noticeReason(n) === onlyReason));
+    n.providerUserId === input.providerAccountId && (!noticeId || n.id === noticeId) && (!noticeIds || noticeIds.includes(n.id))
+      && (!onlyReason || noticeReason(n) === onlyReason));
   if (notices.length === 0) throw notFound('No hay avisos pendientes de esa cuenta');
   const matches = await matchNotices(tx, organizationId, notices, providers);
   const matched = [...matches.values()].filter(Boolean).length;

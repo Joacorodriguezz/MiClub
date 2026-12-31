@@ -5,11 +5,12 @@ import { pesos } from '../../shared/utils/format';
 import { useClub } from '../auth/AuthContext';
 
 /** Anota que el club devolvió un pago hecho por la app. La plata la devuelve el club desde su medio de cobro. */
-export function RefundForm({ accountId, payment, providerName, repeated = false, status = 'APPROVED', saved }: {
+export function RefundForm({ accountId, payment, providerName, repeated = false, status = 'APPROVED', saved, failed }: {
   accountId: string; payment: { id: string; amountCents: number }; providerName: string;
   /** Hay otro pago del mismo cobro: la cuota sigue paga con ese. */ repeated?: boolean;
   /** Lo que informó el medio de cobro. Null: no se sabe si fue un pago o una devolución. */ status?: 'APPROVED' | 'REVERSED' | null;
   saved: (message: string) => void;
+  /** El servidor no la aceptó: lo que se ve puede estar viejo. */ failed?: () => void;
 }) {
   const { api } = useClub();
   const { run, busy, error } = useAction();
@@ -17,7 +18,12 @@ export function RefundForm({ accountId, payment, providerName, repeated = false,
     event.preventDefault();
     const reason = new FormData(event.currentTarget).get('reason');
     void run(async () => {
-      await api(`/accounts/${accountId}/payments/${payment.id}/refund`, { method: 'POST', body: { reason } });
+      try {
+        await api(`/accounts/${accountId}/payments/${payment.id}/refund`, { method: 'POST', body: { reason, ...(repeated && { repeated }) } });
+      } catch (e) {
+        failed?.();
+        throw e;
+      }
       saved(`Se registró la devolución de ${pesos(payment.amountCents)}.`);
     });
   }

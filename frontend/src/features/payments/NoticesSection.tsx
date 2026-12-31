@@ -8,12 +8,12 @@ import { useAction } from '../../shared/hooks/useQuery';
 import type { NoticeAccount, NoticeReason, PaymentNotice } from '../../shared/types/api';
 import { moment, plural } from '../../shared/utils/format';
 import { useClub } from '../auth/AuthContext';
-import { byReason, canRefund, whatHappened } from './notices';
+import { byReason, canRefund, otherGone, whatHappened } from './notices';
 import { RefundForm } from './RefundForm';
 import './notices.css';
 
 /** Qué se cierra: un aviso, los de un motivo o todos los de la cuenta. */
-interface Closing { account: NoticeAccount; notice?: PaymentNotice; reason?: NoticeReason; count: number }
+interface Closing { account: NoticeAccount; notice?: PaymentNotice; reason?: NoticeReason; /** Los que se veían al apretar. */ ids?: string[]; count: number }
 
 /** Avisos de pago que MiClub no pudo resolver solo. Solo para el dueño; sin avisos no ocupa lugar. */
 export function NoticesSection({ query, changed }: { query: Parameters<typeof Loaded<{ accounts: NoticeAccount[] }>>[0]['query']; /** Recarga los avisos y los medios. */ changed: () => void }) {
@@ -32,6 +32,8 @@ export function NoticesSection({ query, changed }: { query: Parameters<typeof Lo
   // Con el diálogo abierto, el aviso se puede resolver solo.
   const gone = (notice: PaymentNotice | undefined) => notice !== undefined && query.data !== null && !accounts.some((a) => a.notices.some((n) => n.id === notice.id));
   const resolved = <p role="status">Este aviso ya se resolvió. No hace falta que hagas nada.</p>;
+  // Un repetido se cierra solo cuando ya no sobra ninguno: seguir devolviendo dejaría a la familia debiendo.
+  const settled = <p role="status">Este aviso ya se resolvió: ya no hay un pago de más. No devuelvas nada más por este cobro.</p>;
   return (
     <Section title="Avisos sin procesar">
       <Done>{done}</Done>
@@ -45,10 +47,11 @@ export function NoticesSection({ query, changed }: { query: Parameters<typeof Lo
       {closing && <Dialog title={closing.count === 1 ? 'Cerrar el aviso' : `Cerrar ${closing.count} avisos`} onClose={() => setClosing(null)}>{gone(closing.notice) ? resolved : <CloseForm {...closing} saved={finish} />}</Dialog>}
       {refunding && match?.paymentId && (
         <Dialog title="Registrar devolución" onClose={() => setRefunding(null)}>
-          {gone(refunding.notice) ? resolved : <><p>{match.family.name}, <Money cents={match.amountCents} strong /></p>
+          {gone(refunding.notice) ? (refunding.notice.reason === 'duplicate' ? settled : resolved) : <><p>{match.family.name}, <Money cents={match.amountCents} strong /></p>
+          {refunding.notice.reason === 'duplicate' && <p>El pago a devolver es el <b>número {refunding.notice.resourceId}</b>{match.paidAt && <>, del {moment(match.paidAt)}</>}, de <Money cents={match.amountCents} />. No devuelvas el otro.</p>}
           <RefundForm accountId={match.family.id} payment={{ id: match.paymentId, amountCents: match.amountCents }}
             providerName={refunding.account.providerName} repeated={refunding.notice.reason === 'duplicate'}
-            status={refunding.notice.paymentStatus === 'PARTIAL_REFUND' ? null : refunding.notice.paymentStatus} saved={finish} /></>}
+            status={refunding.notice.paymentStatus === 'PARTIAL_REFUND' ? null : refunding.notice.paymentStatus} saved={finish} failed={changed} /></>}
         </Dialog>
       )}
     </Section>
@@ -68,7 +71,9 @@ function NoticesOf({ account, close, refund }: { account: NoticeAccount; close: 
             {g.notices.map((n) => (
               <tr key={n.id}>
                 <th scope="row" className="name">{n.match ? <Link to={`/cuentas/${n.match.family.id}`}>{n.match.family.name}</Link> : 'Sin familia conocida'}</th>
-                <td className="under full">{whatHappened(n)}{n.paymentStatus === 'PARTIAL_REFUND' && <small>MiClub registra solo devoluciones enteras.</small>}<small>Número {n.resourceId}</small></td>
+                <td className="under full">{whatHappened(n)}{n.paymentStatus === 'PARTIAL_REFUND' && <small>MiClub registra solo devoluciones enteras.</small>}<small>Número {n.resourceId}{n.match?.paidAt && `, pagado el ${moment(n.match.paidAt)}`}</small>
+                  {n.reason === 'duplicate' && canRefund(n) && <small>Este es el pago a devolver.</small>}
+                  {otherGone(n) && <small>El otro pago de este cobro ya se devolvió. No devuelvas este: es el que cubre la cuota.</small>}</td>
                 <td className="under full"><span className="unit">Recibido el </span>{moment(n.receivedAt)}</td>
                 <td className="num main">{n.match && <Money cents={n.match.amountCents} />}</td>
                 <td className="act">
@@ -78,7 +83,7 @@ function NoticesOf({ account, close, refund }: { account: NoticeAccount; close: 
               </tr>
             ))}
           </Table>
-          {g.notices.length > 1 && groups.length > 1 && <p><button type="button" className="link tap" onClick={() => close({ reason: g.reason, count: g.notices.length })}>Cerrar estos {g.notices.length}</button></p>}
+          {g.notices.length > 1 && groups.length > 1 && <p><button type="button" className="link tap" onClick={() => close({ reason: g.reason, ids: g.notices.map((n) => n.id), count: g.notices.length })}>Cerrar estos {g.notices.length}</button></p>}
         </div>
       ))}
       {(account.count > 1 || canStop(account)) && <p><button type="button" className="link tap" onClick={() => close({ count: account.count })}>Cerrar todos los de esta cuenta</button></p>}
@@ -86,7 +91,7 @@ function NoticesOf({ account, close, refund }: { account: NoticeAccount; close: 
   );
 }
 
-function CloseForm({ account, notice, reason, count, saved }: Closing & { saved: (message: string) => void }) {
+function CloseForm({ account, notice, reason, ids, count, saved }: Closing & { saved: (message: string) => void }) {
   const { api } = useClub();
   const { run, busy, error } = useAction();
   /** La API frena si alguno coincide con un cobro: se muestra por qué y se confirma con el mismo formulario. */
@@ -97,7 +102,7 @@ function CloseForm({ account, notice, reason, count, saved }: Closing & { saved:
     const form = new FormData(event.currentTarget);
     const body = {
       provider: account.provider, providerAccountId: account.providerAccountId, reason: form.get('reason'),
-      ...(notice && { noticeId: notice.id }), ...(reason && { onlyReason: reason }), ...(form.has('stop') && { stopNotices: true }),
+      ...(notice && { noticeId: notice.id }), ...(reason && { onlyReason: reason }), ...(ids && { noticeIds: ids }), ...(form.has('stop') && { stopNotices: true }),
     };
     void run(async () => {
       try {

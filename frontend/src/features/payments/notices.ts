@@ -12,7 +12,7 @@ const TITLES: Record<NoticeReason, string> = {
 
 /** Qué pasó y qué hacer, en palabras de quien cobra. `name` es el medio de cobro. */
 const HELP: Record<NoticeReason, (name: string) => string> = {
-  duplicate: (name) => `La familia pagó dos veces el mismo cobro, y los dos pagos están cargados. Si le devolvés uno desde ${name}, registralo acá. Si prefiere dejarlo para sus próximas cuotas, cerrá el aviso.`,
+  duplicate: (name) => `La familia pagó dos veces el mismo cobro, y los dos pagos están cargados. Devolvé desde ${name} el pago que indica cada línea y registralo acá. Si prefiere dejarlo para sus próximas cuotas, cerrá el aviso.`,
   'account-unavailable': (name) => `${name} avisó de estos pagos, pero MiClub ya no tiene acceso a esa cuenta para ver los datos. Volvé a conectarla y se revisan solos.`,
   'provider-error': (name) => `${name} avisó de estos pagos y no contestó cuando los fuimos a buscar. Fijate en tu cuenta de ${name} si entraron.`,
   'not-found': (name) => `${name} avisó de estos pagos, pero al buscarlos dice que no existen. Fijate en tu cuenta de ${name}. Si no están, podés cerrar los avisos.`,
@@ -33,6 +33,10 @@ export function whatHappened({ paymentStatus, refundedCents, match }: Pick<Payme
   return 'No se sabe si fue un pago o una devolución';
 }
 
+/** Un repetido cuyo otro pago ya se devolvió: este es el que cubre la cuota y no hay que devolverlo. */
+export const otherGone = ({ reason, match }: Pick<PaymentNotice, 'reason' | 'match'>): boolean =>
+  reason === 'duplicate' && match !== null && match.paymentId !== null && !match.reversed && !match.surplus;
+
 /** La devolución se registra entera: una parcial no se ofrece, porque borraría más de lo que se devolvió. */
-export const canRefund = ({ paymentStatus, match }: Pick<PaymentNotice, 'paymentStatus' | 'match'>): boolean =>
-  match !== null && match.paymentId !== null && !match.reversed && paymentStatus !== 'PARTIAL_REFUND';
+export const canRefund = ({ reason, paymentStatus, match }: Pick<PaymentNotice, 'reason' | 'paymentStatus' | 'match'>): boolean =>
+  match !== null && match.paymentId !== null && !match.reversed && paymentStatus !== 'PARTIAL_REFUND' && !otherGone({ reason, match });

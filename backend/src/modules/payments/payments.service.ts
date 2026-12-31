@@ -5,6 +5,7 @@ import type { Allocation } from '../finance/allocation';
 import { requireAccount } from '../people/people.service';
 import { allocateOpenBalance, allocateToCharges, lockAccount } from '../finance/ledger.service';
 import { isAppPayment, providerOf } from './entry';
+import { closeSettledDuplicates, getIntentPayments, isSurplus } from './intent-payments';
 import { audit } from '../audit/audit.service';
 
 export interface NewManualPayment {
@@ -131,7 +132,10 @@ export async function reverseManualPayment(
   });
   if (!payment) throw notFound('Pago inexistente');
   if (isAppPayment(payment.method)) throw conflict('Se requiere un pago manual');
-  return payment.reversal ?? reverse(tx, organizationId, accountId, paymentId, userId, reason);
+  if (payment.reversal) return payment.reversal;
+  const reversal = await reverse(tx, organizationId, accountId, paymentId, userId, reason);
+  await closeSettledDuplicates(tx, organizationId, payment.intentId);
+  return reversal;
 }
 
 /** El contraasiento: el pago queda, y lo que cubría vuelve a deberse (o se cubre con saldo a favor). */
@@ -157,6 +161,8 @@ export async function recordAppRefund(
   paymentId: string,
   userId: string,
   reason: string,
+  /** Se devuelve porque está repetido: solo vale si los otros pagos del cobro lo siguen cubriendo. */
+  repeated = false,
 ) {
   await lockAccount(tx, accountId);
   const payment = await tx.payment.findFirst({
@@ -166,6 +172,12 @@ export async function recordAppRefund(
   if (!payment) throw notFound('Pago inexistente');
   if (!isAppPayment(payment.method)) throw conflict('Es un pago cargado por el club: se anula, no se devuelve');
   if (payment.reversal) return payment.reversal;
+  if (repeated) {
+    const intent = payment.intentId ? await getIntentPayments(tx, organizationId, payment.intentId) : null;
+    if (!intent || !isSurplus(intent.amountCents, intent.payments, paymentId)) {
+      throw conflict('El otro pago de este cobro ya no está: si devolvés este, la familia vuelve a deberlo. No lo devuelvas.');
+    }
+  }
 
   const reversal = await reverse(tx, organizationId, accountId, paymentId, userId, reason, true);
   const resourceId = payment.externalReference?.slice(payment.externalReference.indexOf(':') + 1);
@@ -175,6 +187,7 @@ export async function recordAppRefund(
       data: { processedAt: new Date(), outcome: 'refund-recorded' },
     });
   }
+  await closeSettledDuplicates(tx, organizationId, payment.intentId);
   await audit(tx, organizationId, {
     userId, entity: 'payment', entityId: paymentId, action: 'refund-recorded',
     after: { amountCents: payment.amountCents, reason },

@@ -35,6 +35,12 @@ function state(m: CollectionMethod): string {
 /** El control corre en el servidor: se mira cada 2 segundos, hasta medio minuto, si ya hay uno nuevo. */
 const CHECK_MS = 2000;
 const CHECKS = 15;
+const CHECK_TEXT = {
+  done: 'Listo: se compararon los pagos de los últimos tres días.',
+  slow: 'El control todavía no terminó. Volvé a mirar en unos minutos.',
+  recent: 'Ya se controlaron hace menos de un minuto. El resultado está abajo.',
+  failed: 'El control que se pidió hace un momento no se pudo completar. Probá de nuevo en un minuto.',
+};
 const lastChecks = (methods: CollectionMethod[] | undefined) => (methods ?? []).map((m) => m.lastReconciliation?.at ?? '').join();
 
 function Methods({ owner }: { owner: boolean }) {
@@ -47,16 +53,19 @@ function Methods({ owner }: { owner: boolean }) {
   const { reload: reloadNotices } = notices;
   const reload = useCallback(() => { reloadMethods(); reloadNotices(); }, [reloadMethods, reloadNotices]);
   const { run, busy, error } = useAction();
-  const [check, setCheck] = useState<{ before: string; looks: number } | 'done' | 'slow' | null>(null);
+  const [check, setCheck] = useState<{ before: string; looks: number } | keyof typeof CHECK_TEXT | null>(null);
   const checked = lastChecks(query.data?.methods);
+  const failed = Boolean(query.error);
   useEffect(() => {
     if (check === null || typeof check === 'string') return;
+    // No se puede saber cómo va: se deja de preguntar y queda solo el error.
+    if (failed) { setCheck(null); return; }
     // Una recarga más al terminar: lo último que se pidió pudo salir antes que el resultado.
     if (checked !== check.before) { reload(); setCheck('done'); return; }
     if (check.looks >= CHECKS) { setCheck('slow'); return; }
     const timer = setTimeout(() => { reload(); setCheck({ ...check, looks: check.looks + 1 }); }, CHECK_MS);
     return () => clearTimeout(timer);
-  }, [check, checked, reload]);
+  }, [check, checked, reload, failed]);
   const change = (path: string, body: object) => void run(async () => {
     await api(path, { method: 'PUT', body });
     reload();
@@ -109,12 +118,14 @@ function Methods({ owner }: { owner: boolean }) {
               {connecting.dialog}{disconnecting.dialog}
               {current?.capabilities.reconciliation && can('transfers.reconcile') && (
                 <p><button type="button" className="secondary" disabled={busy || (check !== null && typeof check === 'object')} onClick={() => void run(async () => {
-                  await api('/payment-methods/reconcile', { method: 'POST', body: {} });
-                  setCheck({ before: checked, looks: 0 });
+                  setCheck(null);
+                  const { state } = await api<{ state: 'running' | 'done' | 'failed' }>('/payment-methods/reconcile', { method: 'POST', body: {} });
+                  if (state === 'running') { setCheck({ before: checked, looks: 0 }); return; }
+                  reload();
+                  setCheck(state === 'done' ? 'recent' : 'failed');
                 })}>Controlar pagos ahora</button></p>
               )}
-              {check !== null && <Notice kind={check === 'done' ? 'ok' : 'info'}>{check === 'done' ? 'Listo: se compararon los pagos de los últimos tres días.'
-                : check === 'slow' ? 'El control todavía no terminó. Volvé a mirar en unos minutos.' : 'Estamos comparando los pagos de los últimos tres días.'}</Notice>}
+              {check !== null && <Notice kind={check === 'done' ? 'ok' : 'info'}>{typeof check === 'string' ? CHECK_TEXT[check] : 'Estamos comparando los pagos de los últimos tres días.'}</Notice>}
               {methods.map((m) => m.lastReconciliation && <LastCheck key={m.id} name={m.name} last={m.lastReconciliation} />)}
               {owner && <NoticesSection query={notices} changed={reload} />}
             </>

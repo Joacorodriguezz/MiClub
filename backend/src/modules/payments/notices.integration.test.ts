@@ -834,6 +834,125 @@ describe('el mismo link pagado dos veces', () => {
     expect(await c.debt()).toBe(0);
   });
 
+  /** Una cuota de 70.500 pagada dos veces con el mismo link. */
+  async function paidTwice() {
+    const a = unique('a');
+    const c = await club(a);
+    const intent = await c.checkout();
+    const [one, two] = [unique('1'), unique('2')];
+    for (const id of [one, two]) {
+      pay(a, id, intent);
+      await notify(a, id);
+    }
+    const [group] = await c.notices();
+    const { match } = group.notices[0];
+    expect(match).toMatchObject({ surplus: true, paidAt: expect.any(String) });
+    const all = await c.payments();
+    const id = (resource: string) => all.find((p) => p.externalReference!.endsWith(`:${resource}`))!.id;
+    const url = (resource: string) => `/accounts/${c.accountId}/payments/${id(resource)}/refund`;
+    const refunded = async (resource: string) => {
+      pay(a, resource, intent, 'REVERSED');
+      await notify(a, resource, 'REFUNDED');
+    };
+    const live = async () => (await c.payments()).filter((p) => !p.reversal).length;
+    const amount = Number(intent.amountCents);
+    return { a, c, one, two, url, refunded, live, amount };
+  }
+  const repeated = { reason: 'Pagó dos veces', repeated: true };
+
+  it('devuelven el primero en el proveedor: el aviso se cierra y el segundo ya no se puede devolver como repetido', async () => {
+    const { c, one, two, url, refunded, live } = await paidTwice();
+    await refunded(one);
+    expect(await reasons(c)).toEqual([]);
+    await ok(c.api.post(url(two), repeated), 409);
+    expect(await live()).toBe(1);
+    expect(await c.debt()).toBe(0);
+  });
+
+  it('devuelven el primero a mano desde la cuenta: lo mismo', async () => {
+    const { c, one, two, url, live } = await paidTwice();
+    await ok(c.api.post(url(one), { reason: 'Se lo devolvimos' }));
+    expect(await reasons(c)).toEqual([]);
+    await ok(c.api.post(url(two), repeated), 409);
+    expect(await live()).toBe(1);
+    expect(await c.debt()).toBe(0);
+  });
+
+  it('devuelven el segundo: la cuota sigue paga con el primero, y el doble clic no devuelve de más', async () => {
+    const { c, two, url, live } = await paidTwice();
+    const [first, second] = await Promise.all([c.api.post(url(two), repeated), c.api.post(url(two), repeated)]);
+    expect([first.status, second.status]).toEqual([200, 200]);
+    expect(await reasons(c)).toEqual([]);
+    expect(await live()).toBe(1);
+    expect(await c.debt()).toBe(0);
+  });
+
+  it('devuelven los dos en el proveedor: la familia vuelve a deber la cuota una sola vez', async () => {
+    const { c, one, two, refunded, live, amount } = await paidTwice();
+    await refunded(one);
+    await refunded(two);
+    expect(await reasons(c)).toEqual([]);
+    expect(await live()).toBe(0);
+    expect(await c.debt()).toBe(amount);
+  });
+
+  it('el aviso del proveedor por el primero y el registro del segundo a la vez: queda un pago y sin deuda', async () => {
+    for (let round = 0; round < 3; round += 1) {
+      const { c, one, two, url, refunded, live } = await paidTwice();
+      const [, res] = await Promise.all([refunded(one), c.api.post(url(two), repeated)]);
+      // Gana uno de los dos: o se registra el segundo (y el primero llega después) o se rechaza.
+      expect([200, 409]).toContain(res.status);
+      if (res.status === 409) {
+        expect(await live()).toBe(1);
+        expect(await c.debt()).toBe(0);
+      } else {
+        expect(await live()).toBe(0);
+      }
+      expect(await reasons(c)).toEqual([]);
+    }
+  });
+
+  it('«cerrar estos» cierra los que se vieron, no el que llegó después', async () => {
+    const { a, c } = await paidTwice();
+    const [group] = await c.notices();
+    const seen = group.notices.map((n: { id: string }) => n.id);
+    // Más que lo que quedó a favor, para que haya algo que pagar.
+    await c.charge(30_000);
+    const later = await c.checkout();
+    for (const id of [unique('3'), unique('4')]) {
+      pay(a, id, later);
+      await notify(a, id);
+    }
+    await ok(c.api.post('/payment-methods/notices/dismiss?confirm=true', {
+      provider: 'test_wallet', providerAccountId: a, reason: 'Los dejamos', onlyReason: 'duplicate', noticeIds: seen,
+    }));
+    expect(await reasons(c)).toMatchObject([{ reason: 'duplicate' }]);
+  });
+
+  it('pedir el control dos veces en el mismo minuto dice cómo está el primero', async () => {
+    const c = await club(unique('a'));
+    // Lejos del cambio de minuto, para que los tres pedidos caigan en el mismo.
+    if (new Date().getSeconds() > 50) await new Promise((resolve) => setTimeout(resolve, 11_000));
+    expect((await ok(c.api.post('/payment-methods/reconcile'), 202)).state).toBe('running');
+    await runJobs();
+    expect((await ok(c.api.post('/payment-methods/reconcile'), 202)).state).toBe('done');
+  }, 30_000);
+
+  it('los avisos y las cuentas anteriores solo llegan al dueño', async () => {
+    const { a, c } = await paidTwice();
+    await c.connect(unique('b'));
+    expect(await c.method()).toMatchObject({ pendingNotices: 1, retainedAccounts: [{ providerAccountId: a }] });
+    const admin = await createUser(keys, 'avisos-tes');
+    users.push(admin);
+    await ok(apiAs(app, admin).get('/me/organizations'));
+    await ok(c.api.post('/members', { email: admin.email }), 201);
+    const members = await ok(c.api.get('/members'));
+    const { id: membershipId } = (members.members ?? members).find((m: { role: string }) => m.role === 'ADMIN');
+    await ok(c.api.put(`/members/${membershipId}/permissions`, { permissions: ['finance.view'] }));
+    const { methods } = await ok(apiAs(app, admin, c.id).get('/payment-methods'));
+    expect(methods[0]).toMatchObject({ pendingNotices: 0, retainedAccounts: [] });
+  });
+
   it('si el proveedor informa la devolución, deja de estar pendiente', async () => {
     const a = unique('a');
     const c = await club(a);
