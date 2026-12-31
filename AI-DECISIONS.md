@@ -1768,6 +1768,13 @@ la suba.
 - Pagar después de emitida, una cuota ya cubierta por otra vía o una devolución parcial no bonifican.
 - El recargo por mora generado mientras tanto no se anula solo: queda en la revisión de recargos.
 
+**Regla de cálculo (criterio nuestro, a validar)**
+- Bonificación = lo que se cobraría hoy menos lo que se cobraría con los precios pagados, por cuota y nunca negativa.
+  Reemplaza el tope contra lo adelantado de AID-059: una beca nueva rinde igual que con la lista pagada.
+- Cuota por cuenta: quien se cargó después de adelantar paga el precio de hoy.
+- Sin cambios y documentado en el README de finanzas: hermanos a los que la suba les cambia el descuento (por cuota, no
+  por familia), ajuste manual posterior, devolución parcial después de emitir y devolución de plata ya aplicada.
+
 **Implementación (IA):** `finance/late-freeze.ts`, con la misma función y contraasientos que la emisión.
 **Límite:** la suba se calcula con el padrón de hoy; si la persona ya no tiene esa cuota en el padrón, queda como faltante
 para revisar.

@@ -10,6 +10,8 @@ export interface FeeMonth { year: number; month: number }
 export interface FeePerson {
   id: string; accountId: string; accountName: string; firstName: string; lastName: string;
   categoryId: string; categoryName: string; joinedOn: string;
+  /** Cuándo se cargó; solo importa para el precio congelado. */
+  createdAt?: Date;
 }
 export interface FeeEnrollment {
   id: string; personId: string; disciplineId: string; disciplineName: string; startedOn: string; endedOn: string | null;

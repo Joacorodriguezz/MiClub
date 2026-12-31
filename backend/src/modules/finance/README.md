@@ -155,8 +155,15 @@ Decisión del dueño del producto (28/12): una cuota adelantada respeta el preci
 - Al emitir, la suba se cubre con un ajuste `DISCOUNT`/`PRICE_FREEZE` («Precio congelado por pago adelantado»). El cargo
   queda a su precio real. Se ve en el estado de cuenta y en `bonuses` del recibo, y queda auditado (`price-freeze`).
 - Qué se congela: se recalcula la cuota de hoy con la lista de precios que regía al pagar (`category_prices` no se
-  edita). La bonificación es `min(neto de hoy − adelantado, neto de hoy − neto con la lista anterior)`, nunca negativa. Así
-  la suba se cubre, y un cambio de categoría, disciplina, tipo de socio, hermanos o beca se cobra.
+  edita). Regla única: bonificación = lo que se cobraría hoy − lo que se cobraría con los precios pagados, nunca
+  negativa. Los dos se calculan con la familia de hoy, así que un cambio de categoría, disciplina, tipo de socio o beca
+  se cobra, y una beca nueva rinde igual que con la lista pagada.
+- Cuota por cuenta: quien se **carga** después de adelantar paga el precio de hoy. Si se muda desde otra cuenta no se
+  distingue y entra en lo congelado.
+- La bonificación es por cuota, no por familia: si la suba cambia a qué hermano le toca el descuento, la cuota del otro
+  queda con un sobrante a decidir (la familia nunca paga más que con los precios pagados).
+- Un ajuste manual posterior a la emisión es un importe que decide el club: no se recalcula contra la lista pagada.
+- Devolver una parte después de emitir quita el beneficio entero, y devolver plata ya aplicada deja una revisión manual.
 - Los porcentajes de las reglas de descuento se editan en el lugar: si el club los cambia, se usa el de hoy.
 - Aviso que llega después de emitir (cupón en efectivo, webhook demorado, conciliación): si la aprobación que informa el
   proveedor (`approvedAt`, nunca una fecha del cliente) es anterior a la emisión del cargo, la cuota estaba cotizada y la

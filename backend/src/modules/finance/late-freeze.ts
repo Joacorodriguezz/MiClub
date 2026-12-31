@@ -53,7 +53,7 @@ export async function lateCharges(
     const target = { id: period.id, year: period.year, month: period.month, dueDate: period.dueDate, accountId };
     const netWith = async (at: Date, dueDate: string | null) => {
       if (c.personId === null) {
-        const cutoffs: PriceCutoffs = new Map([[accountId, { at, dueDate }]]);
+        const cutoffs: PriceCutoffs = new Map([[accountId, { at, dueDate, newcomersAt: c.createdAt }]]);
         return (await previewFees(tx, organizationId, target, cutoffs, skip)).items[0]?.amountCents;
       }
       const cutoffs: PriceCutoffs = new Map([[c.slot, { at, dueDate }]]);
@@ -64,10 +64,11 @@ export async function lateCharges(
     const atPayment = await netWith(quotedAt, c.quote.quotedDueDate ?? null);
     // Si con el padrón de hoy esa cuota ya no sale, no se puede separar la suba: queda como deuda para revisar.
     if (atIssue === undefined || atPayment === undefined) continue;
-    const net = c.amountCents - c.adjustments.reduce((acc, a) => acc + a.amountCents, 0n);
-    const cents = freezeCents(net, net - (atIssue - atPayment), c.quote.amountCents);
-    const outstanding = outstandingOf.get(c.id)!;
-    late.set(c.slot, { chargeId: c.id, cents: cents < outstanding ? cents : outstanding });
+    const net = c.amountCents - c.adjustments.reduce((acc, x) => acc + x.amountCents, 0n);
+    const rise = freezeCents(atIssue, atPayment);
+    const cap = [net, outstandingOf.get(c.id)!].reduce((min, v) => (v < min ? v : min));
+    const cents = rise < cap ? rise : cap;
+    late.set(c.slot, { chargeId: c.id, cents });
   }
   return late;
 }

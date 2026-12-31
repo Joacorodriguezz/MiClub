@@ -158,7 +158,7 @@ export async function issueBillingPeriod(
     await applyPriceFreeze(tx, organizationId, charges.flatMap((c) => {
       const advance = frozen.get(c.accountId);
       if (!advance || billed.has(c.accountId)) return [];
-      const cents = freezeCents(c.amountCents, before.get(c.accountId) ?? c.amountCents, advance.amountCents);
+      const cents = freezeCents(c.amountCents, before.get(c.accountId) ?? c.amountCents);
       return cents > 0n ? [{ chargeId: c.id, advanceId: advance.id, cents }] : [];
     }), issuedByUserId);
   }

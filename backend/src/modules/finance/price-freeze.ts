@@ -1,5 +1,5 @@
 import type { TenantTransaction } from '../../infrastructure/database/tenant';
-import { audit } from '../audit/audit.service';
+import { toJson } from '../audit/audit.service';
 import { slotKey } from './advances';
 
 /**
@@ -14,6 +14,11 @@ export interface PriceCutoff {
   at: Date;
   /** Vencimiento con el que se cotizó; si falta, el del período. */
   dueDate: string | null;
+  /**
+   * Cuota por cuenta: quien se cargó después de `at` no estaba en lo adelantado. Se le calcula la lista de esta fecha, o
+   * la de hoy si falta.
+   */
+  newcomersAt?: Date;
 }
 
 /** Por cuota (`slotKey`) en la emisión por disciplinas; por cuenta en la emisión por cuenta. */
@@ -56,14 +61,12 @@ export const cutoffOf = (a: FrozenAdvance): PriceCutoff =>
 export const frozenSlot = (a: FrozenAdvance) => slotKey(a);
 
 /**
- * Cuánto cubre el congelado: la parte de la diferencia contra lo adelantado que explica la suba de lista
- * (`netNow − netAtPayment`). Si la cuota bajó o la diferencia es de la familia, nada de eso.
+ * La regla: lo que se cobraría hoy menos lo que se cobraría con los precios pagados, nunca negativo. Los dos se
+ * calculan con la situación de hoy de la familia, así que lo que cambió (beca, categoría, disciplina) pesa igual en
+ * ambos y solo queda la suba de lista.
  */
-export function freezeCents(netNow: bigint, netAtPayment: bigint, advanced: bigint): bigint {
-  const difference = netNow - advanced;
-  const rise = netNow - netAtPayment;
-  const cents = difference < rise ? difference : rise;
-  return cents > 0n ? cents : 0n;
+export function freezeCents(netNow: bigint, netAtPayment: bigint): bigint {
+  return netNow > netAtPayment ? netNow - netAtPayment : 0n;
 }
 
 export async function applyPriceFreeze(
@@ -79,9 +82,11 @@ export async function applyPriceFreeze(
       amountCents: d.cents, reason: 'Precio congelado por pago adelantado', userId,
     })),
   });
-  for (const d of discounts) {
-    await audit(tx, organizationId, {
-      userId, entity: 'charge', entityId: d.chargeId, action: 'price-freeze', after: { advanceId: d.advanceId, amountCents: d.cents },
-    });
-  }
+  // En bloque: una escritura por cuota no entra en el tiempo de una emisión grande.
+  await tx.auditLog.createMany({
+    data: discounts.map((d) => ({
+      organizationId, userId, entity: 'charge', entityId: d.chargeId, action: 'price-freeze',
+      after: toJson({ advanceId: d.advanceId, amountCents: d.cents }),
+    })),
+  });
 }
