@@ -10,12 +10,18 @@ export interface FeeMonth { year: number; month: number }
 export interface FeePerson {
   id: string; accountId: string; accountName: string; firstName: string; lastName: string;
   categoryId: string; categoryName: string; joinedOn: string;
+  /** Cuándo se cargó; solo importa para el precio congelado. */
+  createdAt?: Date;
 }
 export interface FeeEnrollment {
   id: string; personId: string; disciplineId: string; disciplineName: string; startedOn: string; endedOn: string | null;
 }
 export interface IssuedFee { accountId: string; personId: string | null; enrollmentId: string | null; disciplineId: string | null }
 export interface FeePrice { disciplineId: string | null; categoryId: string; cents: bigint; months: number[] | null }
+
+/** Cambia el precio que le toca a alguien (precio congelado: la lista de cuando adelantó). */
+export type PriceFor = (person: FeePerson, disciplineId: string | null, current: FeePrice | undefined) => FeePrice | undefined;
+const listPrice: PriceFor = (_person, _disciplineId, current) => current;
 
 export const feeKey = (c: { personId: string | null; enrollmentId: string | null }) =>
   c.enrollmentId ? `e:${c.enrollmentId}` : `s:${c.personId}`;
@@ -31,9 +37,9 @@ export interface FreshDisciplineFee {
 }
 
 /** Cuotas por socio e inscripción. `people` son los socios activos; los que ingresaron después de ese mes no cuentan. */
-export function freshDisciplineFees({ period, people, enrollments, prices, issued, rule }: {
+export function freshDisciplineFees({ period, people, enrollments, prices, issued, rule, priceFor = listPrice }: {
   period: FeeMonth; people: readonly FeePerson[]; enrollments: readonly FeeEnrollment[]; prices: readonly FeePrice[];
-  issued: readonly IssuedFee[]; rule: JoinProration;
+  issued: readonly IssuedFee[]; rule: JoinProration; priceFor?: PriceFor;
 }) {
   const { last } = monthBounds(period.year, period.month);
   // Una cuenta que ya tiene su cuota emitida por cuenta (antes de cargar disciplinas) está cobrada: no se le suma otra.
@@ -73,7 +79,7 @@ export function freshDisciplineFees({ period, people, enrollments, prices, issue
   for (const person of people) {
     if (person.joinedOn > last) continue;
     personById.set(person.id, person);
-    consider(person, `s:${person.id}`, priceOf.get(`|${person.categoryId}`), person.categoryName, {
+    consider(person, `s:${person.id}`, priceFor(person, null, priceOf.get(`|${person.categoryId}`)), person.categoryName, {
       disciplineId: null, disciplineName: null, enrollmentId: null,
     }, person.joinedOn);
   }
@@ -99,7 +105,7 @@ export function freshDisciplineFees({ period, people, enrollments, prices, issue
     const slot = `${e.personId}|${e.disciplineId}`;
     if (billedPersonDiscipline.has(slot) && !issuedKeys.has(`e:${e.id}`)) continue;
     billedPersonDiscipline.add(slot);
-    consider(person, `e:${e.id}`, priceOf.get(`${e.disciplineId}|${person.categoryId}`), `${e.disciplineName} · ${person.categoryName}`, {
+    consider(person, `e:${e.id}`, priceFor(person, e.disciplineId, priceOf.get(`${e.disciplineId}|${person.categoryId}`)), `${e.disciplineName} · ${person.categoryName}`, {
       disciplineId: e.disciplineId, disciplineName: e.disciplineName, enrollmentId: e.id,
     }, firstStartOf.get(slot)!);
   }
@@ -118,19 +124,20 @@ export interface FreshAccountFee {
 }
 
 /** Cuota por cuenta (clubes sin disciplinas): la suma del precio social de cada socio activo. */
-export function freshAccountFees({ period, people, prices, issued, rule }: {
+export function freshAccountFees({ period, people, prices, issued, rule, priceFor = listPrice }: {
   period: FeeMonth; people: readonly FeePerson[]; prices: readonly FeePrice[]; issued: readonly { accountId: string }[]; rule: JoinProration;
+  priceFor?: PriceFor;
 }) {
   const { last } = monthBounds(period.year, period.month);
   // Un precio con meses de cobro que no incluyen este período no genera cuota (no es un precio faltante).
-  const priceOf = new Map(prices.filter((p) => p.disciplineId === null)
-    .map((p) => [p.categoryId, billsInMonth(p.months, period.month) ? p.cents : 0n]));
+  const priceOf = new Map(prices.filter((p) => p.disciplineId === null).map((p) => [p.categoryId, p]));
   const alreadyIssued = new Set(issued.map((c) => c.accountId));
   const missing = new Set<string>();
   const byAccount = new Map<string, FreshAccountFee & { deferred: number }>();
   for (const p of people) {
     if (p.joinedOn > last) continue;
-    const amount = priceOf.get(p.categoryId);
+    const price = priceFor(p, null, priceOf.get(p.categoryId));
+    const amount = price && (billsInMonth(price.months, period.month) ? price.cents : 0n);
     if (amount === undefined) missing.add(p.categoryName);
     const entry = byAccount.get(p.accountId) ?? { accountId: p.accountId, accountName: p.accountName, cents: 0n, members: [], deferred: 0 };
     if (amount) {

@@ -10,7 +10,7 @@ import { drainJobs } from '../../infrastructure/jobs/queue';
 import { createMercadoPago } from '../../infrastructure/payments/mercadopago';
 import { type PaymentProvider, ProviderAuthError, type ProviderPayment } from '../../infrastructure/payments/provider';
 import { createJobHandlers } from '../../jobs';
-import { adminClient, apiAs, createTokens, createUser, deleteOrganizations, runtimeClient, type TestUser } from '../../testing/helpers';
+import { adminClient, apiAs, createTokens, createUser, deleteOrganizations, runtimeClient, testDni, type TestUser } from '../../testing/helpers';
 import { reconcile } from './reconcile.service';
 import { startCheckout } from './checkout.service';
 
@@ -120,7 +120,7 @@ const mpRemote = (id: string, intent: string, amount: number, status = 'approved
   id, status, transaction_amount: amount, currency_id: 'ARS', date_approved: new Date().toISOString(), external_reference: intent,
 });
 const walletRemote = (id: string, intent: string, amountCents: bigint, status: ProviderPayment['status'] = 'APPROVED') =>
-  remoteWallet.set(id, { id, status, amountCents, refundedCents: 0n, currency: 'ARS', paidAt: new Date(), externalReference: intent });
+  remoteWallet.set(id, { id, status, amountCents, refundedCents: 0n, currency: 'ARS', paidAt: new Date(), approvedAt: new Date(), externalReference: intent });
 
 async function connect(club: ReturnType<typeof apiAs>, provider: 'mercado_pago' | 'test_wallet', accounts: Record<string, string>, user: string) {
   accounts.next = user;
@@ -131,7 +131,7 @@ async function connect(club: ReturnType<typeof apiAs>, provider: 'mercado_pago' 
 
 async function debtAccount(club: ReturnType<typeof apiAs>, lastName: string): Promise<string> {
   const { id: categoryId } = await ok(club.post('/categories', { name: 'Activo', amountCents: 100 }), 201);
-  const { id } = await ok(club.post('/accounts', { people: [{ firstName: 'Ana', lastName, categoryId }] }), 201);
+  const { id } = await ok(club.post('/accounts', { people: [{ firstName: 'Ana', lastName, categoryId, dni: testDni() }] }), 201);
   await ok(club.post(`/accounts/${id}/charges`, { type: 'REGISTRATION', concept: 'Matrícula', amountCents: 100_000, dueDate: '2026-08-20' }), 201);
   return id;
 }

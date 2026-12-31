@@ -40,6 +40,8 @@ export interface ProviderPayment {
   refundedCents: bigint;
   currency: string;
   paidAt: Date;
+  /** Cuándo lo aprobó el proveedor; null si no lo informa. Define si conserva un precio congelado. */
+  approvedAt: Date | null;
   externalReference: string | null;
 }
 

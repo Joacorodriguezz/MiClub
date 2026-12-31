@@ -13,7 +13,7 @@ import { Field, Loading, Money, Notice } from '../shared/components/ui';
 import { useFilters, useListKeys, useNearEnd } from '../shared/hooks/useList';
 import { usePages } from '../shared/hooks/usePages';
 import { useAction } from '../shared/hooks/useQuery';
-import type { AccountRow, Category } from '../shared/types/api';
+import type { AccountRow, Category, DniConflicts, MissingDni } from '../shared/types/api';
 import { saveFile } from '../shared/utils/download';
 import { pesos, plural } from '../shared/utils/format';
 
@@ -34,6 +34,9 @@ function Accounts() {
   const [adding, setAdding] = useState(false);
   const [filtering, setFiltering] = useState(false);
   const exporting = useAction();
+  const missing = useClubQuery<MissingDni>('/people/missing-dni').data?.total ?? 0;
+  const repeated = useClubQuery<DniConflicts>('/people/dni-conflicts').data?.groups ?? [];
+  const dni = missing + repeated.reduce((sum, g) => sum + g.people.length, 0);
   useListKeys();
 
   const filters = new URLSearchParams();
@@ -79,6 +82,7 @@ function Accounts() {
             saveFile(await (await raw(`/accounts/export.csv?${query}`)).blob(), 'socios.csv'))}>Exportar</button>}
         </>}>
           {page && page.total > 0 && <p role="status">{plural(page.total, 'familia', 'familias')}</p>}
+          {page && page.total > 0 && dni > 0 && <p><Link className="tap" to="/socios/dni">Revisar el DNI de {plural(dni, 'socio', 'socios')}</Link></p>}
         </PageHeader>
         <SearchBar value={search} onChange={setSearch} onFilters={() => setFiltering(true)}><Chips chips={chips} /></SearchBar>
         <Notice>{exporting.error}</Notice>

@@ -1,11 +1,13 @@
 import { useDeferredValue, useEffect, useState } from 'react';
 import { useClub, useClubQuery } from '../features/auth/AuthContext';
+import { AdvanceDetails, AdvancePicker, AdvanceUnavailable } from '../features/payments/AdvancePicker';
+import { balanceOf, fromOptions, slotsOf, totalOf } from '../features/payments/advances';
 import { dniEndingOf, whoIs } from '../features/payments/sameName';
 import { Dialog } from '../shared/components/Dialog';
 import { Done, Empty, MORE, PageHeader } from '../shared/components/layout';
 import { Field, Loaded, Money, Notice, Table } from '../shared/components/ui';
 import { useAction } from '../shared/hooks/useQuery';
-import type { AccountRow, Transfer } from '../shared/types/api';
+import type { AccountRow, AdvanceOptions, Statement, Transfer } from '../shared/types/api';
 import { day, parseTransfers, pesos, plural, shortDay } from '../shared/utils/format';
 
 export function TransfersPage() {
@@ -75,8 +77,17 @@ function Identify({ transfer: t, saved }: { transfer: Transfer; saved: (text: st
   const [picked, setPicked] = useState<string | null>(null);
   const [other, setOther] = useState<{ id: string; name: string; detail: string } | null>(null);
   const [remember, setRemember] = useState(true);
+  const [months, setMonths] = useState<ReadonlySet<string>>(new Set());
   const { run, busy, error } = useAction();
   const accountId = picked ?? s?.accountId ?? null;
+  const choose = (id: string) => { setPicked(id); setMonths(new Set()); };
+  const statement = useClubQuery<Statement>(accountId && `/accounts/${accountId}/statement`);
+  const debtCents = statement.data?.totals.debtCents ?? null;
+  const over = debtCents !== null && t.amountCents > debtCents;
+  const advance = useClubQuery<AdvanceOptions>(over ? `/accounts/${accountId}/advance-options` : null);
+  const items = advance.data ? fromOptions(advance.data) : [];
+  const advanceCents = totalOf(items, months);
+  const { excessCents, shortCents } = balanceOf({ amountCents: t.amountCents, debtCents: debtCents ?? t.amountCents, advanceCents });
   const options = [...(s?.candidates ?? []).map((c) => ({ id: c.accountId, name: c.name, detail: [c.members.join(', '), whoIs(c), c.exactDebt ? 'Debe exactamente ese importe' : c.debtCents > 0 ? `Debe ${pesos(c.debtCents)}` : 'No debe nada'].filter(Boolean).join('. ') })),
     ...(other ? [{ ...other, detail: ['La elegiste vos', other.detail].filter(Boolean).join('. ') }] : [])];
   const chosen = options.find((o) => o.id === accountId);
@@ -95,18 +106,32 @@ function Identify({ transfer: t, saved }: { transfer: Transfer; saved: (text: st
               <legend className="sr">De quién es</legend>
               {options.map((o) => (
                 <label key={o.id} className="option">
-                  <input type="radio" name={t.id} checked={accountId === o.id} onChange={() => setPicked(o.id)} />
+                  <input type="radio" name={t.id} checked={accountId === o.id} onChange={() => choose(o.id)} />
                   <span>{o.name}<small>{o.detail}</small></span>
                 </label>
               ))}
             </fieldset>
           )}
-          <AccountPicker label={options.length > 0 ? 'Buscar otra cuenta' : 'Buscar la cuenta'} onPick={(a) => { setOther(options.some((o) => o.id === a.id) ? null : a); setPicked(a.id); }} />
+          <AccountPicker label={options.length > 0 ? 'Buscar otra cuenta' : 'Buscar la cuenta'} onPick={(a) => { setOther(options.some((o) => o.id === a.id) ? null : a); choose(a.id); }} />
+          <Notice>{statement.error}</Notice>
+          {over && (
+            <div>
+              <Notice kind="info">{debtCents === 0 ? 'No debe nada.' : `Debe ${pesos(debtCents)}.`} Sobran {pesos(t.amountCents - debtCents)}: elegí qué cuotas adelanta, o dejalo para revisar.</Notice>
+              <AdvanceUnavailable query={advance} />
+              {items.some((i) => i.available) && advance.data && (
+                <AdvanceDetails><AdvancePicker key={accountId} forClub items={items} chosen={months} frozen={advance.data.priceFrozen} disabled={busy} onChange={setMonths} /></AdvanceDetails>
+              )}
+              <dl className="sum" role="status">
+                {advanceCents > 0 && <div><dt>Cuotas que adelanta</dt><dd><Money cents={advanceCents} /></dd></div>}
+                <div><dt>{shortCents > 0 ? 'No alcanza: faltan' : 'Queda para revisar'}</dt><dd><Money cents={shortCents > 0 ? shortCents : excessCents} /></dd></div>
+              </dl>
+            </div>
+          )}
           <label className="choice"><input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} /><span>Recordar esta descripción para la próxima</span></label>
           <Notice>{error}</Notice>
           <div className="dialog-actions">
             <button type="button" className="secondary" disabled={busy} onClick={() => send('discard', `Se descartó la transferencia de ${pesos(t.amountCents)}: no es de un socio.`)}>No es de un socio</button>
-            <button type="button" disabled={busy || !accountId} onClick={() => send('confirm', `Se registraron ${pesos(t.amountCents)}${chosen ? ` en la cuenta de ${chosen.name}` : ''}.`, { accountId, remember })}>
+            <button type="button" disabled={busy || !accountId || shortCents > 0 || statement.loading} onClick={() => send('confirm', `Se registraron ${pesos(t.amountCents)}${chosen ? ` en la cuenta de ${chosen.name}` : ''}.${excessCents > 0 ? ` Quedaron ${pesos(excessCents)} para revisar.` : ''}`, { accountId, remember, ...(advance.data && months.size > 0 && { advance: slotsOf(advance.data, months) }) })}>
               {chosen ? `Registrar en ${chosen.name}` : 'Elegí una cuenta'}
             </button>
           </div>

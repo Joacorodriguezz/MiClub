@@ -1,14 +1,19 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import type { Services } from '../../config/services';
-import { receiptCredit, receiptLines } from '../payments/receipt';
+import { listAdvances } from '../finance/advances';
+import { receiptLines } from '../payments/receipt';
+import { bonusesByPayment, freeCredit } from '../payments/receipt-extras';
 import { type TenantTransaction, withTenant } from '../../infrastructure/database/tenant';
 import { HttpError, notFound } from '../../shared/errors/http-error';
 import { asyncHandler } from '../../shared/http/async-handler';
 import { serialize } from '../../shared/http/routes';
 import type { SessionAuth } from '../../shared/types/session-auth';
+import { advanceList } from '../../shared/validation/advance';
 import { parseWith, uuid } from '../../shared/validation/body';
 import { parseUuid } from '../../shared/validation/ids';
+import { advanceOptions } from '../finance/advances.service';
+import { memberAdvance } from '../payments/public-view';
 import { getAccountStatement } from '../finance/ledger.service';
 import { getAccountLibreta, getPersonLibreta, yearQuery } from '../finance/libreta.service';
 import { getTransferDetails } from '../organizations/transfer-details';
@@ -20,7 +25,7 @@ import { authenticate } from '../auth/authenticate';
 import { getMember, requireMember } from '../auth/requireMember';
 import { sendAuthError } from '../auth/requireTenant';
 
-const checkout = z.object({ chargeIds: z.array(uuid).min(1).max(200).optional() });
+const checkout = z.object({ chargeIds: z.array(uuid).min(1).max(200).optional(), advance: advanceList.optional() });
 
 /**
  * La cuenta del socio: `/api/v1/me/...`, SOLO LECTURA sobre el ledger (el único camino de
@@ -114,7 +119,11 @@ export function createMemberRouter(services: Services | undefined, auth?: Sessio
       const s = await member.run((tx) => statementOf(tx, member.organizationId, accountId));
       res.json(serialize({
         status: s.status,
-        totals: { debtCents: s.totals.debtCents, overdueCents: s.totals.overdueCents, creditCents: s.totals.creditCents },
+        totals: {
+          debtCents: s.totals.debtCents, overdueCents: s.totals.overdueCents, creditCents: s.totals.creditCents,
+          advanceCents: s.totals.advanceCents,
+        },
+        advances: s.advances.map(memberAdvance),
         charges: s.charges.map(publicCharge),
         payments: s.payments.map(publicPayment),
       }));
@@ -138,8 +147,10 @@ export function createMemberRouter(services: Services | undefined, auth?: Sessio
     asyncHandler(async (req, res) => {
       const member = getMember(req);
       const accountId = parseUuid(req.params.accountId, 'accountId');
-      const { payments, applied } = await member.run(async (tx) => ({
+      const { payments, applied, advances } = await member.run(async (tx) => ({
         payments: (await statementOf(tx, member.organizationId, accountId)).payments,
+        // Lo reservado para cuotas adelantadas no está «a favor».
+        advances: await listAdvances(tx, member.organizationId, { accountId }),
         // A qué cuotas se aplicó cada pago: es lo que hace útil a un recibo.
         applied: await tx.paymentAllocation.findMany({
           where: { organizationId: member.organizationId, payment: { accountId } },
@@ -147,10 +158,18 @@ export function createMemberRouter(services: Services | undefined, auth?: Sessio
           select: { paymentId: true, chargeId: true, amountCents: true, charge: { select: { concept: true } } },
         }),
       }));
+      // Solo los pagos que la política ya le dejó ver.
+      const bonuses = await withTenant(
+        member.organizationId, (tx) => bonusesByPayment(tx, member.organizationId, payments.map((p) => p.id)), auth!.runtimeClient,
+      );
       res.json(serialize({
         payments: payments.map((p) => {
           const lines = receiptLines(applied.filter((a) => a.paymentId === p.id));
-          return { ...publicPayment(p), applied: lines, creditCents: receiptCredit(p, lines) };
+          const extras = { advances: advances.filter((a) => a.paymentId === p.id), refundedCents: p.refundedCents };
+          return {
+            ...publicPayment(p), applied: lines, refundedCents: p.refundedCents, creditCents: freeCredit(p, lines, extras),
+            advances: extras.advances.map(memberAdvance), bonuses: p.reversal ? [] : bonuses.get(p.id) ?? [],
+          };
         }),
       }));
     }),
@@ -179,6 +198,23 @@ export function createMemberRouter(services: Services | undefined, auth?: Sessio
       const accountId = parseUuid(req.params.accountId, 'accountId');
       const { year } = parseWith(yearQuery, req.query);
       res.json(serialize(await member.run((tx) => getAccountLibreta(tx, member.organizationId, accountId, { year }))));
+    }),
+  );
+
+  /** Las cuotas que la cuenta puede adelantar, con su precio. */
+  router.get(
+    '/me/accounts/:accountId/advance-options',
+    guard,
+    asyncHandler(async (req, res) => {
+      const member = getMember(req);
+      if (!services) throw new HttpError(503, 'Servicio no configurado');
+      const accountId = parseUuid(req.params.accountId, 'accountId');
+      // Primero se comprueba, como socio y con RLS, que la cuenta es suya. El precio lo calcula el club
+      // (el socio no lee precios ni becas) y solo sale el importe.
+      await member.run((tx) => statementOf(tx, member.organizationId, accountId));
+      res.json(serialize(await withTenant(
+        member.organizationId, (tx) => advanceOptions(tx, member.organizationId, accountId), services.client,
+      )));
     }),
   );
 
@@ -258,12 +294,12 @@ export function createMemberRouter(services: Services | undefined, auth?: Sessio
       const member = getMember(req);
       if (!services) throw new HttpError(503, 'Servicio no configurado');
       const accountId = parseUuid(req.params.accountId, 'accountId');
-      const { chargeIds } = parseWith(checkout, req.body);
+      const { chargeIds, advance } = parseWith(checkout, req.body);
       // Primero se comprueba, como socio y con RLS, que la cuenta es suya.
       await member.run((tx) => statementOf(tx, member.organizationId, accountId));
       const result = await startAccountCheckout(
         services, member.organizationId, accountId, chargeIds,
-        (intentId) => `${services.frontendUrl}/socio?volver=${intentId}`,
+        (intentId) => `${services.frontendUrl}/socio?volver=${intentId}`, advance,
       );
       res.json(result);
     }),

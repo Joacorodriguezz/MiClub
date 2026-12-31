@@ -20,7 +20,11 @@ import { recordAppRefund } from './payments.service';
 import { resolveSimulatedCheckout, simulatedCheckout } from './simulated.service';
 
 const callback = z.object({ code: text(500), state: text(500) });
-const checkout = z.object({ chargeIds: z.array(uuid).min(1).max(200).optional() });
+/** Por el link público las cuotas a adelantar se eligen por la referencia opaca que dio `GET /public/pay/:token`. */
+const publicCheckout = z.object({
+  chargeIds: z.array(uuid).min(1).max(200).optional(),
+  advance: z.array(z.string().regex(/^[0-9a-f]{32}$/, 'referencia inválida')).min(1).max(200).optional(),
+});
 const simulated = z.object({ result: z.enum(['approve', 'pending', 'reject']) });
 const provider = z.object({ provider: text(32) });
 const collection = z.object({ accountIds: z.array(uuid).min(1).max(500).optional() });
@@ -216,8 +220,8 @@ export function createPublicRouter(services: Services | undefined): Router {
     '/public/pay/:token/checkout',
     limit(10),
     asyncHandler(async (req, res) => {
-      const { chargeIds } = parseWith(checkout, req.body);
-      res.json(await startCheckout(services, req.params.token ?? '', chargeIds));
+      const { chargeIds, advance } = parseWith(publicCheckout, req.body);
+      res.json(await startCheckout(services, req.params.token ?? '', chargeIds, advance));
     }),
   );
 

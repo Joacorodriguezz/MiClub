@@ -7,7 +7,7 @@ import { parseUuid } from '../../shared/validation/ids';
 import { cents } from '../../shared/validation/body';
 import { getAccountCollection, recordNotice, recordPromise } from './collection.service';
 import { listDebtorFamilies } from './families.service';
-import { getClubHome } from './home.service';
+import { getHomeWithReview } from './home.service';
 import { getAccountLibreta, getPersonLibreta, yearQuery } from './libreta.service';
 
 const flag = z.enum(['true', 'false']).transform((v) => v === 'true');
@@ -48,7 +48,7 @@ const promise = z.object({
 export function createLibretaRouter(auth?: SessionAuth): Router {
   const router = Router();
 
-  router.get('/home', tenantRoute(auth, 'finance.view', ({ organizationId, run }) => run((tx) => getClubHome(tx, organizationId))));
+  router.get('/home', tenantRoute(auth, 'finance.view', ({ organizationId, run }) => getHomeWithReview(run, organizationId)));
 
   router.get('/people/:personId/libreta', tenantRoute(auth, 'finance.view', ({ req, organizationId, run }) => {
     const personId = parseUuid(req.params.personId, 'personId');

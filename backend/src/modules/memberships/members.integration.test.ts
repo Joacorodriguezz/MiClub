@@ -457,6 +457,44 @@ describe('cuenta del socio', () => {
     expect(await db.payment.count({ where: { accountId: clubA.family.accountId } })).toBe(0);
   });
 
+  it('adelanta cuotas desde la app: ve las opciones y lo adelantado de su cuenta, nunca de otra', async () => {
+    const category = await db.category.findFirstOrThrow({ where: { organizationId: clubA.id } });
+    const user = await db.user.findFirstOrThrow({ where: { authUserId: ownerA.authUserId } });
+    await db.categoryPrice.create({
+      data: { organizationId: clubA.id, categoryId: category.id, amountCents: 900_000n, validFrom: new Date('2000-01-01'), createdByUserId: user.id },
+    });
+    const own = `/me/accounts/${clubA.family.accountId}`;
+    const options = await as(socio, clubA.id).get(`${own}/advance-options`);
+    expect(options.status, JSON.stringify(options.body)).toBe(200);
+    const option = options.body.options[0];
+    expect(option).toMatchObject({ amountCents: 1_800_000, status: 'AVAILABLE', personId: null });
+
+    const advance = [{ year: option.year, month: option.month }];
+    const started = await as(socio, clubA.id).post(`${own}/checkout`).send({ advance });
+    expect(started.status, JSON.stringify(started.body)).toBe(200);
+    const intent = await db.paymentIntent.findFirstOrThrow({ where: { accountId: clubA.family.accountId }, orderBy: { createdAt: 'desc' } });
+    // La deuda más la cuota adelantada, calculado por el servidor.
+    expect(intent.amountCents).toBe(3_300_000n);
+
+    const recorded = await as(ownerA, clubA.id).post(`/accounts/${clubA.family.accountId}/payments`)
+      .send({ method: 'CASH', amountCents: 3_300_000, externalReference: randomUUID(), advance });
+    expect(recorded.status, JSON.stringify(recorded.body)).toBe(201);
+    const statement = await as(socio, clubA.id).get(`${own}/statement`);
+    expect(statement.status, JSON.stringify(statement.body)).toBe(200);
+    expect(statement.body.advances).toMatchObject([{ month: option.month, status: 'PENDING', heldCents: 1_800_000 }]);
+    expect(statement.body.totals.advanceCents).toBe(1_800_000);
+    expect(Object.keys(statement.body.advances[0]).sort()).toEqual([
+      'amountCents', 'appliedCents', 'disciplineId', 'disciplineName', 'heldCents', 'id', 'month', 'paymentId',
+      'personId', 'personName', 'priceFrozen', 'status', 'year',
+    ]);
+    const libreta = await as(socio, clubA.id).get(`${own}/libreta`);
+    expect(libreta.body.advances).toHaveLength(1);
+    expect((await as(socio, clubA.id).get(`/me/accounts/${clubA.other.accountId}/advance-options`)).status).toBe(404);
+    // La deuda de la familia la usan las pruebas que siguen: se deshace el pago.
+    const undone = await as(ownerA, clubA.id).post(`/accounts/${clubA.family.accountId}/payments/${recorded.body.payment.id}/reversal`, { reason: 'Prueba' });
+    expect(undone.status, JSON.stringify(undone.body)).toBe(200);
+  });
+
   it('datos para transferir: los cambia solo el dueño, quedan auditados y los ven los socios y el link de ese club', async () => {
     const cbu = '2850590940090418135201';
     const options = () => as(socio, clubA.id).get('/me/payment-options');

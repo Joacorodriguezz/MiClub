@@ -6,7 +6,7 @@ import { createApp } from '../../app';
 import { createServices, type Services } from '../../config/services';
 import { drainJobs } from '../../infrastructure/jobs/queue';
 import { createJobHandlers } from '../../jobs';
-import { adminClient, apiAs, createTokens, createUser, deleteOrganizations, runtimeClient, type TestUser } from '../../testing/helpers';
+import { adminClient, apiAs, createTokens, createUser, deleteOrganizations, runtimeClient, testDni, type TestUser } from '../../testing/helpers';
 import { withTenant } from '../../infrastructure/database/tenant';
 import { paymentLinks } from './checkout.service';
 import { getIntentResult } from './intent-result';
@@ -54,7 +54,7 @@ beforeAll(async () => {
   const { url } = await ok(club.post('/mercado-pago/connect'));
   await ok(club.post('/mercado-pago/callback', { code: 'c', state: new URL(url).searchParams.get('conectar')! }));
   const { id: categoryId } = await ok(club.post('/categories', { name: 'Activo', amountCents: 100 }), 201);
-  accountId = (await ok(club.post('/accounts', { people: [{ firstName: 'Ana', lastName: 'Demo', categoryId }] }), 201)).id;
+  accountId = (await ok(club.post('/accounts', { people: [{ firstName: 'Ana', lastName: 'Demo', categoryId, dni: testDni() }] }), 201)).id;
   await ok(club.post(`/accounts/${accountId}/charges`, { type: 'REGISTRATION', concept: 'Matrícula', amountCents: 100_000, dueDate: '2026-08-20' }), 201);
   const { messages } = await ok(club.post('/collection-messages', { accountIds: [accountId] }));
   token = messages[0].link.split('/').at(-1);

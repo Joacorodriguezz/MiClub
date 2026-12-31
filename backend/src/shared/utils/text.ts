@@ -8,10 +8,23 @@ export function normalizeText(text: string): string {
     .trim();
 }
 
-/** DNI solo con dígitos, o null si no parece uno. */
+/** Valores que se cargan para salir del paso y no son el documento de nadie. */
+const FILLER_DNIS = new Set(['123456', '1234567', '12345678', '123456789', '87654321']);
+
+/**
+ * Documento normalizado (sin puntos, espacios, guiones ni ceros a la izquierda), o null si no parece uno.
+ * Acepta el DNI argentino, incluidos los de extranjeros (6 a 9 dígitos), y el documento o pasaporte
+ * extranjero con hasta tres letras adelante (`AAB123456`). Rechaza lo claramente inválido: todos los
+ * dígitos iguales y los rellenos como 12345678.
+ */
 export function normalizeDni(value: string | null | undefined): string | null {
-  const digits = (value ?? '').replace(/[.\s-]/g, '');
-  return /^\d{6,9}$/.test(digits) ? digits : null;
+  const compact = (value ?? '').replace(/[.\s-]/g, '').toUpperCase().replace(/^DNI:?/, '');
+  if (/^\d+$/.test(compact)) {
+    const digits = compact.replace(/^0+/, '');
+    const valid = digits.length >= 6 && digits.length <= 9 && !/^(\d)\1+$/.test(digits) && !FILLER_DNIS.has(digits);
+    return valid ? digits : null;
+  }
+  return /^[A-Z]{1,3}\d{5,9}$/.test(compact) ? compact : null;
 }
 
 /**

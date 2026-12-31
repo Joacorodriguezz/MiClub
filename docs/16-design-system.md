@@ -128,4 +128,9 @@ abre algo lleva `row-link` y un solo link o botón `open`, que ocupa todo el ren
     favor para la próxima cuota», nunca «saldo a favor». Los roles van en castellano (`roles.ts`): ADMIN no equivale a tesorero.
 13. Algo que la persona tiene que guardar (códigos de recuperación) se muestra antes de activar lo que depende de eso, y no
     se sigue sin marcar que lo guardó. Salir a la mitad deja todo como estaba.
-14. Un color o tamaño nuevo entra como token. Si depende del club, se calcula en `theme.ts` con su test.
+14. Adelantar cuotas va siempre después de lo que se debe y plegado (`AdvancePicker`): elegir un mes marca toda la deuda, y
+    sacar una deuda quita los meses. Lo que sobra de una transferencia se muestra en pesos antes de confirmar. Un dato que
+    no se pudo calcular se dice así, nunca como cero.
+15. Lo que impide guardar se corrige en la misma fila (`PendingDni`). Si otra persona cambió lo que se estaba mirando, se
+    muestra lo nuevo, lo escrito queda a la vista y no se reenvía solo.
+16. Un color o tamaño nuevo entra como token. Si depende del club, se calcula en `theme.ts` con su test.
