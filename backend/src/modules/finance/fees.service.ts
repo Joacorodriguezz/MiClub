@@ -43,6 +43,8 @@ export async function previewFees(
   target: string | QuoteTarget,
   /** Para estas cuentas se usa la lista de precios que regía entonces (precio congelado). */
   cutoffs: PriceCutoffs = new Map(),
+  /** Cargos que se calculan como si no estuvieran emitidos. */
+  skipCharges: string[] = [],
 ): Promise<FeePreview> {
   const period = typeof target === 'string'
     ? await tx.billingPeriod.findFirst({ where: { organizationId, id: target } })
@@ -56,7 +58,8 @@ export async function previewFees(
     feePeople(tx, organizationId, accountId),
     feePrices(tx, organizationId, dueDate),
     tx.charge.findMany({
-      where: { organizationId, ...(accountId ? { accountId } : {}), billingPeriodId: periodId, type: 'FEE' }, select: { accountId: true },
+      where: { organizationId, ...(accountId ? { accountId } : {}), billingPeriodId: periodId, type: 'FEE', id: { notIn: skipCharges } },
+      select: { accountId: true },
     }),
     getJoinProration(tx, organizationId),
   ]);

@@ -125,6 +125,8 @@ export async function planDisciplineFees(
   target: string | QuoteTarget,
   /** Para estas cuotas se usa la lista de precios que regía entonces (precio congelado). */
   cutoffs: PriceCutoffs = new Map(),
+  /** Cargos que se calculan como si no estuvieran emitidos. */
+  skipCharges: string[] = [],
 ): Promise<DisciplineFeePlan> {
   const period = typeof target === 'string'
     ? await tx.billingPeriod.findFirst({ where: { organizationId, id: target } })
@@ -143,7 +145,7 @@ export async function planDisciplineFees(
     feeEnrollments(tx, organizationId, first, last, accountId),
     feePrices(tx, organizationId, dueDate),
     tx.charge.findMany({
-      where: { organizationId, ...onlyAccount, billingPeriodId: periodId, type: 'FEE' },
+      where: { organizationId, ...onlyAccount, billingPeriodId: periodId, type: 'FEE', id: { notIn: skipCharges } },
       select: {
         personId: true, enrollmentId: true, disciplineId: true, accountId: true, amountCents: true,
         adjustments: { where: { type: 'VOID' }, select: { id: true } },

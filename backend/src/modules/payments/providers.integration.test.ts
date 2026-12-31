@@ -120,7 +120,7 @@ const mpRemote = (id: string, intent: string, amount: number, status = 'approved
   id, status, transaction_amount: amount, currency_id: 'ARS', date_approved: new Date().toISOString(), external_reference: intent,
 });
 const walletRemote = (id: string, intent: string, amountCents: bigint, status: ProviderPayment['status'] = 'APPROVED') =>
-  remoteWallet.set(id, { id, status, amountCents, refundedCents: 0n, currency: 'ARS', paidAt: new Date(), externalReference: intent });
+  remoteWallet.set(id, { id, status, amountCents, refundedCents: 0n, currency: 'ARS', paidAt: new Date(), approvedAt: new Date(), externalReference: intent });
 
 async function connect(club: ReturnType<typeof apiAs>, provider: 'mercado_pago' | 'test_wallet', accounts: Record<string, string>, user: string) {
   accounts.next = user;

@@ -32,6 +32,7 @@ export function mapPayment(raw: Json): ProviderPayment {
     refundedCents: toCents(raw.transaction_amount_refunded),
     currency: String(raw.currency_id),
     paidAt: date,
+    approvedAt: raw.date_approved ? new Date(String(raw.date_approved)) : null,
     externalReference: typeof raw.external_reference === 'string' && raw.external_reference ? raw.external_reference : null,
   };
 }

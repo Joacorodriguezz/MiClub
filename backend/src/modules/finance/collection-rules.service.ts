@@ -85,6 +85,15 @@ function lateFeeColumns(input: LateFeeInput, previousEnabledOn: Date | null, tod
   };
 }
 
+/** Si el congelado estaba encendido en ese momento: lo dice el primer cambio posterior de las reglas. */
+export async function freezeRuleAt(tx: TenantTransaction, organizationId: string, at: Date): Promise<boolean> {
+  const change = await tx.auditLog.findFirst({
+    where: { organizationId, entity: 'collection_rules', createdAt: { gt: at } }, orderBy: { createdAt: 'asc' }, select: { before: true },
+  });
+  if (change) return (change.before as { freezeAdvancePrice?: boolean } | null)?.freezeAdvancePrice ?? true;
+  return (await getCollectionRules(tx, organizationId)).freezeAdvancePrice;
+}
+
 export async function updateCollectionRules(
   tx: TenantTransaction,
   organizationId: string,

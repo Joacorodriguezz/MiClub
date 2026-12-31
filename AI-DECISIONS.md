@@ -1753,6 +1753,28 @@ códigos TOTP calculados en la prueba. Contador por sesión, aparte del de ingre
 
 ---
 
+## AID-061 · Precio congelado cuando el aviso del cobro llega después de emitir
+
+**Fecha:** 2026-12-31 · **Responsable:** pendiente de revisión por el equipo y el dueño
+
+**Problema abordado**
+Una revisión del PR #45 reprodujo que quien pagaba antes de la emisión, con el aviso procesado después, quedaba debiendo
+la suba.
+
+**Decisión (criterio elegido por nosotros, a validar por el dueño)**
+- Quien pagó antes de la emisión conserva el precio, sin importar cuándo se procese el aviso.
+- La fecha es la de aprobación que informa el proveedor; sin ella no se bonifica.
+- La regla del congelado es la que regía al pagar (se reconstruye desde la auditoría).
+- Pagar después de emitida, una cuota ya cubierta por otra vía o una devolución parcial no bonifican.
+- El recargo por mora generado mientras tanto no se anula solo: queda en la revisión de recargos.
+
+**Implementación (IA):** `finance/late-freeze.ts`, con la misma función y contraasientos que la emisión.
+**Límite:** la suba se calcula con el padrón de hoy; si la persona ya no tiene esa cuota en el padrón, queda como faltante
+para revisar.
+**Validación:** pruebas en `advances-accounts.integration.test.ts` y `advances.integration.test.ts`.
+
+---
+
 ## Plantilla para nuevas entradas
 
 ```markdown

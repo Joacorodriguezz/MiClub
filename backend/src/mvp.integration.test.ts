@@ -96,7 +96,7 @@ function notify(paymentId: string, overrides: { id?: string; secret?: string } =
 }
 
 const remotePayment = (id: string, intentId: string | null, amountCents: bigint, status: ProviderPayment['status'] = 'APPROVED') =>
-  remote.set(id, { id, status, amountCents, refundedCents: 0n, currency: 'ARS', paidAt: new Date(), externalReference: intentId });
+  remote.set(id, { id, status, amountCents, refundedCents: 0n, currency: 'ARS', paidAt: new Date(), approvedAt: new Date(), externalReference: intentId });
 
 beforeAll(async () => {
   const tokens = await createTokens();

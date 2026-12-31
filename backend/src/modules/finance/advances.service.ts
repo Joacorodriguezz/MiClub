@@ -3,7 +3,7 @@ import { badRequest, conflict, notFound, HttpError } from '../../shared/errors/h
 import { formatDateOnly, parseDateOnly, todayInArgentina } from '../../shared/utils/dates';
 import { audit } from '../audit/audit.service';
 import { type AdvanceSlot, type AdvanceView, listAdvances, slotKey, heldByPayment, refundedByPayment } from './advances';
-import { getCollectionRules } from './collection-rules.service';
+import { freezeRuleAt, getCollectionRules } from './collection-rules.service';
 import { planDisciplineFees, usesDisciplines } from './discipline-billing.service';
 import { formatPesos } from './discounts';
 import { previewFees } from './fees.service';
@@ -150,12 +150,15 @@ export async function attachAdvances(
   accountId: string,
   paymentId: string,
   quotes: readonly AdvanceQuote[],
-  /** `quotedAt`: cuándo se cotizó un cobro en línea. `freeze: false`: entró menos de lo cotizado. */
-  quoted: { quotedAt?: Date; freeze?: boolean } = {},
+  /**
+   * `quotedAt`: cuándo se cotizó un cobro en línea. `paidAt`: cuándo lo aprobó el proveedor. `freeze: false`: entró
+   * menos de lo cotizado.
+   */
+  quoted: { quotedAt?: Date; paidAt?: Date | null; freeze?: boolean } = {},
 ): Promise<void> {
   if (quotes.length === 0) return;
   // Vale la regla vigente al pagar: queda guardada en el adelanto.
-  const freezePrice = quoted.freeze !== false && (await getCollectionRules(tx, organizationId)).freezeAdvancePrice;
+  const freezePrice = quoted.freeze !== false && (await freezeRuleAt(tx, organizationId, quoted.paidAt ?? new Date()));
   // De a una: el trigger suma lo ya insertado.
   for (const { year, month, personId, disciplineId, amountCents, quotedDueDate } of quotes) {
     await tx.paymentAdvance.create({

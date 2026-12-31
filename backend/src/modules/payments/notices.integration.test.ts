@@ -108,7 +108,7 @@ const notify = async (account: string, id: string, status = 'APPROVED') => {
 };
 const pay = (account: string, id: string, intent: { id: string; amountCents: bigint }, status: ProviderPayment['status'] = 'APPROVED') =>
   of(account).set(id, {
-    id, status, amountCents: intent.amountCents, refundedCents: 0n, currency: 'ARS', paidAt: new Date(), externalReference: intent.id,
+    id, status, amountCents: intent.amountCents, refundedCents: 0n, currency: 'ARS', paidAt: new Date(), approvedAt: new Date(), externalReference: intent.id,
   });
 const unique = (name: string) => `${name}-${randomUUID()}`;
 

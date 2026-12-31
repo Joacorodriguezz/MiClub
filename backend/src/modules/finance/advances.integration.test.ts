@@ -114,7 +114,7 @@ const online = (
   c: Club, intentId: string, amountCents: bigint, id = randomUUID(), status: ProviderPayment['status'] = 'APPROVED', refundedCents = 0n,
 ) => {
   const payment: ProviderPayment = {
-    id, status, amountCents, refundedCents, currency: 'ARS', paidAt: new Date(), externalReference: intentId,
+    id, status, amountCents, refundedCents, currency: 'ARS', paidAt: new Date(), approvedAt: new Date(), externalReference: intentId,
   };
   return c.as((tx) => applyProviderPayment(tx, c.orgId, payments, payment));
 };
@@ -933,6 +933,42 @@ describe('precio congelado por pago adelantado', () => {
     const s = await statement(c, accountId);
     const charge = s.charges.find((x) => x.disciplineId === discipline)!;
     expect(charge).toMatchObject({ amountCents: 30_000n, paidCents: 10_000n, outstandingCents: 10_000n });
+  });
+
+  it('por disciplinas, con el aviso después de emitir: cada cuota pagada antes conserva su precio', T, async () => {
+    const c = await club();
+    const { accountId, personId } = await member(c);
+    const { discipline, price } = await c.as(async (tx) => {
+      const discipline = (await createDiscipline(tx, c.orgId, 'Fútbol', c.userId)).id;
+      const league = (await createLeague(tx, c.orgId, discipline, 'Liga', c.userId)).id;
+      const season = (await createSeason(tx, c.orgId, { year }, c.userId)).id;
+      await addEquivalence(tx, c.orgId, league, season, { name: 'Sub', birthYearFrom: year - 12, birthYearTo: year - 12 }, c.userId);
+      await confirmEquivalences(tx, c.orgId, league, season, c.userId);
+      await tx.person.update({ where: { id: personId, organizationId: c.orgId }, data: { birthDate: date(`${year - 12}-05-05`) } });
+      await enroll(tx, c.orgId, personId, { disciplineId: discipline, leagueId: league, startedOn: date(`${year}-01-01`) }, c.userId);
+      const price = (amountCents: bigint) => c.as((t) => setDisciplinePrice(t, c.orgId, {
+        categoryId: c.category, disciplineId: discipline, amountCents, validFrom: date(`${year}-01-01`),
+      }, c.userId));
+      return { discipline, price };
+    });
+    await price(20_000n);
+    const social = { ...slot(currentMonth), personId };
+    const intent = await checkout(c, accountId, [social, { ...social, disciplineId: discipline }]);
+    await price(30_000n);
+    await newPrice(c, 11_000n);
+    await c.as(async (tx) => {
+      const period = await createBillingPeriod(tx, c.orgId, { year, month: currentMonth, dueDate: date(`${year}-${String(currentMonth).padStart(2, '0')}-10`) });
+      await issueDisciplineFees(tx, c.orgId, period.id, null, c.userId);
+    });
+    // Aprobado antes de la emisión; el aviso se procesa ahora.
+    const approvedAt = new Date(intent.createdAt.getTime() + 1);
+    await c.as((tx) => applyProviderPayment(tx, c.orgId, payments, {
+      id: randomUUID(), status: 'APPROVED', amountCents: intent.amountCents, refundedCents: 0n, currency: 'ARS',
+      paidAt: approvedAt, approvedAt, externalReference: intent.id,
+    }));
+    expect((await db.chargeAdjustment.findMany({ where: { ...freeze, organizationId: c.orgId } })).map((a) => a.amountCents).sort())
+      .toEqual([10_000n, 1_000n].sort());
+    expect((await statement(c, accountId)).totals.debtCents).toBe(0n);
   });
 
   it('pantallas: la cuota congelada figura pagada en la libreta, los períodos cierran y el recibo del intento la cuenta', T, async () => {
