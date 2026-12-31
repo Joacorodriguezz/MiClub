@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import type { RequestHandler } from 'express';
 import { createLocalJWKSet, errors as joseErrors, type JSONWebKeySet, type JWTVerifyGetKey } from 'jose';
@@ -289,6 +290,16 @@ export function createIdentity({ env, limits: overrides, mailer: makeMailer, sec
     };
 
     const pairKey = `fail:ai:${sha(`${email}|${ip}`)}`;
+    // Por la exención (tope general lleno) las fallas van a un contador aparte: a una cuenta inexistente no se le cuenta
+    // nada ahí, así que si sumaran a los de siempre, el minuto siguiente delataría cuáles existen. El bloqueo que ya
+    // hubiera se respeta.
+    if (overCapSignIn.getStore()) {
+      const { window, max } = limits.signInPerAccountAndIp;
+      if ((await failuresOf(pairKey, window)) >= max) throw await tooManyFor(pairKey, window);
+      const overKey = `fail:over:${sha(`${email}|${ip}`)}`;
+      if (!(await take(overKey, window, max))) throw await tooManyFor(overKey, window);
+      return;
+    }
     if (!(await take(pairKey, limits.signInPerAccountAndIp.window, limits.signInPerAccountAndIp.max))) {
       throw await tooManyFor(pairKey, limits.signInPerAccountAndIp.window);
     }
@@ -470,17 +481,13 @@ export function createIdentity({ env, limits: overrides, mailer: makeMailer, sec
     ],
   });
 
-  /** Rechazos retenidos en esta réplica, para que no se note por el tiempo si la cuenta es conocida. */
+  /** Ingresos sobre el tope en curso en esta réplica. */
   let held = 0;
-  const holdUntil = async (deadline: number): Promise<void> => {
-    if (held >= limits.signInMaxPending) return;
-    held++;
-    try {
-      await new Promise<void>((resolve) => setTimeout(resolve, Math.max(0, deadline - performance.now())));
-    } finally {
-      held--;
-    }
-  };
+  /** El ingreso en curso entró por la exención. */
+  const overCapSignIn = new AsyncLocalStorage<true>();
+  /** Los rechazos no vuelven antes de `deadline`, para que no se note por el tiempo si la cuenta es conocida. */
+  const holdUntil = (deadline: number) =>
+    new Promise<void>((resolve) => setTimeout(resolve, Math.max(0, deadline - performance.now())));
   /** ¿Este ingreso es de alguien conocido y le queda cupo propio? Los desconocidos no crean ningún contador. */
   const knownSignIn = async (request: Request): Promise<boolean> => {
     // Pasado el tope solo se lee un cuerpo chico: el de un ingreso.
@@ -516,14 +523,21 @@ export function createIdentity({ env, limits: overrides, mailer: makeMailer, sec
     );
     const operation = operationOf(new URL(request.url).pathname.slice(AUTH_BASE_PATH.length));
     if (operation === '/sign-in/email') {
-      const deadline = performance.now() + limits.signInOverCap.minResponseMs;
-      if (await knownSignIn(request)) {
-        const response = await auth.handler(request);
-        // Una clave mala se responde igual que una cuenta desconocida: el 401 delataría que la cuenta existe.
-        if (response.ok) return response;
+      // Sin lugar para retener, se rechaza a todos antes de verificar: conocidos y desconocidos tardan lo mismo.
+      if (held >= limits.signInMaxPending) return reject();
+      held++;
+      try {
+        const deadline = performance.now() + limits.signInOverCap.minResponseMs;
+        if (await knownSignIn(request)) {
+          const response = await overCapSignIn.run(true, () => auth.handler(request));
+          // Una clave mala se responde igual que una cuenta desconocida: el 401 delataría que la cuenta existe.
+          if (response.ok) return response;
+        }
+        await holdUntil(deadline);
+        return reject();
+      } finally {
+        held--;
       }
-      await holdUntil(deadline);
-      return reject();
     }
     const secondStep = operation === '/two-factor/verify-totp' || operation === '/two-factor/verify-backup-code';
     return secondStep && await pendingSecondStep(request) ? auth.handler(request) : reject();

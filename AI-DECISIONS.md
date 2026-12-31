@@ -1740,7 +1740,9 @@ marca por pedido cuando no se consigue conexión, para responder `503`.
 **Revisión posterior**
 El tope genérico por IP actuaba antes que la exención de conocidos: alguien en el wifi del club podía llenarlo con
 direcciones inventadas y dejar a todos sin ingresar. Pasado el tope, los ingresos de quien ya es conocido pasan con un
-cupo propio; solo un ingreso correcto se distingue del 429.
+cupo propio; solo un ingreso correcto se distingue del 429. Se descartó un cupo compartido por IP para los conocidos: el
+tope por cuenta (10 cada 10 minutos) ya acota, y uno compartido permitiría otra vez dejar afuera a todos. Las fallas por
+la exención cuentan en un contador aparte: sumadas a los de siempre delataban, al minuto siguiente, qué cuentas existían.
 
 ## AID-062 · Identidad visual: la libreta de socio con los colores del club
 

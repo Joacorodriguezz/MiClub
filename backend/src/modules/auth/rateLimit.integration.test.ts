@@ -258,4 +258,44 @@ describe('con el tope por IP lleno, quien ya es conocido igual ingresa', () => {
     for (let i = 0; i < max; i++) own.push((await signIn(ip, here)).status);
     expect(tally(own)).toEqual({ 200: max - 2, 429: 2 });
   }, 60_000);
+
+  it('las claves malas por la exención no dejan huella: después, la cuenta conocida y la inventada responden igual', async () => {
+    const ip = freshIp();
+    const known = await account();
+    const invented = `nadie-${randomUUID()}@test.local`;
+    expect((await signIn(ip, known)).status).toBe(200);
+    await flood(ip);
+    const rows = async () => (await db.$queryRaw<{ n: number }[]>`
+      SELECT count(*)::int AS n FROM auth.attempt_counter WHERE key LIKE 'fail:%'`)[0]!.n;
+    const before = await rows();
+    for (let i = 0; i < 10; i++) expect((await signIn(ip, invented, 'mala')).status).toBe(429);
+    expect(await rows()).toBe(before);
+    for (let i = 0; i < 10; i++) expect((await signIn(ip, known, 'mala')).status).toBe(429);
+    // Un solo contador nuevo: el de la exención, y solo para la cuenta conocida.
+    expect(await rows()).toBe(before + 1);
+
+    await advance(61);
+    const [a, b] = [await signIn(ip, known, 'mala'), await signIn(ip, invented, 'mala')];
+    expect(a.status).toBe(401);
+    expect(answer(a)).toEqual(answer(b));
+    expect((await signIn(ip, known)).status).toBe(200);
+  }, 60_000);
+
+  it('sin lugar para retener rechazos, se rechaza antes de verificar también a quien es conocido', async () => {
+    const full = createIdentity({
+      env: readAuthEnv()!,
+      limits: { ...LIMITS, requestsPerIp: { window: 60, max: 1 }, signInMaxPending: 0 },
+    });
+    identities.push(full);
+    const on = createApp({
+      identityHandler: full.handler,
+      auth: { runtimeClient: runtime, keys: full.keys, sessionAlive: (sid) => full.sessionAlive(sid), identity: full, frontendUrl: ORIGIN },
+    });
+    const ip = freshIp();
+    const known = await account();
+    const send = () => request(on).post('/api/auth/sign-in/email').set('Origin', ORIGIN).set('X-Forwarded-For', ip)
+      .send({ email: known, password: PASSWORD });
+    expect((await send()).status).toBe(200);
+    expect((await send()).status).toBe(429);
+  }, 60_000);
 });
