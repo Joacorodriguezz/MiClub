@@ -26,8 +26,8 @@ test('la cuota se nombra sin repetir a la persona ni el año en curso', () => {
   assert.equal(payableLabel('Rifa', null), 'Rifa');
 });
 
-test('agrupa por persona, no por nombre, y deja al final lo de la familia', () => {
+test('agrupa por persona, no por nombre, y deja al final lo de la cuenta', () => {
   const due = (id: string, person: Payable['person']): Payable => ({ id, person, concept: id, dueDate: '2026-12-10', overdue: true, outstandingCents: 1 });
   const groups = byPerson([due('a', null), due('b', { id: '1', name: 'Tomás' }), due('c', { id: '2', name: 'Tomás' }), due('d', { id: '1', name: 'Tomás' })]);
-  assert.deepEqual(groups.map((g) => [g.name, g.dues.map((d) => d.id)]), [['Tomás', ['b', 'd']], ['Tomás', ['c']], ['De la familia', ['a']]]);
+  assert.deepEqual(groups.map((g) => [g.name, g.dues.map((d) => d.id)]), [['Tomás', ['b', 'd']], ['Tomás', ['c']], ['De la cuenta', ['a']]]);
 });

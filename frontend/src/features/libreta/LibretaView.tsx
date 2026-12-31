@@ -18,8 +18,8 @@ function Cell({ cell }: { cell: (LibretaCell & { lateFee: LibretaCell | null }) 
   return <td className="num"><span className="sr">{cellVoice(cell)}</span><span aria-hidden="true">{shown[cell.state]}{late > 0 && <small className="late">+ <b>{amount(late)}</b> recargo</small>}</span></td>;
 }
 
-/** Las cuotas del año: una fila por cuota, agrupadas por integrante, y solo los meses con movimiento. */
-export function YearTable({ libreta: l }: { libreta: Libreta }) {
+/** Las cuotas del año: una fila por cuota, agrupadas por integrante (salvo con `flat`), y solo los meses con movimiento. */
+export function YearTable({ libreta: l, flat }: { libreta: Libreta; flat?: boolean }) {
   const groups = groupsOf(l);
   const months = activeMonths(groups);
   const other = l.otherYears.debtCents;
@@ -36,13 +36,13 @@ export function YearTable({ libreta: l }: { libreta: Libreta }) {
           <thead><tr><th scope="col">Cuota</th>{months.map((m) => <th key={m} scope="col" className="num"><abbr title={capital(monthName(m))}>{shortMonth(m)}</abbr></th>)}<th scope="col" className="num">Debe</th></tr></thead>
           {groups.map((g) => {
             // «De la cuenta» es una sola fila: no lleva título propio.
-            const titled = g.key !== '';
+            const titled = g.key !== '' && !flat;
             return (
               <tbody key={g.key}>
                 {titled && <tr className="group"><th scope="rowgroup" colSpan={g.lines.length > 1 ? months.length + 1 : months.length + 2}>{g.name}</th>{g.lines.length > 1 && owes(g.debtCents)}</tr>}
                 {g.lines.map((line) => (
                   <tr key={line.disciplineId ?? ''}>
-                    <th scope="row" className={titled ? 'in' : undefined}>{line.name}</th>
+                    <th scope="row" className={titled ? 'in' : undefined}>{flat && g.key === '' ? 'Otros cargos' : line.name}</th>
                     {months.map((m) => <Cell key={m} cell={line.months.find((c) => c.month === m)} />)}
                     {owes(line.totals.debtCents)}
                   </tr>
@@ -58,13 +58,13 @@ export function YearTable({ libreta: l }: { libreta: Libreta }) {
   );
 }
 
-/** Lo mismo, solo con lo que falta pagar: para el celular. Un desplegable por integrante. */
-export function OwedList({ libreta: l }: { libreta: Libreta }) {
+/** Lo mismo, solo con lo que falta pagar: para el celular. Un desplegable por integrante, o todo seguido con `flat`. */
+export function OwedList({ libreta: l, flat }: { libreta: Libreta; flat?: boolean }) {
   const groups = groupsOf(l).filter((g) => g.debtCents > 0);
   return (
     <div className="owed">
-      {groups.map((g, i) => g.key === '' ? owedRows(g).map((r) => (
-        <p key={r.key}><span>{r.name}<small>{r.detail}</small></span><Money cents={r.cents} strong /></p>
+      {groups.map((g, i) => flat || g.key === '' ? owedRows(g).map((r) => (
+        <p key={`${g.key}.${r.key}`}><span>{flat && g.key === '' && !r.key.endsWith('+') ? 'Otros cargos' : r.name}<small>{r.detail}</small></span><Money cents={r.cents} strong /></p>
       )) : (
         <details key={g.key} open={i === 0}>
           <summary><span><ChevronIcon size={16} />{g.name}</span><Money cents={g.debtCents} /></summary>

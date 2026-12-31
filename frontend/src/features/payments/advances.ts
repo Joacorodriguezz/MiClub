@@ -72,7 +72,7 @@ export const receiptAdvances = (advances: readonly (Advance | PublicAdvance)[]) 
     note: {
       PENDING: a.priceFrozen ? 'Si la cuota sube, no se cobra la diferencia' : 'Si la cuota sube, después se cobra la diferencia',
       APPLIED: 'Ya se usó para pagar esa cuota', SURPLUS: `La cuota costó ${pesos(used)}. El club revisa qué hacer con el resto`,
-      NO_CHARGE: 'Esa cuota no se cobró. El club lo está revisando', RELEASED: 'Lo que no se usó volvió a la cuenta de la familia',
+      NO_CHARGE: 'Esa cuota no se cobró. El club lo está revisando', RELEASED: 'Lo que no se usó volvió a la cuenta',
     }[status],
   };
 });

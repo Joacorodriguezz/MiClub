@@ -3,12 +3,13 @@ import type { TenantTransaction } from '../../infrastructure/database/tenant';
 import { todayInArgentina } from '../../shared/utils/dates';
 import { currentSeason } from '../sports/sports.service';
 import { decodeCursor, derivedCategory, encodeCursor } from './debtors.service';
-import { arDate, chargeLedger, lastNotices, latestPromises, likeOf, plain, withHashJoins } from './ledger-sql';
+import { accountHolders, arDate, chargeLedger, lastNotices, latestPromises, likeOf, plain, withHashJoins } from './ledger-sql';
 import { accountTiras, buildLibretas } from './libreta.service';
 
 /**
- * Deudores por familia: una fila por cuenta con lo que debe en total, sus integrantes y la miniatura de meses de
- * cada uno. Todo se deriva del ledger (regla 1). Una familia es deudora si tiene algún cargo vencido sin pagar
+ * Deudores: una fila por socio, y una sola por cuenta cuando la comparten varios, con lo que debe en total y sus
+ * integrantes. `people` cuenta socios: los que deben algo, con el mismo criterio que el padrón para lo que es de la
+ * cuenta y no de una persona. Todo se deriva del ledger (regla 1). Una cuenta es deudora si tiene algún cargo vencido sin pagar
  * (con socio o por cuenta). Los filtros por disciplina, liga, categoría, año de nacimiento y "sin categoría"
  * dicen QUÉ cargos cuentan para decidir si la familia entra y para `matched*`; los totales `debtCents` y
  * `overdueCents` son siempre los de la familia entera, porque el mensaje de cobranza va por el total.
@@ -34,6 +35,11 @@ export interface FamilyFilter {
   category?: string;
   /** Solo inscripciones sin categoría deportiva en la temporada. */
   uncategorized?: boolean;
+  /** Sin ninguna disciplina vigente. */
+  withoutDiscipline?: boolean;
+  /** Tipo de socio. */
+  categoryId?: string;
+  memberStatus?: 'ACTIVE' | 'SUSPENDED' | 'INACTIVE';
   birthYear?: number;
   seasonId?: string;
   /** Meses con deuda vencida como mínimo y como máximo. Por defecto, mínimo 1. */
@@ -42,6 +48,7 @@ export interface FamilyFilter {
   notice?: NoticeFilter;
   /** Busca por nombre de la familia, de un integrante, DNI. */
   search?: string;
+  /** Por defecto `months`: primero quien debe más meses y, con los mismos meses, más plata. */
   sort?: FamilySort;
   cursor?: string;
   limit?: number;
@@ -82,8 +89,8 @@ export interface FamilyRow {
   members: FamilyMember[];
 }
 
-/** Familias y lo vencido de un grupo. */
-export interface FamilyTotals { families: number; overdueCents: bigint }
+/** Cuentas, socios que deben y lo vencido de un grupo. */
+export interface FamilyTotals { families: number; people: number; overdueCents: bigint }
 
 /**
  * Totales por meses que debe, para las pestañas de la lista. Respetan todos los filtros menos el de meses. `months` 4
@@ -104,7 +111,7 @@ interface PageRow {
   account_id: string; name: string; phone: string | null; has_phone: boolean; debt: bigint; overdue: bigint;
   m_overdue: bigint; months: number; oldest: string | null; noticed: boolean; notice_at: Date | null;
   notice_channel: string | null; notice_user: string | null; promise_id: string | null; promised_on: string | null;
-  promise_amount: bigint | null; promise_status: string | null; sort_key: string; total: number; total_overdue: bigint;
+  promise_amount: bigint | null; promise_status: string | null; sort_key: string; total: number; total_people: number; total_overdue: bigint;
 }
 
 async function familiesPage(
@@ -115,7 +122,7 @@ async function familiesPage(
   includePhone: boolean,
 ) {
   const limit = Math.min(Math.max(filter.limit ?? 50, 1), MAX_LIMIT);
-  const sort: FamilySort = filter.sort ?? 'debt';
+  const sort: FamilySort = filter.sort ?? 'months';
   const seasonId = filter.seasonId ?? (await currentSeason(tx, organizationId, today))?.id ?? null;
   const year = filter.year ?? Number(today.slice(0, 4));
   const org = Prisma.sql`${organizationId}::uuid`;
@@ -125,10 +132,15 @@ async function familiesPage(
   const scope: Prisma.Sql[] = [];
   if (filter.disciplineId) scope.push(Prisma.sql`oc.discipline_id = ${filter.disciplineId}::uuid`);
   if (byEnrollment) scope.push(Prisma.sql`oc.enrollment_id IN (SELECT id FROM enr)`);
-  if (filter.birthYear) {
-    scope.push(Prisma.sql`oc.person_id IN (SELECT id FROM people WHERE organization_id = ${org}
-      AND EXTRACT(YEAR FROM birth_date)::int = ${filter.birthYear})`);
+  const who: Prisma.Sql[] = [];
+  if (filter.birthYear) who.push(Prisma.sql`EXTRACT(YEAR FROM p.birth_date)::int = ${filter.birthYear}`);
+  if (filter.categoryId) who.push(Prisma.sql`p.category_id = ${filter.categoryId}::uuid`);
+  if (filter.memberStatus) who.push(Prisma.sql`p.status::text = ${filter.memberStatus}`);
+  if (filter.withoutDiscipline) {
+    who.push(Prisma.sql`NOT EXISTS (SELECT 1 FROM enrollments e WHERE e.organization_id = p.organization_id AND e.person_id = p.id
+      AND e.started_on <= ${today}::date AND (e.ended_on IS NULL OR e.ended_on >= ${today}::date))`);
   }
+  if (who.length > 0) scope.push(Prisma.sql`oc.owner_id IN (SELECT p.id FROM people p WHERE p.organization_id = ${org} AND ${Prisma.join(who, ' AND ')})`);
   const late = Prisma.sql`oc.outstanding > 0 AND oc.due_date < ${today}::date`;
   const inScope = scope.length > 0 ? Prisma.join(scope, ' AND ') : Prisma.sql`TRUE`;
 
@@ -155,9 +167,11 @@ async function familiesPage(
   }
   for (const word of (filter.search ?? '').split(/\s+/).filter(Boolean).slice(0, 5)) {
     const like = likeOf(word);
+    // «40.111.222» y «40111222» son el mismo DNI.
+    const dni = likeOf(word.replace(/\./g, '') || word);
     where.push(Prisma.sql`(${plain(Prisma.sql`b.name`, like)} OR EXISTS (
       SELECT 1 FROM people p WHERE p.organization_id = ${org} AND p.account_id = b.account_id
-        AND (${plain(Prisma.sql`p.first_name || ' ' || p.last_name`, like)} OR p.dni LIKE ${like})))`);
+        AND (${plain(Prisma.sql`p.first_name || ' ' || p.last_name`, like)} OR p.dni LIKE ${dni})))`);
   }
 
   const monthsWhere = [...where];
@@ -167,8 +181,8 @@ async function familiesPage(
   // Cada orden usa una sola dirección en todas sus columnas para que el cursor sea una comparación de filas.
   const order = {
     debt: { key: Prisma.sql`b.overdue`, cast: 'bigint', dir: 'DESC' },
-    months: { key: Prisma.sql`b.months`, cast: 'int', dir: 'DESC' },
-    name: { key: Prisma.sql`lower(b.name)`, cast: 'text', dir: 'ASC' },
+    months: { key: Prisma.sql`ARRAY[b.months, b.overdue]::bigint[]`, cast: 'bigint[]', dir: 'DESC' },
+    name: { key: Prisma.sql`regexp_replace(lower(b.name), '^familia\\s+', '')`, cast: 'text', dir: 'ASC' },
     oldest: { key: Prisma.sql`to_char(b.oldest, 'YYYY-MM-DD')`, cast: 'text', dir: 'ASC' },
   }[sort];
   const cursor = filter.cursor ? decodeCursor(filter.cursor) : null;
@@ -178,7 +192,10 @@ async function familiesPage(
     : Prisma.empty;
 
   const base = Prisma.sql`${enrCte}
-    oc AS MATERIALIZED (${chargeLedger(organizationId)}),
+    holder AS MATERIALIZED (${accountHolders(organizationId, today)}),
+    oc AS MATERIALIZED (
+      SELECT l.*, COALESCE(l.person_id, holder.person_id) AS owner_id
+      FROM (${chargeLedger(organizationId)}) l LEFT JOIN holder ON holder.account_id = l.account_id),
     agg AS MATERIALIZED (
       SELECT oc.account_id,
              (SUM(oc.outstanding) FILTER (WHERE oc.outstanding > 0))::bigint AS debt,
@@ -186,11 +203,13 @@ async function familiesPage(
              (COUNT(DISTINCT oc.billing_period_id) FILTER (WHERE ${late} AND oc.type <> 'LATE_FEE'))::int AS months,
              MIN(oc.due_date) FILTER (WHERE ${late}) AS oldest, MAX(oc.due_date) FILTER (WHERE ${late}) AS latest_due,
              (SUM(oc.outstanding) FILTER (WHERE ${late} AND ${inScope}))::bigint AS m_overdue,
-             (COUNT(DISTINCT oc.billing_period_id) FILTER (WHERE ${late} AND ${inScope} AND oc.type <> 'LATE_FEE'))::int AS m_months
+             (COUNT(DISTINCT oc.billing_period_id) FILTER (WHERE ${late} AND ${inScope} AND oc.type <> 'LATE_FEE'))::int AS m_months,
+             -- Lo que no se sabe de quién es cuenta como uno: alguien debe.
+             GREATEST(COUNT(DISTINCT oc.owner_id) FILTER (WHERE ${late} AND ${inScope}), 1)::int AS m_people
       FROM oc GROUP BY oc.account_id HAVING COUNT(*) FILTER (WHERE ${late}) > 0),
     b AS (
       SELECT a.id AS account_id, a.name, a.phone, agg.debt, agg.overdue, agg.months,
-             agg.oldest, agg.m_overdue, agg.m_months,
+             agg.oldest, agg.m_overdue, agg.m_months, agg.m_people,
              (a.phone IS NOT NULL AND btrim(a.phone) <> '') AS has_phone,
              (ln.created_at IS NOT NULL AND ${arDate(Prisma.sql`ln.created_at`)} > agg.latest_due) AS noticed,
              ln.created_at AS notice_at, ln.channel::text AS notice_channel, ln.created_by_user_id AS notice_user,
@@ -205,23 +224,23 @@ async function familiesPage(
     WITH ${base},
     r AS (
       SELECT b.*, to_char(b.oldest, 'YYYY-MM-DD') AS oldest_text, (${order.key})::text AS sort_key, (count(*) OVER ())::int AS total,
-             (SUM(b.overdue) OVER ())::bigint AS total_overdue
+             (SUM(b.overdue) OVER ())::bigint AS total_overdue, (SUM(b.m_people) OVER ())::int AS total_people
       FROM b WHERE ${Prisma.join(monthsWhere, ' AND ')})
     SELECT r.account_id, r.name, r.phone, r.has_phone, r.debt, r.overdue, r.m_overdue, r.months, r.oldest_text AS oldest,
            r.noticed, r.notice_at, r.notice_channel, r.notice_user, r.promise_id, r.promised_on, r.promise_amount,
-           r.promise_status, r.sort_key, r.total, r.total_overdue
+           r.promise_status, r.sort_key, r.total, r.total_overdue, r.total_people
     FROM r ${cursorWhere}
     ORDER BY r.sort_key::${Prisma.raw(order.cast)} ${Prisma.raw(order.dir)}, r.account_id ${Prisma.raw(order.dir)}
     LIMIT ${limit + 1}`;
 
   // Los totales no cambian de una página a la otra: van solo con la primera.
-  const groups = cursor ? null : await tx.$queryRaw<{ months: number; families: number; overdue: bigint }[]>`
+  const groups = cursor ? null : await tx.$queryRaw<{ months: number; families: number; people: number; overdue: bigint }[]>`
     WITH ${base}
-    SELECT LEAST(b.m_months, 4)::int AS months, count(*)::int AS families, SUM(b.overdue)::bigint AS overdue
+    SELECT LEAST(b.m_months, 4)::int AS months, count(*)::int AS families, SUM(b.m_people)::int AS people, SUM(b.overdue)::bigint AS overdue
     FROM b WHERE ${Prisma.join(where, ' AND ')} GROUP BY 1 ORDER BY 1`;
   const tabs: FamilyTabs | null = groups && {
-    all: { families: groups.reduce((n, g) => n + g.families, 0), overdueCents: groups.reduce((n, g) => n + g.overdue, 0n) },
-    byMonths: groups.map((g) => ({ months: g.months, families: g.families, overdueCents: g.overdue })),
+    all: { families: groups.reduce((n, g) => n + g.families, 0), people: groups.reduce((n, g) => n + g.people, 0), overdueCents: groups.reduce((n, g) => n + g.overdue, 0n) },
+    byMonths: groups.map((g) => ({ months: g.months, families: g.families, people: g.people, overdueCents: g.overdue })),
   };
 
   const page = rows.slice(0, limit);
@@ -238,7 +257,7 @@ async function familiesPage(
   const [enrollments, perPerson, libretas, tiras] = accountIds.length === 0 ? [[], [], [], new Map<string, string>()] : await Promise.all([
     tx.$queryRaw<{ person_id: string; id: string; discipline_name: string; league_name: string; category: string | null; active: boolean }[]>`
       SELECT e.person_id, e.id, d.name AS discipline_name, l.name AS league_name, ${derivedCategory(seasonId)} AS category,
-             (e.ended_on IS NULL OR e.ended_on >= ${today}::date) AS active
+             (e.started_on <= ${today}::date AND (e.ended_on IS NULL OR e.ended_on >= ${today}::date)) AS active
       FROM enrollments e
       JOIN people p ON p.organization_id = e.organization_id AND p.id = e.person_id
       JOIN disciplines d ON d.organization_id = e.organization_id AND d.id = e.discipline_id
@@ -281,8 +300,11 @@ async function familiesPage(
   }
 
   return {
+    /** Filas de la lista. */
     total: rows[0]?.total ?? 0,
-    /** Lo vencido de TODAS las familias que coinciden, no solo de esta página. */
+    /** Socios que deben, en todas esas filas. */
+    totalPeople: rows[0]?.total_people ?? 0,
+    /** Lo vencido de TODAS las cuentas que coinciden, no solo de esta página. */
     totalOverdueCents: rows[0]?.total_overdue ?? 0n,
     /** Null en las páginas siguientes. */
     tabs,

@@ -21,7 +21,7 @@ export function AccountAdvances({ accountId, advances, saved }: { accountId: str
           return (
             <tr key={a.id}>
               <th scope="row" className="name">{month}</th>
-              <td className="under full">{fee || 'De la familia'}</td>
+              <td className="under full">{fee || 'De la cuenta'}</td>
               <td className="under full">{pending ? <><Seal /> Pagada. {a.priceFrozen ? 'Si sube, no paga la diferencia' : 'Si sube, paga la diferencia'}</> : whyAdvance(a)}</td>
               <td className="num main"><Money cents={a.heldCents} /></td>
               <td className="act">{!pending && can('payments.record') && <button type="button" className="link" onClick={() => setReleasing(a)}>Liberar<span className="sr"> lo de {month}</span></button>}</td>

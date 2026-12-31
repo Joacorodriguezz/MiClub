@@ -196,7 +196,7 @@ export async function recordAppRefund(
     const intent = payment.intentId ? await getIntentPayments(tx, organizationId, payment.intentId) : null;
     const refunded = await refundedByPayment(tx, organizationId, intent?.payments.map((p) => p.id) ?? []);
     if (!intent || !isSurplus(intent.amountCents, intent.payments, paymentId, refunded)) {
-      throw conflict('El otro pago de este cobro ya no lo cubre: si devolvés este, la familia vuelve a deberlo. No lo devuelvas.');
+      throw conflict('El otro pago de este cobro ya no lo cubre: si devolvés este, la cuota se vuelve a deber. No lo devuelvas.');
     }
   }
 

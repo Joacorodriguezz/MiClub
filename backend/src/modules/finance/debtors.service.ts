@@ -197,7 +197,7 @@ async function debtorsPage(
     person_id: string; id: string; discipline_name: string; league_name: string; category: string | null; active: boolean;
   }[]>`
     SELECT e.person_id, e.id, d.name AS discipline_name, l.name AS league_name, ${derivedCategory(seasonId)} AS category,
-           (e.ended_on IS NULL OR e.ended_on >= ${today}::date) AS active
+           (e.started_on <= ${today}::date AND (e.ended_on IS NULL OR e.ended_on >= ${today}::date)) AS active
     FROM enrollments e
     JOIN people p ON p.organization_id = e.organization_id AND p.id = e.person_id
     JOIN disciplines d ON d.organization_id = e.organization_id AND d.id = e.discipline_id

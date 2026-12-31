@@ -86,7 +86,11 @@ abre algo lleva `row-link` y un solo link o botón `open`, que ocupa todo el ren
   lo que en la computadora está en el menú (se ve solo en el celular).
 - `Dialog.tsx`: `Dialog` y `Confirm`. `lists.tsx`: `SearchBar` y `Chips` (filtros activos). `Menu.tsx`: acciones
   secundarias. `Split.tsx`: lista y ficha, una por vez; al volver, la lista queda donde estaba.
-- `features/libreta/LibretaView.tsx`: `YearTable` (la familia mes por mes) y `OwedList` (qué debe cada integrante).
+- `features/libreta/LibretaView.tsx`: `YearTable` (mes por mes) y `OwedList` (qué falta pagar). Con `flat` son de una sola
+  persona y no repiten su nombre.
+- `pages/PersonPage.tsx`: la ficha del socio. `.plays` (disciplina, con la categoría como título), `.deeds` (acciones con
+  ícono y texto) y `Facts` (datos: uno nuevo es un renglón más de la lista, y el que falta no deja hueco). Lo que comparte
+  con la ficha de una cuenta está en `features/accounts/record.tsx`.
 - `features/accounts/forms.tsx`: `VoidLateFeeForm`, anular un recargo (dice qué pasa con lo ya pagado), y los demás formularios
   de la cuenta. `features/rules/rules.ts`: los ejemplos en pesos de las reglas de cobro.
 - `features/payments/`: `Dues` (elegir y pagar), `PaymentReturn` (cómo terminó un pago), `OfflineWays` (transferencia y
@@ -122,11 +126,23 @@ abre algo lleva `row-link` y un solo link o botón `open`, que ocupa todo el ren
 11. El QR del carnet abre `/c/<código>`, con un código opaco. El equipo del club ve nombre, tipo de socio, disciplina con
     su categoría y si está al día; cualquier otra persona, lo mismo que con un código inexistente. «Al día» es de cada
     socio, no de la familia. Lo que es de la cuenta cuenta para quien figura como titular o, si no hay, para el adulto de
-    más edad, nunca para un menor; si no se puede saber, no marca a nadie y el equipo ve «La familia tiene un cargo sin
+    más edad, nunca para un menor; si no se puede saber, no marca a nadie y el equipo ve «La cuenta tiene un cargo sin
     pagar». Con cuotas vencidas el carnet vale y avisa, salvo que el club elija lo contrario.
 12. Se escribe en rioplatense con «vos», en frases llanas. Se dice «recibo», nunca «factura», y «por adelantado» o «a
     favor para la próxima cuota», nunca «saldo a favor». Los roles van en castellano (`roles.ts`): ADMIN no equivale a tesorero.
-13. Algo que la persona tiene que guardar (códigos de recuperación) se muestra antes de activar lo que depende de eso, y no
+13. El centro es la persona, no la cuenta. Socios tiene un renglón por persona, y su ficha dice arriba quién es, qué juega y en
+    qué categoría, qué se puede hacer y qué debe. Las otras personas de la cuenta aparecen solo si las hay («Comparte cuenta
+    con…»): con una sola no se habla de familia ni de grupo. Cada uno muestra lo suyo; el total de la cuenta va aparte, y lo que
+    se le cobró a la cuenta es de quien figura como responsable, así nada se suma dos veces.
+    Deudores se filtra igual que Socios (`SportPickers`) y tiene un renglón por socio, o uno solo por cuenta compartida, con
+    los nombres. Las cantidades son siempre de socios, en Inicio y en Deudores, y los importes de las dos suman lo mismo.
+    Primero van los que deben más meses y después más monto; quien se dio de baja y debe figura como «De baja».
+    El aviso le habla al socio o al adulto responsable; a un menor no se le reclama. «Familia» queda para lo que es de un
+    grupo, como el descuento por hermano.
+    Dónde va lo que falta cargar: contacto propio y de emergencia, en `Facts`; la posición, en el renglón de cada disciplina
+    (`.plays`), porque es de la inscripción; la foto, en el encabezado, y la carga el socio; el apto médico, en `Facts`, solo
+    «vigente» o «vencido» salvo para quien tenga su permiso. Sin el dato no se muestra nada.
+14. Algo que la persona tiene que guardar (códigos de recuperación) se muestra antes de activar lo que depende de eso, y no
     se sigue sin marcar que lo guardó. Salir a la mitad deja todo como estaba.
 14. Adelantar cuotas va siempre después de lo que se debe y plegado (`AdvancePicker`): elegir un mes marca toda la deuda, y
     sacar una deuda quita los meses. Lo que sobra de una transferencia se muestra en pesos antes de confirmar. Un dato que

@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { badRequest } from '../../shared/errors/http-error';
+import { badRequest, notFound } from '../../shared/errors/http-error';
 import { tenantRoute } from '../../shared/http/routes';
 import { formatDateOnly } from '../../shared/utils/dates';
 import { normalizeDni, toCsv } from '../../shared/utils/text';
@@ -8,6 +8,9 @@ import { cents, optionalDate, optionalEmail, optionalText, parseWith, text, uuid
 import { parseUuid } from '../../shared/validation/ids';
 import type { SessionAuth } from '../../shared/types/session-auth';
 import { accountsSharingName, listBalances } from '../finance/balances.service';
+import { cardDetails } from '../memberships/card-status';
+import type { Person } from '@prisma/client';
+import { type DirectoryRow, listDirectory, listSportsInUse } from './directory.service';
 import {
   addPerson, createAccount, createCategory, deleteCategory, listCategories, listDniConflicts, listPeopleMissingDni, requireAccount, setPrice,
   updateAccount, updatePerson,
@@ -49,6 +52,26 @@ const filters = z.object({
   limit: z.coerce.number().int().min(1).max(200).default(50),
   offset: z.coerce.number().int().min(0).default(0),
 });
+
+const flag = z.enum(['true', 'false']).transform((v) => v === 'true');
+const directory = filters.extend({
+  memberStatus: z.enum(['ACTIVE', 'SUSPENDED', 'INACTIVE']).optional(),
+  disciplineId: uuid.optional(),
+  withoutDiscipline: flag.optional(),
+  leagueId: uuid.optional(),
+  category: z.string().trim().min(1).max(80).optional(),
+  uncategorized: flag.optional(),
+});
+
+/** Sin «Ver deudas y pagos» no viaja ningún importe ni nada que diga si debe. */
+const withoutMoney = (p: DirectoryRow) => ({
+  ...p, debtCents: null, overdueCents: null, monthsOwed: null, oldestDueDate: null, accountLevelCents: null, accountDebtCents: null, unassignedDebtCents: null,
+});
+
+/** El código del carnet dice si la persona está al día: sale solo de la ficha, y con «Ver deudas y pagos». */
+const withoutCard = ({ cardCode: _cardCode, ...person }: Person) => person;
+
+const MEMBER_STATUS: Record<string, string> = { ACTIVE: 'Activo', SUSPENDED: 'Suspendido', INACTIVE: 'Baja' };
 
 const pesos = (value: bigint) => (Number(value) / 100).toFixed(2).replace('.', ',');
 
@@ -148,10 +171,43 @@ export function createPeopleRouter(auth?: SessionAuth): Router {
       ({ req, organizationId, run, userId }) => {
         const id = parseUuid(req.params.id, 'id');
         const input = parseWith(person, req.body);
-        return run(async (tx) => addPerson(tx, organizationId, id, input, await userId(tx)));
+        return run(async (tx) => withoutCard(await addPerson(tx, organizationId, id, input, await userId(tx))));
       },
       { status: 201 },
     ),
+  );
+
+  router.get(
+    '/people',
+    tenantRoute(auth, 'members.view', async ({ req, organizationId, run, can, need }) => {
+      const filter = parseWith(directory, req.query);
+      const money = await can('finance.view');
+      if (!money && filter.status) await need('finance.view');
+      const { total, people } = await run((tx) => listDirectory(tx, organizationId, filter));
+      return { total, people: money ? people : people.map(withoutMoney) };
+    }),
+  );
+
+  router.get('/people/sports', tenantRoute(auth, 'members.view', ({ organizationId, run }) => run((tx) => listSportsInUse(tx, organizationId))));
+
+  router.get(
+    '/people/export.csv',
+    tenantRoute(auth, 'members.view', async ({ req, res, organizationId, run, can, need }) => {
+      const filter = parseWith(directory.omit({ limit: true, offset: true }), req.query);
+      const money = await can('finance.view');
+      if (!money && filter.status) await need('finance.view');
+      const { people } = await run((tx) => listDirectory(tx, organizationId, filter));
+      res.type('text/csv; charset=utf-8').attachment('socios.csv').send(toCsv([
+        ['Apellido', 'Nombre', 'DNI', 'Nacimiento', 'Tipo de socio', 'Disciplinas', 'Situación', 'Socio desde', 'Teléfono', 'Email',
+          ...(money ? ['Deuda', 'Vencido', 'Meses que debe'] : [])],
+        ...people.map((p) => [
+          p.lastName, p.firstName, p.dni, p.birthDate, p.categoryName,
+          p.sports.map((s) => [s.disciplineName, s.category].filter(Boolean).join(' ')).join(', '),
+          MEMBER_STATUS[p.status]!, p.joinedOn, p.phone, p.email,
+          ...(money ? [pesos(p.debtCents), pesos(p.overdueCents), p.monthsOwed] : []),
+        ]),
+      ]));
+    }),
   );
 
   router.get(
@@ -164,13 +220,45 @@ export function createPeopleRouter(auth?: SessionAuth): Router {
     tenantRoute(auth, 'members.view', ({ organizationId, run }) => run((tx) => listPeopleMissingDni(tx, organizationId))),
   );
 
+  router.get(
+    '/people/:id',
+    tenantRoute(auth, 'members.view', async ({ req, organizationId, run, can }) => {
+      const id = parseUuid(req.params.id, 'id');
+      const money = await can('finance.view');
+      return run(async (tx) => {
+        const [row] = (await listDirectory(tx, organizationId, { personId: id })).people;
+        const person = row && await tx.person.findFirst({
+          where: { organizationId, id }, select: { categoryId: true, leftOn: true, cardCode: true, account: { select: { name: true } } },
+        });
+        if (!person) throw notFound('Socio inexistente');
+        const others = await tx.person.findMany({
+          where: { organizationId, accountId: row.accountId, id: { not: id } },
+          orderBy: [{ status: 'asc' }, { birthDate: 'asc' }, { firstName: 'asc' }],
+          select: { id: true, firstName: true, lastName: true, status: true },
+        });
+        const card = async () => {
+          const { cardValidWithDebt } = await tx.organization.findFirstOrThrow({ where: { id: organizationId }, select: { cardValidWithDebt: true } });
+          return { code: person.cardCode, valid: (await cardDetails(tx, organizationId, [id])).get(id)!.upToDate || cardValidWithDebt };
+        };
+        return {
+          ...(money ? row : withoutMoney(row)),
+          categoryId: person.categoryId, leftOn: person.leftOn && formatDateOnly(person.leftOn), accountName: person.account.name,
+          /** Las otras personas de su cuenta. Vacío para quien está solo, que es lo común. */
+          sharesWith: others,
+          /** Null sin «Ver deudas y pagos»: el código, leído, dice si está al día. */
+          card: money ? await card() : null,
+        };
+      });
+    }),
+  );
+
   router.patch(
     '/people/:id',
     tenantRoute(auth, 'members.edit', ({ req, organizationId, run, userId }) => {
       const id = parseUuid(req.params.id, 'id');
       const changes = parseWith(personChanges, req.body);
       if (Object.keys(changes).length === 0) throw badRequest('No hay cambios');
-      return run(async (tx) => updatePerson(tx, organizationId, id, changes, await userId(tx)));
+      return run(async (tx) => withoutCard(await updatePerson(tx, organizationId, id, changes, await userId(tx))));
     }),
   );
 

@@ -39,10 +39,34 @@ async function batch(content = sheets) {
     return as((tx) => correctRowDni(tx, org.id, id, row, dni, seen));
   };
   const corrections = async () => (await db.importBatch.findUniqueOrThrow({ where: { id } })).dniCorrections;
-  const confirm = (version: string, expectedPeople: number) =>
-    as((tx) => confirmBatch(tx, org.id, id, { excludedRows: [], splitGroups: [], expectedPeople, version }, user.id));
+  const confirm = (version: string, expectedPeople: number, joinGroups: number[] = []) =>
+    as((tx) => confirmBatch(tx, org.id, id, { excludedRows: [], joinGroups, expectedPeople, version }, user.id));
   return { orgId: org.id, preview, onSheet, fix, confirm, corrections };
 }
+
+describe('importación: un socio por fila', () => {
+  const siblings = [{ name: 'Uno', rows: [
+    ['Apellido', 'Nombre', 'DNI', 'Teléfono'],
+    ['Perez', 'Ana', '30111222', '2215550101'], ['Perez', 'Juan', '30111223', '2215550101'], ['Diaz', 'Eva', '28111222', '2215550102'],
+  ] }];
+  const accounts = async (organizationId: string) =>
+    (await db.account.findMany({ where: { organizationId }, orderBy: { name: 'asc' }, select: { name: true, _count: { select: { people: true } } } })).map((a) => [a.name, a._count.people]);
+
+  it('cada uno queda con su cuenta aunque se parezcan', async () => {
+    const b = await batch(siblings);
+    const preview = await b.preview();
+    expect(preview.groups.filter((g) => g.rows.length > 1)).toHaveLength(1);
+    await b.confirm(preview.version, 3);
+    expect(await accounts(b.orgId)).toEqual([['Diaz, Eva', 1], ['Perez, Ana', 1], ['Perez, Juan', 1]]);
+  });
+
+  it('comparten cuenta solo si se elige', async () => {
+    const b = await batch(siblings);
+    const preview = await b.preview();
+    await b.confirm(preview.version, 3, [preview.groups.findIndex((g) => g.rows.length > 1)]);
+    expect(await accounts(b.orgId)).toEqual([['Diaz, Eva', 1], ['Familia Perez', 2]]);
+  });
+});
 
 describe('importación: correcciones y versión revisada', () => {
   it('la corrección de una hoja no pasa a la otra, y vuelve al volver', async () => {

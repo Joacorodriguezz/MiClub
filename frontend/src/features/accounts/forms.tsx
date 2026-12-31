@@ -50,7 +50,7 @@ export function AdjustForm({ charge: c, saved }: { charge: Statement['charges'][
 }
 
 /**
- * Anular un recargo por mora. A diferencia de una cuota, se puede aunque ya esté pago: lo pagado pasa a lo que la familia
+ * Anular un recargo por mora. A diferencia de una cuota, se puede aunque ya esté pago: lo pagado pasa a lo que la cuenta
  * deba o queda para la próxima cuota. Los importes finales los dice la API.
  */
 export function VoidLateFeeForm({ fee: f, reason, saved }: {
@@ -64,13 +64,13 @@ export function VoidLateFeeForm({ fee: f, reason, saved }: {
     const written = new FormData(event.currentTarget).get('reason');
     void run(async () => {
       const { releasedCents } = await api<{ releasedCents: number }>(`/charges/${f.chargeId}/adjustments`, { method: 'POST', body: { type: 'VOID', reason: written } });
-      saved(`Se anuló el recargo de ${amount}.${releasedCents > 0 ? ` ${pesos(releasedCents)} que ya había pagado quedan a favor de la familia.` : ''}`);
+      saved(`Se anuló el recargo de ${amount}.${releasedCents > 0 ? ` ${pesos(releasedCents)} que ya había pagado quedan a favor.` : ''}`);
     });
   }
   return (
     <form className="form" onSubmit={submit}>
       <p>{f.concept}</p>
-      {f.outstandingCents > 0 && <p>La familia deja de deber <Money cents={f.outstandingCents} strong />.</p>}
+      {f.outstandingCents > 0 && <p>Deja de deber <Money cents={f.outstandingCents} strong />.</p>}
       {f.paidCents > 0 && <p>Ya pagó <Money cents={f.paidCents} strong /> de este recargo. No se devuelve en plata: se descuenta de lo que deba o, si está al día, queda a favor para la próxima cuota.</p>}
       <p>La cuota no cambia, y no se le vuelve a poner recargo.</p>
       <Field label="Motivo" hint="Queda escrito en la cuenta."><input name="reason" required maxLength={1000} defaultValue={reason} /></Field>
@@ -101,7 +101,7 @@ export function ReversalForm({ accountId, payment: p, saved }: { accountId: stri
   );
 }
 
-export function PaymentForm({ account, statement: s, saved }: { account: Account; statement: Statement; saved: (message: ReactNode) => void }) {
+export function PaymentForm({ account, statement: s, saved }: { account: Pick<Account, 'id' | 'name'>; statement: Statement; saved: (message: ReactNode) => void }) {
   const { api } = useClub();
   const { run, busy, error, setError } = useAction();
   // Una clave por formulario: reintentar tras un corte no registra el pago dos veces.

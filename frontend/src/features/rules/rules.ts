@@ -27,13 +27,13 @@ export function addDays(date: string, days: number): string {
 /** El recargo sobre una cuota real del club, en pesos y con fechas. */
 export function lateFeeExample(cents: number, dueDate: string, days: number, fee: { fixedCents: number | null; percentBp: number | null }): string {
   const late = lateFeeOn(cents, fee);
-  return `Una cuota de ${pesos(cents)} que vence el ${day(dueDate)} y sigue sin pagarse el ${day(addDays(dueDate, days))} suma ${pesos(late)} de recargo. La familia pasa a deber ${pesos(cents + late)}.`;
+  return `Una cuota de ${pesos(cents)} que vence el ${day(dueDate)} y sigue sin pagarse el ${day(addDays(dueDate, days))} suma ${pesos(late)} de recargo. El socio pasa a deber ${pesos(cents + late)}.`;
 }
 
 /** Qué pasa si la cuota adelantada sube un 10 %. */
 export function freezeExample(freeze: boolean, cents: number): string {
   const up = Math.round(cents / 10);
-  return `Una familia adelanta una cuota de ${pesos(cents)} y después sube a ${pesos(cents + up)}. ${freeze ? `No paga nada más: el club bonifica los ${pesos(up)}.` : `Cuando llega ese mes, paga los ${pesos(up)} que faltan.`}`;
+  return `Un socio adelanta una cuota de ${pesos(cents)} y después sube a ${pesos(cents + up)}. ${freeze ? `No paga nada más: el club bonifica los ${pesos(up)}.` : `Cuando llega ese mes, paga los ${pesos(up)} que faltan.`}`;
 }
 
 /** Cambiar la regla no toca lo ya adelantado. Sin adelantos a la espera, no hay nada que avisar. */

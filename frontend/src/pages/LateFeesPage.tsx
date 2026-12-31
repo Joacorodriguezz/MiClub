@@ -30,7 +30,7 @@ function LateFees() {
       <Loaded query={query}>
         {({ count, items }) => items.length === 0 ? <Empty title="No hay recargos para revisar" /> : (
           <>
-            <Table stack caption="Recargos para revisar" head={['Familia', 'Recargo', 'Fecha', { label: 'Ya pagado', money: true }, { label: 'Importe', money: true }, '']}>
+            <Table stack caption="Recargos para revisar" head={['Socio', 'Recargo', 'Fecha', { label: 'Ya pagado', money: true }, { label: 'Importe', money: true }, '']}>
               {items.map((f) => (
                 <tr key={f.chargeId}>
                   <th scope="row" className="name"><Link to={`/cuentas/${f.accountId}`}>{f.accountName}</Link></th>

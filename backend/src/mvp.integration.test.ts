@@ -227,7 +227,7 @@ describe('importación, padrón y emisión', () => {
     expect(batch).toMatchObject({ planSource: 'ai', status: 'READY' });
     expect(batch.preview.categories).toEqual([{ name: 'Cadete', count: 3 }]);
     expect(batch.preview.groups.map((g: { rows: number[] }) => g.rows.length)).toEqual([2, 1]);
-    await ok(club.post(`/imports/${batch.id}/confirm`, { version: batch.preview.version, expectedPeople: 3 }));
+    await ok(club.post(`/imports/${batch.id}/confirm`, { version: batch.preview.version, expectedPeople: 3, joinGroups: [0] }));
   });
 
   it('no emite si falta un precio, y muestra el resumen antes', async () => {

@@ -6,6 +6,7 @@ import { enqueue } from '../../infrastructure/jobs/queue';
 import { HttpError } from '../../shared/errors/http-error';
 import { asyncHandler } from '../../shared/http/async-handler';
 import { serialize, tenantRoute } from '../../shared/http/routes';
+import { todayInArgentina } from '../../shared/utils/dates';
 import { whatsappNumber } from '../../shared/utils/text';
 import { parseUuid } from '../../shared/validation/ids';
 import { parseWith, text, uuid } from '../../shared/validation/body';
@@ -14,6 +15,7 @@ import { listBalances } from '../finance/balances.service';
 import { activateMethod, activeMethod, connectAccount, connectionAlerts, connectUrl, disconnectAccount, lastReconciliation, listPaymentMethods, removeRetainedAccount, requireConfirmationToReconnect } from './connection.service';
 import { legacyProviderId, providersOf, requireOnline } from './providers';
 import { paymentLinks, publicStatement, startCheckout } from './checkout.service';
+import { accountPeople, collectionText } from './collection-text';
 import { receiveNotification } from './sync.service';
 import { dismissNotices, listNotices, NOTICE_REASONS } from './notices.service';
 import { recordAppRefund } from './payments.service';
@@ -209,14 +211,15 @@ export function createCollectionRouter(services: Services | undefined, auth?: Se
       return run(async (tx) => {
         const organization = await tx.organization.findFirstOrThrow({ where: { id: organizationId }, select: { name: true } });
         const { accounts } = await listBalances(tx, organizationId, { status: 'WITH_DEBT', accountIds, limit: 500 });
+        const people = await accountPeople(tx, organizationId, accounts.map((a) => a.id));
+        const today = todayInArgentina();
         const links = await paymentLinks(tx, deps(), organizationId, accounts.map((a) => a.id));
         return {
           messages: accounts.map((a) => {
             const link = links.get(a.id) ?? null;
-            const message =
-              `¡Hola! Te escribimos de ${organization.name}. ${a.name} tiene un saldo pendiente de ` +
-              `${pesos.format(Number(a.debtCents) / 100)}.` +
-              (link ? ` Podés ver el detalle y pagar acá: ${link}` : '');
+            const message = collectionText({
+              club: organization.name, people: people.get(a.id) ?? [], amount: pesos.format(Number(a.debtCents) / 100), link, today,
+            });
             const number = whatsappNumber(a.phone);
             return {
               accountId: a.id, accountName: a.name, debtCents: a.debtCents, overdueCents: a.overdueCents, link, message,

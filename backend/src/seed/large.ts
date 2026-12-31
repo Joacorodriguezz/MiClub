@@ -13,7 +13,8 @@ import { todayInArgentina } from '../shared/utils/dates';
 
 /**
  * Club grande de demostración y de medición: 1.800 socios inventados, 6 disciplinas, 45 categorías en
- * ligas donde el mismo nombre corresponde a años distintos, familias, becas y ~500 deudores.
+ * ligas donde el mismo nombre corresponde a años distintos, becas y ~500 deudores. Nueve de cada diez cuentas son
+ * de una sola persona; el resto, grupos de dos o tres.
  *
  * - Reproducible: el mismo `seed` da los mismos datos (nombres, años, inscripciones, pagos), y los ids
  *   salen de un hash del seed y un contador, no de `random()`.
@@ -73,6 +74,10 @@ const FOOTBALL = ['Pre-escuela', 'Escuelita', 'Prenovena', 'Novena', 'Octava', '
 const BASKET = ['Mini', 'Pre-mini', 'U11', 'U13', 'U15', 'U17', 'U19', 'Primera'];
 const VOLLEY = ['Sub 12', 'Sub 14', 'Sub 16', 'Sub 18', 'Mayores', 'Veteranas'];
 const HOCKEY = ['Sexta', 'Quinta', 'Cuarta', 'Tercera', 'Primera'];
+/** Un grupo que está siempre: una madre y dos hijos que deben. Es el del usuario `familia.gransur`. */
+export const LARGE_FAMILY_NAMES = ['Valentina', 'Juan', 'Bruno'] as const;
+const LARGE_FAMILY_YEARS = [1984, 2013, 2016] as const;
+
 const SWIM = ['Escuela', 'Pre-competitiva', 'Competitiva', 'Master'];
 
 interface Plan {
@@ -159,27 +164,38 @@ export async function seedLargeClub(
     return { cats, disciplines, seasonId: season.id };
   });
 
-  // 2. Padrón: familias de 1 a 4 integrantes hasta llegar a la cantidad pedida.
+  // 2. Padrón: casi todos tienen su propia cuenta; una de cada diez la comparten dos o tres.
   const accounts: { id: string; name: string; phone: string | null }[] = [];
   const people: {
     id: string; accountId: string; categoryId: string; firstName: string; lastName: string; dni: string; birthDate: Date; joinedOn: Date;
   }[] = [];
-  let dni = 20_000_000;
+  const taken = new Set<number>();
+  /** El DNI va con la edad: unos 13,5 millones para quien nació en 1960 y 740.000 más por año. */
+  const dniFor = (year: number): string => {
+    for (;;) {
+      const dni = 13_500_000 + (year - 1960) * 740_000 + rng.int(0, 739_999);
+      if (!taken.has(dni)) return taken.add(dni), String(dni);
+    }
+  };
   while (people.length < members) {
+    const fixed = accounts.length === 0 && members >= LARGE_FAMILY_NAMES.length;
     const last = rng.pick(LAST);
-    const size = Math.min(members - people.length, [1, 1, 1, 1, 2, 2, 3, 4][rng.int(0, 7)]!);
+    const size = fixed ? LARGE_FAMILY_NAMES.length : Math.min(members - people.length, rng.next() < 0.9 ? 1 : rng.next() < 0.6 ? 2 : 3);
     const accountId = id();
     accounts.push({ id: accountId, name: `Familia ${last}`, phone: rng.next() < 0.04 ? null : `221 ${String(4_000_000 + accounts.length)}` });
+    // Nadie comparte el nombre dentro de un grupo.
+    const free = [...FIRST];
     for (let k = 0; k < size; k += 1) {
-      const adult = k === 0 && (size === 1 ? rng.next() < 0.45 : true);
-      const birthYear = adult ? rng.int(1960, 1992) : rng.int(2006, 2019);
+      const adult = k === 0 && (size === 1 ? rng.next() < 0.38 : true);
+      const birthYear = fixed ? LARGE_FAMILY_YEARS[k]! : !adult ? rng.int(2006, 2019) : size === 1 ? rng.int(1960, 1992) : rng.int(1966, 1986);
       const vitalicio = adult && birthYear < 1966 && rng.next() < 0.5;
       people.push({
-        id: id(), accountId, firstName: rng.pick(FIRST), lastName: last, dni: String((dni += rng.int(1, 9))),
+        id: id(), accountId, firstName: fixed ? LARGE_FAMILY_NAMES[k]! : free.splice(rng.int(0, free.length - 1), 1)[0]!, lastName: last, dni: dniFor(birthYear),
         categoryId: vitalicio ? config.cats.vitalicio : adult ? config.cats.activo : config.cats.cadete,
         birthDate: day(birthYear, rng.int(1, 12), rng.int(1, 28)), joinedOn,
       });
     }
+    if (size === 1) accounts.at(-1)!.name = `${last}, ${people.at(-1)!.firstName}`;
   }
   await run(async (tx) => {
     for (let i = 0; i < accounts.length; i += 2000) {
@@ -203,8 +219,10 @@ export async function seedLargeClub(
     const age = thisYear - yearOf(person.birthDate);
     const kid = age < 17;
     const roll = rng.next();
+    // Los dos hijos del grupo fijo juegan al fútbol.
+    const fixed = person.accountId === accounts[0]!.id;
     if (kid) {
-      if (roll < 0.62) {
+      if (fixed || roll < 0.62) {
         const football = byName('Fútbol');
         enroll(person.id, football, football.leagues[rng.next() < 0.5 ? 0 : 1]!);
       }
@@ -252,8 +270,8 @@ export async function seedLargeClub(
     issueMs.push(Date.now() - started);
   }
 
-  // Pagos mes a mes, cada uno en un día distinto: ~70 % de las cuentas está al día; ~10 % pagó la mitad del último
-  // mes que paga y el resto dejó de pagar hace uno a cuatro meses (~500 de 1.800 socios quedan en deuda).
+  // Pagos mes a mes, cada uno en un día distinto: ~74 % de las cuentas está al día; ~9 % pagó la mitad del último
+  // mes que paga y el resto dejó de pagar hace uno a cuatro meses, y unos pocos hace más (~500 de 1.800 socios quedan en deuda).
   const debtors: string[] = [];
   const todayAt = new Date(`${today}T15:00:00.000Z`);
   await run(async (tx) => {
@@ -272,12 +290,14 @@ export async function seedLargeClub(
       JOIN enrollments e ON e.person_id = p.id JOIN disciplines d ON d.id = e.discipline_id
       WHERE p.organization_id = ${organizationId}::uuid AND d.name = 'Fútbol' AND EXTRACT(YEAR FROM p.birth_date) = 2013`).map((r) => r.account_id));
     const payments = [...byAccount].flatMap(([accountId, amounts]) => {
-      const roll = behind.has(accountId) ? 0.78 + rng.next() * 0.22 : rng.next();
-      const unpaid = roll < 0.70 ? 0 : Math.min(roll < 0.80 ? 1 : rng.int(1, 4), periods.length);
+      const roll = behind.has(accountId) ? 0.81 + rng.next() * 0.19 : rng.next();
+      let unpaid = accountId === accounts[0]!.id ? 2 : roll < 0.74 ? 0 : roll < 0.83 ? 1 : rng.int(1, 4);
+      if (unpaid === 4 && rng.next() < 0.5) unpaid = rng.int(5, 8);
+      unpaid = Math.min(unpaid, periods.length);
       if (unpaid > 0 && amounts.slice(-unpaid).some((v) => v > 0n)) debtors.push(accountId);
       return amounts.flatMap((total, i) => {
         const left = amounts.length - i;
-        const amount = left > unpaid ? total : left === unpaid && roll >= 0.70 && roll < 0.80 ? total / 2n : 0n;
+        const amount = left > unpaid ? total : left === unpaid && roll >= 0.74 && roll < 0.83 ? total / 2n : 0n;
         if (amount <= 0n) return [];
         const when = new Date(day(periods[i]!.year, periods[i]!.month, rng.int(1, 22)).getTime() + rng.int(12, 23) * 3600_000);
         return [{

@@ -2011,8 +2011,6 @@ La sección «Revisión de los PR» y `scripts/codex-review.sh`.
 En los PR #45, #51 y #55 Codex encontró fallas que se confirmaron en el código y se corrigieron. En el #52 se descartó un
 hallazgo, con el motivo en AID-061. No reemplaza la revisión de otra persona del equipo.
 
----
-
 ## AID-069 · Cada cuota por cuenta recuerda a quiénes cubre
 
 **Fecha:** 2026-12-31 · **Responsable:** pendiente de revisión por el equipo y el dueño
@@ -2030,3 +2028,37 @@ Sin disciplinas, mudar de cuenta a quien ya tenía cuota emitía otra en la cuen
 
 **Límite:** la garantía está en la aplicación, con el período bloqueado durante la emisión; no hay índice en la base.
 **Validación:** `auto-issue.integration.test.ts`.
+
+---
+
+## AID-070 · El padrón y la ficha, por persona y no por familia
+
+- **Contexto:** el dueño del producto marcó que la interfaz giraba alrededor de la familia, cuando la mayoría de los socios
+  son individuales, y que la ficha mostraba poco del deportista y escondía las acciones en un menú.
+- **Decisión:** Socios lista personas, con filtros por disciplina y categoría. La ficha del socio pasa a ser la pantalla
+  principal; la de la cuenta queda para cuando la comparten varios. El modelo y el ledger no cambian: se suman lecturas
+  (`GET /people`, `/people/sports`, `/people/export.csv`, `/people/:id`) con «Ver padrón», y los importes solo con «Ver
+  deudas y pagos».
+- **La deuda de cada uno:** es la de sus cargos. Lo que se cobró a la cuenta y no a una persona se atribuye con el criterio
+  del carnet (la única persona, el titular adulto o el adulto de más edad). Si no se puede saber, no se le carga a nadie y
+  se dice en la ficha. La suma de las personas más lo no atribuido da la deuda de las cuentas.
+- **Deudores e Inicio:** un renglón por socio y uno solo por cuenta compartida, con los nombres, porque el aviso y el link son
+  de la cuenta. Se cuentan socios (los que deben, con la misma atribución) y se suman cuentas, así nada se duplica. Filtrar
+  por disciplina muestra a quien debe algo de esa disciplina, igual que el número de Inicio. El orden de entrada es más meses
+  y, con los mismos meses, más monto: por monto solo, arriba quedaban siempre los grupos. Quien se dio de baja y debe no está
+  en Socios, pero sí en Deudores, y dice «De baja».
+- **El carnet dice si alguien está al día:** su código viaja en la ficha solo con «Ver deudas y pagos». Con «Ver padrón» solo
+  no hay botón Carnet. Lo encontró la revisión de seguridad, ejecutando el caso.
+- El código del carnet tampoco se guarda en la auditoría de personas ni se devuelve en auditorías históricas. Implementado por Codex en PR #60.
+- **El aviso** le habla al socio; si comparten la cuenta, al adulto responsable y nombra a todos. A un menor solo no se le
+  reclama: se saluda sin nombre y se dice de quién es la deuda.
+- **Nombre de la cuenta:** con una sola persona es el de esa persona. Se corrige al quedar solo o al cambiarle el nombre, y
+  una migración arregla las que decían «Familia» más el apellido exacto, con su renglón de auditoría y en una transacción.
+  Un nombre que eligió el club no se toca.
+- **Importación:** cada fila entra como un socio con su cuenta. Antes se juntaba solo por apellido y teléfono; ahora es una
+  sugerencia plegada que hay que marcar.
+- **Descartado:** repartir los cargos de la cuenta en partes iguales (nadie debe eso) y mostrar a cada uno el total del
+  grupo (se cuenta varias veces). También dejar lugares vacíos para datos que todavía no se piden.
+- **Verificación:** pruebas de integración de la suma contra las cuentas y el ledger en Socios, Deudores e Inicio, los filtros, el aislamiento entre clubes y los
+  permisos; recorrido en el navegador del alta y de la cuenta compartida.
+- **Asistente:** Claude, sobre el pedido textual del dueño del producto.

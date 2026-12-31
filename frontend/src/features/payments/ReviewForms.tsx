@@ -38,7 +38,7 @@ export function ReleaseForm({ accountId, advance: a, saved }: { accountId: strin
       saved(`Se liberaron ${pesos(releasedCents)} de ${nameOf(a)}.`);
     }}>
       <p>{nameOf(a)}. {whyAdvance(a)}.</p>
-      <p><Money cents={a.heldCents} strong /> vuelven a la cuenta de la familia: se descuentan de lo que deba o de la próxima cuota. No se devuelve plata.</p>
+      <p><Money cents={a.heldCents} strong /> vuelven a la cuenta: se descuentan de lo que deba o de la próxima cuota. No se devuelve plata.</p>
     </ReasonForm>
   );
 }
@@ -54,13 +54,13 @@ export function ResolveForm({ review: r, saved }: { review: PaymentReviews['exce
       {r.reason === 'PRICE_UNCONFIRMED' ? (
         <>
           <p>{reviewFacts(r)}.</p>
-          <p>Fijate en el medio de cobro qué día pagó. Si fue antes de que se emitiera la cuota, bonificá la diferencia desde la ficha de la familia antes de marcarlo.</p>
+          <p>Fijate en el medio de cobro qué día pagó. Si fue antes de que se emitiera la cuota, bonificá la diferencia desde la ficha antes de marcarlo.</p>
           <p>El pago sale de esta lista. No se mueve plata.</p>
         </>
       ) : (
         <>
-          <p>El pago sale de esta lista. No se mueve plata: lo que sobra sigue en la cuenta de la familia para sus próximas cuotas.</p>
-          <p>Si hay que devolverlo, abrí el pago en la ficha de la familia.</p>
+          <p>El pago sale de esta lista. No se mueve plata: lo que sobra sigue en la cuenta para las próximas cuotas.</p>
+          <p>Si hay que devolverlo, abrí el pago en la ficha.</p>
         </>
       )}
     </ReasonForm>
@@ -76,7 +76,7 @@ export function KeepLateFeeForm({ fee: f, saved }: { fee: LateFeeToReview; saved
       saved(`Queda el recargo de ${pesos(f.amountCents)} de ${f.accountName}.`);
     }}>
       <p>{f.concept}</p>
-      <p>{f.outstandingCents > 0 ? <>La familia sigue debiendo <Money cents={f.outstandingCents} strong /> de recargo.</> : 'El recargo ya está pago y queda así.'} Sale de esta lista.</p>
+      <p>{f.outstandingCents > 0 ? <>Sigue debiendo <Money cents={f.outstandingCents} strong /> de recargo.</> : 'El recargo ya está pago y queda así.'} Sale de esta lista.</p>
     </ReasonForm>
   );
 }

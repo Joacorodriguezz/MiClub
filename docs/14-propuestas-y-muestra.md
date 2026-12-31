@@ -37,25 +37,29 @@ tener un sistema de socios: es la plata que no entra. Todo lo que van a ver son 
 
 ### 1:00 — Quién debe y avisar (2 min) · `dueno.alerces`
 
-1. En **Inicio**, leer «Para hacer hoy»: cuántas familias deben y a cuántas nadie avisó.
-2. Entrar a **Deudores**. Mostrar el orden, buscar «Ibarra» y abrir la ficha: qué meses debe.
-3. Elegir la familia → **Avisar**. Mostrar el mensaje ya escrito, con el detalle y el link de pago.
+1. En **Inicio**, leer «Pendientes» (cuántos socios deben y a cuántos nadie les avisó) y «Quiénes deben más», con la
+   disciplina y la categoría de cada uno.
+2. Entrar a **Deudores**. Filtrar por una disciplina y una categoría, buscar «Ibarra» y abrir la ficha: qué meses debe. Los
+   Ibarra comparten cuenta: son un solo renglón, con los tres nombres.
+3. **Avisar**. Mostrar el mensaje ya escrito: le habla a Marcela, que es la adulta de la cuenta, con lo que deben y el link
+   de pago. A un socio solo le habla a él.
 4. **Abrir WhatsApp** (o mostrar el texto): «lo manda la persona, desde su teléfono».
 
 ### 3:00 — El socio paga desde el celular (2 min) · `familia.ibarra` en incógnito
 
-1. Ingresar: ve las cuotas suyas y las de sus dos hijos, y nada de otras familias.
+1. Ingresar: ve las cuotas suyas y las de sus dos hijos, y nada de otros socios.
 2. **Pagar** → **Pagar con Mercado Pago**.
 3. Aparece «Pago simulado». Decirlo: «acá iría Mercado Pago, con la plata entrando a la cuenta del club; en
    la demo no se cobra nada y **este paso no registra el pago**».
-4. En la ventana de tesorería, abrir la ficha de la familia y **registrar un pago en efectivo** por una cuota.
+4. En la ventana de tesorería, abrir la ficha, tocar **Cobrar** y registrar un pago en efectivo por una
+   cuota.
    Volver a la del socio y recargar: la cuota figura paga y tiene recibo.
 
 ### 5:00 — Importar el padrón desde Excel (2 min) · `dueno.alerces`
 
 1. **El club → Importar socios** y subir `padron-ejemplo.csv`. Mostrar antes el archivo abierto: nombres en
    una sola celda, mayúsculas mezcladas, todas las filas con DNI, uno escrito con puntos, una fila de total.
-2. Mostrar qué entendió de cada columna, las familias que detectó y los avisos, si los hay.
+2. Mostrar qué entendió de cada columna y los avisos, si los hay. Cada fila es un socio; «Compartir cuenta» es opcional.
 3. **Todavía no se guardó nada.** Confirmar **Importar 8 socios**.
 4. Frase clave: «la IA propone cómo leer la planilla; una persona confirma».
 
@@ -65,8 +69,8 @@ tener un sistema de socios: es la plata que no entra. Todo lo que van a ver son 
 ### 7:00 — Transferencias sin nombre (1 min 30 s)
 
 1. **Transferencias → Cargar transferencias** y pegar el contenido de `transferencias-ejemplo.txt`.
-2. «Marcela Ibarra»: propone la familia y explica por qué.
-3. «M Ibarra»: ofrece la familia como candidata; «sin datos»: ofrece las que deben ese importe.
+2. «Marcela Ibarra»: propone la cuenta y explica por qué.
+3. «M Ibarra»: ofrece la cuenta como candidata; «sin datos»: ofrece las que deben ese importe.
 4. Confirmar la primera con **Recordar esta descripción**. «No se aplica un peso sin que alguien confirme.»
 
 ### 8:30 — Cierre (30 s)

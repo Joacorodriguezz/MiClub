@@ -28,7 +28,7 @@ export function DiscountsPage() {
   return (
     <>
       <PageHeader title="Descuentos y becas" back={SETTINGS}>
-        <p>Se aplican solos al emitir la cuota y quedan escritos en la cuenta de cada familia. No cambian lo que ya se emitió. La cuota social solo se descuenta con una beca.</p>
+        <p>Se aplican solos al emitir la cuota y quedan escritos en la cuenta de cada socio. No cambian lo que ya se emitió. La cuota social solo se descuenta con una beca.</p>
       </PageHeader>
       <Done>{done}</Done>
       <Loaded query={query}>
@@ -52,7 +52,7 @@ export function DiscountsPage() {
               </Table>
               <Stack value={stackDiscounts} manage={manage} saved={saved} />
               <Section title={scholarships.length > 0 ? `Becas: ${scholarships.length}` : 'Becas'}>
-                <p>Se dan desde la ficha del socio, en «Disciplinas y becas». El motivo lo ve el club, no la familia.</p>
+                <p>Se dan desde la ficha del socio, en «Becas y descuentos». El motivo lo ve solo el club.</p>
                 {scholarships.length === 0 ? <p>No hay becas vigentes.</p> : (
                   <Table stack caption="Becas" head={['Socio', 'Beca', 'Motivo', 'Vigencia', '']}>
                     {scholarships.slice(0, shown).map((s) => (

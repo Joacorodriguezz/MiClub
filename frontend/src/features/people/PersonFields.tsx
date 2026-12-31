@@ -1,7 +1,7 @@
 import { Field } from '../../shared/components/ui';
 import type { Category, Person } from '../../shared/types/api';
 
-export function PersonFields({ categories, person }: { categories: Category[]; person?: Person }) {
+export function PersonFields({ categories, person }: { categories: Category[]; person?: Pick<Person, 'lastName' | 'firstName' | 'categoryId' | 'dni' | 'birthDate' | 'joinedOn'> }) {
   return (
     <div className="grid">
       <Field label="Apellido"><input name="lastName" required maxLength={100} defaultValue={person?.lastName} /></Field>

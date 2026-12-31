@@ -12,6 +12,25 @@ export interface Person {
   id: string; firstName: string; lastName: string; dni: string | null; status: 'ACTIVE' | 'SUSPENDED' | 'INACTIVE';
   categoryId: string; categoryName: string; birthDate: string | null; joinedOn: string; leftOn: string | null;
 }
+export interface Sport { disciplineName: string; leagueName: string; category: string | null }
+/** Un renglón del padrón. Los importes son suyos, no de su cuenta; null sin «Ver deudas y pagos». */
+export interface PersonRow {
+  id: string; accountId: string; firstName: string; lastName: string; dni: string | null; status: Person['status']; birthDate: string | null;
+  joinedOn: string; categoryName: string; phone: string | null; email: string | null; sports: Sport[];
+  debtCents: number | null; overdueCents: number | null; monthsOwed: number | null; oldestDueDate: string | null;
+  /** De su deuda, lo que se le cobró a la cuenta y no a una persona. */ accountLevelCents: number | null;
+  /** Lo que debe la cuenta entera, con lo suyo. */ accountDebtCents: number | null;
+  /** De eso, lo que no se sabe de quién es. */ unassignedDebtCents: number | null;
+}
+export interface PersonDetail extends PersonRow {
+  categoryId: string; leftOn: string | null; accountName: string;
+  /** Quienes comparten su cuenta. Vacío para quien está solo. */
+  sharesWith: { id: string; firstName: string; lastName: string; status: Person['status'] }[];
+  /** Null sin «Ver deudas y pagos»: el carnet dice si está al día. */
+  card: { code: string; valid: boolean } | null;
+}
+/** Disciplinas y categorías en las que hay alguien, para filtrar. */
+export interface SportInUse extends Sport { disciplineId: string; leagueId: string }
 export interface Account { id: string; name: string; phone: string | null; email: string | null; people: Person[] }
 export interface Category {
   id: string; name: string; peopleCount: number; currentPriceCents: number | null;
@@ -90,14 +109,14 @@ export interface ClubHome {
   month: { year: number; month: number };
   tasks: {
     unidentifiedTransfers: { count: number; totalCents: number };
-    overduePromises: number; unnoticedFamilies: number; noPhoneFamilies: number; debtorFamilies: number; /** Null: no se pudo calcular. */ lateFeesToReview: number | null;
+    overduePromises: number; unnoticedPeople: number; noPhonePeople: number; /** Socios con algo vencido. */ debtorPeople: number; /** Null: no se pudo calcular. */ lateFeesToReview: number | null;
   };
   progress: { percent: number | null; previousPercent: number | null; chargedCents: number; previousChargedCents: number };
   collection: { collectedCents: number; missingThisMonthCents: number; /** Del mes, sin ser cuotas. */ otherMissingThisMonthCents: number; /** Recargos de las cuotas del mes. */ lateFeesMissingThisMonthCents: number; missingPreviousMonthsCents: number; receivedThisMonthCents: number };
   disciplines: { disciplineId: string; name: string; enrolled: number; debtorPeople: number; overdueCents: number; monthPercent: number | null }[];
   /** Cuota social: lo que se le cobra a cada socio sin disciplina. `debtors` son socios. */
   socialFee: OtherFees;
-  /** Lo que se cobró a la cuenta entera, sin socio. `debtors` son familias. */
+  /** Lo que se cobró a la cuenta entera, sin socio. `debtors` son socios. */
   accountCharges: OtherFees;
   outliers: { disciplineId: string; disciplineName: string; leagueId: string; category: string; enrolled: number; overdueCents: number; overdueRatioBp: number; clubRatioBp: number }[];
 }
@@ -125,10 +144,11 @@ export interface DebtorFamily {
   accountTira: string | null;
   members: FamilyMember[];
 }
-export interface FamilyTotals { families: number; overdueCents: number }
+/** `families` son renglones de la lista; `people`, los socios que deben. */
+export interface FamilyTotals { families: number; people: number; overdueCents: number }
 /** Totales por meses que debe, con los filtros puestos menos el de meses. `months` 4 es «4 o más»; 0, solo cargos sin mes. */
 export interface FamilyTabs { all: FamilyTotals; byMonths: ({ months: number } & FamilyTotals)[] }
-export interface DebtorPage { total: number; totalOverdueCents: number; tabs: FamilyTabs | null; families: DebtorFamily[]; nextCursor: string | null }
+export interface DebtorPage { /** Renglones: quienes comparten cuenta son uno. */ total: number; totalPeople: number; totalOverdueCents: number; tabs: FamilyTabs | null; families: DebtorFamily[]; nextCursor: string | null }
 export type PromiseStatus = 'PENDING' | 'FULFILLED' | 'OVERDUE' | 'SUPERSEDED';
 export type NoticeChannel = 'WHATSAPP' | 'PHONE' | 'EMAIL' | 'IN_PERSON' | 'OTHER';
 export interface AccountCollection {

@@ -5,7 +5,7 @@ import { derivedCategory } from '../finance/debtors.service';
 import { chargeLedger, withHashJoins } from '../finance/ledger-sql';
 import { currentSeason } from '../sports/sports.service';
 
-interface FamilyMember {
+export interface AccountPerson {
   id: string;
   birthDate: Date | null;
   /** Figura como titular: el club le dio acceso a la app con «Es el titular». */
@@ -18,10 +18,10 @@ interface FamilyMember {
  * como titular (es la opción que viene elegida al invitar). Si no se puede saber porque faltan fechas de nacimiento,
  * a nadie: es preferible no marcar a un chico por error. Quien verifica el carnet ve que la familia debe (`familyDebt`).
  */
-export function accountHolder(people: readonly FamilyMember[], today: string): string | null {
+export function accountHolder(people: readonly AccountPerson[], today: string): string | null {
   const adultBefore = `${Number(today.slice(0, 4)) - 18}${today.slice(4)}`;
-  const born = (p: FamilyMember) => p.birthDate?.toISOString().slice(0, 10) ?? null;
-  const eldest = (list: readonly FamilyMember[]) => {
+  const born = (p: AccountPerson) => p.birthDate?.toISOString().slice(0, 10) ?? null;
+  const eldest = (list: readonly AccountPerson[]) => {
     const adults = list
       .filter((p) => born(p) !== null && born(p)! <= adultBefore)
       .sort((a, b) => born(a)!.localeCompare(born(b)!) || a.id.localeCompare(b.id));

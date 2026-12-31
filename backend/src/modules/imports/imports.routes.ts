@@ -15,7 +15,7 @@ const CONFIRM_TRANSACTION_TIMEOUT_MS = 60_000;
 
 const rowList = z.array(z.number().int().min(0)).max(5000).default([]);
 const confirmation = z.object({
-  excludedRows: rowList, splitGroups: rowList, expectedPeople: z.number('es obligatorio').int().min(1),
+  excludedRows: rowList, joinGroups: rowList, expectedPeople: z.number('es obligatorio').int().min(1),
   version: z.string('es obligatorio').max(64),
 });
 

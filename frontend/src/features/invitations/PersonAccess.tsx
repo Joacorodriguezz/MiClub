@@ -7,16 +7,17 @@ import type { InvitationCreated } from '../../shared/types/api';
 import { day } from '../../shared/utils/format';
 import { InviteLink } from './InviteLink';
 
-interface Access {
+export interface Access {
   links: { id: string; relation: string; createdAt: string; email: string | null }[];
   invitations: { id: string; invitedEmail: string; relation: string; expiresAt: string }[];
 }
 const RELATIONS = { TITULAR: 'Es el titular', FAMILIAR: 'Es familiar', TUTOR: 'Es tutor o responsable' } as const;
 
 /** Quién puede ver las cuotas de este socio desde su propia cuenta. El vínculo sale solo de una invitación. */
-export function PersonAccess({ personId }: { personId: string }) {
+export function PersonAccess({ personId, changed }: { personId: string; changed?: () => void }) {
   const { api } = useClub();
-  const query = useClubQuery<Access>(`/people/${personId}/access`);
+  const access = useClubQuery<Access>(`/people/${personId}/access`);
+  const query = { ...access, reload: () => { access.reload(); changed?.(); } };
   const { run, busy, error } = useAction();
   const [created, setCreated] = useState<InvitationCreated | null>(null);
   const [shown, setShown] = useState<string | null>(null);

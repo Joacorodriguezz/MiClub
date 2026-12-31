@@ -9,7 +9,7 @@ import { plural } from '../../shared/utils/format';
 const BATCH = 100;
 
 /**
- * Avisar por WhatsApp, de a una familia. MiClub escribe el mensaje y lo manda la persona desde su teléfono: por eso
+ * Avisar por WhatsApp, de a uno. MiClub escribe el mensaje y lo manda la persona desde su teléfono: por eso
  * el aviso se registra recién al abrir WhatsApp, y no al preparar los mensajes.
  */
 export function NoticeFlow({ accountIds, onClose, onNoticed }: { accountIds: string[]; onClose: () => void; onNoticed: () => void }) {
@@ -20,7 +20,7 @@ export function NoticeFlow({ accountIds, onClose, onNoticed }: { accountIds: str
   const [copied, setCopied] = useState(false);
   const { run, busy, error } = useAction();
   const saving = useAction();
-  // Una clave por familia: reintentar no deja el aviso dos veces.
+  // Una clave por cuenta: reintentar no deja el aviso dos veces.
   const keys = useRef(new Map<string, string>());
   const failed = useRef<{ accountId: string; channel: NoticeChannel } | null>(null);
   const many = accountIds.length > 1;
@@ -30,10 +30,10 @@ export function NoticeFlow({ accountIds, onClose, onNoticed }: { accountIds: str
     for (let i = 0; i < accountIds.length; i += BATCH) {
       all.push(...(await api<{ messages: CollectionMessage[] }>('/collection-messages', { method: 'POST', body: { accountIds: accountIds.slice(i, i + BATCH) } })).messages);
     }
-    // Primero las que tienen teléfono: son las que se resuelven con un toque.
+    // Primero quienes tienen teléfono: son los que se resuelven con un toque.
     setMessages(all.sort((a, b) => Number(!a.whatsappUrl) - Number(!b.whatsappUrl)));
   });
-  // Con una sola familia no hay nada que decidir antes de ver el mensaje.
+  // Con uno solo no hay nada que decidir antes de ver el mensaje.
   useEffect(() => { if (!many) prepare(); }, []); // eslint-disable-line react-hooks/exhaustive-deps -- una vez, al abrir
 
   const next = () => { setCopied(false); setAt((n) => n + 1); };
@@ -50,12 +50,12 @@ export function NoticeFlow({ accountIds, onClose, onNoticed }: { accountIds: str
   };
 
   const message = messages?.[at];
-  const title = !messages ? many ? `Avisar a ${plural(accountIds.length, 'familia', 'familias')}` : 'Preparando el mensaje' : message ? message.accountName : 'Listo';
+  const title = !messages ? many ? `Preparar ${plural(accountIds.length, 'aviso', 'avisos')}` : 'Preparando el mensaje' : message ? message.accountName : 'Listo';
   return (
     <Dialog title={title} onClose={onClose}>
       {!messages && many && (
         <>
-          <p>MiClub escribe un mensaje para cada familia, con lo que debe y el link para pagar. Vos los mandás de a uno desde tu WhatsApp.</p>
+          <p>MiClub escribe un mensaje para cada uno, con lo que debe y el link para pagar. Vos los mandás de a uno desde tu WhatsApp.</p>
           <Notice>{error}</Notice>
           <div className="dialog-actions"><button type="button" disabled={busy} onClick={prepare}>{busy ? 'Preparando…' : `Preparar ${plural(accountIds.length, 'mensaje', 'mensajes')}`}</button></div>
         </>
@@ -85,7 +85,7 @@ export function NoticeFlow({ accountIds, onClose, onNoticed }: { accountIds: str
       )}
       {messages && !message && (
         <>
-          <p role="status">{noticed === 0 ? 'No se avisó a nadie.' : `Quedó anotado el aviso a ${plural(noticed, 'familia', 'familias')}.`}</p>
+          <p role="status">{noticed === 0 ? 'No se avisó a nadie.' : many ? noticed === 1 ? 'Quedó anotado 1 aviso.' : `Quedaron anotados ${noticed} avisos.` : 'Quedó anotado el aviso.'}</p>
           <div className="dialog-actions"><button type="button" onClick={onClose}>Cerrar</button></div>
         </>
       )}

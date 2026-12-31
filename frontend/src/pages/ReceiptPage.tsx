@@ -10,7 +10,7 @@ export function ReceiptPage() {
   const query = useClubQuery<Receipt>(`/payments/${id}/receipt`);
   return (
     <>
-      <PageHeader title="Recibo" back={query.data ? { to: `/cuentas/${query.data.accountId}`, label: query.data.accountName } : { to: '/cuentas', label: 'Socios' }} />
+      <PageHeader title="Recibo" back={query.data ? { to: `/cuentas/${query.data.accountId}`, label: query.data.accountName } : { to: '/socios', label: 'Socios' }} />
       <Loaded query={query}>{(r) => <ReceiptView receipt={r} />}</Loaded>
     </>
   );

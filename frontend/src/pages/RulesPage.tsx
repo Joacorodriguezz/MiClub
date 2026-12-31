@@ -108,7 +108,7 @@ function RulesForm({ rules: { lateFee, joinProration, freezeAdvancePrice, autoIs
               : 'No es para atrás: alcanza a las cuotas que vencen desde el día en que lo guardás. A las que ya vencieron no se les suma nada.'}</p>
           </>
         )}
-        {kind === 'OFF' && lateFee.enabled && <p>Los recargos que ya se cobraron siguen en la cuenta de cada familia. Si más adelante lo volvés a poner, vale solo para las cuotas que venzan desde ese día.</p>}
+        {kind === 'OFF' && lateFee.enabled && <p>Los recargos que ya se cobraron siguen en la cuenta de cada socio. Si más adelante lo volvés a poner, vale solo para las cuotas que venzan desde ese día.</p>}
       </Section>
       <Section title="Altas a mitad de mes">
         <fieldset disabled={!manage}>

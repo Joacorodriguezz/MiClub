@@ -4,7 +4,7 @@ import { Loaded } from '../../shared/components/ui';
 import type { MemberAccount } from '../../shared/types/api';
 import { useMember, useMemberQuery } from './MemberContext';
 
-/** Carga las cuentas a cargo de la persona y dibuja la elegida. Con más de una familia, `picker` las ofrece. */
+/** Carga las cuentas a cargo de la persona y dibuja la elegida. Con más de una, `picker` las ofrece. */
 export function WithAccount({ children }: { children: (account: MemberAccount, picker: ReactNode, reload: () => void) => ReactNode }) {
   const { accountId, selectAccount } = useMember();
   const query = useMemberQuery<{ accounts: MemberAccount[] }>('/me/accounts');
@@ -15,7 +15,7 @@ export function WithAccount({ children }: { children: (account: MemberAccount, p
         if (!account) return <div className="narrow"><Empty title="No hay cuentas para mostrar">Cuando el club te vincule con un socio, vas a ver acá sus cuotas.</Empty></div>;
         const picker = accounts.length > 1 && (
           <label className="field account-pick">
-            <span>Familia</span>
+            <span>Cuenta</span>
             <select value={account.id} onChange={(e) => selectAccount(e.target.value)}>{accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select>
           </label>
         );

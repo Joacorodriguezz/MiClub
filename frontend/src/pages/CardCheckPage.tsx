@@ -78,7 +78,7 @@ function Verified({ club, card }: { club: Club; card: CardCheck }) {
         {!card.upToDate && (card.valid
           ? <p>Tiene cuotas vencidas. En este club el carnet vale igual.</p>
           : <p><b>El carnet no vale:</b> tiene cuotas vencidas, y este club pide estar al día.</p>)}
-        {card.familyDebt && <p>La familia tiene un cargo sin pagar.</p>}
+        {card.familyDebt && <p>La cuenta tiene un cargo sin pagar.</p>}
       </div>
       <p><Link className="button wide secondary" to="/">Ir al club</Link></p>
     </main>

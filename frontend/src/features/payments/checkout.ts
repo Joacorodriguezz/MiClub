@@ -32,7 +32,7 @@ export function byPerson(dues: readonly Payable[]): { key: string; name: string;
   const groups = new Map<string, { key: string; name: string; dues: Payable[] }>();
   for (const due of [...dues.filter((d) => d.person !== null), ...dues.filter((d) => d.person === null)]) {
     const key = due.person?.id ?? '';
-    const group = groups.get(key) ?? { key, name: due.person?.name ?? 'De la familia', dues: [] };
+    const group = groups.get(key) ?? { key, name: due.person?.name ?? 'De la cuenta', dues: [] };
     group.dues.push(due);
     groups.set(key, group);
   }

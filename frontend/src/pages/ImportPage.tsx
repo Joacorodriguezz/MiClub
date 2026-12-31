@@ -13,7 +13,7 @@ import { day, plural } from '../shared/utils/format';
 
 const FIELDS: Record<string, string> = {
   ignore: 'No importar', fullName: 'Apellido y nombre', lastName: 'Apellido', firstName: 'Nombre', dni: 'DNI', category: 'Tipo de socio',
-  phone: 'Teléfono', email: 'Email', birthDate: 'Nacimiento', joinedOn: 'Fecha de ingreso', status: 'Estado', familyGroup: 'Grupo familiar',
+  phone: 'Teléfono', email: 'Email', birthDate: 'Nacimiento', joinedOn: 'Fecha de ingreso', status: 'Estado', familyGroup: 'Con quién comparte cuenta',
 };
 
 export function ImportPage() {
@@ -177,15 +177,15 @@ function Preview({ batch, preview, apply, refresh }: {
 }) {
   const { api } = useClub();
   const [excluded, setExcluded] = useState<ReadonlySet<number>>(new Set());
-  // Filas de los grupos que no son familia. No el número de grupo: corregir un DNI puede cambiarlo.
-  const [split, setSplit] = useState<ReadonlySet<number>>(new Set());
+  // Filas de los grupos que van a compartir la cuenta. No el número de grupo: corregir un DNI puede cambiarlo.
+  const [joined, setJoined] = useState<ReadonlySet<number>>(new Set());
   // Con otra hoja u otras columnas, una fila ya es de otra persona: lo destildado no vale.
   const plan = JSON.stringify(batch.plan);
   const [seen, setSeen] = useState(plan);
   if (seen !== plan) {
     setSeen(plan);
     setExcluded(new Set());
-    setSplit(new Set());
+    setJoined(new Set());
   }
   const [onlyWarnings, setOnlyWarnings] = useState(false);
   const [visible, setVisible] = useState(50);
@@ -196,8 +196,9 @@ function Preview({ batch, preview, apply, refresh }: {
     return next;
   };
   const included = preview.people.filter((p) => !excluded.has(p.row));
-  const families = preview.groups.map((g, index) => ({ ...g, index })).filter((g) => g.rows.length > 1);
-  const apart = families.filter((g) => g.rows.some((r) => split.has(r)));
+  const groups = preview.groups.map((g, index) => ({ ...g, index })).filter((g) => g.rows.length > 1);
+  const together = groups.filter((g) => g.rows.some((r) => joined.has(r)));
+  const allTogether = together.length === groups.length;
   const byRow = new Map(preview.people.map((p) => [p.row, p]));
   const shown = preview.people.filter((p) => !onlyWarnings || p.warnings.length > 0);
   const warnings = preview.people.filter((p) => p.warnings.length > 0).length;
@@ -207,25 +208,6 @@ function Preview({ batch, preview, apply, refresh }: {
       {preview.categories.length > 0
         ? <p>Por tipo de socio: {preview.categories.map((c) => `${c.name} (${c.count})`).join(', ')}.</p>
         : <p>Todavía no hay socios para cargar{preview.pending.length === 0 && preview.discarded.length > 0 && '. Abajo está el motivo de cada fila'}.</p>}
-      {families.length > 0 && (
-        <Section title="Grupos familiares">
-          <p className="muted">Cada grupo comparte una cuenta y recibe una sola cuota. Desmarcá los que no son familia.</p>
-          <Table stack pick caption="Grupos familiares" head={['', 'Familia', 'Quiénes', 'Por qué']}>
-            {families.map((g) => (
-              <tr key={g.index} className={apart.includes(g) ? 'left-out' : undefined}>
-                <Pick label={`Juntar a ${g.name}`} checked={!apart.includes(g)} toggle={() => {
-                  const next = new Set(split);
-                  for (const r of g.rows) if (apart.includes(g)) next.delete(r); else next.add(r);
-                  setSplit(next);
-                }} />
-                <th scope="row" className="name">{g.name}</th>
-                <td className="under">{g.rows.map((r) => byRow.get(r)?.firstName).join(', ')}</td>
-                <td className="under">{g.reason}</td>
-              </tr>
-            ))}
-          </Table>
-        </Section>
-      )}
       {preview.discarded.length > 0 && (
         <Section title="Filas descartadas">
           <Discarded rows={preview.discarded.map((d) => ({ ...d, row: d.row + 1 }))} />
@@ -250,16 +232,37 @@ function Preview({ batch, preview, apply, refresh }: {
             </Table>
             {shown.length > visible && <p><button type="button" className="secondary" onClick={() => setVisible(visible + 100)}>Ver más</button> Se ven {visible} de {shown.length}. Se importan todos los tildados.</p>}
           </Section>
+          {groups.length > 0 && (
+            <details className="sheet">
+              <summary>Compartir cuenta (opcional)</summary>
+              <p>Cada socio entra con su cuenta. Si estos pagan juntos, marcalos: van a tener una sola cuenta, un solo aviso y un solo link para pagar.</p>
+              <Table stack pick caption="Quiénes pueden compartir cuenta" head={['', 'Apellido', 'Quiénes', 'Por qué']}>
+                {groups.map((g) => (
+                  <tr key={g.index}>
+                    <Pick label={`Juntar a ${g.rows.map((r) => byRow.get(r)?.firstName).join(', ')}`} checked={together.includes(g)} toggle={() => {
+                      const next = new Set(joined);
+                      for (const r of g.rows) if (together.includes(g)) next.delete(r); else next.add(r);
+                      setJoined(next);
+                    }} />
+                    <th scope="row" className="name">{byRow.get(g.rows[0]!)?.lastName}</th>
+                    <td className="under">{g.rows.map((r) => byRow.get(r)?.firstName).join(', ')}</td>
+                    <td className="under">{g.reason}</td>
+                  </tr>
+                ))}
+              </Table>
+              {groups.length > 1 && <button type="button" className="secondary" onClick={() => setJoined(new Set(allTogether ? [] : groups.flatMap((g) => g.rows)))}>{allTogether ? 'No juntar a nadie' : `Juntar los ${groups.length} grupos`}</button>}
+            </details>
+          )}
           <div className="confirm-bar">
             <div className="line">
-              <p><strong>{plural(included.length, 'socio', 'socios')}</strong>{excluded.size > 0 && `, sacaste ${excluded.size}`}{families.length > apart.length && `, ${plural(families.length - apart.length, 'grupo familiar', 'grupos familiares')}`}{preview.pending.length > 0 && `. ${plural(preview.pending.length, 'queda afuera', 'quedan afuera')} por el DNI`}</p>
+              <p><strong>{plural(included.length, 'socio', 'socios')}</strong>{excluded.size > 0 && `, sacaste ${excluded.size}`}{together.length > 0 && `, ${plural(together.length, 'cuenta compartida', 'cuentas compartidas')}`}{preview.pending.length > 0 && `. ${plural(preview.pending.length, 'queda afuera', 'quedan afuera')} por el DNI`}</p>
               <div className="row">
                 <button type="button" disabled={busy || included.length === 0} onClick={() => void run(async () => {
                   const rows = new Set(preview.people.map((p) => p.row));
                   try {
                     await api(`/imports/${batch.id}/confirm`, {
                       method: 'POST', body: {
-                        excludedRows: [...excluded].filter((r) => rows.has(r)), splitGroups: apart.map((g) => g.index), expectedPeople: included.length, version: preview.version,
+                        excludedRows: [...excluded].filter((r) => rows.has(r)), joinGroups: together.map((g) => g.index), expectedPeople: included.length, version: preview.version,
                       },
                     });
                   } catch (e) {
@@ -293,10 +296,10 @@ function Report({ batch }: { batch: ImportBatch }) {
   if (!r) return null;
   return (
     <>
-      <Notice kind="ok">Se importaron {plural(r.people, 'socio', 'socios')} en {plural(r.accounts, 'cuenta', 'cuentas')}.</Notice>
+      <Notice kind="ok">Se importaron {plural(r.people, 'socio', 'socios')}{r.accounts < r.people && `, en ${plural(r.accounts, 'cuenta', 'cuentas')}`}.</Notice>
       {r.pendingCount > 0 && (
         <Section title={`Quedaron afuera por el DNI: ${r.pendingCount}`}>
-          <p>Cargalos a mano en <Link to="/cuentas">Socios</Link> con su DNI, o corregí la planilla y volvé a subirla: los que ya entraron no se repiten.</p>
+          <p>Cargalos a mano en <Link to="/socios">Socios</Link> con su DNI, o corregí la planilla y volvé a subirla: los que ya entraron no se repiten.</p>
           <Discarded caption="Socios que no entraron por el DNI" rows={r.pending} />
         </Section>
       )}
@@ -305,12 +308,12 @@ function Report({ batch }: { batch: ImportBatch }) {
         {r.newCategories.length > 0 ? (
           <>
             <p>Se crearon los tipos de socio {r.newCategories.join(', ')}. Poneles precio para poder emitir la cuota.</p>
-            <div className="row"><Link className="button" to="/categorias">Cargar precios</Link><Link className="button secondary" to="/cuentas">Ver socios</Link></div>
+            <div className="row"><Link className="button" to="/categorias">Cargar precios</Link><Link className="button secondary" to="/socios">Ver socios</Link></div>
           </>
         ) : (
           <>
             <p>El padrón ya está cargado. Podés revisarlo o emitir la cuota del mes.</p>
-            <div className="row"><Link className="button" to="/cuotas">Emitir cuota</Link><Link className="button secondary" to="/cuentas">Ver socios</Link></div>
+            <div className="row"><Link className="button" to="/cuotas">Emitir cuota</Link><Link className="button secondary" to="/socios">Ver socios</Link></div>
           </>
         )}
       </section>

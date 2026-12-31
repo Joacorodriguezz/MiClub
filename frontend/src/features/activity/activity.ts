@@ -14,7 +14,7 @@ const PHRASES: Record<string, string> = {
   'category_equivalence.remove': 'Quitó una categoría por edad',
   'charge.create': 'Agregó un cargo', 'charge.void': 'Anuló un cargo', 'charge.discount': 'Hizo un descuento en un cargo',
   'charge.late-fee': 'Se sumó un recargo por mora', 'charge.late-fee-keep': 'Dejó un recargo por mora', 'charge.price-freeze': 'Se conservó el precio de una cuota adelantada',
-  'collection_notice.create': 'Le avisó a una familia que debe',
+  'collection_notice.create': 'Mandó un aviso de deuda',
   'collection_rules.update': 'Cambió las reglas de cobro',
   'discipline.create': 'Agregó una disciplina', 'discipline.update': 'Cambió el nombre de una disciplina', 'discipline.deactivate': 'Dio de baja una disciplina',
   'discount_rule.create': 'Agregó un descuento automático', 'discount_rule.update': 'Cambió un descuento automático',
