@@ -23,6 +23,7 @@ const toPayment = (row: SimulatedPayment): ProviderPayment => ({
   refundedCents: 0n,
   currency: 'ARS',
   paidAt: row.updatedAt,
+  approvedAt: row.status === 'APPROVED' ? row.updatedAt : null,
   externalReference: row.intentId,
 });
 

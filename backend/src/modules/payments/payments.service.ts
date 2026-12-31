@@ -1,24 +1,17 @@
-import type { Payment, PaymentMethod } from '@prisma/client';
+import type { Payment } from '@prisma/client';
 import type { TenantTransaction } from '../../infrastructure/database/tenant';
-import { conflict, isUniqueViolation, notFound } from '../../shared/errors/http-error';
+import { badRequest, conflict, isUniqueViolation, notFound } from '../../shared/errors/http-error';
+import { flagExcess } from '../finance/advances';
+import { attachAdvances, checkAmountCovers, resolveAdvances } from '../finance/advances.service';
 import type { Allocation } from '../finance/allocation';
 import { requireAccount } from '../people/people.service';
 import { allocateOpenBalance, allocateToCharges, lockAccount } from '../finance/ledger.service';
 import { isAppPayment, providerOf } from './entry';
 import { audit } from '../audit/audit.service';
+import type { NewManualPayment } from './manual-payment';
+import { normalizeRequest, type PaymentRequest, sameRequest } from './request';
 
-export interface NewManualPayment {
-  requestId?: string;
-  accountId: string;
-  amountCents: bigint;
-  method: Exclude<PaymentMethod, 'MERCADO_PAGO' | 'ONLINE'>;
-  /** `null` si el cliente no mandó `paidAt`: se usa la hora del servidor al crear. */
-  paidAt: Date | null;
-  externalReference: string | null;
-  notes: string | null;
-  /** Cargo a cancelar primero. Lo que sobre se aplica del más viejo al más nuevo. */
-  chargeId?: string;
-}
+export type { NewManualPayment };
 
 export interface RecordedPayment {
   payment: Payment;
@@ -28,8 +21,7 @@ export interface RecordedPayment {
 }
 
 /**
- * Compara un reintento con el pago ya registrado con la misma Idempotency-Key.
- * Compara todos los datos que el cliente mandó. Si no mandó `paidAt`, no hay
+ * Solo para claves anteriores a guardar el pedido (`payment_requests`): compara con lo que quedó en el pago. Si no mandó `paidAt`, no hay
  * con qué comparar (el servidor pone la hora del primer intento), así que no se
  * compara.
  */
@@ -49,12 +41,14 @@ export function samePayment(
 
 /**
  * Registra un pago manual (efectivo, transferencia) y lo aplica a los cargos
- * abiertos de la cuenta, de los más viejos a los más nuevos. Lo que sobra queda
- * como saldo a favor y se aplica cuando se emitan cargos nuevos.
+ * abiertos de la cuenta, de los más viejos a los más nuevos. No se paga de más: un
+ * importe mayor a la deuda exige decir qué cuotas se adelantan (`checkAmountCovers`).
+ * Con `acceptExcess` (una transferencia que ya entró) se acepta y queda para revisar.
  *
- * Con `requestId` (Idempotency-Key) es idempotente: un reintento con la misma
- * clave y los mismos datos devuelve el pago ya registrado y sus aplicaciones.
- * La misma clave con otros datos es un conflicto.
+ * Con `requestId` (Idempotency-Key) es idempotente: se guarda el pedido original y un reintento idéntico devuelve el
+ * pago ya registrado y sus aplicaciones; cualquier diferencia (también el cargo prioritario o los adelantos) es un
+ * conflicto. En las claves sin pedido guardado, un reintento que pide un cargo o adelantos también es un conflicto:
+ * no se puede comprobar que sea el mismo, y es mejor que alguien mire la cuenta a dar por hecha una imputación.
  *
  * Los pagos hechos desde la app entran por el webhook (módulo de pagos online), no acá.
  */
@@ -63,6 +57,7 @@ export async function recordManualPayment(
   organizationId: string,
   input: NewManualPayment,
   recordedByUserId: string | null,
+  options: { acceptExcess?: boolean } = {},
 ): Promise<RecordedPayment> {
   await requireAccount(tx, organizationId, input.accountId);
   await lockAccount(tx, input.accountId);
@@ -73,14 +68,17 @@ export async function recordManualPayment(
   if (input.requestId) {
     const existing = await tx.payment.findFirst({
       where: { organizationId, requestId: input.requestId },
-      include: { allocations: { orderBy: { createdAt: 'asc' } } },
+      include: { allocations: { orderBy: { createdAt: 'asc' } }, originalRequest: true },
     });
     if (existing) {
-      const { allocations, ...payment } = existing;
-      if (!samePayment(payment, input)) {
-        throw conflict(
-          'La Idempotency-Key ya se usó para un pago con otros datos (cuenta, monto, método, fecha, referencia o notas)',
-        );
+      const { allocations, originalRequest, ...payment } = existing;
+      const identical = originalRequest
+        ? sameRequest(originalRequest.request as unknown as PaymentRequest, normalizeRequest(input))
+        : samePayment(payment, input) && !input.chargeId && !input.advance?.length;
+      if (!identical) {
+        throw conflict(originalRequest
+          ? 'La Idempotency-Key ya se usó para un pago con otros datos (cuenta, monto, método, fecha, referencia, notas, cargo o adelantos)'
+          : 'Ya se registró un pago con esta clave y no se puede comprobar que sea el mismo pedido. Revisá la cuenta antes de volver a cargarlo');
       }
       return {
         payment,
@@ -94,9 +92,17 @@ export async function recordManualPayment(
     }
   }
 
-  const { chargeId, ...data } = input;
+  const { chargeId, advance, reviewExcess, ...data } = input;
+  if (reviewExcess && input.method !== 'TRANSFER') {
+    throw badRequest('Solo una transferencia, que ya entró, puede dejar el resto para revisar');
+  }
+  const acceptExcess = options.acceptExcess || reviewExcess === true;
   if (chargeId && !(await tx.charge.findFirst({ where: { organizationId, accountId: input.accountId, id: chargeId } }))) {
     throw notFound('Cargo inexistente en esta cuenta');
+  }
+  const quotes = await resolveAdvances(tx, organizationId, input.accountId, advance ?? []);
+  if (quotes.length > 0 || !acceptExcess) {
+    await checkAmountCovers(tx, organizationId, input.accountId, input.amountCents, quotes, input.method, acceptExcess);
   }
   let payment: Payment;
   try {
@@ -110,9 +116,17 @@ export async function recordManualPayment(
     throw err;
   }
 
+  if (input.requestId) {
+    await tx.paymentRequest.create({
+      data: { paymentId: payment.id, organizationId, request: { ...normalizeRequest(input) } },
+    });
+  }
+  // Antes de aplicar: lo adelantado queda reservado.
+  await attachAdvances(tx, organizationId, input.accountId, payment.id, quotes);
   const allocations = await allocateToCharges(
     tx, organizationId, input.accountId, payment.id, chargeId ? [chargeId] : [],
   );
+  if (acceptExcess) await flagExcess(tx, organizationId, payment.id, 'TRANSFER_EXCESS');
   return { payment, allocations, replayed: false };
 }
 

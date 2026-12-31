@@ -8,7 +8,7 @@ import { type TenantTransaction, withTenant } from '../../infrastructure/databas
 import { drainJobs, enqueueLateFees } from '../../infrastructure/jobs/queue';
 import { createJobHandlers } from '../../jobs';
 import { parseDateOnly } from '../../shared/utils/dates';
-import { adminClient, apiAs, createTokens, createUser, deleteOrganizations, runtimeClient, type TestUser } from '../../testing/helpers';
+import { adminClient, apiAs, createTokens, createUser, deleteOrganizations, runtimeClient, type TestUser, testDni } from '../../testing/helpers';
 import { recordManualPayment, reverseManualPayment } from '../payments/payments.service';
 import { addPerson, createAccount, createCategory } from '../people/people.service';
 import { endEnrollment, enroll } from '../sports/enrollments.service';
@@ -19,8 +19,8 @@ import { issueDisciplineFees, planDisciplineFees } from './discipline-billing.se
 import { listDebtors } from './debtors.service';
 import { listDebtorFamilies } from './families.service';
 import { adjustCharge, createCharge, previewFees } from './fees.service';
-import { getClubHome } from './home.service';
-import { listLateFeesToReview } from './late-fee-review';
+import { getClubHome, getHomeWithReview } from './home.service';
+import { keepLateFee, listLateFeesToReview } from './late-fee-review';
 import { applyLateFees } from './late-fees.service';
 import { getAccountStatement, lockAccount } from './ledger.service';
 import { getAccountLibreta, getPersonLibreta } from './libreta.service';
@@ -54,7 +54,7 @@ const member = (c: Club, first = 'Ana', joinedOn = '2090-01-01') =>
   c.as(async (tx) => {
     const account = await createAccount(tx, c.orgId, {
       name: `Familia ${first}`,
-      people: [{ firstName: first, lastName: 'Regla', categoryId: c.category, joinedOn: date(joinedOn), birthDate: date('2085-05-05') }],
+      people: [{ firstName: first, lastName: 'Regla', dni: testDni(), categoryId: c.category, joinedOn: date(joinedOn), birthDate: date('2085-05-05') }],
     }, c.userId);
     return { accountId: account.id, personId: (await tx.person.findFirstOrThrow({ where: { accountId: account.id } })).id };
   });
@@ -78,7 +78,7 @@ const fees = (accountId: string) => db.charge.findMany({ where: { accountId, typ
 const pay = (c: Club, accountId: string, amountCents: bigint, paidAt: string) =>
   c.as((tx) => recordManualPayment(tx, c.orgId, {
     accountId, amountCents, method: 'CASH', paidAt: new Date(paidAt), externalReference: null, notes: null,
-  }, c.userId));
+  }, c.userId, { acceptExcess: true }));
 const statement = (c: Club, accountId: string, today: string) => c.as((tx) => getAccountStatement(tx, c.orgId, accountId, today));
 
 afterAll(async () => {
@@ -341,7 +341,7 @@ describe('recargos: orden de pago, libreta, deudores, inicio y revisión', () =>
     expect(await review(own)).toMatchObject({
       count: 1, items: [{ chargeId: lateFee!.id, sourceChargeId: feeId, amountCents: 1_000n, paidCents: 1_000n, outstandingCents: 0n }],
     });
-    expect((await own.as((tx) => getClubHome(tx, own.orgId, { today: '2099-06-20' }))).tasks.lateFeesToReview).toBe(1);
+    expect((await getHomeWithReview(own.as, own.orgId, { today: '2099-06-20' })).tasks.lateFeesToReview).toBe(1);
 
     const result = await own.as((tx) => adjustCharge(tx, own.orgId, lateFee!.id, { type: 'VOID', reason: 'Pagó en término' }, own.userId));
     expect(result).toMatchObject({ amountCents: 1_000n, releasedCents: 1_000n });
@@ -355,11 +355,11 @@ describe('recargos: orden de pago, libreta, deudores, inicio y revisión', () =>
     expect(view.totals).toMatchObject({ debtCents: 9_000n, creditCents: 0n });
     await expect(own.as((tx) => adjustCharge(tx, own.orgId, lateFee!.id, { type: 'VOID', reason: 'Otra vez' }, own.userId)))
       .rejects.toThrow(/no tiene saldo/);
-    // La base no deja desaplicar una cuota.
+    // La base no deja desaplicar una cuota que no pagó un adelanto.
     const applied = await db.paymentAllocation.findFirstOrThrow({ where: { chargeId: feeId } });
     await expect(own.as((tx) => tx.paymentAllocation.create({
       data: { organizationId: own.orgId, paymentId: applied.paymentId, chargeId: feeId, amountCents: -1n },
-    }))).rejects.toThrow(/recargo/);
+    }))).rejects.toThrow(/adelanto/);
   });
 
   it('pagos cargados en otro orden y corrección de un pago también quedan a revisar', T, async () => {
@@ -383,6 +383,75 @@ describe('recargos: orden de pago, libreta, deudores, inicio y revisión', () =>
     expect((await review(own)).items.map((i) => i.accountId)).toContain(other.accountId);
   });
 
+  it('lo adelantado para otro mes no cuenta como plata que alcanzaba para la cuota atrasada', T, async () => {
+    const { accountId } = await member(c, 'Adelanta');
+    const payment = await db.payment.create({
+      data: { organizationId: c.orgId, accountId, amountCents: 10_000n, method: 'CASH', paidAt: new Date('2099-06-09T12:00:00Z') },
+    });
+    await db.paymentAdvance.create({
+      data: { organizationId: c.orgId, paymentId: payment.id, accountId, year: 2099, month: 7, amountCents: 10_000n },
+    });
+    await fee(c, accountId, 6);
+    await run(c, '2099-06-15');
+    await pay(c, accountId, 10_000n, '2099-06-16T12:00:00Z');
+    expect((await review()).items.filter((i) => i.accountId === accountId)).toEqual([]);
+  });
+
+  it('la plata que ya justifica un recargo no cuenta para otro de la misma cuenta', T, async () => {
+    const own = await club('Recargo de hermanos');
+    await rules(own, percent(1000));
+    const { accountId } = await member(own, 'Hermana');
+    // Dos cuotas con el mismo vencimiento (una cuenta lleva una por período).
+    for (const month of [5, 6]) {
+      await own.as(async (tx) => {
+        const period = await createBillingPeriod(tx, own.orgId, { year: 2099, month, dueDate: date('2099-06-10') });
+        await issueBillingPeriod(tx, own.orgId, period.id, [{ accountId, amountCents: 10_000n, concept: `Cuota ${month}` }], own.userId);
+      });
+    }
+    await run(own, '2099-06-15');
+    await pay(own, accountId, 10_000n, '2099-06-16T12:00:00Z'); // tarde: cubre la cuota A
+    await pay(own, accountId, 10_000n, '2099-06-05T12:00:00Z'); // en término, identificada después: va a la B
+    const lateCuota = await db.paymentAllocation.findFirstOrThrow({
+      where: { charge: { accountId }, payment: { paidAt: new Date('2099-06-05T12:00:00Z') } },
+    });
+    const first = await review(own);
+    expect(first.items.map((i) => i.sourceChargeId)).toEqual([lateCuota.chargeId]);
+    const flags = (await statement(own, accountId, '2099-06-20')).charges.filter((x) => x.lateFee);
+    expect(flags.filter((x) => x.lateFee!.sourcePaidInTime)).toHaveLength(1);
+    // Anular ese recargo no pasa la marca al de la otra cuota.
+    await own.as((tx) => adjustCharge(tx, own.orgId, first.items[0]!.chargeId, { type: 'VOID', reason: 'Pagó en término' }, own.userId));
+    expect((await review(own)).count).toBe(0);
+  });
+
+  it('dejar el recargo lo saca de la lista sin tocar plata, y vuelve solo si entra otro pago que lo justifique', T, async () => {
+    const own = await club('Recargo que se deja');
+    await rules(own, percent(1000));
+    const { accountId } = await member(own, 'Deja');
+    await fee(own, accountId, 6);
+    await run(own, '2099-06-15');
+    await pay(own, accountId, 10_000n, '2099-06-05T12:00:00Z');
+    const [item] = (await review(own)).items;
+    const before = (await statement(own, accountId, '2099-06-20')).totals;
+    const keep = () => own.as((tx) => keepLateFee(tx, own.orgId, item!.chargeId, own.userId, 'Aviso tardío'));
+    await keep();
+    await keep(); // Repetirlo no suma nada.
+    expect((await review(own)).count).toBe(0);
+    expect((await statement(own, accountId, '2099-06-20')).totals).toEqual(before);
+    expect(await db.lateFeeDismissal.count({ where: { chargeId: item!.chargeId } })).toBe(1);
+    expect(await db.auditLog.count({ where: { entityId: item!.chargeId, action: 'late-fee-keep' } })).toBe(1);
+    // Un pago que no tiene que ver (posterior a la fecha del recargo) no lo trae de vuelta.
+    await pay(own, accountId, 1_000n, '2099-06-18T12:00:00Z');
+    expect((await review(own)).count).toBe(0);
+    await pay(own, accountId, 10_000n, '2099-06-06T12:00:00Z');
+    expect((await review(own)).items.map((i) => i.chargeId)).toEqual([item!.chargeId]);
+    // Otro club no lo puede dejar ni ver la decisión.
+    const other = await club('Ajeno');
+    await expect(other.as((tx) => keepLateFee(tx, other.orgId, item!.chargeId, other.userId, null)))
+      .rejects.toMatchObject({ status: 404 });
+    expect(await other.as((tx) => tx.lateFeeDismissal.count())).toBe(0);
+    expect(await other.as((tx) => tx.paymentRequest.count())).toBe(0);
+  });
+
   it('lo pagado a otro cargo elegido no cuenta para la cuota que se pagó tarde', T, async () => {
     const own = await club('Recargo con elegido');
     await rules(own, percent(1000));
@@ -401,13 +470,11 @@ describe('recargos: orden de pago, libreta, deudores, inicio y revisión', () =>
     expect((await statement(own, accountId, '2099-06-20')).charges.find((x) => x.lateFee)!.lateFee!.sourcePaidInTime).toBe(false);
   });
 
-  it('el conteo de recargos a revisar: fuera del bloque del Inicio y sin subconsultas por fila', T, async () => {
-    // Sin medir tiempos: se mira cuántos bloques `withHashJoins` hay abiertos al correr la consulta y su plan.
-    const open: number[] = [];
-    const plans: string[] = [];
-    await c.as(async (tx) => {
+  /** Una transacción del club que anota los bloques `withHashJoins` abiertos y el plan al correr el conteo. */
+  const spying = (seen: { open: number[]; plans: string[]; fail?: boolean }) =>
+    <T>(fn: (tx: TenantTransaction) => Promise<T>) => c.as((tx) => {
       let depth = 0;
-      const spy = new Proxy(tx, {
+      return fn(new Proxy(tx, {
         get(target, property) {
           if (property === '$executeRaw') {
             return (strings: TemplateStringsArray, ...values: unknown[]) => {
@@ -418,20 +485,31 @@ describe('recargos: orden de pago, libreta, deudores, inicio y revisión', () =>
           if (property !== '$queryRaw') return Reflect.get(target, property) as unknown;
           return async (strings: TemplateStringsArray, ...values: unknown[]) => {
             if (strings.join('').includes('late-fee-review')) {
-              open.push(depth);
+              if (seen.fail) throw new Error('corte');
+              seen.open.push(depth);
               const query = Prisma.sql(strings, ...values);
               const plan = await target.$queryRawUnsafe<{ 'QUERY PLAN': string }[]>(`EXPLAIN ${query.text}`, ...query.values);
-              plans.push(plan.map((row) => row['QUERY PLAN']).join('\n'));
+              seen.plans.push(plan.map((row) => row['QUERY PLAN']).join('\n'));
             }
             return target.$queryRaw(strings, ...values);
           };
         },
-      });
-      await getClubHome(spy, c.orgId, { today: '2099-09-21' });
+      }));
     });
-    expect(open).toEqual([1]);
-    expect(plans[0]).toContain('CTE');
-    expect(plans[0]).not.toContain('SubPlan');
+
+  it('el conteo de recargos a revisar: en su transacción y sin subconsultas por fila', T, async () => {
+    // Sin medir tiempos: se mira cuántos bloques `withHashJoins` hay abiertos al correr la consulta y su plan.
+    const seen = { open: [] as number[], plans: [] as string[] };
+    await getHomeWithReview(spying(seen), c.orgId, { today: '2099-09-21' });
+    expect(seen.open).toEqual([1]);
+    expect(seen.plans[0]).toContain('CTE');
+    expect(seen.plans[0]).not.toContain('SubPlan');
+  });
+
+  it('si el conteo falla, el Inicio sale igual y la tarjeta queda sin número', T, async () => {
+    const home = await getHomeWithReview(spying({ open: [], plans: [], fail: true }), c.orgId, { today: '2099-09-21' });
+    expect(home.tasks.lateFeesToReview).toBeNull();
+    expect(home.tasks.debtorFamilies).toBeGreaterThanOrEqual(0);
   });
 
   it('cuota bonificada y sin pagos: no «pagó en término»', T, async () => {
@@ -461,7 +539,7 @@ describe('recargos: orden de pago, libreta, deudores, inicio y revisión', () =>
     const emit = () => own.as((tx) => issueDisciplineFees(tx, own.orgId, world.period, null, own.userId));
     await emit();
     const sibling = await own.as(async (tx) => (await addPerson(tx, own.orgId, first.accountId, {
-      firstName: 'Segundo', lastName: 'Regla', categoryId: own.category, joinedOn: date('2090-01-01'), birthDate: date('2085-05-05'),
+      firstName: 'Segundo', lastName: 'Regla', dni: testDni(), categoryId: own.category, joinedOn: date('2090-01-01'), birthDate: date('2085-05-05'),
     }, own.userId)).id);
     await join(sibling);
 
@@ -573,6 +651,8 @@ describe('API de reglas de cobro', () => {
     expect((await api.get('/collection-rules')).body).toEqual({
       lateFee: { enabled: false, type: null, fixedCents: null, percentBp: null, daysAfterDue: null, enabledOn: null },
       joinProration: 'FULL_MONTH',
+      freezeAdvancePrice: true,
+      pendingAdvances: { keepPrice: 0, payDifference: 0, months: [] },
     });
     expect((await api.put('/collection-rules', {})).status).toBe(400);
     expect((await api.put('/collection-rules', { lateFee: { enabled: true, type: 'PERCENT', daysAfterDue: 5 } })).status).toBe(400);

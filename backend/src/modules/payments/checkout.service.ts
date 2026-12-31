@@ -1,11 +1,15 @@
 import type { Services } from '../../config/services';
 import { type TenantTransaction, withTenant } from '../../infrastructure/database/tenant';
 import { conflict, HttpError, notFound } from '../../shared/errors/http-error';
+import type { AdvanceSlot, AdvanceView } from '../finance/advances';
+import { advanceOptions, resolveAdvances, totalOf } from '../finance/advances.service';
 import { getAccountStatement } from '../finance/ledger.service';
 import { getTransferDetails } from '../organizations/transfer-details';
 import { withAccessToken } from './access-token';
 import { activeMethod, lockPaymentMethod } from './connection.service';
 import { UUID, selectCharges } from './decisions';
+import { advancesSignature, storedAdvances } from './intent-advances';
+import { optionRef, publicAccountName, publicAdvance, publicOption } from './public-view';
 import { getIntentResult } from './intent-result';
 import { requireOnline, providerById, legacyProvider } from './providers';
 
@@ -81,12 +85,20 @@ export async function publicStatement(services: Services, token: string, intentI
     const nameOf = new Map(people.map((p) => [p.id, p.firstName]));
     return {
       paymentStatus: result?.status ?? null,
-      receipt: result?.receipt ?? null,
+      // Sin sesión: de lo adelantado y lo bonificado no salen ids.
+      receipt: result?.receipt ? {
+        ...result.receipt,
+        advances: statement.advances.filter((a) => a.paymentId === result.receipt!.id).map((a) => publicAdvance(a, nameOf)),
+        bonuses: result.receipt.bonuses.map(({ concept, reason, amountCents }) => ({ concept, reason, amountCents })),
+      } : null,
       transfer: await getTransferDetails(tx, organizationId),
       organizationName: organization.name,
       organizationColor: organization.color,
       organizationSecondaryColor: organization.secondaryColor,
-      accountName: account.name,
+      accountName: await publicAccountName(tx, organizationId, accountId, account.name),
+      // Plata a favor de la cuenta y, de ella, la reservada para cuotas adelantadas.
+      creditCents: statement.totals.creditCents,
+      advanceCents: statement.totals.advanceCents,
       canPayOnline: paymentMethod?.ready ?? false,
       paymentMethod,
       debtCents: statement.totals.debtCents,
@@ -96,14 +108,42 @@ export async function publicStatement(services: Services, token: string, intentI
           id: c.id, concept: c.concept, dueDate: c.dueDate, period: c.period, overdue: c.overdue, outstandingCents: c.outstandingCents,
           status: c.status, personId: c.personId, personName: (c.personId && nameOf.get(c.personId)) || null,
         })),
+      ...await publicAdvances(tx, organizationId, accountId, statement.advances),
     };
   }, services.client);
 }
 
+/** Los adelantos para el link público: sin ids ni estado interno. */
+async function publicAdvances(tx: TenantTransaction, organizationId: string, accountId: string, advances: AdvanceView[]) {
+  const people = await tx.person.findMany({ where: { organizationId, accountId }, select: { id: true, firstName: true } });
+  const firstNames = new Map(people.map((p) => [p.id, p.firstName]));
+  const { options, priceFrozen } = await advanceOptions(tx, organizationId, accountId);
+  return {
+    /** Si la cuota que se adelanta sube, no se paga la diferencia. */
+    advancePriceFrozen: priceFrozen,
+    advances: advances
+      .filter((a) => a.status === 'PENDING' || a.status === 'APPLIED')
+      .map((a) => publicAdvance(a, firstNames)),
+    advanceOptions: options.map((o) => publicOption(accountId, o, firstNames)),
+  };
+}
+
 /** Pago desde el link público de la cuenta. */
-export async function startCheckout(services: Services, token: string, chosen: string[] | undefined) {
+export async function startCheckout(services: Services, token: string, chosen: string[] | undefined, refs?: string[]) {
   const { organizationId, accountId } = await resolveLink(services, token);
-  return startAccountCheckout(services, organizationId, accountId, chosen, (intentId) => `${services.frontendUrl}/pagar/${token}?volver=${intentId}`);
+  const advance = refs && await withTenant(organizationId, async (tx) => {
+    const { options } = await advanceOptions(tx, organizationId, accountId);
+    const byRef = new Map(options.map((o) => [optionRef(accountId, o), o]));
+    return refs.map((ref) => {
+      const option = byRef.get(ref);
+      if (!option) throw conflict('Esa cuota ya no se puede adelantar. Actualizá la página');
+      const { year, month, personId, disciplineId } = option;
+      return { year, month, personId, disciplineId };
+    });
+  }, services.client);
+  return startAccountCheckout(
+    services, organizationId, accountId, chosen, (intentId) => `${services.frontendUrl}/pagar/${token}?volver=${intentId}`, advance,
+  );
 }
 
 /**
@@ -117,6 +157,7 @@ export async function startAccountCheckout(
   accountId: string,
   chosen: string[] | undefined,
   returnUrl: (intentId: string) => string,
+  advance: AdvanceSlot[] = [],
 ) {
   const online = requireOnline(services);
   const { client } = online;
@@ -126,8 +167,19 @@ export async function startAccountCheckout(
     await lockPaymentMethod(tx, organizationId);
     const { charges } = await getAccountStatement(tx, organizationId, accountId);
     const selection = selectCharges(charges, chosen);
-    if (!selection) throw conflict('No hay nada pendiente de pago');
-    const { amountCents, chargeIds, title } = selection;
+    const quotes = await resolveAdvances(tx, organizationId, accountId, advance);
+    if (!selection && quotes.length === 0) throw conflict('No hay nada pendiente de pago');
+    const chargeIds = selection?.chargeIds ?? [];
+    if (quotes.length > 0 && chargeIds.length !== charges.filter((c) => c.outstandingCents > 0n).length) {
+      throw conflict('Para adelantar cuotas primero hay que pagar todo lo que se debe');
+    }
+    // El importe lo calcula siempre el servidor.
+    const amountCents = (selection?.amountCents ?? 0n) + totalOf(quotes);
+    const count = chargeIds.length + quotes.length;
+    const title = quotes.length === 0 && selection ? selection.title : `${count} ${count === 1 ? 'cuota' : 'cuotas'} del club`;
+    const advances = quotes.map(({ year, month, personId, disciplineId, amountCents: cents, quotedDueDate }) => ({
+      year, month, personId, disciplineId, amountCents: String(cents), quotedDueDate,
+    }));
     const method = await activeMethod(tx, services, organizationId);
     const provider = method?.ready ? providerById(services, method.id) : undefined;
     if (!provider) throw conflict(notConnected(services, method?.name));
@@ -136,7 +188,7 @@ export async function startAccountCheckout(
     });
     // Tocar "pagar" dos veces vuelve al mismo checkout, si es de la misma cuenta del club. Uno que
     // todavía se está preparando también: los dos pedidos terminan con el mismo link.
-    const reusable = await tx.paymentIntent.findFirst({
+    const candidates = await tx.paymentIntent.findMany({
       where: {
         organizationId, accountId, amountCents, status: 'CREATED', provider: provider.id, chargeIds: { equals: chargeIds },
         providerUserId, expiresAt: { gt: new Date(Date.now() + 3600_000) },
@@ -144,6 +196,8 @@ export async function startAccountCheckout(
       },
       orderBy: { createdAt: 'desc' },
     });
+    const signature = advancesSignature(advances);
+    const reusable = candidates.find((c) => advancesSignature(storedAdvances(c.advances)) === signature);
     if (reusable?.checkoutUrl) return { intent: { ...reusable, title }, provider, account: providerUserId, previous: null };
     // La marca de cada inicio es distinta: al fallar, repone la que había y no toca la de otro.
     const previous = reusable?.preparingUntil ?? null;
@@ -154,6 +208,7 @@ export async function startAccountCheckout(
         data: {
           organizationId, accountId, chargeIds, amountCents, provider: provider.id, providerUserId, preparingUntil,
           expiresAt: new Date(Date.now() + CHECKOUT_HOURS * 3600_000),
+          ...(advances.length > 0 ? { advances } : {}),
         },
       });
     return { intent: { ...intent, title }, provider, account: providerUserId, previous };

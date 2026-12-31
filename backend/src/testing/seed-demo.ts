@@ -44,7 +44,7 @@ async function seed(client: PrismaClient, organizationId: string): Promise<strin
       const size = i % 5 === 0 ? 3 : 1;
       const people = Array.from({ length: size }, (_, n) => ({
         lastName, firstName: FIRST[(i + Math.floor(i / LAST.length) + n) % FIRST.length]!,
-        categoryId: categories[n === 2 ? 1 : i % 13 === 12 ? 2 : 0]!.id, joinedOn,
+        categoryId: categories[n === 2 ? 1 : i % 13 === 12 ? 2 : 0]!.id, joinedOn, dni: String(30_000_000 + i * 10 + n),
       }));
       // Teléfonos con prefijo inexistente: ningún mensaje de la demo le llega a nadie.
       ids.push((await createAccount(tx, organizationId, { phone: `221 000${String(1000 + i)}`, people }, userId)).id);

@@ -162,7 +162,7 @@ describe('ledger de cobranza', () => {
 
   it('un pago parcial deja el cargo parcial y la deuda derivada', async () => {
     const { payment, allocations } = await asA((tx) =>
-      recordManualPayment(tx, orgA, cashPayment(account1, 1_000_000n), userA),
+      recordManualPayment(tx, orgA, cashPayment(account1, 1_000_000n), userA, { acceptExcess: true }),
     );
     firstPaymentId = payment.id;
 
@@ -189,6 +189,7 @@ describe('ledger de cobranza', () => {
         orgA,
         { ...cashPayment(account1, 700_000n, 'TRF-0001'), method: 'TRANSFER' },
         userA,
+        { acceptExcess: true },
       ),
     );
     expect(allocations.map((a) => a.amountCents)).toEqual([500_000n]);
@@ -255,7 +256,7 @@ describe('ledger de cobranza', () => {
 
   it('una referencia de pago repetida se rechaza y no registra nada', async () => {
     await expect(
-      asA((tx) => recordManualPayment(tx, orgA, cashPayment(account1, 100n, 'TRF-0001'), userA)),
+      asA((tx) => recordManualPayment(tx, orgA, cashPayment(account1, 100n, 'TRF-0001'), userA, { acceptExcess: true })),
     ).rejects.toMatchObject({ status: 409 });
 
     const payments = await asA((tx) => tx.payment.count({ where: { accountId: account1 } }));
@@ -302,7 +303,7 @@ describe('ledger de cobranza', () => {
 
   it('la base rechaza aplicar un pago a un cargo de otra cuenta', async () => {
     const { payment } = await asA((tx) =>
-      recordManualPayment(tx, orgA, cashPayment(account2, 100_000n), userA),
+      recordManualPayment(tx, orgA, cashPayment(account2, 100_000n), userA, { acceptExcess: true }),
     );
     const charge1 = await asA((tx) => tx.charge.findUniqueOrThrow({ where: { id: novemberCharge1 } }));
 
@@ -383,10 +384,10 @@ describe('aislamiento multi-tenant del ledger (RLS)', () => {
   });
 
   it('el club B no puede aplicar un pago suyo a un cargo del club A', async () => {
-    await expect(asB((tx) => recordManualPayment(tx, orgB, cashPayment(account1, 1n), null))).rejects.toMatchObject({ status: 404 });
+    await expect(asB((tx) => recordManualPayment(tx, orgB, cashPayment(account1, 1n), null, { acceptExcess: true }))).rejects.toMatchObject({ status: 404 });
     const accountB = await newAccount(orgB);
     const { payment } = await asB((tx) =>
-      recordManualPayment(tx, orgB, cashPayment(accountB, 100_000n), null),
+      recordManualPayment(tx, orgB, cashPayment(accountB, 100_000n), null, { acceptExcess: true }),
     );
     const chargeA = await asA((tx) => tx.charge.findFirstOrThrow({ where: { accountId: account2 } }));
 
@@ -408,7 +409,7 @@ it('aplica el primer pago aun cuando la emision empieza antes del commit', async
   let notifyPayment!: () => void;
   const paymentWritten = new Promise<void>((resolve) => { notifyPayment = resolve; });
   const paying = asA(async (tx) => {
-    await recordManualPayment(tx, orgA, cashPayment(accountId, 100n), userA);
+    await recordManualPayment(tx, orgA, cashPayment(accountId, 100n), userA, { acceptExcess: true });
     notifyPayment();
     await tx.$executeRaw`SELECT pg_sleep(0.2)`;
   });
@@ -428,7 +429,7 @@ it('revierte un pago, conserva las aplicaciones históricas y aplica el crédito
     await issueBillingPeriod(tx, orgA, period.id, [{ accountId: account, amountCents: 100n, concept: 'Cuota' }], userA);
     return tx.charge.findFirstOrThrow({ where: { organizationId: orgA, accountId: account } });
   });
-  const pay = (amount: bigint) => asA((tx) => recordManualPayment(tx, orgA, cashPayment(account, amount), userA));
+  const pay = (amount: bigint) => asA((tx) => recordManualPayment(tx, orgA, cashPayment(account, amount), userA, { acceptExcess: true }));
   const { payment: first } = await pay(60n);
   const { payment: second } = await pay(75n);
   const reverse = () => asA((tx) => reverseManualPayment(tx, orgA, account, first.id, userA, 'Pago inexistente'));
@@ -465,12 +466,12 @@ it('reabre dos cargos y cancela el excedente sin volver a utilizar el pago rever
       await issueBillingPeriod(tx, orgA, period.id, [{ accountId: account, amountCents: 50n, concept: 'Cuota' }], userA);
     }
   });
-  const { payment } = await asA((tx) => recordManualPayment(tx, orgA, cashPayment(account, 120n), userA));
+  const { payment } = await asA((tx) => recordManualPayment(tx, orgA, cashPayment(account, 120n), userA, { acceptExcess: true }));
   await asA((tx) => reverseManualPayment(tx, orgA, account, payment.id, userA, 'Importe incorrecto'));
   const statement = await asA((tx) => getAccountStatement(tx, orgA, account, '2029-03-01'));
   expect(statement.totals).toMatchObject({ appliedCents: 0n, paidCents: 0n, creditCents: 0n, debtCents: 100n, overdueCents: 100n });
   expect(statement.charges.map((charge) => charge.status)).toEqual(['PENDING', 'PENDING']);
-  await asA((tx) => recordManualPayment(tx, orgA, cashPayment(account, 10n), userA));
+  await asA((tx) => recordManualPayment(tx, orgA, cashPayment(account, 10n), userA, { acceptExcess: true }));
   const corrected = await asA((tx) => getAccountStatement(tx, orgA, account));
   expect(corrected.charges.map((charge) => charge.paidCents)).toEqual([10n, 0n]);
 });
@@ -483,10 +484,10 @@ it('serializa la reversión y el alta concurrente de otro pago sobre la misma cu
     });
     await issueBillingPeriod(tx, orgA, period.id, [{ accountId: account, amountCents: 90n, concept: 'Cuota' }], userA);
   });
-  const { payment } = await asA((tx) => recordManualPayment(tx, orgA, cashPayment(account, 100n), userA));
+  const { payment } = await asA((tx) => recordManualPayment(tx, orgA, cashPayment(account, 100n), userA, { acceptExcess: true }));
   await Promise.all([
     asA((tx) => reverseManualPayment(tx, orgA, account, payment.id, userA, 'Error de registro')),
-    asA((tx) => recordManualPayment(tx, orgA, cashPayment(account, 75n), userA)),
+    asA((tx) => recordManualPayment(tx, orgA, cashPayment(account, 75n), userA, { acceptExcess: true })),
   ]);
   const statement = await asA((tx) => getAccountStatement(tx, orgA, account));
   expect(statement.totals).toMatchObject({ paidCents: 75n, appliedCents: 75n, creditCents: 0n, debtCents: 15n });
@@ -567,6 +568,10 @@ describe('API de cobranza', () => {
 
     const cashAccount = await newAccount();
     const cashUrl = `/api/v1/accounts/${cashAccount}/payments`;
+    // No se paga de más: la cuenta necesita una deuda.
+    await db.charge.create({
+      data: { organizationId: orgA, accountId: cashAccount, type: 'EXTRAORDINARY', concept: 'Rifa', amountCents: 100n, dueDate: new Date('2027-01-10') },
+    });
     const cash = { amountCents: 100, method: 'CASH' };
     expect((await app.post(cashUrl).send(cash)).status).toBe(400);
     const key = randomUUID();

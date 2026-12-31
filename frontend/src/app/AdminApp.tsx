@@ -17,6 +17,7 @@ import { DisciplinesPage } from '../pages/DisciplinesPage';
 import { DiscountsPage } from '../pages/DiscountsPage';
 import { GuidePage, HelpPage } from '../pages/HelpPage';
 import { HomePage } from '../pages/HomePage';
+import { DniPage } from '../pages/DniPage';
 import { EnterPage } from '../pages/EnterPage';
 import { ImportPage } from '../pages/ImportPage';
 import { InvitationPage } from '../pages/InvitationPage';
@@ -27,6 +28,7 @@ import { MemberCardPage } from '../pages/MemberCardPage';
 import { MemberHelpPage } from '../pages/MemberHelpPage';
 import { MemberPayPage } from '../pages/MemberPayPage';
 import { MemberReceiptPage, MemberReceiptsPage } from '../pages/MemberReceiptsPage';
+import { PaymentReviewsPage } from '../pages/PaymentReviewsPage';
 import { PeriodsPage } from '../pages/PeriodsPage';
 import { ReceiptPage } from '../pages/ReceiptPage';
 import { ResetPage } from '../pages/ResetPage';
@@ -70,6 +72,8 @@ export default function AdminApp() {
             <Route path="club/actividad" element={<Needs permission={['club.settings', 'finance.view']}><ActivityPage /></Needs>} />
             <Route path="club/reglas" element={<RulesPage />} />
             <Route path="recargos" element={<LateFeesPage />} />
+            <Route path="pagos/revisar" element={<PaymentReviewsPage />} />
+            <Route path="socios/dni" element={<DniPage />} />
             <Route path="club/ingreso" element={<ClubTwoFactorPage />} />
             <Route path="club/ayuda" element={<HelpPage />} />
             <Route path="club/ayuda/:slug" element={<GuidePage />} />

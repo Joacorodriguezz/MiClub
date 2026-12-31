@@ -5,12 +5,12 @@ import type { FeeEnrollment, FeePerson, FeePrice } from './fresh-fees';
 /** Lo que hace falta leer para saber qué cuotas corresponden (ver `fresh-fees.ts`). */
 
 /** Socios activos, por apellido. Incluye a los que ingresaron después: cada mes descarta los suyos. */
-export async function feePeople(tx: TenantTransaction, organizationId: string): Promise<(FeePerson & { birthDate: string | null })[]> {
+export async function feePeople(tx: TenantTransaction, organizationId: string, accountId?: string): Promise<(FeePerson & { birthDate: string | null })[]> {
   const people = await tx.person.findMany({
-    where: { organizationId, status: 'ACTIVE', account: { deletedAt: null } },
+    where: { organizationId, ...(accountId ? { accountId } : {}), status: 'ACTIVE', account: { deletedAt: null } },
     orderBy: [{ lastName: 'asc' }, { firstName: 'asc' }],
     select: {
-      id: true, accountId: true, firstName: true, lastName: true, categoryId: true, birthDate: true, joinedOn: true,
+      id: true, accountId: true, firstName: true, lastName: true, categoryId: true, birthDate: true, joinedOn: true, createdAt: true,
       account: { select: { name: true } }, category: { select: { name: true } },
     },
   });
@@ -21,10 +21,12 @@ export async function feePeople(tx: TenantTransaction, organizationId: string): 
 }
 
 /** Inscripciones vigentes en algún momento entre dos fechas. */
-export async function feeEnrollments(tx: TenantTransaction, organizationId: string, from: string, to: string): Promise<FeeEnrollment[]> {
+export async function feeEnrollments(
+  tx: TenantTransaction, organizationId: string, from: string, to: string, accountId?: string,
+): Promise<FeeEnrollment[]> {
   const enrollments = await tx.enrollment.findMany({
     where: {
-      organizationId, startedOn: { lte: new Date(`${to}T00:00:00.000Z`) },
+      organizationId, ...(accountId ? { person: { accountId } } : {}), startedOn: { lte: new Date(`${to}T00:00:00.000Z`) },
       OR: [{ endedOn: null }, { endedOn: { gte: new Date(`${from}T00:00:00.000Z`) } }],
     },
     select: { id: true, personId: true, disciplineId: true, startedOn: true, endedOn: true, discipline: { select: { name: true } } },

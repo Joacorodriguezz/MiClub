@@ -2,6 +2,7 @@ import type { Person, PersonStatus } from '@prisma/client';
 import type { TenantTransaction } from '../../infrastructure/database/tenant';
 import { badRequest, conflict, isUniqueViolation, notFound } from '../../shared/errors/http-error';
 import { formatDateOnly, parseDateOnly, todayInArgentina } from '../../shared/utils/dates';
+import { normalizeDni } from '../../shared/utils/text';
 import { audit } from '../audit/audit.service';
 import { monthsOf, normalizeMonths } from '../finance/pricing.service';
 
@@ -14,7 +15,19 @@ export interface NewPerson {
   joinedOn?: Date | null;
 }
 
+const missingDni = (name: string) =>
+  badRequest(`El DNI de ${name} es obligatorio: completalo para guardar`);
+
 const duplicatedDni = () => conflict('Ya hay un socio con ese DNI en el club');
+
+/** Compara normalizado contra lo guardado: quedan valores viejos con ceros o puntos que el índice único no ve. */
+async function assertDniFree(tx: TenantTransaction, organizationId: string, dni: string, exceptPersonId?: string) {
+  const rows = await tx.$queryRaw<{ id: string }[]>`
+    SELECT id FROM people
+    WHERE organization_id = ${organizationId}::uuid AND dni IS NOT NULL AND status <> 'INACTIVE'
+      AND ltrim(regexp_replace(upper(regexp_replace(dni, '[.[:space:]-]', '', 'g')), '^DNI:?', ''), '0') = ${dni}`;
+  if (rows.some((r) => r.id !== exceptPersonId)) throw duplicatedDni();
+}
 
 async function requireCategory(tx: TenantTransaction, organizationId: string, id: string) {
   const category = await tx.category.findFirst({ where: { organizationId, id, deletedAt: null } });
@@ -43,6 +56,9 @@ export async function addPerson(
 ): Promise<Person> {
   await requireAccount(tx, organizationId, accountId);
   await requireCategory(tx, organizationId, input.categoryId);
+  const dni = normalizeDni(input.dni);
+  if (!dni) throw missingDni(`${input.firstName} ${input.lastName}`);
+  await assertDniFree(tx, organizationId, dni);
   try {
     const person = await tx.person.create({
       data: {
@@ -51,7 +67,7 @@ export async function addPerson(
         categoryId: input.categoryId,
         firstName: input.firstName,
         lastName: input.lastName,
-        dni: input.dni ?? null,
+        dni,
         birthDate: input.birthDate ?? null,
         joinedOn: input.joinedOn ?? parseDateOnly(todayInArgentina(), 'joinedOn'),
       },
@@ -112,6 +128,11 @@ export async function updatePerson(
   if (before.status === 'INACTIVE') {
     throw conflict('El socio está dado de baja: conserva su historia y no se edita. Si vuelve, se da de alta de nuevo');
   }
+  // Sin DNI no se guarda ninguna edición de datos. Cambiar solo el estado (suspender, dar de baja) sí se puede:
+  // los socios cargados antes de que fuera obligatorio no se bloquean.
+  if (changes.dni !== undefined && !normalizeDni(changes.dni)) throw missingDni(`${before.firstName} ${before.lastName}`);
+  const editsData = Object.entries(changes).some(([key, value]) => key !== 'status' && value !== undefined);
+  if (editsData && !(changes.dni ?? before.dni)) throw missingDni(`${before.firstName} ${before.lastName}`);
   if (changes.categoryId) await requireCategory(tx, organizationId, changes.categoryId);
   if (changes.birthDate === null) {
     // De la fecha de nacimiento sale la categoría deportiva: sin ella no puede haber inscripciones vigentes.
@@ -119,12 +140,16 @@ export async function updatePerson(
     if (open > 0) throw conflict('El socio tiene inscripciones vigentes: no se le puede quitar la fecha de nacimiento');
   }
   if (changes.accountId) await requireAccount(tx, organizationId, changes.accountId);
-  const { joinedOn, ...rest } = changes;
+  const { joinedOn, dni, ...rest } = changes;
+  // Solo si cambia: una ficha que ya chocaba de antes se puede seguir editando.
+  const next = dni ? normalizeDni(dni)! : null;
+  if (next && next !== (normalizeDni(before.dni) ?? before.dni)) await assertDniFree(tx, organizationId, next, id);
   try {
     const after = await tx.person.update({
       where: { id, organizationId },
       data: {
         ...rest,
+        ...(dni ? { dni: normalizeDni(dni)! } : {}),
         ...(joinedOn ? { joinedOn } : {}),
         ...(changes.status === 'INACTIVE' ? { leftOn: parseDateOnly(todayInArgentina(), 'leftOn') } : {}),
       },
@@ -228,4 +253,41 @@ export async function deleteCategory(tx: TenantTransaction, organizationId: stri
   if (inUse > 0) throw conflict(`La categoría tiene ${inUse} socios: cambialos de categoría antes de darla de baja`);
   await tx.category.update({ where: { organizationId_id: { organizationId, id } }, data: { deletedAt: new Date() } });
   await audit(tx, organizationId, { userId, entity: 'category', entityId: id, action: 'delete' });
+}
+
+/** Socios sin baja a los que les falta el DNI (cargados antes de que fuera obligatorio). */
+/**
+ * Socios vigentes cuyo DNI es el mismo una vez normalizado (quedaron así de antes: la migración no fusiona ni borra).
+ * Los resuelve una persona corrigiendo o dando de baja.
+ */
+export async function listDniConflicts(tx: TenantTransaction, organizationId: string) {
+  const people = await tx.person.findMany({
+    where: { organizationId, dni: { not: null }, status: { not: 'INACTIVE' } },
+    orderBy: [{ lastName: 'asc' }, { firstName: 'asc' }, { id: 'asc' }],
+    select: { id: true, firstName: true, lastName: true, dni: true, status: true, accountId: true, account: { select: { name: true } } },
+  });
+  const byDni = new Map<string, typeof people>();
+  for (const p of people) {
+    const key = normalizeDni(p.dni) ?? p.dni!;
+    byDni.set(key, [...(byDni.get(key) ?? []), p]);
+  }
+  const groups = [...byDni].filter(([, list]) => list.length > 1).map(([dni, list]) => ({
+    dni, people: list.map(({ account, ...p }) => ({ ...p, accountName: account.name })),
+  }));
+  return { total: groups.length, groups };
+}
+
+export async function listPeopleMissingDni(tx: TenantTransaction, organizationId: string) {
+  const people = await tx.person.findMany({
+    where: { organizationId, dni: null, status: { not: 'INACTIVE' } },
+    orderBy: [{ lastName: 'asc' }, { firstName: 'asc' }, { id: 'asc' }],
+    select: {
+      id: true, firstName: true, lastName: true, status: true, accountId: true,
+      account: { select: { name: true } }, category: { select: { name: true } },
+    },
+  });
+  return {
+    total: people.length,
+    people: people.map(({ account, category, ...p }) => ({ ...p, accountName: account.name, categoryName: category.name })),
+  };
 }
