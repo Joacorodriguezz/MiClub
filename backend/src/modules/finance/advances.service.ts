@@ -261,12 +261,14 @@ export async function listPaymentReviews(tx: TenantTransaction, organizationId: 
       excessCents: free > 0n ? free : 0n,
       /** Cotizado en el cobro en línea que no alcanzó a reservarse. */
       shortCents: r.reason === 'ADVANCE_SHORT' ? r.excessCents : 0n,
+      /** Suba que no se congeló porque el cobro llegó sin fecha de aprobación. */
+      riseCents: r.reason === 'PRICE_UNCONFIRMED' ? r.excessCents : 0n,
       refundedCents: refunded.get(r.paymentId) ?? 0n,
       amountCents: r.payment.amountCents, method: r.payment.method, paidAt: r.payment.paidAt,
     };
   });
   return {
-    excess: excess.filter((r) => r.excessCents > 0n || r.shortCents > 0n || r.refundedCents > 0n),
+    excess: excess.filter((r) => r.excessCents > 0n || r.shortCents > 0n || r.refundedCents > 0n || r.riseCents > 0n),
     advances: pending.map((a) => ({ ...a, accountName: names.get(a.accountId) ?? '' })),
   };
 }

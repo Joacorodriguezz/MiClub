@@ -1,6 +1,7 @@
 import type { TenantTransaction } from '../../infrastructure/database/tenant';
 import { slotKey } from './advance-slot';
 import { planDisciplineFees } from './discipline-billing.service';
+import { emittedAt } from './emission-marks';
 import { previewFees } from './fees.service';
 import { freezeCents, type PriceCutoffs } from './price-freeze';
 
@@ -27,17 +28,20 @@ export async function lateCharges(
   { approvedAt, quotedAt }: { approvedAt: Date; quotedAt: Date },
   outstandingOf: ReadonlyMap<string, bigint>,
 ): Promise<Map<string, LateCharge>> {
-  const charges = await tx.charge.findMany({
+  const found = await tx.charge.findMany({
     where: {
-      organizationId, accountId, type: 'FEE', createdAt: { gt: approvedAt },
+      organizationId, accountId, type: 'FEE',
       billingPeriod: { is: { OR: quotes.map(({ year, month }) => ({ year, month })) } },
     },
     select: {
       id: true, personId: true, disciplineId: true, amountCents: true, createdAt: true,
       adjustments: { select: { amountCents: true } },
-      billingPeriod: { select: { id: true, year: true, month: true, dueDate: true } },
+      billingPeriod: { select: { id: true, year: true, month: true, dueDate: true, issuedAt: true } },
     },
   });
+  // Aprobado hasta el final de la emisión cuenta como anterior: ante la duda, a favor de la familia.
+  const issuedAt = await emittedAt(tx, organizationId, found.map((c) => c.billingPeriod!.id));
+  const charges = found.filter((c) => issuedAt(c) >= approvedAt);
   const quoted = new Map(quotes.map((q) => [slotKey(q), q]));
   // Si otro pago (o saldo a favor) ya la cubrió, no hay bonificación: la plata queda para revisar.
   const open = charges.flatMap((c) => {

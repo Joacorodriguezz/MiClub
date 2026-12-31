@@ -171,5 +171,9 @@ Decisión del dueño del producto (28/12): una cuota adelantada respeta el preci
   regla regía al pagar, se reserva el adelanto y se agrega el `PRICE_FREEZE` en ese momento (`late-freeze.ts`). Lo que se
   emitió o cargó después del pago no cuenta como deuda previa; el recargo por mora queda para revisar. Una cuota ya pagada
   por otra vía no se bonifica.
-- No congela si entró menos de lo cotizado, si el pago se anuló o tiene algo devuelto. Si eso pasa después de emitir, la
+- Cada cuota reservada que quedó cubierta entera conserva el precio; las que no alcanzaron son el faltante.
+- «Antes de la emisión» es hasta que termina (`emission-marks.ts`), no cuando empieza la transacción.
+- Fecha de aprobación futura: vale como ahora. Sin fecha: se acredita sin congelar y, si hay una suba en juego, queda la
+  revisión `PRICE_UNCONFIRMED` con `riseCents`.
+- No congela si el pago se anuló o tiene algo devuelto. Si eso pasa después de emitir, la
   base inserta el contraasiento (`amount_cents` negativo) junto con la reversión o la devolución.

@@ -1,5 +1,6 @@
 import { type BillingPeriod, Prisma } from '@prisma/client';
 import { previewFees } from './fees.service';
+import { clockNow, recordEmission } from './emission-marks';
 import { applyPriceFreeze, cutoffOf, freezeCents, frozenAdvances } from './price-freeze';
 import { analyzeAfterBulk } from '../../infrastructure/database/stats';
 import type { TenantTransaction } from '../../infrastructure/database/tenant';
@@ -136,8 +137,10 @@ export async function issueBillingPeriod(
       where: { organizationId, billingPeriodId: period.id, type: 'FEE' }, select: { accountId: true },
     })).map((c) => c.accountId));
   }
+  const startedAt = await clockNow(tx);
   const { count } = await tx.charge.createMany({
     data: items.map((item) => ({
+      createdAt: startedAt,
       organizationId,
       accountId: item.accountId,
       billingPeriodId: period.id,
@@ -179,6 +182,7 @@ export async function issueBillingPeriod(
     await accountsWithCredit(tx, organizationId, accountIds),
   );
   await analyzeAfterBulk(tx, count);
+  if (count > 0) await recordEmission(tx, organizationId, period.id, issuedByUserId, startedAt);
 
   return {
     period: issuedPeriod,
