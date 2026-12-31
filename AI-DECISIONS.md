@@ -1940,3 +1940,23 @@ conectado en la pantalla «perdí el acceso» (`features/auth/support.ts`).
 - **Verificación:** pruebas de integración con la plata verificada (devolver el primero, el segundo, los dos y ambos
   caminos a la vez).
 - **Asistente:** Claude.
+
+---
+
+## AID-068 · Codex revisa los PR que implementa Claude
+
+**Fecha:** 2026-12-31 · **Responsable:** Joaquín (asistido por IA)
+
+**Problema abordado**
+Un modelo que revisa lo que escribió otro igual a él tiende a pasar por alto lo mismo.
+
+**Decisión del dueño**
+Las revisiones las hace Codex. Lo que toca plata, datos personales o ingreso lleva además una segunda revisión de Claude
+que ejecuta los casos. Pidió dejar el flujo en `CLAUDE.md`.
+
+**Salida de la IA**
+La sección «Revisión de los PR» y `scripts/codex-review.sh`.
+
+**Validación**
+En los PR #45, #51 y #55 Codex encontró fallas que se confirmaron en el código y se corrigieron. En el #52 se descartó un
+hallazgo, con el motivo en AID-061. No reemplaza la revisión de otra persona del equipo.
