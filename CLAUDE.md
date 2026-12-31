@@ -89,3 +89,25 @@ Aplican a todo el código, sin excepción. Si algo las contradice, es un bug.
 - Si un asistente de IA participó en una decisión de diseño o en código que llega a
   `main`, se agrega una entrada en [AI-DECISIONS.md](AI-DECISIONS.md).
 
+## Revisión de los PR
+
+**Quien implementa no revisa.** El código lo escribe un agente de Claude y lo revisa **Codex**:
+
+```bash
+scripts/codex-review.sh <rama o SHA> [archivo con el foco]
+```
+
+Corre en solo lectura sobre una copia aparte e imprime el informe; tarda entre 7 y 25 minutos. Necesita Codex CLI con la
+sesión iniciada. El modelo se cambia con `CODEX_MODEL`.
+
+1. **Pedir la revisión** con el PR terminado y el CI en verde. En el foco van las decisiones ya tomadas y lo que se
+   corrigió desde la vuelta anterior.
+2. **Verificar cada hallazgo en el código** antes de corregirlo. Lo que se descarta se anota con su motivo.
+3. **Corregir los bloqueantes con una prueba** que falle sin el arreglo, y volver a revisar lo que cambió.
+4. **Segunda revisión de Claude, ejecutando los casos,** si el cambio toca plata, datos personales o ingreso. Codex solo
+   lee: no corre pruebas.
+5. **Integrar a `development`** sin bloqueantes y con el CI en verde sobre ese mismo commit. `main` solo con el visto
+   bueno del dueño.
+
+Codex no publica en GitHub. Esta revisión no reemplaza la de otra persona del equipo que pide el
+[doc 10](docs/10-entrega-academica.md).
