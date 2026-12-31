@@ -28,7 +28,7 @@ export async function listIncompletePeriods(tx: TenantTransaction, organizationI
   const disciplines = await usesDisciplines(tx, organizationId);
   const charges = await tx.$queryRaw<(IssuedFee & { periodId: string })[]>`
     SELECT billing_period_id AS "periodId", account_id AS "accountId", person_id AS "personId",
-           enrollment_id AS "enrollmentId", discipline_id AS "disciplineId"
+           enrollment_id AS "enrollmentId", discipline_id AS "disciplineId", member_ids AS "memberIds"
     FROM charges
     WHERE organization_id = ${organizationId}::uuid AND type = 'FEE' AND billing_period_id = ANY(${periods.map((p) => p.id)}::uuid[])`;
   const issuedIn = new Map<string, IssuedFee[]>(periods.map((p) => [p.id, []]));

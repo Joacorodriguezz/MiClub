@@ -396,6 +396,8 @@ social (fecha de ingreso del socio) y para la cuota de cada disciplina (inicio d
 - Si falta un precio, sale el resto. Con cuota por cuenta, la cuenta con alguien sin precio espera entera. Quienes
   quedan afuera se ven en Cuotas con el motivo.
 - En la auditoría figura como automática, sin usuario.
+- **Una persona no paga dos veces el mismo mes:** cada cuota por cuenta recuerda a quiénes cubre. Si alguien se muda a
+  otra cuenta, la cuota de la cuenta nueva no lo incluye, tanto en la emisión automática como en la manual.
 
 ## Adelanto de cuotas
 

@@ -88,6 +88,8 @@ export interface ChargeToIssue {
   accountId: string;
   amountCents: bigint;
   concept: string;
+  /** Los socios que cubre (ver `charges.member_ids`). */
+  memberIds?: string[];
 }
 
 export interface IssueResult {
@@ -149,6 +151,7 @@ export async function issueBillingPeriod(
       type: 'FEE' as const,
       concept: item.concept,
       amountCents: item.amountCents,
+      memberIds: item.memberIds ?? [],
       dueDate: chargeDueDate ?? period.dueDate,
       createdByUserId: issuedByUserId,
     })),
