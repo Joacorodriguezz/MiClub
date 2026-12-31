@@ -2063,6 +2063,15 @@ Sin disciplinas, mudar de cuenta a quien ya tenía cuota emitía otra en la cuen
   permisos; recorrido en el navegador del alta y de la cuenta compartida.
 - **Asistente:** Claude, sobre el pedido textual del dueño del producto.
 
+## AID-071 · Interruptor para reconocer transferencias
+
+- **Decisión:** La carga de extractos bancarios queda apagada en clubes nuevos y se activa desde Reglas de cobro. La demo y los clubes existentes con transferencias cargadas quedan encendidos.
+- **Al apagar:** Se rechazan nuevos extractos antes de encolar sugerencias de IA. Los movimientos pendientes siguen visibles y se pueden resolver.
+- **Alcance:** No afecta los datos para transferir del socio, pagos manuales por transferencia ni la conciliación con Mercado Pago.
+- **Auditoría:** El cambio usa la API existente de reglas de cobro y registra antes/después. La migración relaja y restaura RLS forzada dentro de una transacción.
+- **Verificación:** Pruebas unitarias e integración agregadas; Claude las ejecutó con PostgreSQL. Typecheck, lint y unitarias se ejecutan en esta tarea.
+- **Asistente:** Codex.
+
 ---
 
 ## AID-072 · Datos de contacto propios y posición por inscripción
@@ -2072,5 +2081,6 @@ Sin disciplinas, mudar de cuenta a quien ya tenía cuota emitía otra en la cuen
   aunque cambie si comparte cuenta; en la ficha se muestra junto al de cuenta solo cuando comparte. El contacto de emergencia se
   devuelve únicamente en `GET /people/:id`, y la actividad general omite sus valores. La posición se edita con permiso de padrón
   sin cerrar la inscripción, y el cambio queda auditado.
-- **Verificación:** backend: typecheck, lint y 319 unitarias; frontend: `tsc -b`, lint y 112 unitarias. Las integraciones
-  quedaron escritas en `directory.integration.test.ts`; no se ejecutaron porque requieren Postgres.
+- **Verificación:** backend: typecheck, lint y 319 unitarias; frontend: `tsc -b`, lint y 112 unitarias. Claude ejecutó la
+  integración completa (577) y corrigió dos supuestos de las pruebas nuevas, dónde se guardaba el teléfono de quien no
+  comparte cuenta y que la posición sirviera para cualquier disciplina.

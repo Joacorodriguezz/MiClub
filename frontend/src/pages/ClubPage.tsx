@@ -28,10 +28,10 @@ const SETTINGS: Place[] = [
 const OWN: Place = { to: '/club/ingreso', title: 'Ingreso en dos pasos', detail: 'Tu cuenta: contraseña y un código del teléfono' };
 
 function Places({ places }: { places: Place[] }) {
-  const { can, pendingTransfers } = useAccess();
+  const { can, pendingTransfers, transfersEnabled } = useAccess();
   return (
     <ul className="places rows">
-      {places.filter((p) => !p.permission || can(p.permission)).map((p) => (
+      {places.filter((p) => (!p.permission || can(p.permission)) && (p.to !== '/transferencias' || transfersEnabled || pendingTransfers > 0)).map((p) => (
         <li key={p.to}><Link to={p.to}><span><b>{p.title}</b><small>{p.detail}</small></span>{p.to === '/transferencias' && pendingTransfers > 0 && <span className="muted">{pendingTransfers}</span>}</Link></li>
       ))}
     </ul>

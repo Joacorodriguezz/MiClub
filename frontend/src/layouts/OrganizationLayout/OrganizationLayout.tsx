@@ -44,7 +44,7 @@ export function OrganizationLayout() {
 
 function Shell() {
   const { club } = useClub();
-  const { can, pendingTransfers } = useAccess();
+  const { can, pendingTransfers, transfersEnabled } = useAccess();
   useClubColor(club.color, club.secondaryColor);
   const { pathname } = useLocation();
   const screen = pathname.split('/')[1];
@@ -57,7 +57,7 @@ function Shell() {
       <a className="skip" href="#contenido">Ir al contenido</a>
       <nav ref={nav} className="nav" aria-label="Principal">
         <ClubSwitch />
-        {NAV.filter((n) => !n.permission || can(n.permission)).map((n) => (
+        {NAV.filter((n) => (!n.permission || can(n.permission)) && (n.to !== '/transferencias' || transfersEnabled || pendingTransfers > 0)).map((n) => (
           <Link key={n.to} to={n.to} className={n.phone ? undefined : 'wide-item'} aria-current={current(n)}>
             {n.label}{n.to === '/transferencias' && pendingTransfers > 0 && <span className="count"><span aria-hidden="true">{pendingTransfers}</span><span className="sr">, {pendingTransfers} sin identificar</span></span>}
           </Link>

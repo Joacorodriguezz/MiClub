@@ -654,6 +654,7 @@ describe('API de reglas de cobro', () => {
       freezeAdvancePrice: true,
       autoIssue: { enabled: true, day: 1 },
       pendingAdvances: { keepPrice: 0, payDifference: 0, months: [] },
+      transfersEnabled: false,
     });
     expect((await api.put('/collection-rules', {})).status).toBe(400);
     expect((await api.put('/collection-rules', { lateFee: { enabled: true, type: 'PERCENT', daysAfterDue: 5 } })).status).toBe(400);

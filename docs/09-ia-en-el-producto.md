@@ -193,6 +193,8 @@ después de la revisión legal. En la demo no aplica: los datos son inventados.
 
 ### El texto de los archivos y de las transferencias no manda
 
+El reconocimiento de transferencias es opcional por club: empieza apagado y se activa en Configuración, junto a las reglas de cobro. Apagarlo impide cargar nuevos extractos y evita iniciar sus sugerencias con IA; las transferencias pendientes siguen visibles y se pueden resolver. No cambia los datos para transferir que ve el socio ni la conciliación con Mercado Pago.
+
 Una celda o una descripción bancaria las escribe un tercero. Es dato, nunca instrucción:
 
 - Van en un mensaje de usuario aparte, en JSON, precedido de un aviso; las instrucciones

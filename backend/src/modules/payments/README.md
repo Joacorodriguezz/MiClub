@@ -61,6 +61,11 @@ y `decisions.ts` (reglas puras).
 Alias ya confirmados, después reglas, después la IA sobre un máximo de cinco candidatos. El pago
 se registra recién cuando una persona confirma.
 
+La carga del extracto se controla con `collection_rules.transfers_enabled`, apagada por defecto.
+Se activa desde Configuración > Reglas de cobro; apagarla bloquea `POST /transfers` con
+`TRANSFERS_DISABLED`, pero deja consultar y resolver los movimientos pendientes. Esta opción
+solo afecta al reconocimiento del extracto bancario, no a los datos para transferir ni a otros cobros.
+
 ## Reintentos
 
 Para reintentar un pago manual sin referencia externa, el cliente genera un UUID por operación y envía el mismo valor en el header `Idempotency-Key`. Se guarda el pedido original (`payment_requests`): un reintento idéntico devuelve el pago ya registrado (200); cualquier diferencia, también el cargo prioritario o los adelantos, responde 409. En las claves anteriores a ese registro, un reintento que pide `chargeId` o `advance` responde 409 porque no se puede comprobar que sea el mismo. Dos pagos distintos en efectivo requieren claves distintas. La clave y la referencia son únicas dentro del club.
