@@ -2062,3 +2062,15 @@ Sin disciplinas, mudar de cuenta a quien ya tenía cuota emitía otra en la cuen
 - **Verificación:** pruebas de integración de la suma contra las cuentas y el ledger en Socios, Deudores e Inicio, los filtros, el aislamiento entre clubes y los
   permisos; recorrido en el navegador del alta y de la cuenta compartida.
 - **Asistente:** Claude, sobre el pedido textual del dueño del producto.
+
+---
+
+## AID-072 · Datos de contacto propios y posición por inscripción
+
+- **Implementación:** Codex agregó contacto propio y de emergencia en `Person`, y posición en `Enrollment`, con migración nueva. En la corrección, Codex restauró `seed-demo.ts`, movió los datos demo al seed grande, sanitizó la auditoría en la escritura y completó las pruebas de privacidad.
+- **Decisiones:** el teléfono y email de `Account` siguen siendo los de avisos de deuda. El contacto propio se conserva por persona
+  aunque cambie si comparte cuenta; en la ficha se muestra junto al de cuenta solo cuando comparte. El contacto de emergencia se
+  devuelve únicamente en `GET /people/:id`, y la actividad general omite sus valores. La posición se edita con permiso de padrón
+  sin cerrar la inscripción, y el cambio queda auditado.
+- **Verificación:** backend: typecheck, lint y 319 unitarias; frontend: `tsc -b`, lint y 112 unitarias. Las integraciones
+  quedaron escritas en `directory.integration.test.ts`; no se ejecutaron porque requieren Postgres.

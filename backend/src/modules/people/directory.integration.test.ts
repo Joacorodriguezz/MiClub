@@ -125,6 +125,64 @@ describe('padrón por persona', () => {
     expect((await api.get(`/people/${ids.Sola}`).expect(200)).body).toMatchObject({ debtCents: 150, accountLevelCents: 50, accountDebtCents: 150, sharesWith: [] });
   });
 
+  it('separa contacto propio, emergencia y cuenta; solo la ficha muestra la emergencia', async () => {
+    const api = apiAs(app, owner, a);
+    const payload = { phone: '000 0000 222', email: 'propio@example.invalid', emergencyName: 'Contacto Tercero', emergencyRelation: 'Tía', emergencyPhone: '000 0000 333' };
+    const updated = await api.patch(`/people/${ids.Hijo}`, payload).expect(200);
+    expect(updated.text).not.toContain('Contacto Tercero');
+    expect(updated.text).not.toContain(payload.emergencyPhone);
+    const child = (await api.get(`/people/${ids.Hijo}`).expect(200)).body;
+    expect(child).toMatchObject({ phone: '221 555', ownPhone: payload.phone, ownEmail: payload.email, emergencyName: payload.emergencyName, emergencyRelation: payload.emergencyRelation, emergencyPhone: payload.emergencyPhone });
+    expect((await api.get(`/people/${ids.Sola}`).expect(200)).body).toMatchObject({ sharesWith: [], phone: '221 555', ownPhone: null });
+    await api.patch(`/people/${ids.Sola}`, { phone: '000 0000 444', email: 'sola@example.invalid' }).expect(200);
+    const solo = (await api.get(`/people/${ids.Sola}`).expect(200)).body;
+    expect(solo).toMatchObject({ phone: '221 555', ownPhone: '000 0000 444', ownEmail: 'sola@example.invalid' });
+    const previousAccountId = child.accountId as string;
+    await db.personUserLink.create({ data: { organizationId: a, personId: ids.Hijo, userId: users[1]!, relation: 'FAMILIAR' } });
+    const temporary = await db.account.create({ data: { organizationId: a, name: 'Temporal' } });
+    await api.patch(`/people/${ids.Hijo}`, { accountId: temporary.id }).expect(200);
+    expect((await api.get(`/people/${ids.Hijo}`).expect(200)).body.ownPhone).toBe(payload.phone);
+    await api.patch(`/people/${ids.Hijo}`, { accountId: previousAccountId }).expect(200);
+    await api.patch(`/people/${ids.Sola}`, { emergencyName: 'Incompleto' }).expect(400);
+    const paths = [
+      '/people', '/accounts', `/accounts/${previousAccountId}`, '/debtors/families', '/home',
+      '/people/dni-conflicts', '/people/missing-dni', '/people/export.csv', '/accounts/export.csv',
+      `/people/${ids.Hijo}/enrollments`, `/people/${ids.Hijo}/libreta`,
+    ];
+    for (const path of paths) {
+      const response = await api.get(path).expect(200);
+      expect(response.text).not.toContain('Contacto Tercero');
+      expect(response.text).not.toContain(payload.emergencyPhone);
+    }
+    for (const path of ['/me/people', '/me/accounts', '/me/cards', `/me/people/${ids.Hijo}/libreta`, `/me/accounts/${previousAccountId}/statement`]) {
+      const response = await apiAs(app, viewer, a).get(path).expect(200);
+      expect(response.text).not.toContain('Contacto Tercero');
+      expect(response.text).not.toContain(payload.emergencyPhone);
+    }
+    await api.patch(`/people/${ids.Hijo}`, { emergencyName: payload.emergencyName, emergencyPhone: payload.emergencyPhone, emergencyRelation: 'Responsable' }).expect(200);
+    const logs = JSON.stringify((await api.get('/audit-logs?limit=200').expect(200)).body.entries);
+    expect(logs).not.toContain('Contacto Tercero');
+    expect(logs).not.toContain(payload.emergencyPhone);
+    const history = (await db.auditLog.findMany({ where: { organizationId: a, entity: 'person', entityId: ids.Hijo, action: 'update' }, orderBy: { createdAt: 'desc' } }))
+      .find((entry) => JSON.stringify(entry).includes('"emergencyContact":"cambió"'));
+    expect(history).toBeDefined();
+    expect(history!.before).toMatchObject({ emergencyContact: 'cargado' });
+    expect(history!.after).toMatchObject({ emergencyContact: 'cambió' });
+    expect(JSON.stringify(history)).not.toContain('Contacto Tercero');
+    expect(JSON.stringify(history)).not.toContain(payload.emergencyPhone);
+    await apiAs(app, viewer, a).patch(`/people/${ids.Hijo}`, { emergencyName: 'Sin permiso' }).expect(403);
+  });
+
+  it('corrige la posición sin cerrar la inscripción y registra la auditoría', async () => {
+    const api = apiAs(app, owner, a);
+    const enrollment = await db.enrollment.findFirstOrThrow({ where: { organizationId: a, personId: ids.Sola, disciplineId: ids.futbol } });
+    await api.patch(`/enrollments/${enrollment.id}/position`, { position: 'Arquera' }).expect(200);
+    expect((await db.enrollment.findUniqueOrThrow({ where: { id: enrollment.id } })).endedOn).toBeNull();
+    expect((await api.get(`/people/${ids.Sola}/enrollments`).expect(200)).body.enrollments.find((e: { id: string }) => e.id === enrollment.id).position).toBe('Arquera');
+    expect(await db.auditLog.count({ where: { organizationId: a, entity: 'enrollment', entityId: enrollment.id, action: 'update-position' } })).toBe(1);
+    await apiAs(app, viewer, a).patch(`/enrollments/${enrollment.id}/position`, { position: 'Defensora' }).expect(403);
+  });
+
   it('Deudores, Inicio y el ledger dan lo mismo aunque compartan cuenta, y cuentan los mismos socios', async () => {
     const api = apiAs(app, owner, a);
     const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Argentina/Buenos_Aires' });

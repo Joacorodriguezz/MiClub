@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { ageText, dniText, duesText, seniority, sportsText, yearsBetween } from './person.ts';
+import { ageText, contactValue, dniText, duesText, seniority, sportsText, yearsBetween } from './person.ts';
+
+test('al dejar de compartir cuenta muestra el contacto propio si falta el de cuenta', () => {
+  assert.equal(contactValue(null, '221 555', true), '221 555');
+  assert.equal(contactValue('221 444', '221 555', true), '221 444');
+  assert.equal(contactValue(null, '221 555', false), null);
+});
 
 test('la edad cambia el día del cumpleaños, no antes', () => {
   assert.equal(yearsBetween('2011-06-15', '2026-06-14'), 14);

@@ -24,6 +24,8 @@ export interface PersonRow {
 }
 export interface PersonDetail extends PersonRow {
   categoryId: string; leftOn: string | null; accountName: string;
+  ownPhone: string | null; ownEmail: string | null;
+  emergencyName: string | null; emergencyRelation: string | null; emergencyPhone: string | null;
   /** Quienes comparten su cuenta. Vacío para quien está solo. */
   sharesWith: { id: string; firstName: string; lastName: string; status: Person['status'] }[];
   /** Null sin «Ver deudas y pagos»: el carnet dice si está al día. */

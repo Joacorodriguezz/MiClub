@@ -25,6 +25,7 @@ export const ROUTE_MATRIX: Record<string, Access> = {
   'GET /people/:id/enrollments': 'members.view',
   'POST /people/:id/enrollments': 'members.edit',
   'POST /enrollments/:id/end': 'members.edit',
+  'PATCH /enrollments/:id/position': 'members.edit',
   'PUT /enrollments/:id/category-exception': 'members.edit',
   'DELETE /enrollments/:id/category-exception': 'members.edit',
   'POST /imports': 'members.edit',

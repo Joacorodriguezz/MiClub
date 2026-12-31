@@ -17,6 +17,10 @@ que no está acá, o la usa con otro sentido, el código está mal.
 | **Temporada** | Período de competencia sobre el que rige una tabla de equivalencias. | Si coincide con el año calendario está abierto (ver preguntas abiertas). |
 | **Equivalencias de categorías** | Tabla `(liga, temporada, nombre de categoría, año o rango de nacimiento)`. De ahí sale la categoría deportiva de cada inscripción. | No se edita socio por socio. |
 | **Inscripción** | Vínculo socio ↔ disciplina y liga, con fechas de alta y baja. Su categoría deportiva se deriva; opcionalmente lleva una excepción manual. | No es el alta en el club: se puede ser socio sin ninguna inscripción. |
+| **Posición** | Texto corto opcional de una inscripción. Depende de la disciplina y se puede corregir con la inscripción abierta o cerrada; el cambio queda auditado. | No pertenece al socio: una persona puede tener otra posición en otra disciplina. |
+| **Contacto de cuenta** | Teléfono y email de `Account`; es el contacto usado para avisos de deuda y pagos. | No se reemplaza por el contacto propio de una persona. |
+| **Contacto propio** | Teléfono y email opcionales de `Person`. Se conservan aunque cambie cuántas personas comparten la cuenta. | Si está sola, se muestra únicamente el contacto de cuenta; si comparte, se ven ambos. |
+| **Contacto de emergencia** | Nombre, vínculo y teléfono opcionales de `Person`; nombre y teléfono se cargan juntos. | Dato de un tercero: solo se devuelve en la ficha, nunca en listas, avisos, CSV ni carnet; la actividad general dice solo que cambió. |
 | **Cuenta corriente** | Unidad de facturación. Contra ella se emiten cargos y se aplican pagos. | **No es lo mismo que socio.** Un grupo familiar es una sola cuenta con varios socios. |
 | **Período** | Mes de devengamiento (`2026-08`). Tiene estado propio. | No es "la fecha del pago". |
 | **Cargo** | Deuda generada: qué se debe, por qué, cuándo vence. Inmutable. | ≠ cuota. La cuota mensual es *un tipo* de cargo. |
@@ -271,12 +275,14 @@ Implementado en `feat/disciplinas` (backend). El código nombra en inglés; el d
 |---|---|---|
 | `clubes` | `Organization` | Existe |
 | `socios` | `Person` (`birthDate` obligatorio para inscribirse: lo exige la API y un trigger) | Hecho |
+| contacto propio y de emergencia | `Person.phone`, `email`, `emergencyName`, `emergencyRelation`, `emergencyPhone` | AID-072 |
 | `cuentas` | `Account` | Existe |
 | `categorias` (tipo de socio) | `Category` | Existe |
 | `precios_categoria` | `CategoryPrice` con `disciplineId` (nulo = cuota social) y `billingMonths` | Hecho |
 | `ajustes_cargo` | `ChargeAdjustment` (`DISCOUNT` + `kind`: `MULTI_DISCIPLINE`, `SIBLING`, `SCHOLARSHIP`) | Hecho |
 | `cargos` | `Charge` con `personId`, `disciplineId`, `enrollmentId` | Hecho |
 | `disciplinas`, `ligas`, `temporadas`, `equivalencias_categoria`, `inscripciones` | `Discipline`, `League`, `Season`, `CategoryEquivalence`, `Enrollment` | Hecho |
+| posición por inscripción | `Enrollment.position` | AID-072 |
 | reglas de descuento, becas, configuración | `DiscountRule`, `Scholarship`, `BillingSettings` | Hecho |
 | `usuarios_club`, `permisos_usuario` | `OrganizationMembership` (`OWNER`, `ADMIN`) y `MembershipPermission` (baja lógica con `revokedAt`) | Hecho. El `OWNER` tiene todo sin filas; el `ADMIN` solo lo asignado. Cada cambio queda en `audit_logs` con el antes y el después |
 

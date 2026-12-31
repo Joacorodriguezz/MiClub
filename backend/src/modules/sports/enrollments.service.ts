@@ -21,7 +21,7 @@ export async function enroll(
   tx: TenantTransaction,
   organizationId: string,
   personId: string,
-  input: { disciplineId: string; leagueId: string; startedOn?: Date | null },
+  input: { disciplineId: string; leagueId: string; startedOn?: Date | null; position?: string | null },
   userId: string,
 ) {
   const person = await tx.person.findFirst({ where: { organizationId, id: personId } });
@@ -38,6 +38,7 @@ export async function enroll(
       data: {
         organizationId, personId, disciplineId: input.disciplineId, leagueId: input.leagueId,
         startedOn: input.startedOn ?? parseDateOnly(todayInArgentina(), 'startedOn'), createdByUserId: userId,
+        position: input.position?.trim() || null,
       },
     });
     await audit(tx, organizationId, { userId, entity: 'enrollment', entityId: enrollment.id, action: 'create', after: enrollment });
@@ -46,6 +47,14 @@ export async function enroll(
     if (isUniqueViolation(err)) throw conflict('El socio ya está inscripto en esa disciplina');
     throw err;
   }
+}
+
+/** Corrige el puesto sin cerrar la inscripción. */
+export async function updateEnrollmentPosition(tx: TenantTransaction, organizationId: string, id: string, position: string | null, userId: string) {
+  const before = await requireEnrollment(tx, organizationId, id);
+  const after = await tx.enrollment.update({ where: { organizationId_id: { organizationId, id } }, data: { position: position?.trim() || null } });
+  await audit(tx, organizationId, { userId, entity: 'enrollment', entityId: id, action: 'update-position', before, after });
+  return after;
 }
 
 /**
@@ -184,6 +193,7 @@ export async function listPersonEnrollments(
         disciplineId: e.disciplineId, disciplineName: e.discipline.name,
         leagueId: e.leagueId, leagueName: e.league.name,
         startedOn: formatDateOnly(e.startedOn), endedOn: e.endedOn && formatDateOnly(e.endedOn),
+        position: e.position,
         category: category && { name: category.name, isException: category.isException },
         exceptionReason: !pointed && own ? own.reason : e.exceptionReason,
       };

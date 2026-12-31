@@ -26,7 +26,7 @@ export function EnrollForm({ person, disciplines, taken, saved }: FormProps & { 
       event.preventDefault();
       const form = new FormData(event.currentTarget);
       void run(async () => {
-        await api(`/people/${person.id}/enrollments`, { method: 'POST', body: { disciplineId: id, leagueId: form.get('league'), startedOn: form.get('startedOn') } });
+        await api(`/people/${person.id}/enrollments`, { method: 'POST', body: { disciplineId: id, leagueId: form.get('league'), startedOn: form.get('startedOn'), position: form.get('position') } });
         saved(`${person.firstName} quedó en ${discipline!.name}.`);
       });
     }}>
@@ -37,10 +37,24 @@ export function EnrollForm({ person, disciplines, taken, saved }: FormProps & { 
         <Field label="Liga"><select key={id} name="league" required>{discipline.leagues.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</select></Field>
       ))}
       <Field label="Desde" hint="Se le cobra desde ese mes. Los meses ya emitidos se completan en «Cuotas del mes»."><input name="startedOn" type="date" required defaultValue={today()} /></Field>
+      {discipline && ['Fútbol', 'Básquet', 'Vóley', 'Hockey'].includes(discipline.name) && <Field label="Posición (opcional)"><input name="position" maxLength={80} /></Field>}
       <Notice>{error}</Notice>
       <Actions busy={busy || !discipline || discipline.leagues.length === 0} label="Anotar" />
     </form>
   );
+}
+
+export function PositionForm({ enrollment: e, saved }: FormProps & { enrollment: Enrollment }) {
+  const { api } = useClub();
+  const { run, busy, error } = useAction();
+  return <form className="form" onSubmit={(event) => {
+    event.preventDefault();
+    const position = String(new FormData(event.currentTarget).get('position') ?? '').trim();
+    void run(async () => { await api(`/enrollments/${e.id}/position`, { method: 'PATCH', body: { position } }); saved('Posición guardada.'); });
+  }}>
+    <Field label="Posición (opcional)"><input name="position" maxLength={80} defaultValue={e.position ?? ''} /></Field>
+    <Notice>{error}</Notice><Actions busy={busy} label="Guardar" />
+  </form>;
 }
 
 /** Pasar a un socio a otra categoría que la de su edad, o volver a la que le toca. */

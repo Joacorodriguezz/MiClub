@@ -10,11 +10,11 @@ import { PersonAccess, type Access } from '../features/invitations/PersonAccess'
 import { cardUrl } from '../features/libreta/cardUrl';
 import type { Libreta } from '../features/libreta/libreta';
 import { AccountAdvances } from '../features/payments/AccountAdvances';
-import { ageText, dniText, duesSince, PERSON_STATUS, seniority } from '../features/people/person';
+import { ageText, contactValue, dniText, duesSince, PERSON_STATUS, seniority } from '../features/people/person';
 import { PersonEdit } from '../features/people/PersonEdit';
 import { useAccess } from '../features/permissions/AccessContext';
 import { EndScholarship } from '../features/sports/EndScholarship';
-import { CategoryForm, EnrollForm, ScholarshipForm } from '../features/sports/personForms';
+import { CategoryForm, EnrollForm, PositionForm, ScholarshipForm } from '../features/sports/personForms';
 import { listed, scholarshipText, type Discipline, type Discounts, type Enrollment } from '../features/sports/sports';
 import { Confirm, Dialog } from '../shared/components/Dialog';
 import { CardIcon, EditIcon, EnrollIcon, InviteIcon, PayIcon, TellIcon } from '../shared/components/icons';
@@ -25,7 +25,7 @@ import { useAction } from '../shared/hooks/useQuery';
 import type { AccountCollection, PersonDetail, Statement } from '../shared/types/api';
 import { capital, day, periodName, pesos, shortDay, today } from '../shared/utils/format';
 
-type Panel = 'pay' | 'notice' | 'enroll' | 'card' | 'edit' | 'access' | 'scholarship' | 'charge' | 'promise' | 'share' | 'leave' | { category: Enrollment } | null;
+type Panel = 'pay' | 'notice' | 'enroll' | 'card' | 'edit' | 'access' | 'scholarship' | 'charge' | 'promise' | 'share' | 'leave' | { category: Enrollment } | { position: Enrollment } | null;
 type Enrollments = { seasonId: string | null; enrollments: Enrollment[] };
 
 export function PersonPage() {
@@ -100,6 +100,7 @@ export function PersonRecord({ id }: { id: string }) {
                   <Loaded query={sports}>{(s) => (
                     <Sports person={p} enrollments={s.enrollments.filter((e) => !e.endedOn || e.endedOn >= today())} edits={edits} busy={busy}
                       onCategory={(category) => open({ category })()}
+                      onPosition={(position) => open({ position })()}
                       onLeave={(e) => void run(async () => { await api(`/enrollments/${e.id}/end`, { method: 'POST', body: {} }); saved(`${p.firstName} dejó ${e.disciplineName}.`); })} />
                   )}</Loaded>
                   {actions.length > 0 && (
@@ -148,7 +149,8 @@ export function PersonRecord({ id }: { id: string }) {
                   <><p>Falta la fecha de nacimiento: de ahí sale la categoría.</p><div className="dialog-actions"><button type="button" onClick={open('edit')}>Cargarla</button></div></>
                 )}
               </Dialog>}
-              {panel !== null && typeof panel === 'object' && <Dialog title={`Categoría de ${p.firstName}`} onClose={close}><CategoryForm enrollment={panel.category} seasonId={sports.data?.seasonId ?? null} saved={saved} /></Dialog>}
+              {panel !== null && typeof panel === 'object' && 'category' in panel && <Dialog title={`Categoría de ${p.firstName}`} onClose={close}><CategoryForm enrollment={panel.category} seasonId={sports.data?.seasonId ?? null} saved={saved} /></Dialog>}
+              {panel !== null && typeof panel === 'object' && 'position' in panel && <Dialog title={`Posición de ${p.firstName}`} onClose={close}><PositionForm enrollment={panel.position} saved={saved} /></Dialog>}
               {panel === 'scholarship' && <Dialog title={`Beca para ${p.firstName}`} onClose={close}><ScholarshipForm person={p} enrollments={sports.data?.enrollments ?? []} saved={saved} /></Dialog>}
               {panel === 'card' && p.card && <Dialog title={`Carnet de ${p.firstName}`} onClose={close}><Card person={p} card={p.card} /></Dialog>}
               {panel === 'edit' && <Dialog title="Editar socio" onClose={close}><PersonEdit person={p} saved={saved} /></Dialog>}
@@ -172,8 +174,8 @@ export function PersonRecord({ id }: { id: string }) {
 const others = (p: PersonDetail) => listed(p.sharesWith.map((o) => o.firstName));
 
 /** Lo primero que se busca de alguien: qué hace y en qué categoría juega. */
-function Sports({ person, enrollments, edits, busy, onCategory, onLeave }: {
-  person: PersonDetail; enrollments: Enrollment[]; edits: boolean; busy: boolean; onCategory: (e: Enrollment) => void; onLeave: (e: Enrollment) => void;
+function Sports({ person, enrollments, edits, busy, onCategory, onPosition, onLeave }: {
+  person: PersonDetail; enrollments: Enrollment[]; edits: boolean; busy: boolean; onCategory: (e: Enrollment) => void; onPosition: (e: Enrollment) => void; onLeave: (e: Enrollment) => void;
 }) {
   if (enrollments.length === 0) return <p className="no-sport">Sin disciplina. Socio {person.categoryName.toLowerCase()}.</p>;
   return (
@@ -181,9 +183,10 @@ function Sports({ person, enrollments, edits, busy, onCategory, onLeave }: {
       {enrollments.map((e) => (
         <li key={e.id}>
           <p><span>{e.disciplineName}</span> <b className={e.category ? undefined : 'none'}>{e.category?.name ?? 'Sin categoría'}</b></p>
-          <small>{e.leagueName}, {e.startedOn > today() ? 'empieza' : 'desde'} el {shortDay(e.startedOn)}{e.category?.isException && `. Categoría elegida por el club: ${e.exceptionReason}`}</small>
+          <small>{e.leagueName}, {e.startedOn > today() ? 'empieza' : 'desde'} el {shortDay(e.startedOn)}{e.position && `, ${e.position}`}{e.category?.isException && `. Categoría elegida por el club: ${e.exceptionReason}`}</small>
           {edits && !e.endedOn && (
             <div className="row">
+              <button type="button" className="link" onClick={() => onPosition(e)}>{e.position ? 'Cambiar' : 'Agregar'} posición<span className="sr"> en {e.disciplineName}</span></button>
               <button type="button" className="link" onClick={() => onCategory(e)}>Cambiar categoría<span className="sr"> en {e.disciplineName}</span></button>
               <Confirm label={`Dejar ${e.disciplineName}`} title={`${person.firstName} deja ${e.disciplineName}`} question="Desde el mes que viene no se le cobra más. Lo que debe hasta hoy queda." disabled={busy} onConfirm={() => onLeave(e)} />
             </div>
@@ -233,12 +236,21 @@ function Dues({ person: p, statement, collection, actions }: { person: PersonDet
 
 /** Lo que el club sabe de la persona. Un dato nuevo es un renglón más de esta lista; los que faltan no dejan hueco. */
 function Facts({ person: p, actions }: { person: PersonDetail; actions: ReactNode }) {
+  const shared = p.sharesWith.length > 0;
+  const phone = contactValue(p.phone, p.ownPhone, !shared);
+  const email = contactValue(p.email, p.ownEmail, !shared);
   const facts: [string, ReactNode][] = [
     ['Tipo de socio', p.categoryName],
     ['Nacimiento', p.birthDate && day(p.birthDate)],
     ['En el club', `Desde el ${day(p.joinedOn)}, ${seniority(p.joinedOn, p.leftOn ?? today())}`],
-    ['Teléfono', p.phone && <a href={`tel:${p.phone.replace(/[^\d+]/g, '')}`}>{p.phone}</a>],
-    ['Email', p.email && <a href={`mailto:${p.email}`}>{p.email}</a>],
+    [shared ? 'Teléfono para avisos de pago' : 'Teléfono', phone && <a href={`tel:${phone.replace(/[^\d+]/g, '')}`}>{phone}</a>],
+    [shared ? 'Email para avisos de pago' : 'Email', email && <a href={`mailto:${email}`}>{email}</a>],
+    ...(shared ? [
+      ['Teléfono propio', p.ownPhone && <a href={`tel:${p.ownPhone.replace(/[^\d+]/g, '')}`}>{p.ownPhone}</a>] as [string, ReactNode],
+      ['Email propio', p.ownEmail && <a href={`mailto:${p.ownEmail}`}>{p.ownEmail}</a>] as [string, ReactNode],
+    ] : []),
+    ['Contacto de emergencia', p.emergencyName && `${p.emergencyName}${p.emergencyRelation ? ` (${p.emergencyRelation})` : ''}`],
+    ['Teléfono de emergencia', p.emergencyPhone && <a className="tap" href={`tel:${p.emergencyPhone.replace(/[^\d+]/g, '')}`}>{p.emergencyPhone}</a>],
   ];
   return (
     <Section title="Datos">
