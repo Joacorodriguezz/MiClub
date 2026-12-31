@@ -1,11 +1,13 @@
 import type { TenantTransaction } from '../../infrastructure/database/tenant';
 import { audit } from '../audit/audit.service';
 import { listAdvances, refundedByPayment } from './advances';
+import { unapply } from './unapply';
 
 /**
  * El medio de cobro devolvió una parte de un pago (`refundedCents` es el total devuelto). Esa plata deja de estar
  * disponible; los adelantos que ya no quedan cubiertos se liberan del último mes al primero y el pago queda para
- * revisar. Lo que ya se había aplicado a cuotas se ajusta a mano. Repetir el aviso no hace nada.
+ * revisar. Si lo devuelto supera lo que el pago tenía libre, deja de cubrir lo que había pagado (`unapply`): el reparto
+ * lo vuelve a cubrir con saldo a favor y, si no hay, queda como deuda. Repetir el aviso no hace nada.
  *
  * Devuelve si registró algo nuevo. El reparto de lo que haya quedado libre lo hace quien llama.
  */
@@ -33,6 +35,9 @@ export async function registerRefund(
     });
     held -= advance.heldCents;
   }
+
+  // Lo que se devolvió de más respecto de lo libre ya estaba aplicado: deja de cubrirlo.
+  await unapply(tx, organizationId, paymentId, -free);
 
   // Una sola revisión por pago: si ya había una (o se había resuelto), vuelve a quedar pendiente.
   const reopened = await tx.paymentReview.updateMany({

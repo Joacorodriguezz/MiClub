@@ -1889,6 +1889,26 @@ conectado en la pantalla «perdí el acceso» (`features/auth/support.ts`).
 
 ---
 
+## AID-066 · Devoluciones sobre pagos con adelanto o ya aplicados
+
+**Fecha:** 2026-12-31 · **Responsable:** pendiente de revisión por el equipo y el dueño
+
+**Problema abordado**
+La revisión de #51 reprodujo dos huecos: devolver el primero de dos pagos del mismo cobro perdía el precio congelado; y
+una devolución parcial de un pago ya aplicado dejaba plata a favor que ya no existía.
+
+**Decisiones (criterio nuestro, a validar por el dueño)**
+- Si los otros pagos del cobro lo siguen cubriendo, el adelanto y su precio pasan a uno de ellos. Si la plata de ese pago
+  ya había cubierto otra cosa, el adelanto tiene prioridad y aquello vuelve a deberse.
+- Lo devuelto que supera lo libre se desaplica del cargo más nuevo al más viejo.
+- Devolver una parte del pago que ganó el precio congelado quita toda la bonificación (lo más simple, sin prorrateo).
+
+**Límite:** el adelanto pasa entero a un solo pago; si ninguno lo cubre solo, se pierde.
+**Implementación (IA):** `payments/pass-advances.ts`, `finance/unapply.ts`; la base solo deja desaplicar lo devuelto.
+**Validación:** pruebas en `advances-accounts.integration.test.ts`.
+
+---
+
 ## Plantilla para nuevas entradas
 
 ```markdown
