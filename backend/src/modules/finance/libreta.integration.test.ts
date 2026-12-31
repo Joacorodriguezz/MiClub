@@ -411,7 +411,7 @@ describe('deudores por familia', () => {
   it('de entrada, primero más meses y después más monto; por monto se puede pedir', T, async () => {
     // Un cargo sin mes: con los mismos meses, sube por monto.
     await c.as((tx) => createCharge(tx, c.orgId, { accountId: families[3]!.accountId, type: 'EXTRAORDINARY', concept: 'Rifa', amountCents: 100n, dueDate: date('2026-03-01') }, c.userId));
-    // Y otra cuenta debe más que nadie, pero de una sola vez: por monto va primera; por meses, última.
+    // Y otra cuenta debe más que nadie, pero de una sola vez: por monto va primera; por meses, detrás de todas las que deben meses.
     const once = await fam(c, w, 'Suelta', [{ first: 'Uno', birth: '2014-06-01' }]);
     await c.as((tx) => createCharge(tx, c.orgId, { accountId: once.accountId, type: 'EXTRAORDINARY', concept: 'Rotura', amountCents: 900_000n, dueDate: date('2026-03-01') }, c.userId));
     const first = async (sort?: 'debt') => (await c.as((tx) => listDebtorFamilies(tx, c.orgId, { sort }, { today: TODAY }))).families.map((f) => [f.monthsOwed, f.overdueCents] as const);
@@ -419,7 +419,7 @@ describe('deudores por familia', () => {
     expect(rows[0]).toEqual([3, 126_000n]);
     expect(rows[1]).toEqual([3, 63_100n]);
     expect(rows).toEqual([...rows].sort((x, y) => y[0] - x[0] || Number(y[1] - x[1])));
-    expect(rows.at(-1)).toEqual([0, 900_000n]);
+    expect(rows[8]).toEqual([0, 900_000n]); // después de las ocho que deben tres meses
     expect((await first('debt'))[0]).toEqual([0, 900_000n]);
     expect((await first('debt')).map((r) => r[1])).toEqual([...rows.map((r) => r[1])].sort((x, y) => Number(y - x)));
   });
