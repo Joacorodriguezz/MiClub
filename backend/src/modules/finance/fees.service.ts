@@ -59,8 +59,8 @@ export async function previewFees(
     feePeople(tx, organizationId, accountId),
     feePrices(tx, organizationId, dueDate),
     tx.charge.findMany({
-      where: { organizationId, ...(accountId ? { accountId } : {}), billingPeriodId: periodId, type: 'FEE', id: { notIn: skipCharges } },
-      select: { accountId: true },
+      where: { organizationId, billingPeriodId: periodId, type: 'FEE', id: { notIn: skipCharges } },
+      select: { accountId: true, memberIds: true },
     }),
     getJoinProration(tx, organizationId),
   ]);
@@ -74,12 +74,18 @@ export async function previewFees(
     return old ? { disciplineId: null, categoryId: person.categoryId, cents: old.amount_cents, months: old.billing_months } : current;
   };
   const { last } = monthBounds(period.year, period.month);
-  const { fees, ...counts } = freshAccountFees({ period, people, prices, issued, rule, priceFor });
+  // Para una sola cuenta se miran todas las cuotas del mes: alguien suyo puede haber salido en la de otra.
+  const relevant = accountId
+    ? issued.filter((c) => c.accountId === accountId || c.memberIds.some((id) => people.some((p) => p.id === id)))
+    : issued;
+  const { fees, ...counts } = freshAccountFees({ period, people, prices, issued: relevant, rule, priceFor });
   const label = defaultChargeConcept(period);
   const items = fees.map(({ members, cents, ...fee }) => {
     const names = members.map((m) => (m.proration ? `${m.firstName}: ${prorationLabel(m.proration)}` : m.firstName));
     const detailed = members.length > 1 || members.some((m) => m.proration);
-    return { ...fee, amountCents: cents, concept: detailed ? `${label} (${names.join(', ')})` : label };
+    return {
+      ...fee, amountCents: cents, concept: detailed ? `${label} (${names.join(', ')})` : label, memberIds: members.map((m) => m.id),
+    };
   });
   items.sort((a, b) => a.accountName.localeCompare(b.accountName, 'es'));
   return {

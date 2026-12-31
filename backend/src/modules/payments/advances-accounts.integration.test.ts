@@ -481,10 +481,57 @@ describe('devolver un pago del que colgaba algo', () => {
 
       expect(await db.paymentReversal.count({ where: { paymentId: (await s.payment(first)).id } })).toBe(1);
       expect((await s.money()).reserved).toBe(heirs ? 6_000 : 0);
-      const lost = (await s.reviews()).filter((r: { reason: string }) => r.reason === 'ADVANCE_SHORT');
+      const lost = (await s.reviews()).filter((r: { shortCents: number }) => Number(r.shortCents) > 0);
       expect(lost.map((r: { shortCents: number }) => Number(r.shortCents))).toEqual(heirs ? [] : [6_000]);
       await closes(s);
       await s.issue();
+      await closes(s);
+    });
+  }
+
+  for (const count of [1, 2]) {
+    it(`${count} adelanto(s) que nadie hereda sobre un pago con una revisión sin resolver: se suman, una sola vez`, T, async () => {
+      const s = await scenario({ fee: 6_000, debt: 0 });
+      // Dos adelantos en el mismo mes, sea cual sea la fecha: con disciplinas hay una cuota social por persona.
+      if (count === 2) {
+        const { categoryId } = await db.person.findFirstOrThrow({ where: { organizationId: s.id } });
+        await ok(s.api.post('/disciplines', { name: 'Vóley' }), 201);
+        await ok(s.api.post(`/accounts/${s.accountId}/people`, { firstName: 'Beto', lastName: 'Cambio', categoryId, dni: testDni() }), 201);
+      }
+      const open = await ok(request(app).get(`/api/v1/public/pay/${s.token}`));
+      const advance = open.advanceOptions.filter((o: { month: number }) => o.month === month).map((o: { ref: string }) => o.ref);
+      expect(advance).toHaveLength(count);
+      const { url } = await ok(request(app).post(`/api/v1/public/pay/${s.token}/checkout`).send({ advance }));
+      const intent = { id: (url as string).split('/').at(-1)! };
+      const account = (await db.paymentIntent.findFirstOrThrow({ where: { id: intent.id } })).providerUserId!;
+      const total = 6_000 * count;
+      const [first, second] = [randomUUID(), randomUUID()];
+      for (const id of [first, second]) {
+        pay(account, id, intent, total);
+        await notify(account, id);
+      }
+      // Al segundo le queda menos que una cuota; otros dos, tampoco enteros, mantienen el cobro cubierto.
+      pay(account, second, intent, total, 'APPROVED', total - 5_000);
+      await notify(account, second);
+      for (const id of [randomUUID(), randomUUID()]) {
+        pay(account, id, intent, (total - 5_000) / 2);
+        await notify(account, id);
+      }
+      const pending = (await s.reviews()).find((r: { refundedCents: number }) => Number(r.refundedCents) > 0);
+
+      // Devuelto entero en partes y después informado como reverso: el traspaso corre dos veces.
+      pay(account, first, intent, total, 'APPROVED', total);
+      await notify(account, first);
+      await notify(account, first);
+      pay(account, first, intent, total, 'REVERSED');
+      await notify(account, first);
+      await notify(account, first);
+      await reconcile(services, s.id);
+
+      const after = (await s.reviews()).find((r: { paymentId: string }) => r.paymentId === pending.paymentId);
+      expect(after.reason).toBe(pending.reason);
+      expect(Number(after.shortCents)).toBe(total);
+      expect(Number(after.refundedCents)).toBe(total - 5_000);
       await closes(s);
     });
   }

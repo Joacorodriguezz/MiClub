@@ -1908,6 +1908,8 @@ lo que aplicó un adelanto (regla de #45, para becas y anulaciones), también el
 proveedor nunca falla por el traspaso: si ningún pago puede heredar (o la base rechaza el intento, que corre en su propio
 savepoint), se registra igual, el beneficio se pierde y queda para revisar en un pago que sigue en pie. El tope de
 adelantos por pago cuenta solo las reservas vigentes.
+El faltante de varios adelantos perdidos se acumula en `payment_reviews.lost_cents`, sin pisar el motivo ni el importe
+pendientes, y un adelanto ya dado por perdido (auditoría) no se vuelve a sumar ni a traspasar.
 **Implementación (IA):** `payments/pass-advances.ts`, `finance/unapply.ts`; la base solo deja desaplicar lo devuelto.
 **Validación:** pruebas en `advances-accounts.integration.test.ts`.
 
@@ -2008,3 +2010,23 @@ La sección «Revisión de los PR» y `scripts/codex-review.sh`.
 **Validación**
 En los PR #45, #51 y #55 Codex encontró fallas que se confirmaron en el código y se corrigieron. En el #52 se descartó un
 hallazgo, con el motivo en AID-061. No reemplaza la revisión de otra persona del equipo.
+
+---
+
+## AID-069 · Cada cuota por cuenta recuerda a quiénes cubre
+
+**Fecha:** 2026-12-31 · **Responsable:** pendiente de revisión por el equipo y el dueño
+
+**Problema abordado**
+Sin disciplinas, mudar de cuenta a quien ya tenía cuota emitía otra en la cuenta nueva.
+
+**Decisiones de implementación (IA, a validar)**
+- Columna `charges.member_ids`, escrita al emitir. No se reparte ni se mueve el cargo emitido (el ledger es inmutable).
+- Las cuotas anteriores se completan con los socios que hoy tiene la cuenta y ya estaban cargados cuando salieron: quien
+  se hubiera mudado antes de este cambio no se puede reconstruir.
+- Una cuota anulada sigue contando: no se vuelve a emitir sola por otra cuenta.
+- El descuento sin persona exige que la beca sea del socio del cargo (y de su disciplina, vigente en el mes) o que la
+  regla activa sea de ese tipo.
+
+**Límite:** la garantía está en la aplicación, con el período bloqueado durante la emisión; no hay índice en la base.
+**Validación:** `auto-issue.integration.test.ts`.

@@ -352,3 +352,101 @@ describe('emisión automática de cuotas', () => {
     expect((await statement(c, accountId)).totals).toMatchObject({ debtCents: 0n, creditCents: 0n, adjustedCents: 2_000n, advanceCents: 0n });
   });
 });
+
+describe('nadie paga dos veces el mismo mes', () => {
+  const add = (c: Club, accountId: string | undefined, firstName: string) => {
+    dni += 1;
+    const person = { firstName, lastName: 'Mudanza', categoryId: c.category, dni: String(dni), joinedOn: '2000-01-01' };
+    return accountId
+      ? c.api.post(`/accounts/${accountId}/people`, person).expect(201)
+      : c.api.post('/accounts', { people: [person] }).expect(201);
+  };
+  const move = (c: Club, personId: string, accountId: string) => c.api.patch(`/people/${personId}`, { accountId }).expect(200);
+  const personOf = async (c: Club, firstName: string) =>
+    (await db.person.findFirstOrThrow({ where: { organizationId: c.orgId, firstName } })).id;
+  const total = async (c: Club) => (await fees(c)).reduce((acc, f) => acc + f.cents, 0n);
+
+  for (const how of ['sola', 'a mano'] as const) {
+    it(`mudar de cuenta a quien ya tiene cuota no emite otra (${how})`, T, async () => {
+      const c = await club();
+      const ana = await member(c);
+      const month = todayInArgentina().slice(0, 7);
+      const issue = async () => {
+        if (how === 'sola') return run(c, new Date());
+        const existing = await db.billingPeriod.findFirst({ where: { organizationId: c.orgId, year } });
+        const id = existing?.id
+          ?? (await c.api.post('/billing-periods', { year, month: currentMonth, dueDate: `${month}-10` }).expect(201)).body.id;
+        const { totalCents } = (await c.api.get(`/billing-periods/${id}/preview`).expect(200)).body;
+        await c.api.post(`/billing-periods/${id}/issue`, { expectedTotalCents: totalCents }).expect(200);
+      };
+      await issue();
+
+      // A una cuenta nueva que todavía no tiene cuota: sale solo la de quien estaba ahí.
+      await add(c, undefined, 'Beto');
+      const beto = await db.person.findFirstOrThrow({ where: { organizationId: c.orgId, firstName: 'Beto' } });
+      await move(c, ana.personId, beto.accountId);
+      await issue();
+      expect(await total(c)).toBe(2n * PRICE);
+
+      // Alguien que se suma a una cuenta ya emitida no la cambia; si después se muda, paga la suya una sola vez.
+      await add(c, ana.accountId, 'Caro');
+      await issue();
+      expect(await total(c)).toBe(2n * PRICE);
+      await add(c, undefined, 'Dani');
+      const dani = await db.person.findFirstOrThrow({ where: { organizationId: c.orgId, firstName: 'Dani' } });
+      await move(c, await personOf(c, 'Caro'), dani.accountId);
+      await move(c, ana.personId, dani.accountId);
+      await issue();
+      expect(await total(c)).toBe(4n * PRICE);
+      expect((await c.api.get('/billing-periods/auto').expect(200)).body.month.pendingCount).toBe(0);
+    });
+  }
+
+  it('sin persona no entra la beca de otro socio ni una regla que no corresponde', T, async () => {
+    const c = await club();
+    const [a, b] = [await member(c), await member(c)];
+    await c.as(async (tx) => {
+      const disciplineId = (await createDiscipline(tx, c.orgId, 'Vóley', c.userId)).id;
+      await setDisciplinePrice(tx, c.orgId, { categoryId: c.category, disciplineId, amountCents: 6_000n, validFrom: date('2000-01-01') }, c.userId);
+      await grantScholarship(tx, c.orgId, a.personId, {
+        disciplineId: null, valueType: 'PERCENT', percentBp: 5_000, validFrom: date('2000-01-01'), reason: 'Media beca',
+      }, c.userId);
+    });
+    await run(c, new Date());
+    const chargeOf = (personId: string) => db.charge.findFirstOrThrow({ where: { organizationId: c.orgId, personId } });
+    const [mine, other] = [await chargeOf(a.personId), await chargeOf(b.personId)];
+    const { id: scholarshipId } = await db.scholarship.findFirstOrThrow({ where: { organizationId: c.orgId } });
+    const insert = (chargeId: string, kind: 'SCHOLARSHIP' | 'SIBLING') => c.as((tx) => tx.chargeAdjustment.create({
+      data: { organizationId: c.orgId, chargeId, type: 'DISCOUNT', kind, scholarshipId, amountCents: 100n, reason: 'x', userId: null },
+    }));
+    await expect(insert(other.id, 'SCHOLARSHIP')).rejects.toThrow(/permiso/);
+    await expect(insert(mine.id, 'SIBLING')).rejects.toThrow(/permiso/);
+    await insert(mine.id, 'SCHOLARSHIP');
+  });
+
+  it('no se encola un club que nunca emitió', T, async () => {
+    const c = await club(false);
+    await member(c);
+    await enqueueAutoIssues(runtime, at('2031-06-05T12:00:00Z'));
+    expect(await db.job.count({ where: { organizationId: c.orgId, type: 'finance.auto-issue' } })).toBe(0);
+    await issuedOnce(c.orgId);
+    await enqueueAutoIssues(runtime, at('2031-06-05T12:00:00Z'));
+    expect(await db.job.count({ where: { organizationId: c.orgId, type: 'finance.auto-issue' } })).toBe(1);
+  });
+
+  it('avisa el vencimiento corrido y que lo frenado por precio sale solo', T, async () => {
+    const c = await club();
+    await db.organization.update({ where: { id: c.orgId }, data: { dueDay: 1 } });
+    const unpriced = (await db.category.create({ data: { organizationId: c.orgId, name: 'Vitalicio' } })).id;
+    await c.as((tx) => createAccount(tx, c.orgId, {
+      people: [{ firstName: 'Caro', lastName: 'Sinprecio', categoryId: unpriced, dni: '46000003', joinedOn: date('2000-01-01') }],
+    }, c.userId));
+    const status = async () => (await c.api.get('/billing-periods/auto').expect(200)).body.month;
+    expect(await status()).toMatchObject({ pendingCount: 0, waitingForPrice: true, lateDueDate: null });
+    await member(c);
+    const late = todayInArgentina().slice(8) === '01' ? null : expect.any(String);
+    expect(await status()).toMatchObject({ pendingCount: 1, waitingForPrice: false, lateDueDate: late });
+    await run(c, new Date());
+    expect(await status()).toMatchObject({ pendingCount: 0, waitingForPrice: true, lateDueDate: late });
+  });
+});

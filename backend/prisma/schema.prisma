@@ -248,6 +248,8 @@ model Charge {
   enrollmentId    String?    @map("enrollment_id") @db.Uuid
   /// Solo en un recargo por mora (`LATE_FEE`): la cuota que lo origina. Una vez por cuota (índice único parcial).
   sourceChargeId  String?    @map("source_charge_id") @db.Uuid
+  /// Solo en una cuota por cuenta: los socios que cubre. A ninguno se le cobra otra ese mes, aunque cambie de cuenta.
+  memberIds       String[]   @default([]) @map("member_ids") @db.Uuid
 
   organization  Organization        @relation(fields: [organizationId], references: [id])
   account       Account             @relation(fields: [organizationId, accountId], references: [organizationId, id], onDelete: Restrict)
@@ -1390,6 +1392,8 @@ model PaymentReview {
   organizationId   String    @map("organization_id") @db.Uuid
   reason           String
   excessCents      BigInt    @map("excess_cents")
+  /// Adelantos que nadie pudo heredar al devolver otro pago; se suma a lo que la revisión ya tenía.
+  lostCents        BigInt    @default(0) @map("lost_cents")
   createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   resolvedAt       DateTime? @map("resolved_at") @db.Timestamptz(6)
   resolvedByUserId String?   @map("resolved_by_user_id") @db.Uuid

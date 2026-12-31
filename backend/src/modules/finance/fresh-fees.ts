@@ -16,7 +16,13 @@ export interface FeePerson {
 export interface FeeEnrollment {
   id: string; personId: string; disciplineId: string; disciplineName: string; startedOn: string; endedOn: string | null;
 }
-export interface IssuedFee { accountId: string; personId: string | null; enrollmentId: string | null; disciplineId: string | null }
+export interface IssuedFee {
+  accountId: string; personId: string | null; enrollmentId: string | null; disciplineId: string | null;
+  /** Los socios que cubre una cuota por cuenta. */
+  memberIds?: readonly string[];
+}
+/** Quienes ya entraron en una cuota por cuenta ese mes, estén hoy en la cuenta que estén. */
+const coveredBy = (issued: readonly { memberIds?: readonly string[] }[]) => new Set(issued.flatMap((c) => c.memberIds ?? []));
 export interface FeePrice { disciplineId: string | null; categoryId: string; cents: bigint; months: number[] | null }
 
 /** Cambia el precio que le toca a alguien (precio congelado: la lista de cuando adelantó). */
@@ -50,6 +56,7 @@ export function freshDisciplineFees({ period, people, enrollments, prices, issue
   // Una cuenta que ya tiene su cuota emitida por cuenta (antes de cargar disciplinas) está cobrada: no se le suma otra.
   const billedByAccount = new Set(issued.filter((c) => c.personId === null).map((c) => c.accountId));
   const issuedKeys = new Set(issued.filter((c) => c.personId !== null).map(feeKey));
+  const covered = coveredBy(issued);
   const priceOf = new Map(prices.map((p) => [`${p.disciplineId ?? ''}|${p.categoryId}`, p]));
 
   const missing = new Set<string>();
@@ -61,7 +68,7 @@ export function freshDisciplineFees({ period, people, enrollments, prices, issue
     person: FeePerson, key: string, price: FeePrice | undefined, missingLabel: string,
     describe: Pick<FreshDisciplineFee, 'disciplineId' | 'disciplineName' | 'enrollmentId'>, startedOn: string,
   ) => {
-    if (issuedKeys.has(key) || billedByAccount.has(person.accountId)) return;
+    if (issuedKeys.has(key) || billedByAccount.has(person.accountId) || covered.has(person.id)) return;
     if (!price) {
       missing.add(missingLabel);
       unpriced.push(unpricedOf(person, missingLabel));
@@ -127,23 +134,25 @@ export interface FreshAccountFee {
   accountName: string;
   cents: bigint;
   /** Socios que suman a la cuota, con su proporcional si lo hay. */
-  members: { firstName: string; proration: ProrationDetail | null }[];
+  members: { id: string; firstName: string; proration: ProrationDetail | null }[];
 }
 
 /** Cuota por cuenta (clubes sin disciplinas): la suma del precio social de cada socio activo. */
 export function freshAccountFees({ period, people, prices, issued, rule, priceFor = listPrice }: {
-  period: FeeMonth; people: readonly FeePerson[]; prices: readonly FeePrice[]; issued: readonly { accountId: string }[]; rule: JoinProration;
+  period: FeeMonth; people: readonly FeePerson[]; prices: readonly FeePrice[];
+  issued: readonly { accountId: string; memberIds?: readonly string[] }[]; rule: JoinProration;
   priceFor?: PriceFor;
 }) {
   const { last } = monthBounds(period.year, period.month);
   // Un precio con meses de cobro que no incluyen este período no genera cuota (no es un precio faltante).
   const priceOf = new Map(prices.filter((p) => p.disciplineId === null).map((p) => [p.categoryId, p]));
   const alreadyIssued = new Set(issued.map((c) => c.accountId));
+  const covered = coveredBy(issued);
   const missing = new Set<string>();
   const unpriced: Unpriced[] = [];
   const byAccount = new Map<string, FreshAccountFee & { deferred: number }>();
   for (const p of people) {
-    if (p.joinedOn > last) continue;
+    if (p.joinedOn > last || covered.has(p.id)) continue;
     const price = priceFor(p, null, priceOf.get(p.categoryId));
     const amount = price && (billsInMonth(price.months, period.month) ? price.cents : 0n);
     if (amount === undefined) {
@@ -157,7 +166,7 @@ export function freshAccountFees({ period, people, prices, issued, rule, priceFo
         entry.deferred += 1;
       } else if (join.cents > 0n) {
         entry.cents += join.cents;
-        entry.members.push({ firstName: p.firstName, proration: join.proration });
+        entry.members.push({ id: p.id, firstName: p.firstName, proration: join.proration });
       }
     }
     byAccount.set(p.accountId, entry);
