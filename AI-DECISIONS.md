@@ -2100,3 +2100,19 @@ Sin disciplinas, mudar de cuenta a quien ya tenía cuota emitía otra en la cuen
 - **Límite:** las categorías se eligen después de que la persona acepta la invitación.
 - **Verificación:** `squads.integration.test.ts`, la matriz de rutas y el recorrido de navegador.
 - **Asistente:** Claude. Pendiente de revisión por Codex y por el equipo.
+
+---
+
+## AID-077 · Partidos, cambios y minutos jugados
+
+- **Pedido:** del dueño del producto (DT 2). Decidió que sirva para **cualquier disciplina**, sin goles, tarjetas ni lesiones, y que
+  el socio no lo vea por ahora.
+- **Decisión:** los minutos se **calculan** con los cambios y no se guardan. Corregir un cambio corrige los minutos; si el
+  cálculo no alcanza, se anotan a mano.
+- **Reglas por disciplina:** duración, titulares, cambios permitidos y si se puede volver a entrar. Cada partido copia las suyas.
+- **Permiso aparte (`matches.edit`):** un ayudante puede mirar el plantel sin cargar partidos. El catálogo llega a 14 permisos.
+- **Descartado:** guardar la formación como un JSON dentro del partido. Se perdía el control de que los jugadores sean del club.
+- **Totales por año calendario:** con las fechas de la temporada, un amistoso de febrero quedaba afuera.
+- **Límite:** hace falta conexión para cargar. En una cancha sin señal hay que anotarlo y cargarlo después.
+- **Verificación:** `lineup.test.ts`, `matches.integration.test.ts`, el test de aislamiento y el recorrido de navegador.
+- **Asistente:** Claude. Pendiente de revisión por Codex y por el equipo.

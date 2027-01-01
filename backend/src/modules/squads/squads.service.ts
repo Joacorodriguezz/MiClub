@@ -23,7 +23,7 @@ export interface Squad extends SquadRef {
 /** Los planteles que puede ver quien llama. `all`: el dueño. */
 export type SquadScope = 'all' | readonly SquadRef[];
 
-const same = (a: string | null, b: string | null) => (a ?? '').toLowerCase() === (b ?? '').toLowerCase();
+export const same = (a: string | null, b: string | null) => (a ?? '').toLowerCase() === (b ?? '').toLowerCase();
 
 export const covers = (scope: SquadScope, squad: SquadRef): boolean =>
   scope === 'all' || scope.some((s) => s.leagueId === squad.leagueId && (s.category === null || (squad.category !== null && same(s.category, squad.category))));
@@ -40,7 +40,7 @@ export async function squadScope(
 }
 
 /** Inscripciones vigentes con la categoría de la temporada. */
-const playing = (organizationId: string, seasonId: string | null, today: string) => Prisma.sql`
+export const playing = (organizationId: string, seasonId: string | null, today: string) => Prisma.sql`
   SELECT e.id, e.person_id, e.league_id, e.position, ${derivedCategory(seasonId)} AS category
   FROM enrollments e
   JOIN people p ON p.organization_id = e.organization_id AND p.id = e.person_id AND p.status <> 'INACTIVE'

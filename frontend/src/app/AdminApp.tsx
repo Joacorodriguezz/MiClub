@@ -35,7 +35,8 @@ import { ReceiptPage } from '../pages/ReceiptPage';
 import { ResetPage } from '../pages/ResetPage';
 import { RulesPage } from '../pages/RulesPage';
 import { SettingsPage } from '../pages/SettingsPage';
-import { SquadPage, SquadsPage } from '../pages/SquadsPage';
+import { MatchPage } from '../pages/MatchPage';
+import { PlayerPage, SquadPage, SquadsPage } from '../pages/SquadsPage';
 import { StatusPage } from '../pages/StatusPage';
 import { TeamPage } from '../pages/TeamPage';
 import { TransfersPage } from '../pages/TransfersPage';
@@ -95,6 +96,8 @@ export default function AdminApp() {
             <Route path="cuotas" element={<Needs permission="billing.issue"><PeriodsPage /></Needs>} />
             <Route path="transferencias" element={<Needs permission="transfers.reconcile"><TransfersPage /></Needs>} />
             <Route path="planteles" element={<Needs permission="squad.view"><SquadsPage /></Needs>} />
+            <Route path="planteles/partido/:id" element={<Needs permission="squad.view"><MatchPage /></Needs>} />
+            <Route path="planteles/jugador/:id" element={<Needs permission="squad.view"><PlayerPage /></Needs>} />
             <Route path="planteles/:leagueId" element={<Needs permission="squad.view"><SquadPage /></Needs>} />
             <Route path="categorias" element={<Needs permission="members.view"><CategoriesPage /></Needs>} />
             <Route path="mercado-pago/conectar" element={<ConnectPage />} />

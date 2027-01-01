@@ -19,6 +19,7 @@ export const PERMISSION_KEYS = [
   'club.settings',
   'people.invite',
   'squad.view',
+  'matches.edit',
 ] as const;
 
 export type Permission = (typeof PERMISSION_KEYS)[number];
@@ -85,6 +86,10 @@ export const PERMISSIONS: readonly PermissionInfo[] = [
     description: 'Para directores técnicos: ver a los jugadores de las categorías que le asignes, con su posición y contacto de emergencia. Sin deudas ni pagos.',
     requires: [],
   },
+  {
+    key: 'matches.edit', label: 'Cargar partidos',
+    description: 'Cargar los partidos de sus planteles: rival, resultado, quiénes jugaron y los cambios.', requires: ['squad.view'],
+  },
 ] as const;
 
 export const PERMISSION_LABELS: Record<Permission, string> = Object.fromEntries(
@@ -113,8 +118,8 @@ export const PERMISSION_TEMPLATES: readonly { id: string; label: string; descrip
     permissions: ['members.view', 'members.edit', 'people.invite'],
   },
   {
-    id: 'coach', label: 'Director técnico', description: 'Ve a los jugadores de sus categorías, sin deudas ni pagos.',
-    permissions: ['squad.view'],
+    id: 'coach', label: 'Director técnico', description: 'Ve a los jugadores de sus categorías y carga los partidos, sin deudas ni pagos.',
+    permissions: ['squad.view', 'matches.edit'],
   },
 ];
 

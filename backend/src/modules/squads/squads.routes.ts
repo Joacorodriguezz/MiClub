@@ -1,17 +1,13 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import type { TenantTransaction } from '../../infrastructure/database/tenant';
-import { type RouteContext, tenantRoute } from '../../shared/http/routes';
+import { tenantRoute } from '../../shared/http/routes';
 import type { SessionAuth } from '../../shared/types/session-auth';
-import { optionalText, parseWith, uuid } from '../../shared/validation/body';
+import { parseWith } from '../../shared/validation/body';
 import { parseUuid } from '../../shared/validation/ids';
-import { listPlayers, listSquads, memberSquads, setMemberSquads, squadScope } from './squads.service';
+import { matchRoutes, scopeOf, squad } from './matches.routes';
+import { listPlayers, listSquads, memberSquads, setMemberSquads } from './squads.service';
 
-const squad = z.object({ leagueId: uuid, category: optionalText(80).transform((v) => v ?? null) });
 const assignment = z.object({ squads: z.array(squad).max(200) });
-
-export const scopeOf = async ({ req, organizationId, userId }: RouteContext, tx: TenantTransaction) =>
-  squadScope(tx, organizationId, { role: req.auth!.role, userId: await userId(tx) });
 
 /** Planteles para directores técnicos: cada uno ve los que le asignó el dueño. */
 export function createSquadsRouter(auth?: SessionAuth): Router {
@@ -39,5 +35,6 @@ export function createSquadsRouter(auth?: SessionAuth): Router {
     });
   }));
 
+  matchRoutes(router, auth);
   return router;
 }

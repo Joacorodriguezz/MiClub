@@ -177,8 +177,10 @@ const others = (p: PersonDetail) => listed(p.sharesWith.map((o) => o.firstName))
 function Sports({ person, enrollments, edits, busy, onCategory, onPosition, onLeave }: {
   person: PersonDetail; enrollments: Enrollment[]; edits: boolean; busy: boolean; onCategory: (e: Enrollment) => void; onPosition: (e: Enrollment) => void; onLeave: (e: Enrollment) => void;
 }) {
+  const { role } = useAccess();
   if (enrollments.length === 0) return <p className="no-sport">Sin disciplina. Socio {person.categoryName.toLowerCase()}.</p>;
   return (
+    <>
     <ul className="plays" aria-label="Disciplinas">
       {enrollments.map((e) => (
         <li key={e.id}>
@@ -194,6 +196,9 @@ function Sports({ person, enrollments, edits, busy, onCategory, onPosition, onLe
         </li>
       ))}
     </ul>
+    {/* Un DT ve solo sus planteles y entra por ahí; el dueño los ve todos. */}
+    {role === 'OWNER' && <p><Link to={`/planteles/jugador/${person.id}`}>Partidos y minutos</Link></p>}
+    </>
   );
 }
 

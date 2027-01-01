@@ -77,6 +77,20 @@ export const GUIDES: Guide[] = [
     ],
   },
   {
+    slug: 'partidos', title: 'Cargar un partido', detail: 'Quiénes jugaron, los cambios y los minutos', permission: 'matches.edit',
+    action: { to: '/planteles', label: 'Ir a Planteles' },
+    steps: [
+      <>Abrí la categoría y tocá <b>Cargar partido</b>. El resultado lo podés completar después.</>,
+      <>Tocá <b>Armar la lista</b> y marcá quién es titular y quién suplente.</>,
+      <>Con cada cambio, tocá <b>Agregar cambio</b>: el minuto, quién sale y quién entra.</>,
+      <>Los minutos de cada uno se calculan solos. Si alguno no está bien, tocá <b>Corregir minutos</b>.</>,
+    ],
+    notes: [
+      { title: 'Si juega alguien de otra categoría', text: 'En la lista, abrí «Sumar de otra categoría». Aparecen los de la misma liga que tengas a cargo.' },
+      { title: 'Si no se cuentan minutos', text: 'La disciplina no tiene duración cargada. Se define en Disciplinas, o en los datos de cada partido.' },
+    ],
+  },
+  {
     slug: 'transferencias', title: 'Identificar transferencias', detail: 'Decir de quién es cada una que llegó al banco', permission: 'transfers.reconcile',
     action: { to: '/transferencias', label: 'Ir a Transferencias' },
     steps: [

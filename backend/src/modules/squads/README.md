@@ -13,8 +13,24 @@ Planteles: lo que ve un director técnico o su ayudante. Un **plantel** es una c
 - **Quién asigna:** solo el dueño, con `app_set_squad_assignments`. El rol de la API no puede escribir la tabla. Cada cambio
   queda en `audit_logs`, y salir del equipo quita los planteles.
 
+## Partidos
+
+- **Los minutos no se guardan:** `lineup.ts` los calcula con los titulares y los cambios cada vez que se leen. Una corrección a
+  mano (`manual_minutes`) gana sobre el cálculo. Las mismas funciones rechazan formaciones imposibles.
+- **Reglas por disciplina** (duración, titulares, cambios, reingreso): son el punto de partida de un partido nuevo, que se queda
+  con su copia. Cambiarlas no altera lo ya jugado. Sin duración no se cuentan minutos, solo quién jugó.
+- **A quién se puede citar:** a los de la misma liga que estén a cargo de quien carga. Quien ya está en el partido, queda.
+- **Dos personas a la vez:** cada guardado manda la `version` que estaba viendo. Si cambió, responde 409 y no pisa nada.
+- **Nada se borra:** el partido se anula y el jugador o el cambio se marcan con `removed_at`. Todo queda en `audit_logs`.
+- Los totales son por **año calendario**, no por temporada: así entran los amistosos de antes de que empiece. Un partido futuro no suma.
+- El socio no ve partidos ni minutos.
+
 | Método | Ruta | Acceso |
 |---|---|---|
 | GET | `/squads` | `squad.view` |
 | GET | `/squads/players?leagueId&category` (sin `category`: quienes no tienen) | `squad.view` |
 | GET/PUT | `/members/:id/squads` (`category` nula: toda la liga) | dueño |
+| GET/POST | `/squads/matches` (GET con `?leagueId&category&year`) | `squad.view` / `matches.edit` |
+| GET/PUT/DELETE | `/matches/:id` (PUT manda el partido entero; DELETE lo anula) | `squad.view` / `matches.edit` |
+| GET | `/squads/players/:id/matches?year` | `squad.view` |
+| GET/PUT | `/disciplines/:id/match-rules` | `pricing.manage` |

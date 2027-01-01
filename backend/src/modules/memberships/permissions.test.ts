@@ -5,7 +5,7 @@ describe('catálogo de permisos', () => {
   it('es corto y cada permiso tiene nombre y descripción en español', () => {
     expect(PERMISSIONS.map((p) => p.key)).toEqual([...PERMISSION_KEYS]);
     expect(new Set(PERMISSION_KEYS).size).toBe(PERMISSION_KEYS.length);
-    expect(PERMISSION_KEYS.length).toBeLessThanOrEqual(13);
+    expect(PERMISSION_KEYS.length).toBeLessThanOrEqual(14);
     for (const p of PERMISSIONS) {
       expect(p.label.length).toBeGreaterThan(3);
       expect(p.description).toMatch(/\.$/);
