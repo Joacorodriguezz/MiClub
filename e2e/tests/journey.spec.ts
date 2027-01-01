@@ -465,6 +465,53 @@ test('un club nuevo se arma de cero: precios, disciplina, planilla, inscripción
     await expect(club.getByText('Beca: 50 % menos en Vóley')).toBeVisible();
     await expectNoHorizontalScroll(club);
 
+    // Un director técnico: el dueño lo invita, le asigna una categoría y ve solo a esos jugadores, sin nada de plata.
+    await test.step('el DT ve solo su plantel', async () => {
+      const coachEmail = `e2e-dt-${Date.now()}@demo.miclub.test`;
+      await club.goto('/club/equipo');
+      await club.getByRole('button', { name: 'Invitar a alguien' }).click();
+      await dialog.getByLabel('Email').fill(coachEmail);
+      await dialog.getByRole('button', { name: 'Director técnico' }).click();
+      await expect(dialog.getByText(/Hasta entonces no ve a ningún jugador/)).toBeVisible();
+      await dialog.getByRole('button', { name: 'Invitar', exact: true }).click();
+      const coachLink = await club.getByLabel('Link de la invitación').inputValue();
+      const coachContext = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: 'es-AR' });
+      try {
+        const coach = await coachContext.newPage();
+        await coach.goto(coachLink);
+        await coach.getByLabel('Elegí tu contraseña').fill('una-clave-propia-2026');
+        await coach.getByRole('button', { name: 'Crear mi cuenta y aceptar' }).click();
+        await expect(coach.getByRole('heading', { name: 'Todavía no tenés planteles' })).toBeVisible();
+
+        await club.reload();
+        await club.getByRole('row').filter({ hasText: coachEmail }).getByRole('button', { name: 'Planteles' }).click();
+        await dialog.getByRole('checkbox', { name: 'Sub 14' }).check();
+        await expectNoHorizontalScroll(club);
+        await club.screenshot({ path: 'test-results/planteles-asignar-390.png' });
+        await dialog.getByRole('button', { name: 'Guardar planteles' }).click();
+        await expect(club.getByText(/Se guardaron los planteles/)).toBeVisible();
+
+        await coach.goto('/');
+        await expect(coach).toHaveURL(/\/planteles$/);
+        await expect(coach.getByRole('navigation', { name: 'Principal' }).getByRole('link')).toHaveText(['Planteles', 'Más']);
+        await expect(coach.locator('tbody .open')).toHaveText(['Sub 14']);
+        await expectNoHorizontalScroll(coach);
+        await coach.screenshot({ path: 'test-results/planteles-390.png', fullPage: true });
+        await coach.getByRole('link', { name: 'Sub 14' }).click();
+        await expect(coach.getByRole('rowheader', { name: 'Prueba, Ana' })).toBeVisible();
+        await expect(coach.getByText('Sin contacto de emergencia')).toBeVisible();
+        await expect(coach.locator('main')).not.toContainText(/\$|50111222|deuda/);
+        await expectNoHorizontalScroll(coach);
+        await coach.screenshot({ path: 'test-results/plantel-390.png', fullPage: true });
+        await coach.setViewportSize({ width: 1280, height: 800 });
+        await coach.screenshot({ path: 'test-results/plantel-1280.png', fullPage: true });
+        await coach.goto('/socios');
+        await expect(coach.getByText(/Te falta el permiso/)).toBeVisible();
+      } finally {
+        await coachContext.close();
+      }
+    });
+
     // La cuota: dos sociales y vóley a mitad de precio.
     await club.goto('/cuotas');
     await club.getByRole('button', { name: /^Preparar / }).click();
@@ -730,7 +777,7 @@ test('la ayuda: cada persona ve las guías de lo que puede hacer, y el socio có
   await expect(page).toHaveURL(/\/$/);
   await page.goto('/club');
   await page.getByRole('link', { name: /^Ayuda/ }).click();
-  await expect(page.locator('.places a')).toHaveCount(5);
+  await expect(page.locator('.places a')).toHaveCount(6);
   await page.getByRole('link', { name: /^Avisar/ }).click();
   await expect(page.getByRole('heading', { name: 'Avisar', level: 1 })).toBeVisible();
   await expectNoHorizontalScroll(page);

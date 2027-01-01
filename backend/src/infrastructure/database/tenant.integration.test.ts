@@ -532,3 +532,37 @@ describe('aislamiento multi-tenant de las reglas de cobro (RLS)', () => {
       }), app)).rejects.toThrow();
   });
 });
+
+describe('aislamiento de los planteles asignados (RLS)', () => {
+  const ids: Record<string, { membershipId: string; leagueId: string; disciplineId: string }> = {};
+  beforeAll(async () => {
+    for (const organizationId of [orgA, orgB]) {
+      const membership = await admin.organizationMembership.findFirstOrThrow({ where: { organizationId } });
+      const discipline = await admin.discipline.create({ data: { organizationId, name: 'Vóley' } });
+      const league = await admin.league.create({ data: { organizationId, disciplineId: discipline.id, name: 'Interna' } });
+      await admin.squadAssignment.create({ data: { organizationId, membershipId: membership.id, leagueId: league.id, category: 'Sub 13' } });
+      ids[organizationId] = { membershipId: membership.id, leagueId: league.id, disciplineId: discipline.id };
+    }
+  });
+  afterAll(async () => {
+    const organizationId = { in: [orgA, orgB] };
+    await admin.squadAssignment.deleteMany({ where: { organizationId } });
+    await admin.league.deleteMany({ where: { organizationId } });
+    await admin.discipline.deleteMany({ where: { organizationId } });
+  });
+
+  it('cada club ve solo los suyos, y sin club no se ve ninguno', async () => {
+    const seen = await withTenant(orgA, (tx) => tx.squadAssignment.findMany({ select: { organizationId: true } }), app);
+    expect(seen).toEqual([{ organizationId: orgA }]);
+    expect(await app.squadAssignment.findMany().catch(() => [])).toEqual([]);
+  });
+
+  it('la API no asigna ni quita planteles por su cuenta, ni siquiera en su club', async () => {
+    for (const organizationId of [orgA, orgB]) {
+      const { membershipId, leagueId } = ids[organizationId]!;
+      await expect(withTenant(orgA, (tx) => tx.squadAssignment.create({ data: { organizationId, membershipId, leagueId } }), app)).rejects.toThrow(/permission denied/);
+    }
+    await expect(withTenant(orgA, (tx) => tx.squadAssignment.updateMany({ data: { category: null } }), app)).rejects.toThrow(/permission denied/);
+    await expect(withTenant(orgA, (tx) => tx.squadAssignment.deleteMany(), app)).rejects.toThrow(/permission denied/);
+  });
+});

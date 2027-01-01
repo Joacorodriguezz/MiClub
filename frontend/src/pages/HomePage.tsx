@@ -16,7 +16,7 @@ const longDate = (iso: string) => capital(new Intl.DateTimeFormat('es-AR', { wee
 export function HomePage() {
   const { can } = useAccess();
   // Sin permiso para ver la plata, cada persona arranca en lo que sí puede usar.
-  return <Needs permission="finance.view" fallback={<Navigate to={can('members.view') ? '/socios' : '/club'} replace />}><Home /></Needs>;
+  return <Needs permission="finance.view" fallback={<Navigate to={can('members.view') ? '/socios' : can('squad.view') ? '/planteles' : '/club'} replace />}><Home /></Needs>;
 }
 
 function Home() {

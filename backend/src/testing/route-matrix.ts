@@ -125,6 +125,11 @@ export const ROUTE_MATRIX: Record<string, Access> = {
   'POST /members': 'owner',
   'DELETE /members/:id': 'owner',
   'PUT /members/:id/permissions': 'owner',
+  'GET /members/:id/squads': 'owner',
+  'PUT /members/:id/squads': 'owner',
+  // Planteles (directores técnicos)
+  'GET /squads': 'squad.view',
+  'GET /squads/players': 'squad.view',
   'GET /permissions/catalog': 'owner',
   'POST /members/invitations': 'owner',
   'GET /members/invitations': 'owner',
