@@ -58,7 +58,7 @@ export async function lateCharges(
     const netWith = async (at: Date, dueDate: string | null) => {
       if (c.personId === null) {
         const cutoffs: PriceCutoffs = new Map([[accountId, { at, dueDate, newcomersAt: c.createdAt }]]);
-        return (await previewFees(tx, organizationId, target, cutoffs, skip)).items[0]?.amountCents;
+        return (await previewFees(tx, organizationId, target, cutoffs, skip)).items.find((i) => !i.personId)?.amountCents;
       }
       const cutoffs: PriceCutoffs = new Map([[c.slot, { at, dueDate }]]);
       const plan = await planDisciplineFees(tx, organizationId, target, cutoffs, skip);

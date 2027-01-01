@@ -42,10 +42,10 @@ export interface Period { id: string; year: number; month: number; dueDate: stri
 /** Un mes con lo que se emitió (ya con descuentos), se cobró y falta. */
 export interface PeriodRow extends Period { feeCount: number; issuedCents: number; collectedCents: number; outstandingCents: number }
 export interface FeePreview {
-  /** Con disciplinas hay un renglón por socio y cuota, con `key`, `personName` y sus descuentos. Sin disciplinas, uno por cuenta. */
+  /** Con disciplinas hay un renglón por socio y cuota, con `key`, `personName` y sus descuentos. Sin disciplinas, uno por cuenta, y uno con `personId` por quien se sumó después de emitida. */
   items: {
     accountId: string; accountName: string; amountCents: number; concept: string;
-    key?: string; personName?: string; netCents?: number; discounts?: { reason: string }[];
+    key?: string; personId?: string | null; personName?: string; netCents?: number; discounts?: { reason: string }[];
     /** Entró a mitad de mes y el club cobra proporcional. */
     proration?: { days: number; monthDays: number; fullCents: number } | null;
   }[];

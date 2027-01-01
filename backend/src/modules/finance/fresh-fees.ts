@@ -21,6 +21,14 @@ export interface IssuedFee {
   /** Los socios que cubre una cuota por cuenta. */
   memberIds?: readonly string[];
 }
+
+/**
+ * La cuota salió por socio (club con disciplinas). Quien se suma a una cuenta ya emitida recibe una cuota aparte, a su
+ * nombre, pero sigue siendo de la emisión por cuenta: se distingue porque dice a quién cubre.
+ */
+export const isPersonFee = (c: { personId: string | null; memberIds?: readonly string[] }) =>
+  c.personId !== null && (c.memberIds ?? []).length === 0;
+
 /** Quienes ya entraron en una cuota por cuenta ese mes, estén hoy en la cuenta que estén. */
 const coveredBy = (issued: readonly { memberIds?: readonly string[] }[]) => new Set(issued.flatMap((c) => c.memberIds ?? []));
 export interface FeePrice { disciplineId: string | null; categoryId: string; cents: bigint; months: number[] | null }
@@ -132,34 +140,44 @@ export function freshDisciplineFees({ period, people, enrollments, prices, issue
 export interface FreshAccountFee {
   accountId: string;
   accountName: string;
+  /** Solo en la cuota aparte de quien se sumó a una cuenta que ya tenía la del mes. */
+  personId: string | null;
   cents: bigint;
   /** Socios que suman a la cuota, con su proporcional si lo hay. */
   members: { id: string; firstName: string; proration: ProrationDetail | null }[];
 }
 
-/** Cuota por cuenta (clubes sin disciplinas): la suma del precio social de cada socio activo. */
+/**
+ * Cuota por cuenta (clubes sin disciplinas): la suma del precio social de cada socio activo. Si la cuenta ya tiene la del
+ * mes, cada socio que no está cubierto lleva una cuota aparte, a su nombre (la emitida es inmutable).
+ */
 export function freshAccountFees({ period, people, prices, issued, rule, priceFor = listPrice }: {
   period: FeeMonth; people: readonly FeePerson[]; prices: readonly FeePrice[];
-  issued: readonly { accountId: string; memberIds?: readonly string[] }[]; rule: JoinProration;
+  issued: readonly { accountId: string; personId: string | null; memberIds?: readonly string[] }[]; rule: JoinProration;
   priceFor?: PriceFor;
 }) {
   const { last } = monthBounds(period.year, period.month);
   // Un precio con meses de cobro que no incluyen este período no genera cuota (no es un precio faltante).
   const priceOf = new Map(prices.filter((p) => p.disciplineId === null).map((p) => [p.categoryId, p]));
-  const alreadyIssued = new Set(issued.map((c) => c.accountId));
+  const accountFees = issued.filter((c) => c.personId === null);
+  const alreadyIssued = new Set(accountFees.map((c) => c.accountId));
+  // Una cuota que no dice a quién cubre se toma como de toda la cuenta.
+  const closed = new Set(accountFees.filter((c) => (c.memberIds ?? []).length === 0).map((c) => c.accountId));
   const covered = coveredBy(issued);
   const missing = new Set<string>();
   const unpriced: Unpriced[] = [];
   const byAccount = new Map<string, FreshAccountFee & { deferred: number }>();
   for (const p of people) {
-    if (p.joinedOn > last || covered.has(p.id)) continue;
+    if (p.joinedOn > last || covered.has(p.id) || closed.has(p.accountId)) continue;
     const price = priceFor(p, null, priceOf.get(p.categoryId));
     const amount = price && (billsInMonth(price.months, period.month) ? price.cents : 0n);
     if (amount === undefined) {
       missing.add(p.categoryName);
-      if (!alreadyIssued.has(p.accountId)) unpriced.push(unpricedOf(p, p.categoryName));
+      unpriced.push(unpricedOf(p, p.categoryName));
     }
-    const entry = byAccount.get(p.accountId) ?? { accountId: p.accountId, accountName: p.accountName, cents: 0n, members: [], deferred: 0 };
+    const personId = alreadyIssued.has(p.accountId) ? p.id : null;
+    const key = personId ?? p.accountId;
+    const entry = byAccount.get(key) ?? { accountId: p.accountId, accountName: p.accountName, personId, cents: 0n, members: [], deferred: 0 };
     if (amount) {
       const join = chargeForJoin(rule, amount, p.joinedOn, period.year, period.month);
       if (join.deferred) {
@@ -169,16 +187,17 @@ export function freshAccountFees({ period, people, prices, issued, rule, priceFo
         entry.members.push({ id: p.id, firstName: p.firstName, proration: join.proration });
       }
     }
-    byAccount.set(p.accountId, entry);
+    byAccount.set(key, entry);
   }
   const fees: FreshAccountFee[] = [];
   let exemptCount = 0;
   let deferredCount = 0;
   for (const { deferred, ...fee } of byAccount.values()) {
-    if (alreadyIssued.has(fee.accountId)) continue;
-    deferredCount += deferred;
     if (fee.cents > 0n) fees.push(fee);
-    else if (deferred === 0) exemptCount += 1;
+    // Los exentos y los que empiezan el mes siguiente ya se contaron al emitir la cuenta.
+    if (fee.personId !== null) continue;
+    deferredCount += deferred;
+    if (fee.cents === 0n && deferred === 0) exemptCount += 1;
   }
   return { fees, exemptCount, deferredCount, unpriced, categoriesWithoutPrice: [...missing].sort(), alreadyIssuedCount: alreadyIssued.size };
 }

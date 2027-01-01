@@ -44,6 +44,8 @@ Montos en JSON: enteros en centavos (`amountCents: 1500000` = $15.000).
 Con al menos una disciplina activa, el club emite por inscripción (`discipline-billing.service.ts`): un cargo por
 socio y disciplina más la cuota social, idempotente (índices únicos parciales en `charges`), con descuentos como
 ajustes visibles (`discounts.ts`, función pura). Sin disciplinas rige la emisión por cuenta. Ver las decisiones en el doc 02.
+En la emisión por cuenta, quien se suma cuando la del mes ya salió recibe un cargo aparte con `person_id` y `member_ids`
+(los dos). Por eso el modo de un mes no se decide mirando solo `person_id`: ver `isPersonFee` y `billingModeOf`.
 
 | Método | Ruta | Qué hace |
 |---|---|---|

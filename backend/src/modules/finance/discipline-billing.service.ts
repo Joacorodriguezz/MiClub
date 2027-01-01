@@ -98,7 +98,7 @@ export type BillingMode = 'DISCIPLINES' | 'ACCOUNT';
  */
 export async function billingModeOf(tx: TenantTransaction, organizationId: string, periodId: string): Promise<BillingMode> {
   const [byPerson, byAccount] = await Promise.all([
-    tx.charge.findFirst({ where: { organizationId, billingPeriodId: periodId, type: 'FEE', personId: { not: null } }, select: { id: true } }),
+    tx.charge.findFirst({ where: { organizationId, billingPeriodId: periodId, type: 'FEE', personId: { not: null }, memberIds: { isEmpty: true } }, select: { id: true } }),
     tx.charge.findFirst({ where: { organizationId, billingPeriodId: periodId, type: 'FEE', personId: null }, select: { id: true } }),
   ]);
   if (byPerson) return 'DISCIPLINES';

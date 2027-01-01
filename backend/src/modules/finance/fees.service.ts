@@ -36,6 +36,8 @@ export interface FeePreview {
  * cada socio activo que ingresó hasta el fin del período. El precio es el vigente al
  * vencimiento; si la categoría todavía no tenía precio a esa fecha, el primero cargado.
  *
+ * Quien se sumó a una cuenta que ya tenía la cuota del mes sale aparte, en un renglón con `personId`.
+ *
  * El mes del alta de cada socio sigue la regla del club (`proration.ts`): completo, proporcional o desde el siguiente.
  */
 export async function previewFees(
@@ -60,7 +62,7 @@ export async function previewFees(
     feePrices(tx, organizationId, dueDate),
     tx.charge.findMany({
       where: { organizationId, billingPeriodId: periodId, type: 'FEE', id: { notIn: skipCharges } },
-      select: { accountId: true, memberIds: true },
+      select: { accountId: true, personId: true, memberIds: true },
     }),
     getJoinProration(tx, organizationId),
   ]);
@@ -82,7 +84,7 @@ export async function previewFees(
   const label = defaultChargeConcept(period);
   const items = fees.map(({ members, cents, ...fee }) => {
     const names = members.map((m) => (m.proration ? `${m.firstName}: ${prorationLabel(m.proration)}` : m.firstName));
-    const detailed = members.length > 1 || members.some((m) => m.proration);
+    const detailed = fee.personId !== null || members.length > 1 || members.some((m) => m.proration);
     return {
       ...fee, amountCents: cents, concept: detailed ? `${label} (${names.join(', ')})` : label, memberIds: members.map((m) => m.id),
     };

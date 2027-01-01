@@ -40,8 +40,9 @@ async function currentMonth(tx: TenantTransaction, organizationId: string, today
     unpriced = preview.unpriced;
     // La cuota es una por cuenta: sin un precio se emitiría de menos, así que la cuenta entera espera.
     const blocked = new Set(unpriced.map((u) => u.accountId));
-    accountIds = preview.items.map((i) => i.accountId).filter((id) => !blocked.has(id));
-    pending = accountIds.length;
+    const ready = preview.items.filter((i) => !blocked.has(i.accountId));
+    accountIds = [...new Set(ready.map((i) => i.accountId))];
+    pending = ready.length;
   }
   return { year, month, period, dueDate, disciplines, accountIds, pending, unpriced };
 }

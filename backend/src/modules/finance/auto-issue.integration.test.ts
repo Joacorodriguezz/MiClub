@@ -14,11 +14,12 @@ import { createJobHandlers } from '../../jobs';
 import { parseDateOnly, todayInArgentina } from '../../shared/utils/dates';
 import { adminClient, apiAs, createTokens, createUser, deleteOrganizations, runtimeClient, type TestUser } from '../../testing/helpers';
 import { recordManualPayment } from '../payments/payments.service';
-import { createAccount, createCategory, setPrice } from '../people/people.service';
+import { addPerson, createAccount, createCategory, setPrice } from '../people/people.service';
 import { enroll } from '../sports/enrollments.service';
 import { addEquivalence, confirmEquivalences, createDiscipline, createLeague, createSeason } from '../sports/sports.service';
 import type { AdvanceSlot } from './advances';
 import { autoIssue } from './auto-issue.service';
+import { billingModeOf } from './discipline-billing.service';
 import { adjustCharge } from './fees.service';
 import { grantScholarship, setDisciplinePrice } from './pricing.service';
 import { getAccountStatement } from './ledger.service';
@@ -388,10 +389,10 @@ describe('nadie paga dos veces el mismo mes', () => {
       await issue();
       expect(await total(c)).toBe(2n * PRICE);
 
-      // Alguien que se suma a una cuenta ya emitida no la cambia; si después se muda, paga la suya una sola vez.
+      // Alguien que se suma a una cuenta ya emitida paga la suya aparte; si después se muda, no la paga otra vez.
       await add(c, ana.accountId, 'Caro');
       await issue();
-      expect(await total(c)).toBe(2n * PRICE);
+      expect(await total(c)).toBe(3n * PRICE);
       await add(c, undefined, 'Dani');
       const dani = await db.person.findFirstOrThrow({ where: { organizationId: c.orgId, firstName: 'Dani' } });
       await move(c, await personOf(c, 'Caro'), dani.accountId);
@@ -401,6 +402,67 @@ describe('nadie paga dos veces el mismo mes', () => {
       expect((await c.api.get('/billing-periods/auto').expect(200)).body.month.pendingCount).toBe(0);
     });
   }
+
+  it('quien se suma a una cuenta ya emitida recibe su cuota aparte, proporcional y una sola vez', T, async () => {
+    const c = await club();
+    const ana = await member(c);
+    await c.api.put('/collection-rules', { joinProration: 'PRORATED' }).expect(200);
+    await run(c, noon('2030-04-01'));
+    const [first] = await db.charge.findMany({ where: { organizationId: c.orgId, type: 'FEE' } });
+    const join = (firstName: string, joinedOn: string) => c.as((tx) => addPerson(tx, c.orgId, ana.accountId, {
+      firstName, lastName: 'Adelanta', categoryId: c.category, dni: String(dni += 1), joinedOn: date(joinedOn),
+    }, c.userId));
+    await join('Beto', '2030-04-16');
+    await join('Caro', '2030-04-21');
+    await join('Dani', '2030-05-02');
+    // Dos trabajos a la vez: la base deja una sola por socio y mes.
+    await Promise.all([run(c, noon('2030-04-22')), run(c, noon('2030-04-22'))]);
+    await run(c, noon('2030-04-23'));
+
+    const charges = await db.charge.findMany({ where: { organizationId: c.orgId, type: 'FEE' }, orderBy: { amountCents: 'desc' } });
+    expect(charges.map((x) => [x.concept, x.amountCents, x.accountId])).toEqual([
+      ['Cuota 04/2030', PRICE, ana.accountId],
+      ['Cuota 04/2030 (Beto: 15 de 30 días)', PRICE / 2n, ana.accountId],
+      ['Cuota 04/2030 (Caro: 10 de 30 días)', 3_333n, ana.accountId],
+    ]);
+    expect(charges[0]).toEqual(first);
+    expect(charges.slice(1).every((x) => x.personId !== null && x.memberIds.length === 1 && x.memberIds[0] === x.personId)).toBe(true);
+    // El mes sigue siendo «por cuenta» y completo, también para la pantalla de Cuotas.
+    const id = first!.billingPeriodId!;
+    expect(await c.as((tx) => billingModeOf(tx, c.orgId, id))).toBe('ACCOUNT');
+    expect((await c.api.get('/billing-periods/incomplete').expect(200)).body.incomplete.map((p: { id: string }) => p.id)).not.toContain(id);
+
+    // En mayo vuelven a estar todos en la cuota de la cuenta.
+    await run(c, noon('2030-05-03'));
+    const may = await db.charge.findMany({ where: { organizationId: c.orgId, type: 'FEE', billingPeriodId: { not: id } } });
+    expect(may).toHaveLength(1);
+    expect(may[0]).toMatchObject({ personId: null, amountCents: 3n * PRICE + 9_677n });
+    expect(may[0]!.memberIds).toHaveLength(4);
+  });
+
+  it('se suma un mes que falta: el resumen lo cuenta, lo anulado no vuelve y el exento no paga', T, async () => {
+    const c = await club();
+    const ana = await member(c);
+    const month = todayInArgentina().slice(0, 7);
+    const { id } = (await c.api.post('/billing-periods', { year, month: currentMonth, dueDate: `${month}-10` }).expect(201)).body;
+    await c.api.post(`/billing-periods/${id}/issue`, { expectedTotalCents: Number(PRICE) }).expect(200);
+    const fee = await db.charge.findFirstOrThrow({ where: { organizationId: c.orgId, type: 'FEE' } });
+    await c.as((tx) => adjustCharge(tx, c.orgId, fee.id, { type: 'VOID', reason: 'No corresponde' }, c.userId));
+    const free = (await c.as((tx) => createCategory(tx, c.orgId, { name: 'Honorario', amountCents: 0n }, c.userId))).id;
+    await add(c, ana.accountId, 'Beto');
+    await c.as((tx) => addPerson(tx, c.orgId, ana.accountId, {
+      firstName: 'Caro', lastName: 'Adelanta', categoryId: free, dni: String(dni += 1), joinedOn: date('2000-01-01'),
+    }, c.userId));
+
+    expect((await c.api.get('/billing-periods/incomplete').expect(200)).body.incomplete).toContainEqual({ id, missingCount: 1 });
+    const preview = (await c.api.get(`/billing-periods/${id}/preview`).expect(200)).body;
+    expect(preview).toMatchObject({ totalCents: Number(PRICE), alreadyIssuedCount: 1, exemptCount: 0 });
+    expect(preview.items).toMatchObject([{ accountId: ana.accountId, personId: await personOf(c, 'Beto') }]);
+    await c.api.post(`/billing-periods/${id}/issue`, { expectedTotalCents: Number(PRICE) }).expect(200);
+    await run(c, new Date());
+    expect(await fees(c)).toHaveLength(2);
+    expect((await statement(c, ana.accountId)).totals.debtCents).toBe(PRICE);
+  });
 
   it('sin persona no entra la beca de otro socio ni una regla que no corresponde', T, async () => {
     const c = await club();

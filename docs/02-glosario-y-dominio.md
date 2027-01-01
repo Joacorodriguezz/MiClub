@@ -404,6 +404,9 @@ social (fecha de ingreso del socio) y para la cuota de cada disciplina (inicio d
 - En la auditoría figura como automática, sin usuario.
 - **Una persona no paga dos veces el mismo mes:** cada cuota por cuenta recuerda a quiénes cubre. Si alguien se muda a
   otra cuenta, la cuota de la cuenta nueva no lo incluye, tanto en la emisión automática como en la manual.
+- **Quien se suma a una cuenta que ya tiene la cuota del mes paga la suya aparte:** la emitida no cambia y sale otra a su
+  nombre, con la regla de alta a mitad de mes. Desde el mes siguiente vuelve a haber una sola por cuenta. Si la cuota de
+  la cuenta se había anulado, no se vuelve a emitir, pero quien se suma después sí paga.
 
 ## Adelanto de cuotas
 
