@@ -80,3 +80,20 @@ cierra las versiones que existían al empezar.
 `retired.service.ts` guarda las credenciales de la cuenta reemplazada mientras tenga cobros abiertos.
 `pendingNotices` son los avisos guardados que hoy no se pueden consultar; se procesan al volver a
 conectar la cuenta a la que pertenecen. Detalle en el ADR 0003.
+
+## Rotar `APP_ENCRYPTION_KEY`
+
+Ningún club tiene que volver a conectar su cuenta. Las variables van en la API **y** en los trabajos programados.
+
+1. **Generar** la clave nueva: `openssl rand -base64 32`.
+2. **Desplegar con las dos:** `APP_ENCRYPTION_KEY=<NUEVA>` y `APP_ENCRYPTION_KEY_PREVIOUS=<VIEJA>`. Lo anterior se sigue
+   abriendo y lo nuevo sale con la nueva. Con más de una réplica, desplegar antes al revés (`<VIEJA>` y, como anterior,
+   `<NUEVA>`): así ninguna recibe algo que no puede abrir.
+3. **Volver a cifrar:** `npm run payments:reencrypt`, con las mismas variables y `RUNTIME_DATABASE_URL`. Se puede repetir.
+   Si queda alguna cuenta sin pasar, termina con error y dice cuántas: no seguir.
+4. **Retirar la anterior:** sacar `APP_ENCRYPTION_KEY_PREVIOUS`.
+
+La misma clave firma los **links de pago**: al hacer el paso 4, los que ya se mandaron dejan de andar y hay que enviarlos de
+nuevo. Si la rotación no es por una filtración, conviene esperar a que termine el mes de cobro. Si la clave se filtró,
+hacer el paso 4 enseguida, porque con ella se pueden armar links. Quien esté conectando una cuenta justo durante el paso 2
+tiene que empezar de nuevo.

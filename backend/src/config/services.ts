@@ -23,7 +23,7 @@ export interface Services {
 /** Arma las dependencias desde el entorno. Una clave de cifrado inválida corta el arranque. */
 export function createServices(client: PrismaClient, env: NodeJS.ProcessEnv = process.env): Services {
   const frontendUrl = (env.FRONTEND_URL?.trim() || 'http://localhost:5173').replace(/\/+$/, '');
-  const crypto = createCrypto(env.APP_ENCRYPTION_KEY);
+  const crypto = createCrypto(env.APP_ENCRYPTION_KEY, env.APP_ENCRYPTION_KEY_PREVIOUS);
   // Sin clave de cifrado no se pueden guardar los tokens del club: no hay cobro online.
   const [payments = null, ...otherPayments] = crypto ? createPaymentProviders(env, frontendUrl, { client, crypto }) : [];
   return {
