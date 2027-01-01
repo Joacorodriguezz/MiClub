@@ -250,6 +250,8 @@ model BodyMeasurement {
   heightMm        Int?      @map("height_mm")
   weightG         Int?      @map("weight_g")
   createdByUserId String    @map("created_by_user_id") @db.Uuid
+  /// Clave de idempotencia: reenviar la misma carga no duplica las mediciones.
+  requestId       String?   @map("request_id") @db.Uuid
   createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   voidedAt        DateTime? @map("voided_at") @db.Timestamptz(6)
   voidedByUserId  String?   @map("voided_by_user_id") @db.Uuid
@@ -257,6 +259,7 @@ model BodyMeasurement {
   organization Organization @relation(fields: [organizationId], references: [id])
   person       Person       @relation(fields: [organizationId, personId], references: [organizationId, id], onDelete: Restrict)
 
+  @@unique([organizationId, requestId, personId])
   @@index([organizationId, personId, measuredOn])
   @@map("body_measurements")
 }

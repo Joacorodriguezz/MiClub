@@ -42,6 +42,6 @@ Planteles: lo que ve un director técnico o su ayudante. Un **plantel** es una c
 | GET/PUT/DELETE | `/matches/:id` (PUT manda el partido entero; DELETE lo anula) | `squad.view` / `matches.edit` |
 | GET | `/squads/players/:id/matches?year` | `squad.view` |
 | GET/PUT | `/disciplines/:id/match-rules` | `pricing.manage` |
-| GET/POST | `/squads/measurements` (POST carga todo un plantel) | `measurements.manage` |
+| GET/POST | `/squads/measurements` (GET: último valor de cada dato, con su fecha; POST carga todo un plantel, idempotente por `requestId`) | `measurements.manage` |
 | GET | `/squads/players/:id/measurements` | `measurements.manage` |
 | DELETE | `/measurements/:id` (la anula) | `measurements.manage` |

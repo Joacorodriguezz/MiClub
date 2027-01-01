@@ -2129,6 +2129,8 @@ Sin disciplinas, mudar de cuenta a quien ya tenía cuota emitía otra en la cuen
 - **Permiso propio (`measurements.manage`):** el dueño decide si carga el DT, el preparador físico o el nutricionista. La plantilla
   de director técnico **no** lo trae. El catálogo llega a 15 permisos.
 - **Datos de menores:** los valores no van a la auditoría, las mediciones no se modifican y la app no calcula índices ni alertas.
+- **Fechas y reintentos:** la última estatura y el último peso llevan cada uno su fecha, y reenviar una carga no la duplica
+  (hallazgos de Codex).
 - **Pendiente antes de usarlo con un club:** el criterio para datos de menores en el padrón, que tiene su propia tarjeta.
 - **Verificación:** `measurements.integration.test.ts`, el test de aislamiento y el recorrido de navegador.
 - **Asistente:** Claude. Pendiente de revisión por Codex y por el equipo.

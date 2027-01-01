@@ -1,5 +1,5 @@
 import type { TenantTransaction } from '../../infrastructure/database/tenant';
-import { badRequest, notFound } from '../../shared/errors/http-error';
+import { badRequest, conflict, notFound } from '../../shared/errors/http-error';
 import { formatDateOnly, todayInArgentina } from '../../shared/utils/dates';
 import { audit } from '../audit/audit.service';
 import { currentSeason } from '../sports/sports.service';
@@ -12,7 +12,7 @@ import { covers, listPlayers, playing, type SquadRef, type SquadScope } from './
 
 export interface NewMeasurement { personId: string; heightMm: number | null; weightG: number | null }
 
-/** Última estatura y último peso de cada jugador del plantel. Pueden ser de días distintos. */
+/** Última estatura y último peso de cada jugador del plantel, cada uno con su fecha: pueden ser de días distintos. */
 export async function latestMeasurements(tx: TenantTransaction, organizationId: string, scope: SquadScope, squad: SquadRef) {
   const players = await listPlayers(tx, organizationId, scope, squad);
   const rows = await tx.bodyMeasurement.findMany({
@@ -20,16 +20,19 @@ export async function latestMeasurements(tx: TenantTransaction, organizationId: 
   });
   return players.map(({ id, firstName, lastName }) => {
     const own = rows.filter((r) => r.personId === id);
+    const height = own.find((r) => r.heightMm !== null);
+    const weight = own.find((r) => r.weightG !== null);
     return {
-      id, firstName, lastName, measuredOn: own[0] ? formatDateOnly(own[0].measuredOn) : null,
-      heightMm: own.find((r) => r.heightMm !== null)?.heightMm ?? null, weightG: own.find((r) => r.weightG !== null)?.weightG ?? null,
+      id, firstName, lastName,
+      heightMm: height?.heightMm ?? null, heightOn: height ? formatDateOnly(height.measuredOn) : null,
+      weightG: weight?.weightG ?? null, weightOn: weight ? formatDateOnly(weight.measuredOn) : null,
     };
   });
 }
 
-/** Carga de un plantel entero, o de una sola persona. Entra todo o no entra nada. */
+/** Carga de un plantel entero, o de una sola persona. Entra todo o no entra nada. Con `requestId`, reenviarla no la duplica. */
 export async function recordMeasurements(
-  tx: TenantTransaction, organizationId: string, scope: SquadScope, squad: SquadRef, measuredOn: Date, rows: readonly NewMeasurement[], userId: string,
+  tx: TenantTransaction, organizationId: string, scope: SquadScope, squad: SquadRef, measuredOn: Date, rows: readonly NewMeasurement[], userId: string, requestId: string | null,
 ) {
   const date = formatDateOnly(measuredOn);
   if (date > todayInArgentina()) throw badRequest('La fecha de la medición no puede ser futura');
@@ -37,7 +40,17 @@ export async function recordMeasurements(
   const allowed = new Set((await listPlayers(tx, organizationId, scope, squad)).map((p) => p.id));
   if (rows.some((r) => !allowed.has(r.personId))) throw badRequest('Hay un jugador que no es de este plantel');
   if (new Set(rows.map((r) => r.personId)).size !== rows.length) throw badRequest('Hay un jugador repetido');
-  await tx.bodyMeasurement.createMany({ data: rows.map((r) => ({ ...r, organizationId, measuredOn, createdByUserId: userId })) });
+  const { count } = await tx.bodyMeasurement.createMany({
+    data: rows.map((r) => ({ ...r, organizationId, measuredOn, createdByUserId: userId, requestId })), skipDuplicates: true,
+  });
+  if (requestId) {
+    const kept = await tx.bodyMeasurement.findMany({ where: { organizationId, requestId, voidedAt: null } });
+    const identical = kept.length === rows.length && rows.every((r) => kept.some((k) => k.personId === r.personId
+      && k.heightMm === r.heightMm && k.weightG === r.weightG && formatDateOnly(k.measuredOn) === date && k.createdByUserId === userId));
+    // Entró todo o ya estaba todo. Una mezcla es otra carga con la misma clave: no se guarda nada.
+    if (!identical || (count !== 0 && count !== rows.length)) throw conflict('Estas mediciones ya se habían guardado con otros datos. Actualizá la pantalla y revisalas');
+    if (count === 0) return { saved: rows.length };
+  }
   for (const r of rows) await audit(tx, organizationId, { userId, entity: 'body_measurement', entityId: r.personId, action: 'create', after: { measuredOn: date } });
   return { saved: rows.length };
 }
@@ -69,6 +82,7 @@ export async function voidMeasurement(tx: TenantTransaction, organizationId: str
   const row = await tx.bodyMeasurement.findFirst({ where: { organizationId, id, voidedAt: null } });
   if (!row) throw notFound('Medición inexistente');
   await requirePlayer(tx, organizationId, scope, row.personId, 'Medición inexistente');
-  await tx.bodyMeasurement.updateMany({ where: { organizationId, id, voidedAt: null }, data: { voidedAt: new Date(), voidedByUserId: userId } });
+  const { count } = await tx.bodyMeasurement.updateMany({ where: { organizationId, id, voidedAt: null }, data: { voidedAt: new Date(), voidedByUserId: userId } });
+  if (count === 0) throw notFound('Medición inexistente');
   await audit(tx, organizationId, { userId, entity: 'body_measurement', entityId: row.personId, action: 'void', before: { measuredOn: formatDateOnly(row.measuredOn) } });
 }

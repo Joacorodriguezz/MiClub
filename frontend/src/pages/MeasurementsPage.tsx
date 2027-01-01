@@ -1,7 +1,7 @@
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
 import { useClub, useClubQuery } from '../features/auth/AuthContext';
-import { heightText, parseHeight, parseMeasure, weightText, type LatestMeasurement } from '../features/squads/measurements';
+import { latestText, parseHeight, parseMeasure, type LatestMeasurement } from '../features/squads/measurements';
 import { NO_CATEGORY, squadPath } from '../features/squads/squads';
 import { Done, Empty, PageHeader } from '../shared/components/layout';
 import { Field, Loaded, Notice } from '../shared/components/ui';
@@ -31,6 +31,8 @@ export function MeasurementsPage() {
 function Batch({ players, squad, saved }: { players: LatestMeasurement[]; squad: { leagueId: string; category: string | null }; saved: (count: number) => void }) {
   const { api } = useClub();
   const { run, busy, error, setError } = useAction();
+  /** Uno por carga: reintentar tras un corte no duplica las mediciones. Al guardar, el formulario se arma de nuevo. */
+  const requestId = useRef(crypto.randomUUID());
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
@@ -40,7 +42,7 @@ function Batch({ players, squad, saved }: { players: LatestMeasurement[]; squad:
     const wrong = rows.find((r) => Number.isNaN(r.heightMm) || Number.isNaN(r.weightG) || (r.heightMm !== null && (r.heightMm < 500 || r.heightMm > 2500)) || (r.weightG !== null && (r.weightG < 5000 || r.weightG > 300000)));
     if (wrong) return setError(`Revisá los números de ${wrong.player.firstName} ${wrong.player.lastName}: la estatura va en centímetros y el peso en kilos.`);
     void run(async () => {
-      await api('/squads/measurements', { method: 'POST', body: { ...squad, measuredOn: form.get('measuredOn'), rows: rows.map(({ personId, heightMm, weightG }) => ({ personId, heightMm, weightG })) } });
+      await api('/squads/measurements', { method: 'POST', body: { ...squad, requestId: requestId.current, measuredOn: form.get('measuredOn'), rows: rows.map(({ personId, heightMm, weightG }) => ({ personId, heightMm, weightG })) } });
       saved(rows.length);
     });
   }
@@ -50,7 +52,7 @@ function Batch({ players, squad, saved }: { players: LatestMeasurement[]; squad:
       {players.map((p) => (
         <fieldset key={p.id} className="lineup-row">
           <legend>{p.lastName}, {p.firstName}</legend>
-          <small>{p.measuredOn ? `Última: ${[heightText(p.heightMm), weightText(p.weightG)].filter(Boolean).join(', ')}, el ${day(p.measuredOn)}` : 'Sin mediciones'}</small>
+          <small>{latestText(p, day)}</small>
           <div className="pair">
             <Field label="Estatura (cm)"><input name={`height-${p.id}`} inputMode="decimal" autoComplete="off" /></Field>
             <Field label="Peso (kg)"><input name={`weight-${p.id}`} inputMode="decimal" autoComplete="off" /></Field>

@@ -94,14 +94,14 @@ describe('mediciones', () => {
     await load('coach', [{ personId: id.Uno, heightMm: 1482, weightG: 40300 }, { personId: id.Dos, heightMm: 1500 }]).expect(201);
     await load('coach', [{ personId: id.Uno, heightMm: 1510 }], { measuredOn: `${year - 1}-12-01` }).expect(201);
     const players = (await latest('coach').expect(200)).body.players as { lastName: string }[];
-    expect(players.find((p) => p.lastName === 'Uno')).toMatchObject({ measuredOn: `${year - 1}-12-01`, heightMm: 1510, weightG: 40300 });
-    expect(players.find((p) => p.lastName === 'Tres')).toMatchObject({ measuredOn: null, heightMm: null, weightG: null });
+    expect(players.find((p) => p.lastName === 'Uno')).toMatchObject({ heightMm: 1510, heightOn: `${year - 1}-12-01`, weightG: 40300, weightOn: `${year - 1}-08-01` });
+    expect(players.find((p) => p.lastName === 'Tres')).toMatchObject({ heightMm: null, heightOn: null, weightG: null, weightOn: null });
     const history = (await as('coach').get(`/squads/players/${id.Uno}/measurements`).expect(200)).body.measurements as { id: string; heightMm: number; takenBy: string }[];
     expect(history.map((m) => m.heightMm)).toEqual([1510, 1482]);
     expect(history[0]!.takenBy).toBe(users.coach!.email);
 
     await as('coach').delete(`/measurements/${history[0]!.id}`).expect(200);
-    expect(((await latest('coach')).body.players as { lastName: string }[]).find((p) => p.lastName === 'Uno')).toMatchObject({ heightMm: 1482 });
+    expect(((await latest('coach')).body.players as { lastName: string }[]).find((p) => p.lastName === 'Uno')).toMatchObject({ heightMm: 1482, heightOn: `${year - 1}-08-01` });
     expect(await db.bodyMeasurement.count({ where: { personId: id.Uno } })).toBe(2);
   });
 
@@ -121,6 +121,29 @@ describe('mediciones', () => {
     await as('other').get(`/squads/players/${id.Dos}/measurements`).expect(404);
     await as('other').delete(`/measurements/${measurement.id}`).expect(404);
     await load('coach', [{ personId: id.Mayor, heightMm: 1500 }]).expect(400);
+  });
+
+  it('reenviar la misma carga no la duplica, y dos anulaciones a la vez dejan una sola en la auditoría', async () => {
+    const requestId = randomUUID();
+    const rows = [{ personId: id.Dos, heightMm: 1520 }, { personId: id.Tres, weightG: 41000 }];
+    const counts = async () => [
+      await db.bodyMeasurement.count({ where: { organizationId: orgs.a, requestId } }),
+      await db.auditLog.count({ where: { organizationId: orgs.a, entity: 'body_measurement', action: 'create' } }),
+    ];
+    const [, before] = await counts();
+    const sent = await Promise.all([1, 2, 3].map(() => load('coach', rows, { requestId })));
+    expect(sent.map((r) => [r.status, r.body.saved])).toEqual([[201, 2], [201, 2], [201, 2]]);
+    expect(await counts()).toEqual([2, before! + 2]);
+    // Con otros datos, con uno más o con uno menos no se guarda nada a medias.
+    for (const other of [[rows[0], { personId: id.Tres, weightG: 42000 }], [...rows, { personId: id.Uno, weightG: 41000 }], [rows[0]]]) {
+      await load('coach', other as object[], { requestId }).expect(409);
+    }
+    expect(await counts()).toEqual([2, before! + 2]);
+
+    const one = await db.bodyMeasurement.findFirstOrThrow({ where: { requestId, personId: id.Tres } });
+    const voided = await Promise.all([1, 2, 3].map(() => as('coach').delete(`/measurements/${one.id}`)));
+    expect(voided.map((r) => r.status).sort()).toEqual([200, 404, 404]);
+    expect(await db.auditLog.count({ where: { organizationId: orgs.a, entity: 'body_measurement', entityId: id.Tres, action: 'void' } })).toBe(1);
   });
 
   it('un dato imposible no guarda nada del resto', async () => {
