@@ -656,6 +656,19 @@ describe('faltante y sobrante en el mismo pago', () => {
 });
 
 describe('devolución parcial en línea con adelantos', () => {
+  it('un faltante ya resuelto no vuelve a aparecer cuando llega la devolución', T, async () => {
+    const c = await club();
+    const { accountId } = await member(c);
+    const intent = await checkout(c, accountId, [slot(currentMonth)]);
+    const id = randomUUID();
+    await online(c, intent.id, 4_000n, id);
+    const payment = await db.payment.findFirstOrThrow({ where: { accountId } });
+    await c.api.post(`/payments/${payment.id}/review/resolve`, { reason: 'Lo completa en caja' }).expect(200);
+    expect(await online(c, intent.id, 4_000n, id, 'APPROVED', 1_000n)).toBe('partial-refund');
+    expect((await c.as((tx) => listPaymentReviews(tx, c.orgId))).excess)
+      .toMatchObject([{ reason: 'PARTIAL_REFUND', shortCents: 0n, excessCents: 3_000n, refundedCents: 1_000n }]);
+  });
+
   it('libera del último mes al primero, no deja disponible lo devuelto y queda para revisar', T, async () => {
     const c = await club();
     const { accountId } = await member(c);
