@@ -21,20 +21,35 @@ const NOTICES = {
 export type SecurityNotice = keyof typeof NOTICES;
 
 /**
- * Avisos de cambios (activar, desactivar, códigos nuevos) por cuenta en 24 horas: quien los repite, con la sesión de otro o
- * por error, no llena el buzón ni gasta el envío de mails de todos. El último dice que es el último, así nadie puede agotar
- * el tope para tapar un cambio sin que la dueña se entere. Todos quedan en la auditoría.
+ * Avisos por cuenta en 24 horas **de cada tipo de cambio** (activar, desactivar, códigos nuevos): quien los repite, con la
+ * sesión de otro o por error, no llena el buzón ni gasta el envío de mails de todos. El cupo es de cada tipo para que repetir
+ * uno no tape otro: si se desactiva el segundo factor, la dueña se entera. El último avisa que no se van a mandar más.
  */
-export const NOTICES_PER_DAY = 6;
+export const NOTICES_PER_DAY = 3;
 
-/** Qué lugar ocupa el evento `id` entre los `events` de la cuenta de las últimas 24 horas (1 = el primero). */
-export async function noticesToday(pool: Pool, userId: string, id: string, events: string[]): Promise<number> {
-  const { rows } = await pool.query<{ place: number }>(
-    `SELECT count(*)::int AS place FROM auth.security_event
-     WHERE user_id = $1 AND id <= $2 AND event = ANY($3) AND created_at > now() - interval '24 hours'`,
-    [userId, id, events],
-  );
-  return rows[0]!.place;
+/**
+ * Deja el cambio en la auditoría y devuelve qué lugar ocupa entre los iguales de la cuenta en 24 horas (1 = el primero).
+ * De a uno por cuenta, para que dos simultáneos no ocupen el mismo lugar.
+ */
+export async function recordSecurityEvent(pool: Pool, userId: string, event: string): Promise<number> {
+  const client = await pool.connect();
+  let failed = true;
+  try {
+    await client.query('BEGIN');
+    await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`security-event:${userId}`]);
+    await client.query('INSERT INTO auth.security_event (user_id, event) VALUES ($1, $2)', [userId, event]);
+    const { rows } = await client.query<{ place: number }>(
+      `SELECT count(*)::int AS place FROM auth.security_event
+       WHERE user_id = $1 AND event = $2 AND created_at > now() - interval '24 hours'`,
+      [userId, event],
+    );
+    await client.query('COMMIT');
+    failed = false;
+    return rows[0]!.place;
+  } finally {
+    // Con error se cierra la conexión: Postgres deshace lo que quedó abierto.
+    client.release(failed);
+  }
 }
 
 /** Nunca falla: la acción ya ocurrió. Si no se puede avisar, queda en el log. */
@@ -52,7 +67,7 @@ export async function sendSecurityNotice(
     const { rows } = await pool.query<{ email: string }>('SELECT email FROM auth."user" WHERE id = $1', [userId]);
     if (!rows[0]) return;
     const [subject, what] = NOTICES[notice];
-    const more = lastToday ? '\n\nHubo muchos cambios seguidos en tu cuenta: hasta mañana no te avisamos los que sigan.' : '';
+    const more = lastToday ? '\n\nEste cambio se repitió varias veces hoy: si vuelve a pasar, no te avisamos hasta mañana.' : '';
     const help = readSupportContact() ?? 'el administrador de tu club';
     await mailer.send({
       kind: 'security-alert',

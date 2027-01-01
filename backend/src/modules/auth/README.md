@@ -138,7 +138,7 @@ vencido (`INVALID_TWO_FACTOR_COOKIE`: volver a pedir la contraseña); `400`
   qué; sin secretos; el rol de identidad solo puede leer y agregar).
 - **Avisos por mail** (`securityNotice.ts`, con el transporte configurado; hoy `outbox`, no sale ningún mail): al activar,
   desactivar, regenerar códigos y reiniciar, con qué hacer si no fue la persona. Activar, desactivar y regenerar avisan
-  **hasta 6 veces por cuenta en 24 horas**; el sexto mail dice que es el último. Al llegar al tope de códigos malos queda
+  **hasta 3 veces cada uno, por cuenta y en 24 horas**: repetir uno no tapa otro, y el tercero dice que es el último. Al llegar al tope de códigos malos queda
   `two_factor.locked` en la auditoría y sale **a lo sumo un mail por día**.
 
 ### Reiniciar el segundo factor (equipo de MiClub)
