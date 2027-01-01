@@ -60,7 +60,7 @@ export function Table({ caption, head, stack, pick, children }: { caption: strin
           <tr>
             {head.map((h, i) => {
               const { label, money, wideOnly } = typeof h === 'string' ? { label: h } as Exclude<Heading, string> : h;
-              return <th key={i} scope="col" className={[money && 'num', wideOnly && 'wide-only'].filter(Boolean).join(' ') || undefined}>{label || <span className="sr">Acciones</span>}</th>;
+              return <th key={i} scope="col" className={[money && 'num', wideOnly && 'wide-only'].filter(Boolean).join(' ') || undefined}>{label || <span className="sr">{pick && i === 0 ? 'Elegir' : 'Acciones'}</span>}</th>;
             })}
           </tr>
         </thead>
