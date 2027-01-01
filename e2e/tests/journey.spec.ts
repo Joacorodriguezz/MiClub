@@ -1319,6 +1319,20 @@ function daysPass(accountName: string) {
   compose(['jobs', 'node', 'dist/jobs.js']);
 }
 
+/**
+ * Cuántos recargos ve el socio según el día en que corre la prueba. La semilla carga la cuota de este mes y las dos
+ * anteriores (tres hasta el día 10), vencen el 10 y el recargo llega el 15. Los de este año figuran aparte; los del
+ * año pasado, en enero y febrero, van sumados en «De otros años».
+ */
+function expectedLateFees() {
+  const [year, month, day] = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Argentina/Buenos_Aires' })
+    .format(new Date()).split('-').map(Number) as [number, number, number];
+  const monthsBack = day > 10 ? 2 : 3;
+  const thisMonth = day >= 15 ? 1 : 0;
+  const total = monthsBack + thisMonth;
+  return { total, thisYear: Math.min(total, month - 1 + thisMonth), oldest: new Date(Date.UTC(year, month - 1 - monthsBack, 5)).toISOString().slice(0, 10) };
+}
+
 test('el recargo por mora: el dueño lo activa viendo un ejemplo, el socio lo ve aparte, y se anula si pagó en término', async ({ page, browser }) => {
   await login(page, OWNER);
   await expect(page).toHaveURL(/\/$/);
@@ -1344,12 +1358,22 @@ test('el recargo por mora: el dueño lo activa viendo un ejemplo, el socio lo ve
     };
     await goToClub();
     const accountName = (await member.getByRole('heading', { level: 1 }).textContent())!;
+    const overdue = async () => Number((await member.getByText(/ya venció/).first().innerText()).replace(/\D/g, ''));
+    const before = await overdue();
     daysPass(accountName);
     await member.reload();
     const owed = member.getByRole('region', { name: 'Qué debés' });
-    await expect(owed.getByText('Recargo por mora').first()).toBeVisible();
-    // Uno por cuota atrasada: dos o tres, según si la de este mes ya venció hace cinco días.
-    await expect(owed).toContainText(/Recargo por mora.*\$\u00a0(3\.000|4\.500)/);
+    const lateFees = expectedLateFees();
+    const sees = async (thisYear: number, total: number) => {
+      if (thisYear > 0) {
+        const amount = (thisYear * 1500).toLocaleString('es-AR').replace('.', '\\.');
+        await expect(owed).toContainText(new RegExp(`Recargo por mora.*\\$\u00a0${amount}`));
+      } else await expect(owed.getByText('Recargo por mora')).toHaveCount(0);
+      if (total > thisYear) await expect(owed).toContainText('De otros años');
+    };
+    // Uno por cuota atrasada: lo vencido, que es todo de cuotas iguales, sube $ 1.500 por cada una.
+    await expect.poll(async () => await overdue() - before).toBe(lateFees.total * 1500);
+    await sees(lateFees.thisYear, lateFees.total);
     await expectNoHorizontalScroll(member);
 
     // Había pagado la cuota más vieja en término, pero el club lo carga recién ahora: queda para revisar.
@@ -1359,8 +1383,7 @@ test('el recargo por mora: el dueño lo activa viendo un ejemplo, el socio lo ve
     await page.getByRole('button', { name: 'Cobrar', exact: true }).click();
     const payment = page.getByRole('dialog');
     await payment.getByRole('button', { name: /^Solo Cuota/ }).click();
-    const [year, month] = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Argentina/Buenos_Aires' }).format(new Date()).split('-').map(Number) as [number, number];
-    await payment.getByLabel('Fecha').fill(new Date(Date.UTC(year, month - 3, 5)).toISOString().slice(0, 10));
+    await payment.getByLabel('Fecha').fill(lateFees.oldest);
     await payment.getByRole('button', { name: /^Registrar \$/ }).click();
     await expect(page.getByText('Se registró el pago')).toBeVisible();
 
@@ -1382,7 +1405,7 @@ test('el recargo por mora: el dueño lo activa viendo un ejemplo, el socio lo ve
     await page.getByRole('button', { name: 'Guardar reglas' }).click();
     await expect(page.getByText('Reglas guardadas')).toBeVisible();
     await member.reload();
-    await expect(owed.getByText('Recargo por mora').first()).toBeVisible();
+    await sees(Math.min(lateFees.thisYear, lateFees.total - 1), lateFees.total - 1);
   } finally {
     await context.close();
   }
