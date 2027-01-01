@@ -17,7 +17,7 @@ import { prorationLabel } from './proration';
 
 export interface FeePreview {
   /** Cuotas nuevas que generaría la emisión. */
-  items: (ChargeToIssue & { accountName: string })[];
+  items: (ChargeToIssue & { accountName: string; personName?: string })[];
   totalCents: bigint;
   alreadyIssuedCount: number;
   /** Cuentas cuya cuota da 0 (categorías exentas). */
@@ -84,9 +84,11 @@ export async function previewFees(
   const label = defaultChargeConcept(period);
   const items = fees.map(({ members, cents, ...fee }) => {
     const names = members.map((m) => (m.proration ? `${m.firstName}: ${prorationLabel(m.proration)}` : m.firstName));
+    /** Quien se sumó después: el renglón es suyo, no de la cuenta. */
+    const joined = fee.personId === null ? undefined : people.find((p) => p.id === fee.personId);
     const detailed = fee.personId !== null || members.length > 1 || members.some((m) => m.proration);
     return {
-      ...fee, amountCents: cents, concept: detailed ? `${label} (${names.join(', ')})` : label, memberIds: members.map((m) => m.id),
+      ...fee, ...(joined ? { personName: `${joined.lastName}, ${joined.firstName}` } : {}), amountCents: cents, concept: detailed ? `${label} (${names.join(', ')})` : label, memberIds: members.map((m) => m.id),
     };
   });
   items.sort((a, b) => a.accountName.localeCompare(b.accountName, 'es'));

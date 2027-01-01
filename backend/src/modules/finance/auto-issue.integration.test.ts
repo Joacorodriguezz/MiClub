@@ -457,7 +457,7 @@ describe('nadie paga dos veces el mismo mes', () => {
     expect((await c.api.get('/billing-periods/incomplete').expect(200)).body.incomplete).toContainEqual({ id, missingCount: 1 });
     const preview = (await c.api.get(`/billing-periods/${id}/preview`).expect(200)).body;
     expect(preview).toMatchObject({ totalCents: Number(PRICE), alreadyIssuedCount: 1, exemptCount: 0 });
-    expect(preview.items).toMatchObject([{ accountId: ana.accountId, personId: await personOf(c, 'Beto') }]);
+    expect(preview.items).toMatchObject([{ accountId: ana.accountId, personId: await personOf(c, 'Beto'), personName: 'Mudanza, Beto' }]);
     await c.api.post(`/billing-periods/${id}/issue`, { expectedTotalCents: Number(PRICE) }).expect(200);
     await run(c, new Date());
     expect(await fees(c)).toHaveLength(2);

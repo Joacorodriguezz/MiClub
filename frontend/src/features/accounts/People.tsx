@@ -48,6 +48,7 @@ export function JoinAccount({ accountId, saved }: { accountId: string; saved: (m
           void run(async () => { await api(`/accounts/${accountId}/people`, { method: 'POST', body }); saved(`${String(body.firstName)} comparte la cuenta.`); });
         }}>
           <p>La deuda y los pagos de los dos quedan juntos. Es para un socio nuevo.</p>
+          <p className="muted">Si la cuota de este mes ya se emitió, la suya sale aparte, según las reglas de cobro del club.</p>
           <PersonFields categories={c.categories} />
           <Notice>{error}</Notice>
           <div className="dialog-actions"><button disabled={busy}>Guardar socio</button></div>
