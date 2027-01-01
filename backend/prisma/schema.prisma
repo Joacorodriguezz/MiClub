@@ -181,6 +181,8 @@ model Match {
   reentry          Boolean    @default(false)
   /// Sube con cada cambio: evita que dos personas se pisen.
   version          Int        @default(1)
+  /// Clave de idempotencia: reenviar el mismo formulario no duplica el partido.
+  requestId        String?    @map("request_id") @db.Uuid
   createdByUserId  String     @map("created_by_user_id") @db.Uuid
   createdAt        DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt        DateTime   @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
@@ -193,6 +195,7 @@ model Match {
   substitutions MatchSubstitution[]
 
   @@unique([organizationId, id])
+  @@unique([organizationId, requestId])
   @@index([organizationId, leagueId, playedOn])
   @@map("matches")
 }

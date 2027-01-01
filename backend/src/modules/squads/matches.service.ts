@@ -81,15 +81,21 @@ interface DisciplineRules { matchMinutes: number | null; matchStarters: number |
 const rulesOf = (d: DisciplineRules): MatchRules =>
   ({ minutes: d.matchMinutes, starters: d.matchStarters, maxSubstitutions: d.matchMaxSubstitutions, reentry: d.matchReentry });
 
+/** Con `requestId`, reenviar el mismo formulario (se cortó la conexión) devuelve el partido ya creado en vez de otro. */
 export async function createMatch(
-  tx: TenantTransaction, organizationId: string, scope: SquadScope, squad: SquadRef, data: MatchData, userId: string,
+  tx: TenantTransaction, organizationId: string, scope: SquadScope, squad: SquadRef, data: MatchData, userId: string, requestId: string | null,
 ) {
   checkDate(data.playedOn);
   const found = (await listSquads(tx, organizationId, scope)).find((s) => s.leagueId === squad.leagueId && same(s.category, squad.category));
   if (!found) throw notFound('Plantel inexistente');
-  const match = await tx.match.create({
-    data: { ...data, organizationId, leagueId: found.leagueId, category: found.category, createdByUserId: userId }, include: active,
-  });
+  const values = { ...data, leagueId: found.leagueId, category: found.category, createdByUserId: userId };
+  const [created] = await tx.match.createManyAndReturn({ data: { ...values, organizationId, requestId }, skipDuplicates: true });
+  if (!created) {
+    const sent = await tx.match.findFirst({ where: { ...values, organizationId, requestId, voidedAt: null }, select: { id: true } });
+    if (!sent) throw conflict('Este partido ya se había guardado con otros datos. Actualizá la pantalla y corregilo desde la lista');
+    return sent;
+  }
+  const match = await findMatch(tx, organizationId, scope, created.id);
   await audit(tx, organizationId, { userId, entity: 'match', entityId: match.id, action: 'create', after: snapshot(match) });
   return { id: match.id };
 }
@@ -175,7 +181,10 @@ export async function saveMatch(
 /** Se cargó por error: deja de verse y de sumar minutos, pero queda. */
 export async function voidMatch(tx: TenantTransaction, organizationId: string, scope: SquadScope, id: string, userId: string) {
   const before = await findMatch(tx, organizationId, scope, id);
-  await tx.match.update({ where: { organizationId_id: { organizationId, id } }, data: { voidedAt: new Date(), voidedByUserId: userId, version: { increment: 1 } } });
+  const { count } = await tx.match.updateMany({
+    where: { organizationId, id, voidedAt: null }, data: { voidedAt: new Date(), voidedByUserId: userId, version: { increment: 1 } },
+  });
+  if (count === 0) throw notFound('Partido inexistente');
   await audit(tx, organizationId, { userId, entity: 'match', entityId: id, action: 'void', before: snapshot(before) });
 }
 

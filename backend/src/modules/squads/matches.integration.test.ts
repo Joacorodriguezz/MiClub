@@ -126,6 +126,24 @@ describe('partidos', () => {
     expect(await db.match.count({ where: { id: matchId } })).toBe(1);
   });
 
+  it('reenviar el mismo formulario no duplica el partido, y dos anulaciones a la vez dejan una sola en la auditoría', async () => {
+    const requestId = randomUUID();
+    const sent = await Promise.all([create('coach', { requestId }), create('coach', { requestId }), create('coach', { requestId })]);
+    expect(sent.map((r) => r.status)).toEqual([201, 201, 201]);
+    const matchId = sent[0]!.body.id as string;
+    expect((await create('coach', { requestId }).expect(201)).body.id).toBe(matchId);
+    expect(new Set(sent.map((r) => r.body.id))).toEqual(new Set([matchId]));
+    expect(await db.match.count({ where: { organizationId: orgs.a, requestId } })).toBe(1);
+    const trail = (action: string) => db.auditLog.count({ where: { organizationId: orgs.a, entity: 'match', entityId: matchId, action } });
+    expect(await trail('create')).toBe(1);
+    // Con otros datos no se descartan en silencio.
+    await create('coach', { requestId, opponent: 'Gimnasia' }).expect(409);
+
+    const voided = await Promise.all([1, 2, 3].map(() => as('coach').delete(`/matches/${matchId}`)));
+    expect(voided.map((r) => r.status).sort()).toEqual([200, 404, 404]);
+    expect(await trail('void')).toBe(1);
+  });
+
   it('nadie toca ni ve los partidos de un plantel ajeno, y sin permiso solo se miran', async () => {
     const matchId = (await create('coach').expect(201)).body.id as string;
     await as('viewer').get(`/matches/${matchId}`).expect(200);

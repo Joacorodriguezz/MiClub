@@ -36,6 +36,7 @@ CREATE TABLE "matches" (
     "max_substitutions" INTEGER,
     "reentry" BOOLEAN NOT NULL DEFAULT false,
     "version" INTEGER NOT NULL DEFAULT 1,
+    "request_id" UUID,
     "created_by_user_id" UUID NOT NULL,
     "created_at" TIMESTAMPTZ(6) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updated_at" TIMESTAMPTZ(6) NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -48,6 +49,7 @@ CREATE TABLE "matches" (
     CONSTRAINT "matches_rules_check" CHECK ("minutes" BETWEEN 1 AND 300 AND "starters" BETWEEN 1 AND 30 AND "max_substitutions" BETWEEN 0 AND 100)
 );
 CREATE UNIQUE INDEX "matches_organization_id_id_key" ON "matches"("organization_id", "id");
+CREATE UNIQUE INDEX "matches_organization_id_request_id_key" ON "matches"("organization_id", "request_id");
 CREATE INDEX "matches_organization_id_league_id_played_on_idx" ON "matches"("organization_id", "league_id", "played_on");
 
 -- Quiénes fueron citados. Sacar a alguien no borra la fila: la marca con `removed_at`.
