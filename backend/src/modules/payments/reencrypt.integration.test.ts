@@ -1,7 +1,10 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { createCrypto } from '../../infrastructure/crypto/crypto';
+import type { Services } from '../../config/services';
+import { type Crypto, createCrypto } from '../../infrastructure/crypto/crypto';
+import type { PaymentProvider } from '../../infrastructure/payments/provider';
 import { adminClient, deleteOrganizations, runtimeClient } from '../../testing/helpers';
+import { refreshCredentials } from './credentials';
 import { reencryptCredentials } from './reencrypt.service';
 
 /** Rotación de `APP_ENCRYPTION_KEY` contra Postgres real, con el rol de runtime (sujeto a RLS). */
@@ -70,6 +73,23 @@ describe('rotar la clave de las credenciales de cobro', () => {
 
     // Repetirlo, ya sin la clave anterior, no cambia nada.
     expect(await reencryptCredentials(runtime, after)).toEqual({ changed: 0, pending: foreign });
+  });
+
+  it('si justo se están renovando los tokens no los pisa: queda pendiente y pasa en la vuelta siguiente', async () => {
+    const id = await club();
+    const row = await connected(id);
+    const provider = {
+      id: 'mercado_pago',
+      // El proveedor ya dio los tokens nuevos y todavía no se guardaron: acá corre la rotación.
+      refresh: async () => {
+        expect(await reencryptCredentials(runtime, rotating)).toEqual({ changed: 0, pending: foreign + 1 });
+        return { providerUserId: row.providerUserId, accessToken: 'acceso-nuevo', refreshToken: 'renovar-nuevo', expiresAt: expires };
+      },
+    } as unknown as PaymentProvider;
+    await refreshCredentials({ client: runtime, crypto: before } as unknown as Services & { crypto: Crypto }, id, provider, row.providerUserId, row.accessTokenEnc);
+    expect(before.decrypt((await connected(id)).refreshTokenEnc!, id)).toBe('renovar-nuevo');
+    expect(await reencryptCredentials(runtime, rotating)).toEqual({ changed: 1, pending: foreign });
+    expect(after.decrypt((await connected(id)).refreshTokenEnc!, id)).toBe('renovar-nuevo');
   });
 
   it('lo que no se abre con ninguna de las dos se informa y no se toca', async () => {

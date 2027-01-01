@@ -90,10 +90,10 @@ Ningún club tiene que volver a conectar su cuenta. Las variables van en la API 
    abriendo y lo nuevo sale con la nueva. Con más de una réplica, desplegar antes al revés (`<VIEJA>` y, como anterior,
    `<NUEVA>`): así ninguna recibe algo que no puede abrir.
 3. **Volver a cifrar:** `npm run payments:reencrypt`, con las mismas variables y `RUNTIME_DATABASE_URL`. Se puede repetir.
-   Si queda alguna cuenta sin pasar, termina con error y dice cuántas: no seguir.
-4. **Retirar la anterior:** sacar `APP_ENCRYPTION_KEY_PREVIOUS`.
+   Si queda alguna cuenta sin pasar (por ejemplo, porque se estaba renovando), termina con error y dice cuántas: repetirlo.
+4. **Esperar 90 días y retirar la anterior:** sacar `APP_ENCRYPTION_KEY_PREVIOUS`.
 
-La misma clave firma los **links de pago**: al hacer el paso 4, los que ya se mandaron dejan de andar y hay que enviarlos de
-nuevo. Si la rotación no es por una filtración, conviene esperar a que termine el mes de cobro. Si la clave se filtró,
-hacer el paso 4 enseguida, porque con ella se pueden armar links. Quien esté conectando una cuenta justo durante el paso 2
+La espera es por los **links de pago**: la misma clave los firma y duran 90 días (`LINK_DAYS`). Retirarla antes deja sin
+andar los que los socios ya tienen. **Si la clave se filtró no hay que esperar:** hacer el paso 4 apenas termine el 3, porque
+con ella se pueden armar links, y volver a mandar los que estaban vigentes. Quien esté conectando una cuenta justo durante el paso 2
 tiene que empezar de nuevo.
