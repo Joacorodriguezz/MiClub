@@ -243,10 +243,10 @@ function Facts({ person: p, actions }: { person: PersonDetail; actions: ReactNod
     ['Tipo de socio', p.categoryName],
     ['Nacimiento', p.birthDate && day(p.birthDate)],
     ['En el club', `Desde el ${day(p.joinedOn)}, ${seniority(p.joinedOn, p.leftOn ?? today())}`],
-    [shared ? 'Teléfono para avisos de pago' : 'Teléfono', phone && <a href={`tel:${phone.replace(/[^\d+]/g, '')}`}>{phone}</a>],
+    [shared ? 'Teléfono para avisos de pago' : 'Teléfono', phone && <a className="tap" href={`tel:${phone.replace(/[^\d+]/g, '')}`}>{phone}</a>],
     [shared ? 'Email para avisos de pago' : 'Email', email && <a href={`mailto:${email}`}>{email}</a>],
     ...(shared ? [
-      ['Teléfono propio', p.ownPhone && <a href={`tel:${p.ownPhone.replace(/[^\d+]/g, '')}`}>{p.ownPhone}</a>] as [string, ReactNode],
+      ['Teléfono propio', p.ownPhone && <a className="tap" href={`tel:${p.ownPhone.replace(/[^\d+]/g, '')}`}>{p.ownPhone}</a>] as [string, ReactNode],
       ['Email propio', p.ownEmail && <a href={`mailto:${p.ownEmail}`}>{p.ownEmail}</a>] as [string, ReactNode],
     ] : []),
     ['Contacto de emergencia', p.emergencyName && `${p.emergencyName}${p.emergencyRelation ? ` (${p.emergencyRelation})` : ''}`],

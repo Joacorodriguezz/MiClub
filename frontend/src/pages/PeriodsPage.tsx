@@ -71,7 +71,7 @@ function Automatic({ status: { enabled, started, nextDate, month, blocked } }: {
   }
   return (
     <section className="sheet" aria-label="Emisión automática">
-      <p>{!enabled ? 'La emisión automática está apagada.' : month.pendingCount > 0 ? 'Las cuotas salen solas.' : <>Las cuotas salen solas. Las próximas, el <strong>{day(nextDate!)}</strong>.</>} <Link to="/club/reglas">Cambiar</Link></p>
+      <p>{!enabled ? 'La emisión automática está apagada.' : month.pendingCount > 0 ? 'Las cuotas salen solas.' : <>Las cuotas salen solas. Las próximas, el <strong>{day(nextDate!)}</strong>.</>} <Link className="tap" to="/club/reglas">Cambiar<span className="sr"> las reglas de cobro</span></Link></p>
       {month.issuedCount > 0 && <p>{capital(periodName(month))}: {plural(month.issuedCount, 'cuota emitida', 'cuotas emitidas')}{month.lastAutomaticAt && `, las últimas solas el ${day(month.lastAutomaticAt.slice(0, 10))}`}.</p>}
       {month.pendingCount > 0 && <p>{plural(month.pendingCount, 'cuota sale', 'cuotas salen')} dentro de la próxima hora.</p>}
       {month.lateDueDate && <p>Como el vencimiento del mes ya pasó, {month.pendingCount > 0 ? 'vencen' : 'las que salieron después vencen'} el <strong>{day(month.lateDueDate)}</strong>.</p>}
