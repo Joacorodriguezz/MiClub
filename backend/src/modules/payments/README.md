@@ -84,6 +84,7 @@ conectar la cuenta a la que pertenecen. Detalle en el ADR 0003.
 ## Rotar `APP_ENCRYPTION_KEY`
 
 Ningún club tiene que volver a conectar su cuenta. Las variables van en la API **y** en los trabajos programados.
+En Azure estos pasos ya están armados: [guía](../../../../infra/azure/README.md#cambiar-la-clave-de-cifrado).
 
 1. **Generar** la clave nueva: `openssl rand -base64 32`.
 2. **Desplegar con las dos:** `APP_ENCRYPTION_KEY=<NUEVA>` y `APP_ENCRYPTION_KEY_PREVIOUS=<VIEJA>`. Lo anterior se sigue

@@ -9,7 +9,7 @@
 //   1. withData=false  logs, registro, bóveda, entorno, identidades.
 //   2. withData=true   PostgreSQL y permiso de lectura por secreto (los secretos ya tienen que existir).
 
-import { adminSecretNames, aiSecretName, apiSecretNames, jobsSecretNames, resourceNames } from 'modules/names.bicep'
+import { adminSecretNames, aiSecretName, apiSecretNames, jobsSecretNames, previousKeySecretName, resourceNames } from 'modules/names.bicep'
 
 targetScope = 'resourceGroup'
 
@@ -39,6 +39,9 @@ param withData bool = false
 
 @description('Si se enciende la IA (DeepSeek), la API y los trabajos leen además su clave.')
 param useAi bool = false
+
+@description('Mientras se cambia app-encryption-key: la API y los trabajos leen además la anterior (README, «Cambiar la clave de cifrado»).')
+param rotateKey bool = false
 
 @secure()
 @description('Contraseña del admin de PostgreSQL. Solo en la segunda pasada; preparar.sh la toma de Key Vault.')
@@ -279,8 +282,9 @@ resource ownerVaultWrite 'Microsoft.Authorization/roleAssignments@2022-04-01' = 
 // ---------------------------------------------------------------- lectura, secreto por secreto
 
 var aiSecrets = useAi ? [ aiSecretName ] : []
-var apiReads = concat(apiSecretNames, aiSecrets)
-var jobsReads = concat(jobsSecretNames, aiSecrets)
+var previousKeySecrets = rotateKey ? [ previousKeySecretName ] : []
+var apiReads = concat(apiSecretNames, aiSecrets, previousKeySecrets)
+var jobsReads = concat(jobsSecretNames, aiSecrets, previousKeySecrets)
 
 module apiGrants 'modules/secret-access.bicep' = if (withData) {
   name: 'secretos-api'

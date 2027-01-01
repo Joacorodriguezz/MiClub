@@ -2095,6 +2095,8 @@ Sin disciplinas, mudar de cuenta a quien ya tenía cuota emitía otra en la cuen
   pasa lo guardado a la clave nueva y falla si algo queda sin pasar. Mismo procedimiento que el de `BETTER_AUTH_SECRET`.
 - **Aislamiento:** una función `SECURITY DEFINER` devuelve solo los ids de los clubes con credenciales. Leer y escribir se
   hace club por club, con RLS. Comparte el turno con la renovación de tokens, para no pisar uno recién entregado.
+- **En Azure:** un parámetro (`rotateKey`) da a la API y a los trabajos la clave anterior, y los trabajos vuelven a cifrar solos
+  (hallazgo de Codex). Sin probar contra una suscripción real.
 - **Descartado:** numerar las claves dentro de lo cifrado. AES-GCM ya dice si la clave es la correcta y no hay que migrar el
   formato.
 - **Límite:** la clave anterior se conserva 90 días, lo que dura un link de pago. Si se filtró, se retira enseguida y los links se
