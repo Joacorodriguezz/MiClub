@@ -30,7 +30,7 @@ Planteles: lo que ve un director técnico o su ayudante. Un **plantel** es una c
 | GET | `/squads` | `squad.view` |
 | GET | `/squads/players?leagueId&category` (sin `category`: quienes no tienen) | `squad.view` |
 | GET/PUT | `/members/:id/squads` (`category` nula: toda la liga) | dueño |
-| GET/POST | `/squads/matches` (GET con `?leagueId&category&year`) | `squad.view` / `matches.edit` |
+| GET/POST | `/squads/matches` (GET con `?leagueId&category&year`; POST idempotente por `requestId`) | `squad.view` / `matches.edit` |
 | GET/PUT/DELETE | `/matches/:id` (PUT manda el partido entero; DELETE lo anula) | `squad.view` / `matches.edit` |
 | GET | `/squads/players/:id/matches?year` | `squad.view` |
 | GET/PUT | `/disciplines/:id/match-rules` | `pricing.manage` |

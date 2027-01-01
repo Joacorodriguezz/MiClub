@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useClub, useClubQuery } from '../features/auth/AuthContext';
 import { useAccess } from '../features/permissions/AccessContext';
@@ -60,6 +60,8 @@ export function SquadPage() {
   const { can } = useAccess();
   const navigate = useNavigate();
   const [adding, setAdding] = useState(false);
+  /** Uno por formulario abierto: reintentar tras un corte no crea otro partido. */
+  const requestId = useRef('');
   const totals = new Map(matches.data?.totals.map((t) => [t.personId, t]));
   const timed = matches.data?.totals.some((t) => t.minutes > 0) ?? false;
   const time = (id: string) => {
@@ -68,7 +70,7 @@ export function SquadPage() {
   };
   return (
     <>
-      <PageHeader title={category ?? NO_CATEGORY} back={BACK} actions={can('matches.edit') && query.data && <button type="button" onClick={() => setAdding(true)}>Cargar partido</button>}>
+      <PageHeader title={category ?? NO_CATEGORY} back={BACK} actions={can('matches.edit') && query.data && <button type="button" onClick={() => { requestId.current = crypto.randomUUID(); setAdding(true); }}>Cargar partido</button>}>
         {query.data && <p>{plural(query.data.players.length, 'jugador', 'jugadores')}</p>}
       </PageHeader>
       <Loaded query={query}>
@@ -113,7 +115,7 @@ export function SquadPage() {
       {adding && (
         <Dialog title="Cargar partido" onClose={() => setAdding(false)}>
           <MatchForm rules={matches.data?.rules ?? NO_RULES} label="Crear partido" save={async (match) => {
-            const { id } = await api<{ id: string }>('/squads/matches', { method: 'POST', body: { leagueId, category, ...match } });
+            const { id } = await api<{ id: string }>('/squads/matches', { method: 'POST', body: { leagueId, category, requestId: requestId.current, ...match } });
             navigate(matchPath(id));
           }} />
         </Dialog>

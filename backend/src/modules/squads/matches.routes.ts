@@ -22,7 +22,7 @@ const data = rules.extend({
 });
 const bothScores = (d: { ownScore: number | null; opponentScore: number | null }) => (d.ownScore === null) === (d.opponentScore === null);
 const SCORES = { message: 'completá los dos números, o ninguno', path: ['ownScore'] };
-const newMatch = data.extend(squad.shape).refine(bothScores, SCORES);
+const newMatch = data.extend({ ...squad.shape, requestId: uuid.nullish().transform((v) => v ?? null) }).refine(bothScores, SCORES);
 const savedMatch = data.extend({
   version: z.number().int().min(1),
   players: z.array(z.object({ personId: uuid, starter: z.boolean(), manualMinutes: whole(0, 300) })).max(60),
@@ -37,8 +37,8 @@ export function matchRoutes(router: Router, auth?: SessionAuth): void {
   }));
 
   router.post('/squads/matches', tenantRoute(auth, 'matches.edit', (ctx) => {
-    const { leagueId, category, ...match } = parseWith(newMatch, ctx.req.body);
-    return ctx.run(async (tx) => createMatch(tx, ctx.organizationId, await scopeOf(ctx, tx), { leagueId, category }, match, await ctx.userId(tx)));
+    const { leagueId, category, requestId, ...match } = parseWith(newMatch, ctx.req.body);
+    return ctx.run(async (tx) => createMatch(tx, ctx.organizationId, await scopeOf(ctx, tx), { leagueId, category }, match, await ctx.userId(tx), requestId));
   }, { status: 201 }));
 
   router.get('/squads/players/:id/matches', tenantRoute(auth, 'squad.view', (ctx) => {
