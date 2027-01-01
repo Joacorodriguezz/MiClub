@@ -418,6 +418,29 @@ describe('códigos incorrectos: espera creciente, auditoría y aviso', () => {
     ]);
   });
 
+  it('avisa a lo sumo seis cambios por día, el último lo dice, y todos quedan en la auditoría', { timeout: 60_000 }, async () => {
+    const { email, device } = await enrolled('tope-avisos');
+    const other = await enrolled('tope-otra');
+    const regenerate = () => device.post('/two-factor/generate-backup-codes', { password: PASSWORD }).expect(200);
+    for (let i = 0; i < 7; i += 1) await regenerate();
+    const sent = await subjects(email);
+    expect(sent).toHaveLength(6);
+    expect(sent.map((m) => m.body.includes('hasta mañana no te avisamos'))).toEqual([false, false, false, false, false, true]);
+    const events = async () => (await identity.pool.query(
+      `SELECT 1 FROM security_event e JOIN "user" u ON u.id = e.user_id WHERE u.email = $1`, [email],
+    )).rowCount;
+    expect(await events()).toBe(8);
+    // El tope es de cada cuenta.
+    await other.device.post('/two-factor/disable', { password: PASSWORD }).expect(200);
+    expect(await subjects(other.email)).toHaveLength(2);
+    // Al día siguiente vuelve a avisar.
+    await db.$executeRawUnsafe(
+      `UPDATE auth.security_event SET created_at = created_at - interval '25 hours' WHERE user_id = (SELECT id FROM auth."user" WHERE email = $1)`, email,
+    );
+    await regenerate();
+    expect(await subjects(email)).toHaveLength(7);
+  });
+
   it('el secreto no se puede volver a leer: get-totp-uri no existe', async () => {
     const { device } = await enrolled('secreto');
     await device.post('/two-factor/get-totp-uri', { password: PASSWORD }).expect(404);

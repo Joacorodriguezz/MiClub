@@ -137,7 +137,8 @@ vencido (`INVALID_TWO_FACTOR_COOKIE`: volver a pedir la contraseña); `400`
   desactivar, regenerar códigos y usar un código de recuperación quedan en `auth.security_event` (quién, cuándo,
   qué; sin secretos; el rol de identidad solo puede leer y agregar).
 - **Avisos por mail** (`securityNotice.ts`, con el transporte configurado; hoy `outbox`, no sale ningún mail): al activar,
-  desactivar, regenerar códigos y reiniciar, con qué hacer si no fue la persona. Al llegar al tope de códigos malos queda
+  desactivar, regenerar códigos y reiniciar, con qué hacer si no fue la persona. Activar, desactivar y regenerar avisan
+  **hasta 6 veces por cuenta en 24 horas**; el sexto mail dice que es el último. Al llegar al tope de códigos malos queda
   `two_factor.locked` en la auditoría y sale **a lo sumo un mail por día**.
 
 ### Reiniciar el segundo factor (equipo de MiClub)
