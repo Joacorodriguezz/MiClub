@@ -581,6 +581,39 @@ describe('aislamiento de los partidos (RLS)', () => {
   });
 });
 
+describe('aislamiento de las mediciones (RLS)', () => {
+  const people: Record<string, string> = {};
+  const of = (organizationId: string, personId: string, createdByUserId: string) => ({ organizationId, personId, createdByUserId, measuredOn: new Date('2026-05-02'), heightMm: 1500 });
+  beforeAll(async () => {
+    for (const [organizationId, userId, accountId] of [[orgA, userA, accountA], [orgB, userB, accountB]] as const) {
+      const category = await admin.category.create({ data: { organizationId, name: 'Medido' } });
+      const person = await admin.person.create({ data: { organizationId, accountId, categoryId: category.id, firstName: 'Leo', lastName: 'Mide', joinedOn: new Date('2026-01-01') } });
+      people[organizationId] = person.id;
+      await admin.bodyMeasurement.create({ data: of(organizationId, person.id, userId) });
+    }
+  });
+  afterAll(async () => {
+    const organizationId = { in: [orgA, orgB] };
+    await admin.bodyMeasurement.deleteMany({ where: { organizationId } });
+    await admin.person.deleteMany({ where: { organizationId } });
+    await admin.category.deleteMany({ where: { organizationId } });
+  });
+
+  it('cada club ve solo las suyas, y sin club no se ve ninguna', async () => {
+    const seen = await withTenant(orgA, (tx) => tx.bodyMeasurement.findMany({ select: { organizationId: true } }), app);
+    expect(seen).toEqual([{ organizationId: orgA }]);
+    expect(await app.bodyMeasurement.findMany().catch(() => [])).toEqual([]);
+  });
+
+  it('un club no escribe en las de otro, y una medición no se cambia ni se borra', async () => {
+    await expect(withTenant(orgA, (tx) => tx.bodyMeasurement.create({ data: of(orgB, people[orgB]!, userA) }), app)).rejects.toThrow(/row-level security/);
+    await expect(withTenant(orgA, (tx) => tx.bodyMeasurement.create({ data: of(orgA, people[orgB]!, userA) }), app)).rejects.toThrow();
+    expect((await withTenant(orgA, (tx) => tx.bodyMeasurement.updateMany({ where: { organizationId: orgB }, data: { voidedAt: new Date() } }), app)).count).toBe(0);
+    await expect(withTenant(orgA, (tx) => tx.bodyMeasurement.updateMany({ data: { heightMm: 1 } }), app)).rejects.toThrow(/permission denied/);
+    await expect(withTenant(orgA, (tx) => tx.bodyMeasurement.deleteMany(), app)).rejects.toThrow(/permission denied/);
+  });
+});
+
 describe('aislamiento de los planteles asignados (RLS)', () => {
   const ids: Record<string, { membershipId: string; leagueId: string; disciplineId: string }> = {};
   beforeAll(async () => {

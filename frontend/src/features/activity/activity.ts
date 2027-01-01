@@ -30,6 +30,8 @@ const PHRASES: Record<string, string> = {
   'membership_invitation.revoke': 'Canceló una invitación al equipo', 'membership_permissions.backfill': 'Quedaron asignados los permisos iniciales de alguien del equipo',
   'membership_permissions.update': 'Cambió los permisos de alguien del equipo',
   'squad_assignments.update': 'Cambió los planteles de alguien del equipo',
+  'body_measurement.create': 'Cargó una medición de un jugador',
+  'body_measurement.void': 'Anuló una medición de un jugador',
   'match.create': 'Cargó un partido',
   'match.update': 'Cambió un partido',
   'match.void': 'Anuló un partido',

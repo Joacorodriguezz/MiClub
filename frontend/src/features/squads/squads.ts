@@ -11,6 +11,8 @@ export const NO_CATEGORY = 'Sin categoría';
 export const squadPath = ({ leagueId, category }: SquadRef) =>
   `/planteles/${leagueId}${category === null ? '' : `?categoria=${encodeURIComponent(category)}`}`;
 
+export const measurementsPath = (squad: SquadRef) => squadPath(squad).replace(squad.leagueId, `${squad.leagueId}/mediciones`);
+
 /** Edad en años cumplidos a una fecha, las dos `YYYY-MM-DD`. */
 export function ageOn(birthDate: string, on: string): number {
   return Number(on.slice(0, 4)) - Number(birthDate.slice(0, 4)) - (on.slice(5, 10) < birthDate.slice(5, 10) ? 1 : 0);

@@ -20,6 +20,7 @@ export const PERMISSION_KEYS = [
   'people.invite',
   'squad.view',
   'matches.edit',
+  'measurements.manage',
 ] as const;
 
 export type Permission = (typeof PERMISSION_KEYS)[number];
@@ -89,6 +90,10 @@ export const PERMISSIONS: readonly PermissionInfo[] = [
   {
     key: 'matches.edit', label: 'Cargar partidos',
     description: 'Cargar los partidos de sus planteles: rival, resultado, quiénes jugaron y los cambios.', requires: ['squad.view'],
+  },
+  {
+    key: 'measurements.manage', label: 'Ver y cargar mediciones',
+    description: 'Ver y cargar la estatura y el peso de los jugadores de sus planteles. Son datos sensibles, muchas veces de menores.', requires: ['squad.view'],
   },
 ] as const;
 

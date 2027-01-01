@@ -25,6 +25,14 @@ Planteles: lo que ve un director técnico o su ayudante. Un **plantel** es una c
 - Los totales son por **año calendario**, no por temporada: así entran los amistosos de antes de que empiece. Un partido futuro no suma.
 - El socio no ve partidos ni minutos.
 
+## Mediciones
+
+- Estatura (milímetros) y peso (gramos), enteros. Cada medición lleva fecha y quién la tomó.
+- **No se cambian:** la API no tiene permiso para modificar los valores. Si está mal, se anula y se carga otra.
+- **Permiso propio** (`measurements.manage`): ni el DT ni quien carga partidos las ve si el dueño no se lo da.
+- **La auditoría no guarda los valores,** solo a quién se midió y cuándo: la actividad del club la ve gente sin este permiso.
+- La app no calcula ni opina: sin índice de masa corporal, sin percentiles y sin alertas.
+
 | Método | Ruta | Acceso |
 |---|---|---|
 | GET | `/squads` | `squad.view` |
@@ -34,3 +42,6 @@ Planteles: lo que ve un director técnico o su ayudante. Un **plantel** es una c
 | GET/PUT/DELETE | `/matches/:id` (PUT manda el partido entero; DELETE lo anula) | `squad.view` / `matches.edit` |
 | GET | `/squads/players/:id/matches?year` | `squad.view` |
 | GET/PUT | `/disciplines/:id/match-rules` | `pricing.manage` |
+| GET/POST | `/squads/measurements` (POST carga todo un plantel) | `measurements.manage` |
+| GET | `/squads/players/:id/measurements` | `measurements.manage` |
+| DELETE | `/measurements/:id` (la anula) | `measurements.manage` |

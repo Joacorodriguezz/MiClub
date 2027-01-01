@@ -4,11 +4,12 @@ import { useClub, useClubQuery } from '../features/auth/AuthContext';
 import { useAccess } from '../features/permissions/AccessContext';
 import { MatchForm } from '../features/squads/MatchForms';
 import { matchPath, resultText, venueName, type PlayerMatches, type SquadMatches } from '../features/squads/matches';
-import { ageOn, NO_CATEGORY, squadPath, type Player, type Squad } from '../features/squads/squads';
-import { Dialog } from '../shared/components/Dialog';
+import { heightText, weightText, type Measurement } from '../features/squads/measurements';
+import { ageOn, measurementsPath, NO_CATEGORY, squadPath, type Player, type Squad } from '../features/squads/squads';
+import { Confirm, Dialog } from '../shared/components/Dialog';
 import { Empty, MORE, PageHeader } from '../shared/components/layout';
-import { Field, Loaded, Section, Table } from '../shared/components/ui';
-import { useKept } from '../shared/hooks/useQuery';
+import { Field, Loaded, Notice, Section, Table } from '../shared/components/ui';
+import { useAction, useKept } from '../shared/hooks/useQuery';
 import { day, plural, today } from '../shared/utils/format';
 
 /** Los planteles de quien entra: un DT ve los suyos y el dueño, todos. */
@@ -92,7 +93,7 @@ export function SquadPage() {
                 </>
               )}</Loaded>
             </Section>
-            <Section title="Jugadores">
+            <Section title="Jugadores" actions={can('measurements.manage') && players.length > 0 && <Link className="tap" to={measurementsPath({ leagueId, category })}>Cargar mediciones</Link>}>
               {players.length === 0 ? <p>No hay jugadores en esta categoría. Aparecen cuando el club los anota en la disciplina.</p> : (
                 <Table stack caption="Jugadores" head={['Jugador', 'Posición', { label: 'Edad', money: true }, `Jugó en ${matches.data?.year ?? ''}`, 'Contacto de emergencia']}>
                   {players.map((p) => (
@@ -127,6 +128,7 @@ export function PlayerPage() {
   const { id = '' } = useParams();
   const [year, setYear] = useState<number | null>(null);
   const query = useKept(useClubQuery<PlayerMatches>(`/squads/players/${id}/matches${year ? `?year=${year}` : ''}`));
+  const { can } = useAccess();
   const played = query.data?.matches.filter((m) => m.played) ?? [];
   const minutes = played.reduce((sum, m) => sum + (m.playedMinutes ?? 0), 0);
   return (
@@ -153,7 +155,33 @@ export function PlayerPage() {
           </>
         )}
       </Loaded>
+      {query.data && can('measurements.manage') && <Measurements personId={id} />}
     </>
+  );
+}
+
+/** La evolución de un jugador. Solo para quien tiene el permiso de mediciones. */
+function Measurements({ personId }: { personId: string }) {
+  const { api } = useClub();
+  const query = useClubQuery<{ measurements: Measurement[] }>(`/squads/players/${personId}/measurements`);
+  const { run, busy, error } = useAction();
+  return (
+    <Section title="Mediciones">
+      <Notice>{error}</Notice>
+      <Loaded query={query}>{({ measurements }) => measurements.length === 0 ? <p>Sin mediciones.</p> : (
+        <Table stack caption="Mediciones" head={['Fecha', 'Estatura y peso', 'La tomó', '']}>
+          {measurements.map((m) => (
+            <tr key={m.id}>
+              <th scope="row" className="name">{day(m.measuredOn)}</th>
+              <td className="main">{[heightText(m.heightMm), weightText(m.weightG)].filter(Boolean).join(', ')}</td>
+              <td className="under">{m.takenBy}</td>
+              <td className="act"><Confirm label="Anular" title={`Anular la medición del ${day(m.measuredOn)}`} question="Deja de verse. Usalo si se cargó mal; después podés cargar la correcta." disabled={busy}
+                onConfirm={() => void run(async () => { await api(`/measurements/${m.id}`, { method: 'DELETE' }); query.reload(); })} /></td>
+            </tr>
+          ))}
+        </Table>
+      )}</Loaded>
+    </Section>
   );
 }
 

@@ -2116,3 +2116,17 @@ Sin disciplinas, mudar de cuenta a quien ya tenía cuota emitía otra en la cuen
 - **Límite:** hace falta conexión para cargar. En una cancha sin señal hay que anotarlo y cargarlo después.
 - **Verificación:** `lineup.test.ts`, `matches.integration.test.ts`, el test de aislamiento y el recorrido de navegador.
 - **Asistente:** Claude. Pendiente de revisión por Codex y por el equipo.
+
+---
+
+## AID-078 · Mediciones de los jugadores
+
+- **Pedido:** del dueño del producto (DT 3). Por ahora las ve solo el personal del club con permiso, no el socio ni su familia.
+- **Decisión:** se empieza con **estatura y peso**, como propone la tarjeta. Pliegues y perímetros quedan para cuando un club
+  diga cuáles usa.
+- **Permiso propio (`measurements.manage`):** el dueño decide si carga el DT, el preparador físico o el nutricionista. La plantilla
+  de director técnico **no** lo trae. El catálogo llega a 15 permisos.
+- **Datos de menores:** los valores no van a la auditoría, las mediciones no se modifican y la app no calcula índices ni alertas.
+- **Pendiente antes de usarlo con un club:** el criterio para datos de menores en el padrón, que tiene su propia tarjeta.
+- **Verificación:** `measurements.integration.test.ts`, el test de aislamiento y el recorrido de navegador.
+- **Asistente:** Claude. Pendiente de revisión por Codex y por el equipo.

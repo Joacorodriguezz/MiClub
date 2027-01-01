@@ -603,6 +603,7 @@ describe('aislamiento de todas las tablas', () => {
     const match = await db.match.create({
       data: { organizationId: orgA, leagueId: league.id, playedOn: new Date('2026-05-02'), opponent: 'Rival', venue: 'HOME', createdByUserId: owner.id },
     });
+    await db.bodyMeasurement.create({ data: { organizationId: orgA, personId: person.id, measuredOn: new Date('2026-05-02'), heightMm: 1500, createdByUserId: owner.id } });
     const reserve = await db.person.findFirstOrThrow({ where: { organizationId: orgA, id: { not: person.id } } });
     await db.matchPlayer.createMany({ data: [person, reserve].map((p, i) => ({ organizationId: orgA, matchId: match.id, personId: p.id, starter: i === 0 })) });
     await db.matchSubstitution.create({ data: { organizationId: orgA, matchId: match.id, position: 0, outPersonId: person.id, inPersonId: reserve.id } });

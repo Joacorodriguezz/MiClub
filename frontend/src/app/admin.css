@@ -525,3 +525,4 @@ input.code { font-size: 1.25rem; font-weight: 600; letter-spacing: 0.08em; }
 .lineup-row .segments label { flex: 1 1 0; padding: 0 var(--e2); }
 .changes li { display: flex; align-items: center; justify-content: space-between; gap: var(--e3); min-height: 44px; }
 .changes li > button { flex: none; }
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: var(--e3); margin-top: var(--e2); }

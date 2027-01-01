@@ -62,6 +62,7 @@ model Organization {
   aiReservations        AiReservation[]
   membershipInvitations MembershipInvitation[]
   squadAssignments SquadAssignment[]
+  measurements     BodyMeasurement[]
   matches          Match[]
   membershipPermissions MembershipPermission[]
   personInvitations     PersonInvitation[]
@@ -235,6 +236,26 @@ model MatchSubstitution {
 
   @@index([organizationId, matchId])
   @@map("match_substitutions")
+}
+
+/// Estatura y peso de un jugador en una fecha. No se cambia: si está mal, se anula y se carga otra.
+model BodyMeasurement {
+  id              String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId  String    @map("organization_id") @db.Uuid
+  personId        String    @map("person_id") @db.Uuid
+  measuredOn      DateTime  @map("measured_on") @db.Date
+  heightMm        Int?      @map("height_mm")
+  weightG         Int?      @map("weight_g")
+  createdByUserId String    @map("created_by_user_id") @db.Uuid
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  voidedAt        DateTime? @map("voided_at") @db.Timestamptz(6)
+  voidedByUserId  String?   @map("voided_by_user_id") @db.Uuid
+
+  organization Organization @relation(fields: [organizationId], references: [id])
+  person       Person       @relation(fields: [organizationId, personId], references: [organizationId, id], onDelete: Restrict)
+
+  @@index([organizationId, personId, measuredOn])
+  @@map("body_measurements")
 }
 
 /// Permiso que el OWNER le dio a una persona del equipo. El OWNER no tiene filas: lo tiene todo.
@@ -624,6 +645,7 @@ model Person {
   charges      Charge[]
   advances     PaymentAdvance[]
   matches      MatchPlayer[]
+  measurements BodyMeasurement[]
 
   @@unique([organizationId, id])
   @@index([organizationId, accountId])
