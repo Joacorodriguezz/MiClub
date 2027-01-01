@@ -3,6 +3,10 @@ import { plural, shortDay } from '../../shared/utils/format.ts';
 
 export const PERSON_STATUS = { ACTIVE: 'En actividad', SUSPENDED: 'En suspenso', INACTIVE: 'De baja' } as const;
 
+/** Contacto visible al dejar de compartir cuenta. */
+export const contactValue = (accountValue: string | null, ownValue: string | null, useOwnFallback: boolean) =>
+  accountValue ?? (useOwnFallback ? ownValue : null);
+
 /** Años cumplidos entre dos fechas `YYYY-MM-DD`. */
 export function yearsBetween(from: string, to: string): number {
   const years = Number(to.slice(0, 4)) - Number(from.slice(0, 4));

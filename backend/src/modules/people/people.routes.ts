@@ -40,8 +40,15 @@ const account = z.object({
 });
 const accountChanges = z.object({ name: text(200).optional(), phone: optionalText(50), email: optionalEmail });
 const personChanges = person.partial().extend({
+  phone: optionalText(50), email: optionalEmail,
+  emergencyName: optionalText(120), emergencyRelation: optionalText(80), emergencyPhone: optionalText(50),
   status: z.enum(['ACTIVE', 'SUSPENDED', 'INACTIVE']).optional(),
   accountId: uuid.optional(),
+}).refine((v) => (v.emergencyName === undefined && v.emergencyPhone === undefined)
+  || Boolean(v.emergencyName) === Boolean(v.emergencyPhone), {
+  message: 'El nombre y el teléfono del contacto de emergencia van juntos', path: ['emergencyPhone'],
+}).refine((v) => !v.emergencyRelation || Boolean(v.emergencyName && v.emergencyPhone), {
+  message: 'El vínculo requiere un contacto de emergencia', path: ['emergencyRelation'],
 });
 const category = z.object({ name: text(80), amountCents: cents(0), validFrom: optionalDate });
 const price = z.object({ amountCents: cents(0), validFrom: optionalDate });
@@ -69,7 +76,7 @@ const withoutMoney = (p: DirectoryRow) => ({
 });
 
 /** El código del carnet dice si la persona está al día: sale solo de la ficha, y con «Ver deudas y pagos». */
-const withoutCard = ({ cardCode: _cardCode, ...person }: Person) => person;
+const withoutCard = ({ cardCode: _cardCode, emergencyName: _emergencyName, emergencyRelation: _emergencyRelation, emergencyPhone: _emergencyPhone, ...person }: Person) => person;
 
 const MEMBER_STATUS: Record<string, string> = { ACTIVE: 'Activo', SUSPENDED: 'Suspendido', INACTIVE: 'Baja' };
 
@@ -228,7 +235,8 @@ export function createPeopleRouter(auth?: SessionAuth): Router {
       return run(async (tx) => {
         const [row] = (await listDirectory(tx, organizationId, { personId: id })).people;
         const person = row && await tx.person.findFirst({
-          where: { organizationId, id }, select: { categoryId: true, leftOn: true, cardCode: true, account: { select: { name: true } } },
+          where: { organizationId, id }, select: { categoryId: true, leftOn: true, cardCode: true, phone: true, email: true,
+            emergencyName: true, emergencyRelation: true, emergencyPhone: true, account: { select: { name: true } } },
         });
         if (!person) throw notFound('Socio inexistente');
         const others = await tx.person.findMany({
@@ -243,6 +251,8 @@ export function createPeopleRouter(auth?: SessionAuth): Router {
         return {
           ...(money ? row : withoutMoney(row)),
           categoryId: person.categoryId, leftOn: person.leftOn && formatDateOnly(person.leftOn), accountName: person.account.name,
+          ownPhone: person.phone, ownEmail: person.email,
+          emergencyName: person.emergencyName, emergencyRelation: person.emergencyRelation, emergencyPhone: person.emergencyPhone,
           /** Las otras personas de su cuenta. Vacío para quien está solo, que es lo común. */
           sharesWith: others,
           /** Null sin «Ver deudas y pagos»: el código, leído, dice si está al día. */

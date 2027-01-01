@@ -2069,5 +2069,18 @@ Sin disciplinas, mudar de cuenta a quien ya tenía cuota emitía otra en la cuen
 - **Al apagar:** Se rechazan nuevos extractos antes de encolar sugerencias de IA. Los movimientos pendientes siguen visibles y se pueden resolver.
 - **Alcance:** No afecta los datos para transferir del socio, pagos manuales por transferencia ni la conciliación con Mercado Pago.
 - **Auditoría:** El cambio usa la API existente de reglas de cobro y registra antes/después. La migración relaja y restaura RLS forzada dentro de una transacción.
-- **Verificación:** Pruebas unitarias e integración agregadas; ejecución local pendiente por requerir PostgreSQL. Typecheck, lint y unitarias se ejecutan en esta tarea.
+- **Verificación:** Pruebas unitarias e integración agregadas; Claude las ejecutó con PostgreSQL. Typecheck, lint y unitarias se ejecutan en esta tarea.
 - **Asistente:** Codex.
+
+---
+
+## AID-072 · Datos de contacto propios y posición por inscripción
+
+- **Implementación:** Codex agregó contacto propio y de emergencia en `Person`, y posición en `Enrollment`, con migración nueva. En la corrección, Codex restauró `seed-demo.ts`, movió los datos demo al seed grande, sanitizó la auditoría en la escritura y completó las pruebas de privacidad.
+- **Decisiones:** el teléfono y email de `Account` siguen siendo los de avisos de deuda. El contacto propio se conserva por persona
+  aunque cambie si comparte cuenta; en la ficha se muestra junto al de cuenta solo cuando comparte. El contacto de emergencia se
+  devuelve únicamente en `GET /people/:id`, y la actividad general omite sus valores. La posición se edita con permiso de padrón
+  sin cerrar la inscripción, y el cambio queda auditado.
+- **Verificación:** backend: typecheck, lint y 319 unitarias; frontend: `tsc -b`, lint y 112 unitarias. Claude ejecutó la
+  integración completa (577) y corrigió dos supuestos de las pruebas nuevas, dónde se guardaba el teléfono de quien no
+  comparte cuenta y que la posición sirviera para cualquier disciplina.

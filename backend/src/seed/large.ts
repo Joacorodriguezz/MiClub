@@ -168,6 +168,7 @@ export async function seedLargeClub(
   const accounts: { id: string; name: string; phone: string | null }[] = [];
   const people: {
     id: string; accountId: string; categoryId: string; firstName: string; lastName: string; dni: string; birthDate: Date; joinedOn: Date;
+    phone?: string; email?: string; emergencyName?: string; emergencyRelation?: string; emergencyPhone?: string;
   }[] = [];
   const taken = new Set<number>();
   /** El DNI va con la edad: unos 13,5 millones para quien nació en 1960 y 740.000 más por año. */
@@ -185,6 +186,7 @@ export async function seedLargeClub(
     accounts.push({ id: accountId, name: `Familia ${last}`, phone: rng.next() < 0.04 ? null : `221 ${String(4_000_000 + accounts.length)}` });
     // Nadie comparte el nombre dentro de un grupo.
     const free = [...FIRST];
+    const firstPersonIndex = people.length;
     for (let k = 0; k < size; k += 1) {
       const adult = k === 0 && (size === 1 ? rng.next() < 0.38 : true);
       const birthYear = fixed ? LARGE_FAMILY_YEARS[k]! : !adult ? rng.int(2006, 2019) : size === 1 ? rng.int(1960, 1992) : rng.int(1966, 1986);
@@ -193,6 +195,10 @@ export async function seedLargeClub(
         id: id(), accountId, firstName: fixed ? LARGE_FAMILY_NAMES[k]! : free.splice(rng.int(0, free.length - 1), 1)[0]!, lastName: last, dni: dniFor(birthYear),
         categoryId: vitalicio ? config.cats.vitalicio : adult ? config.cats.activo : config.cats.cadete,
         birthDate: day(birthYear, rng.int(1, 12), rng.int(1, 28)), joinedOn,
+        ...(size > 1 && k > 0 && (firstPersonIndex + k) % 3 === 0 ? { phone: `221 5${String(firstPersonIndex + k).padStart(6, '0')}` } : {}),
+        ...((firstPersonIndex + k) % 11 === 0 ? {
+          emergencyName: `Contacto ${firstPersonIndex + k}`, emergencyRelation: 'Familiar', emergencyPhone: `221 6${String(firstPersonIndex + k).padStart(6, '0')}`,
+        } : {}),
       });
     }
     if (size === 1) accounts.at(-1)!.name = `${last}, ${people.at(-1)!.firstName}`;
@@ -208,11 +214,18 @@ export async function seedLargeClub(
 
   // 3. Inscripciones: los chicos juegan al fútbol (en una de las dos ligas) y a otro deporte; los adultos, a veces.
   const byName = (name: string) => config.disciplines.find((d) => d.name === name)!;
-  const enrollments: { id: string; organizationId: string; personId: string; disciplineId: string; leagueId: string; startedOn: Date; createdByUserId: string }[] = [];
+  const positions: Record<string, string[]> = {
+    'Fútbol': ['Arco', 'Defensa', 'Mediocampo', 'Ataque'],
+    'Básquet': ['Base', 'Escolta', 'Alero', 'Pívot'],
+    'Vóley': ['Armado', 'Centro', 'Punta', 'Líbero'],
+    Hockey: ['Arco', 'Defensa', 'Mediocampo', 'Ataque'],
+  };
+  const enrollments: { id: string; organizationId: string; personId: string; disciplineId: string; leagueId: string; startedOn: Date; createdByUserId: string; position?: string }[] = [];
   const enroll = (personId: string, discipline: (typeof config.disciplines)[number], league: (typeof discipline.leagues)[number]) =>
     enrollments.push({
       id: id(), organizationId, personId, disciplineId: discipline.id, leagueId: league.id,
       startedOn: day(thisYear, 3, 1), createdByUserId: actorUserId,
+      ...(positions[discipline.name] ? { position: positions[discipline.name]![enrollments.length % 4] } : {}),
     });
   const yearOf = (d: Date) => d.getUTCFullYear();
   for (const person of people) {

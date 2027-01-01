@@ -13,6 +13,8 @@ export interface NewPerson {
   dni?: string | null;
   birthDate?: Date | null;
   joinedOn?: Date | null;
+  phone?: string | null; email?: string | null;
+  emergencyName?: string | null; emergencyRelation?: string | null; emergencyPhone?: string | null;
 }
 
 const missingDni = (name: string) =>
@@ -20,7 +22,13 @@ const missingDni = (name: string) =>
 
 const duplicatedDni = () => conflict('Ya hay un socio con ese DNI en el club');
 
-const personAuditData = ({ cardCode: _cardCode, ...person }: Person) => person;
+const personAuditData = ({ cardCode: _cardCode, emergencyName, emergencyPhone, emergencyRelation: _emergencyRelation, ...person }: Person) => ({
+  ...person,
+  emergencyContact: emergencyName && emergencyPhone ? 'cargado' : 'sin cargar',
+});
+
+const emergencyContactChanged = (before: Person, after: Person) =>
+  before.emergencyName !== after.emergencyName || before.emergencyPhone !== after.emergencyPhone || before.emergencyRelation !== after.emergencyRelation;
 
 /** Compara normalizado contra lo guardado: quedan valores viejos con ceros o puntos que el índice único no ve. */
 async function assertDniFree(tx: TenantTransaction, organizationId: string, dni: string, exceptPersonId?: string) {
@@ -88,6 +96,8 @@ export async function addPerson(
         lastName: input.lastName,
         dni,
         birthDate: input.birthDate ?? null,
+        phone: input.phone ?? null, email: input.email ?? null,
+        emergencyName: input.emergencyName ?? null, emergencyRelation: input.emergencyRelation ?? null, emergencyPhone: input.emergencyPhone ?? null,
         joinedOn: input.joinedOn ?? parseDateOnly(todayInArgentina(), 'joinedOn'),
       },
     });
@@ -173,7 +183,12 @@ export async function updatePerson(
         ...(changes.status === 'INACTIVE' ? { leftOn: parseDateOnly(todayInArgentina(), 'leftOn') } : {}),
       },
     });
-    await audit(tx, organizationId, { userId, entity: 'person', entityId: id, action: 'update', before: personAuditData(before), after: personAuditData(after) });
+    const beforeAudit = personAuditData(before);
+    const afterAudit = personAuditData(after);
+    if (emergencyContactChanged(before, after) && before.emergencyName && before.emergencyPhone && after.emergencyName && after.emergencyPhone) {
+      afterAudit.emergencyContact = 'cambió';
+    }
+    await audit(tx, organizationId, { userId, entity: 'person', entityId: id, action: 'update', before: beforeAudit, after: afterAudit });
     for (const accountId of new Set([before.accountId, after.accountId])) {
       await syncAccountName(tx, organizationId, accountId, userId, accountName([before]));
     }

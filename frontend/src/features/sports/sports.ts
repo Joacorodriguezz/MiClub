@@ -16,6 +16,7 @@ export interface DisciplinePrice {
 }
 export interface Enrollment {
   id: string; disciplineId: string; disciplineName: string; leagueId: string; leagueName: string; startedOn: string; endedOn: string | null;
+  position: string | null;
   category: { name: string; isException: boolean } | null; exceptionReason: string | null;
 }
 export interface DiscountValue { valueType: 'PERCENT' | 'FIXED'; percentBp: number | null; fixedCents: number | null }

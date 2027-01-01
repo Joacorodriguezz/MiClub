@@ -495,6 +495,11 @@ model Person {
   lastName       String       @map("last_name")
   /// Obligatorio al crear y editar (la app). Null solo en socios cargados antes. Único por club entre los no dados de baja.
   dni            String?
+  phone             String?
+  email             String?
+  emergencyName     String? @map("emergency_name")
+  emergencyRelation String? @map("emergency_relation")
+  emergencyPhone   String? @map("emergency_phone")
   birthDate      DateTime?    @map("birth_date") @db.Date
   status         PersonStatus @default(ACTIVE)
   joinedOn       DateTime     @map("joined_on") @db.Date
@@ -1077,6 +1082,7 @@ model Enrollment {
   startedOn              DateTime  @map("started_on") @db.Date
   /// Último día inscripto. Null = vigente. La baja cierra la inscripción, no la borra.
   endedOn                DateTime? @map("ended_on") @db.Date
+  position               String?
   exceptionEquivalenceId String?   @map("exception_equivalence_id") @db.Uuid
   exceptionReason        String?   @map("exception_reason")
   createdByUserId        String    @map("created_by_user_id") @db.Uuid

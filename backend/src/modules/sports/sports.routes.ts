@@ -6,7 +6,7 @@ import { optionalDate, parseWith, text, uuid } from '../../shared/validation/bod
 import { parseUuid } from '../../shared/validation/ids';
 import type { SessionAuth } from '../../shared/types/session-auth';
 import {
-  clearCategoryException, endEnrollment, enroll, listPersonEnrollments, setCategoryException,
+  clearCategoryException, endEnrollment, enroll, listPersonEnrollments, setCategoryException, updateEnrollmentPosition,
 } from './enrollments.service';
 import {
   addEquivalence, confirmEquivalences, copyEquivalences, createDiscipline, createLeague, createSeason,
@@ -25,18 +25,20 @@ const equivalence = z.object({ seasonId: uuid, name: text(80), birthYearFrom: bi
 const equivalenceChanges = z.object({ name: text(80).optional(), birthYearFrom: birthYear.optional(), birthYearTo: birthYear.optional() });
 const seasonRef = z.object({ seasonId: uuid });
 const copy = z.object({ fromSeasonId: uuid, toSeasonId: uuid, shiftYears: z.number().int().min(-50).max(50).optional() });
-const enrollment = z.object({ disciplineId: uuid, leagueId: uuid, startedOn: optionalDate });
+const enrollment = z.object({ disciplineId: uuid, leagueId: uuid, startedOn: optionalDate, position: z.string().trim().max(80).nullish() });
+const position = z.object({ position: z.string().trim().max(80).nullish() });
 const end = z.object({ endedOn: optionalDate });
 const exception = z.object({ equivalenceId: uuid, reason: text(500) });
 const copyExceptions = z.object({ toSeasonId: uuid, enrollmentIds: z.array(uuid).min(1).max(500).optional() });
 
 const serializeEnrollment = (e: {
   id: string; personId: string; disciplineId: string; leagueId: string; startedOn: Date; endedOn: Date | null;
-  exceptionEquivalenceId: string | null; exceptionReason: string | null;
+  exceptionEquivalenceId: string | null; exceptionReason: string | null; position: string | null;
 }) => ({
   id: e.id, personId: e.personId, disciplineId: e.disciplineId, leagueId: e.leagueId,
   startedOn: formatDateOnly(e.startedOn), endedOn: e.endedOn && formatDateOnly(e.endedOn),
   exceptionEquivalenceId: e.exceptionEquivalenceId, exceptionReason: e.exceptionReason,
+  position: e.position,
 });
 
 /**
@@ -170,6 +172,12 @@ export function createSportsRouter(auth?: SessionAuth): Router {
     const id = parseUuid(req.params.id, 'id');
     const { endedOn } = parseWith(end, req.body);
     return run(async (tx) => serializeEnrollment(await endEnrollment(tx, organizationId, id, endedOn ?? null, await userId(tx))));
+  }));
+
+  router.patch('/enrollments/:id/position', tenantRoute(auth, 'members.edit', ({ req, organizationId, run, userId }) => {
+    const id = parseUuid(req.params.id, 'id');
+    const input = parseWith(position, req.body);
+    return run(async (tx) => serializeEnrollment(await updateEnrollmentPosition(tx, organizationId, id, input.position ?? null, await userId(tx))));
   }));
 
   router.put('/enrollments/:id/category-exception', tenantRoute(auth, 'members.edit', ({ req, organizationId, run, userId }) => {

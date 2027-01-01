@@ -142,6 +142,9 @@ abre algo lleva `row-link` y un solo link o botón `open`, que ocupa todo el ren
     Dónde va lo que falta cargar: contacto propio y de emergencia, en `Facts`; la posición, en el renglón de cada disciplina
     (`.plays`), porque es de la inscripción; la foto, en el encabezado, y la carga el socio; el apto médico, en `Facts`, solo
     «vigente» o «vencido» salvo para quien tenga su permiso. Sin el dato no se muestra nada.
+  En Datos se muestra un único contacto cuando la persona está sola: el de la cuenta. Si comparte cuenta, se rotula ese
+  dato «Para avisos de pago» y también se muestra su contacto propio. El contacto de emergencia, con teléfono tocable, solo
+  aparece en la ficha; nombre y teléfono se cargan juntos. La posición se edita desde el renglón de la disciplina.
 14. Algo que la persona tiene que guardar (códigos de recuperación) se muestra antes de activar lo que depende de eso, y no
     se sigue sin marcar que lo guardó. Salir a la mitad deja todo como estaba.
 14. Adelantar cuotas va siempre después de lo que se debe y plegado (`AdvancePicker`): elegir un mes marca toda la deuda, y
