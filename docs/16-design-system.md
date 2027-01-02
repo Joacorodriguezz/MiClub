@@ -11,8 +11,9 @@ Código: `frontend/src/app/index.css` (tokens y lo que ve quien paga), `app/admi
 
 | Quién | Menú |
 |---|---|
-| Club, computadora | Inicio, Deudores, Socios, Cuotas, Transferencias (con cantidad), Disciplinas, Configuración |
+| Club, computadora | Inicio, Deudores, Socios, Cuotas, Transferencias (con cantidad), Disciplinas, Planteles, Configuración |
 | Club, celular | Inicio, Deudores, Socios, Más |
+| Director técnico | Planteles, y Configuración (Más, en el celular) |
 | Socio | Inicio, Recibos, Carnet, Ayuda |
 
 En Configuración: tipos de socio, descuentos y becas, reglas de cobro, importar, medio de cobro, equipo y permisos, actividad, datos del

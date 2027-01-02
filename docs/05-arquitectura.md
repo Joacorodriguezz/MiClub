@@ -21,7 +21,7 @@ Externos (opcionales): Mercado Pago · proveedor de IA · Sentry
 | Login | Better Auth ([ADR 0002](architecture/adr/0002-autenticacion.md)) | igual |
 
 No se usan Vercel, Render ni Supabase. Módulos principales: `organizations`, `auth`, `memberships` (permisos),
-`people`, `sports` (disciplinas), `finance` (ledger, libreta, deudores), `payments`, `imports`, `ai`.
+`people`, `sports` (disciplinas), `squads` (planteles para directores técnicos), `finance` (ledger, libreta, deudores), `payments`, `imports`, `ai`.
 
 **Lo que sigue es el análisis original** (agosto–septiembre de 2026). Los principios (multi-tenancy, dinero,
 fechas) siguen valiendo; el stack, el hosting y los nombres de carpetas, no.

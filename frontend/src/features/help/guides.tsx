@@ -5,7 +5,7 @@ export interface Guide {
   slug: string;
   title: string;
   detail: string;
-  /** Solo se ofrece a quien puede hacerlo. Sin permiso, es de la cuenta propia. */
+  /** Solo se ofrece a quien puede hacerlo (`owner`: el dueño). Sin permiso, es de la cuenta propia. */
   permission: string | null;
   steps: ReactNode[];
   /** Lo que suele preguntarse después. */
@@ -61,6 +61,46 @@ export const GUIDES: Guide[] = [
       { title: 'Si falta el DNI', text: 'Ese socio no entra: cada uno necesita su DNI, y no puede ser el de otro. El resultado te dice cuántos quedaron afuera y en qué fila están.' },
       { title: 'Si varios pagan juntos', text: 'Cada fila entra como un socio con su cuenta. Si querés que hermanos o una pareja compartan la cuenta, abrí «Compartir cuenta» y marcalos. También se puede hacer después, desde la ficha.' },
       { title: 'Después de importar', text: 'Poné el precio de cada tipo de socio. Recién ahí podés emitir la primera cuota.' },
+    ],
+  },
+  {
+    slug: 'directores-tecnicos', title: 'Sumar a un director técnico', detail: 'Que vea a sus jugadores, sin deudas ni pagos', permission: 'owner',
+    action: { to: '/club/equipo', label: 'Ir a Equipo y permisos' },
+    steps: [
+      <>Tocá <b>Invitar a alguien</b>, escribí su email y elegí la plantilla de director técnico.</>,
+      <>Cuando acepte la invitación, tocá <b>Planteles</b> en su renglón y elegí sus categorías.</>,
+      <>Al ingresar ve a sus jugadores con la posición, la edad y el contacto de emergencia.</>,
+    ],
+    notes: [
+      { title: 'Si hay ayudantes', text: 'Podés darle la misma categoría a más de una persona.' },
+      { title: 'Cuando cambia la temporada', text: 'Sigue a cargo de la categoría con el mismo nombre, con los jugadores de ese año. Si le cambiás el nombre a una categoría, volvé a asignarla.' },
+    ],
+  },
+  {
+    slug: 'partidos', title: 'Cargar un partido', detail: 'Quiénes jugaron, los cambios y los minutos', permission: 'matches.edit',
+    action: { to: '/planteles', label: 'Ir a Planteles' },
+    steps: [
+      <>Abrí la categoría y tocá <b>Cargar partido</b>. El resultado lo podés completar después.</>,
+      <>Tocá <b>Armar la lista</b> y marcá quién es titular y quién suplente.</>,
+      <>Con cada cambio, tocá <b>Agregar cambio</b>: el minuto, quién sale y quién entra.</>,
+      <>Los minutos de cada uno se calculan solos. Si alguno no está bien, tocá <b>Corregir minutos</b>.</>,
+    ],
+    notes: [
+      { title: 'Si juega alguien de otra categoría', text: 'En la lista, abrí «Sumar de otra categoría». Aparecen los de la misma liga que tengas a cargo.' },
+      { title: 'Si no se cuentan minutos', text: 'La disciplina no tiene duración cargada. Se define en Disciplinas, o en los datos de cada partido.' },
+    ],
+  },
+  {
+    slug: 'mediciones', title: 'Cargar mediciones', detail: 'Estatura, peso y antropometría de los jugadores', permission: 'measurements.manage',
+    action: { to: '/planteles', label: 'Ir a Planteles' },
+    steps: [
+      <>Abrí la categoría y tocá <b>Cargar mediciones</b> para anotar la estatura y el peso de todos juntos.</>,
+      <>Para ver la evolución, tocá el nombre del jugador.</>,
+      <>Si tenés el permiso de antropometría, ahí mismo tocá <b>Cargar una toma</b> y completá las medidas que tomaste.</>,
+    ],
+    notes: [
+      { title: 'Si te equivocaste', text: 'Anulá esa medición y cargá la correcta. Las medidas no se cambian: queda el registro.' },
+      { title: 'Quién las ve', text: 'Solo quienes tienen el permiso, y de las categorías que les asignó el dueño. El socio no las ve.' },
     ],
   },
   {

@@ -4,6 +4,8 @@ import { useClub, useClubQuery } from '../features/auth/AuthContext';
 import { useAccess } from '../features/permissions/AccessContext';
 import { AgeCategoryForm, DisciplinePriceForm, NameForm, SeasonForm } from '../features/sports/forms';
 import { currentSeason, listed, missingYears, monthsText, type AgeCategory, type AgeTable, type Discipline, type DisciplinePrice, type League, type Season, type SeasonWarnings } from '../features/sports/sports';
+import { RulesFields, readRules } from '../features/squads/MatchForms';
+import { rulesText, type MatchRules } from '../features/squads/matches';
 import { Confirm, Dialog } from '../shared/components/Dialog';
 import { Done, PageHeader } from '../shared/components/layout';
 import { Field, Loaded, Money, Notice, Section, Table } from '../shared/components/ui';
@@ -38,6 +40,7 @@ function Detail({ discipline: d, changed }: { discipline: Discipline; changed: (
       <Done>{done}</Done>
       {can(['finance.view', 'pricing.manage']) && <Prices disciplineId={d.id} manage={manage} />}
       <Categories discipline={d} manage={manage} changed={changed} />
+      {manage && <MatchRulesSection disciplineId={d.id} />}
       {manage && (
         <div className="more-actions section">
           <button type="button" className="link" onClick={() => { setDone(''); setNaming(true); }}>Cambiar el nombre de la disciplina</button>
@@ -52,6 +55,41 @@ function Detail({ discipline: d, changed }: { discipline: Discipline; changed: (
         </Dialog>
       )}
     </>
+  );
+}
+
+/** Con esto arranca cada partido nuevo; en cada partido se puede cambiar. */
+function MatchRulesSection({ disciplineId }: { disciplineId: string }) {
+  const { api } = useClub();
+  const query = useClubQuery<MatchRules>(`/disciplines/${disciplineId}/match-rules`);
+  const { run, busy, error } = useAction();
+  const [open, setOpen] = useState(false);
+  const [done, setDone] = useState('');
+  return (
+    <Section title="Partidos" actions={query.data && <button type="button" className="link" onClick={() => { setDone(''); setOpen(true); }}>Cambiar cómo se juega</button>}>
+      <Done>{done}</Done>
+      <Loaded query={query}>{(r) => (
+        <>
+          <p>{rulesText(r)}</p>
+          {open && (
+            <Dialog title="Cómo se juega" onClose={() => setOpen(false)}>
+              <form className="form" onSubmit={(event) => {
+                event.preventDefault();
+                const body = readRules(new FormData(event.currentTarget));
+                void run(async () => {
+                  await api(`/disciplines/${disciplineId}/match-rules`, { method: 'PUT', body });
+                  setOpen(false); setDone('Guardado. Vale para los partidos que se carguen desde ahora.'); query.reload();
+                });
+              }}>
+                <RulesFields rules={r} />
+                <Notice>{error}</Notice>
+                <div className="dialog-actions"><button disabled={busy}>Guardar</button></div>
+              </form>
+            </Dialog>
+          )}
+        </>
+      )}</Loaded>
+    </Section>
   );
 }
 

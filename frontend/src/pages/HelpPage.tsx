@@ -8,9 +8,9 @@ const HELP = { to: '/club/ayuda', label: 'Ayuda' };
 
 /** Las guías de lo que la persona puede hacer, y la de su propia cuenta. */
 function useGuides(): Guide[] {
-  const { can, transfersEnabled, pendingTransfers } = useAccess();
+  const { role, can, transfersEnabled, pendingTransfers } = useAccess();
   const { offered } = useTwoFactor();
-  return [...GUIDES.filter((g) => can(g.permission!) && (g.slug !== 'transferencias' || transfersEnabled || pendingTransfers > 0)), ...(offered ? [TWO_FACTOR_GUIDE] : [])];
+  return [...GUIDES.filter((g) => (g.permission === 'owner' ? role === 'OWNER' : can(g.permission!)) && (g.slug !== 'transferencias' || transfersEnabled || pendingTransfers > 0)), ...(offered ? [TWO_FACTOR_GUIDE] : [])];
 }
 
 /** Cómo se hace lo de todos los días. Cada persona ve las guías de lo que puede hacer. */

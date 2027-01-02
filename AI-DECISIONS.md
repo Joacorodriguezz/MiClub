@@ -2084,3 +2084,70 @@ Sin disciplinas, mudar de cuenta a quien ya tenía cuota emitía otra en la cuen
 - **Verificación:** backend: typecheck, lint y 319 unitarias; frontend: `tsc -b`, lint y 112 unitarias. Claude ejecutó la
   integración completa (577) y corrigió dos supuestos de las pruebas nuevas, dónde se guardaba el teléfono de quien no
   comparte cuenta y que la posición sirviera para cualquier disciplina.
+
+---
+
+## AID-076 · Acceso para directores técnicos
+
+- **Pedido:** del dueño del producto (DT 1). Decidió que cada DT vea **solo sus categorías**.
+- **Decisión:** un permiso nuevo, `squad.view`, más una asignación por liga y categoría que hace el dueño. Puede haber varias
+  personas por categoría. El DT entra directo a «Planteles» y no tiene acceso al padrón, las deudas ni los pagos.
+- **Qué ve:** nombre, edad, posición y contacto de emergencia. Quedan afuera el DNI y el estado de suspendido.
+- **Por qué la categoría va por nombre:** se deriva cada temporada. Guardar jugadores o años obligaría a reasignar cada marzo.
+- **Seguridad:** la API no puede escribir las asignaciones; lo hace una función de la base que comprueba que lo pida el dueño.
+  Salir del equipo las quita.
+- **Descartado:** un rol `COACH` aparte. El club ya administra permisos por persona, y alguien puede ser DT y tesorero.
+- **Límite:** las categorías se eligen después de que la persona acepta la invitación.
+- **Verificación:** `squads.integration.test.ts`, la matriz de rutas y el recorrido de navegador.
+- **Asistente:** Claude. Pendiente de revisión por Codex y por el equipo.
+
+---
+
+## AID-077 · Partidos, cambios y minutos jugados
+
+- **Pedido:** del dueño del producto (DT 2). Decidió que sirva para **cualquier disciplina**, sin goles, tarjetas ni lesiones, y que
+  el socio no lo vea por ahora.
+- **Decisión:** los minutos se **calculan** con los cambios y no se guardan. Corregir un cambio corrige los minutos; si el
+  cálculo no alcanza, se anotan a mano.
+- **Reglas por disciplina:** duración, titulares, cambios permitidos y si se puede volver a entrar. Cada partido copia las suyas.
+- **Permiso aparte (`matches.edit`):** un ayudante puede mirar el plantel sin cargar partidos. El catálogo llega a 14 permisos.
+- **Descartado:** guardar la formación como un JSON dentro del partido. Se perdía el control de que los jugadores sean del club.
+- **Reintentos:** cada formulario lleva un `requestId`; si se corta la conexión y se vuelve a guardar, no se duplica el partido
+  (hallazgo de Codex).
+- **Totales por año calendario:** con las fechas de la temporada, un amistoso de febrero quedaba afuera.
+- **Límite:** hace falta conexión para cargar. En una cancha sin señal hay que anotarlo y cargarlo después.
+- **Verificación:** `lineup.test.ts`, `matches.integration.test.ts`, el test de aislamiento y el recorrido de navegador.
+- **Asistente:** Claude. Pendiente de revisión por Codex y por el equipo.
+
+---
+
+## AID-078 · Mediciones de los jugadores
+
+- **Pedido:** del dueño del producto (DT 3). Por ahora las ve solo el personal del club con permiso, no el socio ni su familia.
+- **Decisión:** se empieza con **estatura y peso**, como propone la tarjeta. Pliegues y perímetros quedan para cuando un club
+  diga cuáles usa.
+- **Permiso propio (`measurements.manage`):** el dueño decide si carga el DT, el preparador físico o el nutricionista. La plantilla
+  de director técnico **no** lo trae. El catálogo llega a 15 permisos.
+- **Datos de menores:** los valores no van a la auditoría, las mediciones no se modifican y la app no calcula índices ni alertas.
+- **Fechas y reintentos:** la última estatura y el último peso llevan cada uno su fecha, y reenviar una carga no la duplica
+  (hallazgos de Codex).
+- **Pendiente antes de usarlo con un club:** el criterio para datos de menores en el padrón, que tiene su propia tarjeta.
+- **Verificación:** `measurements.integration.test.ts`, el test de aislamiento y el recorrido de navegador.
+- **Asistente:** Claude. Pendiente de revisión por Codex y por el equipo.
+
+---
+
+## AID-080 · Antropometría, a cargo del nutricionista
+
+- **Pedido:** del dueño del producto (DT 4). Definió que el nutricionista se ocupa de las mediciones y de la antropometría.
+- **Decisión:** una plantilla «Nutricionista» y un permiso propio, `anthropometry.manage`. Ve y carga estatura, peso y antropometría
+  de las categorías que le asigne el dueño. El catálogo llega a 16 permisos.
+- **Qué se mide:** 8 pliegues, 6 perímetros, 3 diámetros, talla sentado y envergadura. La lista la propuso Claude a partir de lo
+  habitual en antropometría deportiva: **falta que la confirme un nutricionista**. Cada toma guarda solo lo que se completó.
+- **Datos de menores:** los valores no van a la auditoría, las tomas no se modifican y la app no calcula grasa, índices ni
+  recomendaciones. No los ve el DT, salvo que el dueño le dé el permiso, ni el socio.
+- **Queda afuera:** planes de alimentación, notas de seguimiento, alergias y restricciones. Estaban en la propuesta de la tarjeta,
+  pero no en la definición del dueño.
+- **Descartado:** sumar las medidas a `body_measurements`. Quien ve la estatura y el peso habría recibido también los pliegues.
+- **Verificación:** `anthropometry.integration.test.ts`, `anthropometry.test.ts`, el test de aislamiento y el recorrido de navegador.
+- **Asistente:** Claude. Pendiente de revisión por Codex y por el equipo.
