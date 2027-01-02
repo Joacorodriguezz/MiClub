@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { ChevronIcon } from '../../shared/components/icons';
 import { Money, Seal } from '../../shared/components/ui';
 import { capital, monthName, pesos, shortMonth } from '../../shared/utils/format';
-import { activeMonths, cellVoice, groupsOf, type Libreta, type LibretaCell, owedRows } from './libreta';
+import { activeMonths, cellVoice, groupsOf, type Libreta, type LibretaCell, otherYearsRows, owedRows } from './libreta';
 
 /** Importe de una celda: sin el signo, que se repetiría en cada mes. */
 const amount = (cents: number) => pesos(cents).slice(2);
@@ -22,8 +22,8 @@ function Cell({ cell }: { cell: (LibretaCell & { lateFee: LibretaCell | null }) 
 export function YearTable({ libreta: l, flat }: { libreta: Libreta; flat?: boolean }) {
   const groups = groupsOf(l);
   const months = activeMonths(groups);
-  const other = l.otherYears.debtCents;
-  if (groups.length === 0 && other === 0) return <p>Todavía no hay cuotas en {l.year}. Aparecen acá cuando el club emite un mes.</p>;
+  const other = otherYearsRows(l);
+  if (groups.length === 0 && other.length === 0) return <p>Todavía no hay cuotas en {l.year}. Aparecen acá cuando el club emite un mes.</p>;
   const states = new Set(groups.flatMap((g) => g.lines.flatMap((line) => line.months.filter((c) => months.includes(c.month)).map((c) => c.state))));
   const paid = states.has('PAID');
   const legend = [states.has('NO_CHARGE') && '– no se cobra', states.has('PARTIAL') && '«de»: ya pagó una parte',
@@ -50,7 +50,7 @@ export function YearTable({ libreta: l, flat }: { libreta: Libreta; flat?: boole
               </tbody>
             );
           })}
-          {other > 0 && <tbody><tr><th scope="row" colSpan={months.length + 1}>De otros años</th>{owes(other)}</tr></tbody>}
+          {other.length > 0 && <tbody>{other.map((r) => <tr key={r.name}><th scope="row" colSpan={months.length + 1}>{r.detail ? `${r.name}, ${r.detail.toLowerCase()}` : r.name}</th>{owes(r.cents)}</tr>)}</tbody>}
         </table>
       </div>
       {(paid || legend) && <small>{paid && <><Seal /> pagado{legend && ', '}</>}{legend}</small>}
@@ -71,7 +71,7 @@ export function OwedList({ libreta: l, flat }: { libreta: Libreta; flat?: boolea
           {owedRows(g).map((r, _, rows) => <p key={r.key}><span>{r.name}<small>{r.detail}</small></span>{rows.length > 1 && <Money cents={r.cents} />}</p>)}
         </details>
       ))}
-      {l.otherYears.debtCents > 0 && <p><span>De otros años</span><Money cents={l.otherYears.debtCents} strong /></p>}
+      {otherYearsRows(l).map((r) => <p key={r.name}><span>{r.name}{r.detail && <small>{r.detail}</small>}</span><Money cents={r.cents} strong /></p>)}
     </div>
   );
 }

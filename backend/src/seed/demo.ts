@@ -65,6 +65,8 @@ const LAST = ['Gómez', 'Pérez', 'Acosta', 'Benítez', 'Sosa', 'Molina', 'Ferre
 const SEED_TX_MS = 120_000;
 /** Patrón de pagos de la familia de la demo: el mes más viejo pago, el siguiente en parte y el último sin pagar. */
 const FAMILY_PATTERN = 200;
+/** Día en que vencen las cuotas de la demo. */
+const DUE_DAY = 10;
 /** Dueña del club grande (`SEED_LARGE=1`). */
 const LARGE_OWNER = { email: DEMO_SEED_CLUBS.granSur.owner, name: 'Silvia Arrieta' };
 const day = (year: number, month: number, date: number) => new Date(Date.UTC(year, month - 1, date));
@@ -179,8 +181,9 @@ async function seedClubContent(
   const already = await withTenant(organizationId, (tx) => tx.account.count({ where: { organizationId } }), deps.runtime);
 
   if (already === 0) {
-    const [year, month] = todayInArgentina().split('-').map(Number) as [number, number];
-    const months = [2, 1, 0].map((back) => {
+    const [year, month, today] = todayInArgentina().split('-').map(Number) as [number, number, number];
+    // Hasta que vence la cuota del mes hace falta un mes más atrás: si no, la demo no tiene ninguna vencida sin pagar.
+    const months = (today > DUE_DAY ? [2, 1, 0] : [3, 2, 1, 0]).map((back) => {
       const first = day(year, month - back, 1);
       return { year: first.getUTCFullYear(), month: first.getUTCMonth() + 1 };
     });
@@ -235,7 +238,7 @@ async function seedClubContent(
 
     for (const [index, period] of months.entries()) {
       await withTenant(organizationId, async (tx) => {
-        const created = await createBillingPeriod(tx, organizationId, { ...period, dueDate: day(period.year, period.month, 10) });
+        const created = await createBillingPeriod(tx, organizationId, { ...period, dueDate: day(period.year, period.month, DUE_DAY) });
         const { items } = await previewFees(tx, organizationId, created.id);
         await issueBillingPeriod(tx, organizationId, created.id, items, actorUserId);
         for (const account of accounts) {

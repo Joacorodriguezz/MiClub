@@ -321,6 +321,16 @@ describe('recargos: orden de pago, libreta, deudores, inicio y revisión', () =>
     const libreta = await own.as((tx) => getAccountLibreta(tx, own.orgId, accountId, { year: 2099, today: '2099-02-20' }));
     expect(libreta.accountLine).toBeNull();
     expect(libreta.people[0]!.lines[0]!.months[0]).toMatchObject({ remainingCents: 31_000n, lateFee: { remainingCents: 3_100n } });
+    expect(libreta.otherYears).toMatchObject({ debtCents: 0n, lateFeeDebtCents: 0n });
+    // Al año siguiente, lo de este año es «De otros años»: la deuda es la misma y se sabe cuánto es recargo.
+    const next = { year: 2100, today: '2100-01-02' };
+    for (const later of [
+      await own.as((tx) => getAccountLibreta(tx, own.orgId, accountId, next)),
+      await own.as((tx) => getPersonLibreta(tx, own.orgId, personId, next)),
+    ]) {
+      expect(later.otherYears).toEqual({ debtCents: 34_100n, overdueCents: 34_100n, lateFeeDebtCents: 3_100n });
+      expect(later.totals).toEqual({ debtCents: 34_100n, overdueCents: 34_100n });
+    }
     // Los dos números de Inicio son del período de la cuota: en enero están los dos y en febrero ninguno.
     const collection = async (today: string) => (await own.as((tx) => getClubHome(tx, own.orgId, { today }))).collection;
     expect(await collection('2099-01-25')).toMatchObject({ missingThisMonthCents: 31_000n, lateFeesMissingThisMonthCents: 3_100n, otherMissingThisMonthCents: 0n });

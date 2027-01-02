@@ -56,8 +56,8 @@ export interface Libreta {
    * la cuenta. Null si no hay ninguno y en la libreta de un socio.
    */
   accountLine: LibretaLine | null;
-  /** Lo que se debe de cargos que no entran en este año (o, en la de un socio, de sus cargos fuera de la grilla). */
-  otherYears: Owed;
+  /** Lo que se debe de cargos que no entran en este año (o, en la de un socio, de sus cargos fuera de la grilla). `lateFeeDebtCents`: cuánto son recargos. */
+  otherYears: Owed & { lateFeeDebtCents: bigint };
   /** Renglones + «De la cuenta» + otros años. En la libreta de la familia es la deuda de la cuenta corriente. */
   totals: Owed;
   /** Cuotas del año adelantadas, para marcarlas en la grilla. */
@@ -155,6 +155,11 @@ const owed = (rows: readonly CellRow[], today: string): Owed => ({
   overdueCents: rows.reduce((acc, r) => acc + (formatDateOnly(r.due_date) < today ? remaining(r) : 0n), 0n),
 });
 
+/** Como `owed`, con la parte de la deuda que son recargos por mora. */
+const owedWithLateFees = (rows: readonly CellRow[], today: string) => ({
+  ...owed(rows, today), lateFeeDebtCents: owed(rows.filter((r) => r.is_late), today).debtCents,
+});
+
 const addOwed = (list: readonly Owed[]): Owed => ({
   debtCents: list.reduce((acc, o) => acc + o.debtCents, 0n),
   overdueCents: list.reduce((acc, o) => acc + o.overdueCents, 0n),
@@ -170,10 +175,7 @@ function toLine(disciplineId: string | null, name: string, rows: readonly CellRo
   });
   return {
     disciplineId, name, months,
-    totals: {
-      paidCents: rows.reduce((acc, r) => acc + r.paid, 0n), ...owed(rows, today),
-      lateFeeDebtCents: owed(rows.filter((r) => r.is_late), today).debtCents,
-    },
+    totals: { paidCents: rows.reduce((acc, r) => acc + r.paid, 0n), ...owedWithLateFees(rows, today) },
   };
 }
 
@@ -259,7 +261,7 @@ async function personLibreta(
   if (!person) throw notFound('No encontrado');
   const rows = await loadCharges(tx, organizationId, Prisma.sql`c.person_id = ${person.id}::uuid`);
   const people = await buildLibretas(tx, organizationId, [person], year, today, rows);
-  const otherYears = owed(rows.filter((r) => !(r.is_fee && r.year === year)), today);
+  const otherYears = owedWithLateFees(rows.filter((r) => !(r.is_fee && r.year === year)), today);
   const totals = addOwed([...people.flatMap((p) => p.lines.map((l) => l.totals)), otherYears]);
   const advances = (await listAdvances(tx, organizationId, { accountId: person.accountId, year }))
     .filter((a) => a.personId === null || a.personId === person.id);
@@ -290,7 +292,7 @@ async function accountLibreta(
   const accountLine = loose.length === 0
     ? null
     : toLine(null, 'De la cuenta', loose, await issuedMonths(tx, organizationId, year), today);
-  const otherYears = owed(rows.filter((r) => r.year !== year), today);
+  const otherYears = owedWithLateFees(rows.filter((r) => r.year !== year), today);
   const totals = addOwed([...people.flatMap((p) => p.lines.map((l) => l.totals)), ...(accountLine ? [accountLine.totals] : []), otherYears]);
   const withTotals = people.map((p) => ({ ...p, totals: owed(rows.filter((r) => r.person_id === p.personId), today) }));
   const advances = await listAdvances(tx, organizationId, { accountId, year });
