@@ -12,7 +12,7 @@ import { useClubColor } from '../../shared/hooks/useClubColor';
 import { useAction } from '../../shared/hooks/useQuery';
 
 interface Item { to: string; label: string; permission: string | null; also?: string[]; phone?: boolean }
-/** Los `phone` van también en la barra del celular; el resto se abre desde «Más». */
+/** Los `phone` van también en la barra del celular; el resto se abre desde «Más». Planteles va en la barra para el DT, que no ve la plata. */
 const NAV: Item[] = [
   { to: '/', label: 'Inicio', permission: 'finance.view', phone: true },
   { to: '/deudores', label: 'Deudores', permission: 'finance.view', phone: true },
@@ -20,9 +20,10 @@ const NAV: Item[] = [
   { to: '/cuotas', label: 'Cuotas', permission: 'billing.issue' },
   { to: '/transferencias', label: 'Transferencias', permission: 'transfers.reconcile' },
   { to: '/disciplinas', label: 'Disciplinas', permission: 'members.view' },
+  { to: '/planteles', label: 'Planteles', permission: 'squad.view' },
   { to: '/club', label: 'Configuración', permission: null, also: ['/categorias', '/descuentos', '/importar', '/mercado-pago'] },
 ];
-const MORE: Item = { to: '/club', label: 'Más', permission: null, also: ['/cuotas', '/transferencias', '/disciplinas', '/categorias', '/descuentos', '/importar', '/mercado-pago'] };
+const MORE: Item = { to: '/club', label: 'Más', permission: null, also: ['/cuotas', '/transferencias', '/disciplinas', '/planteles', '/categorias', '/descuentos', '/importar', '/mercado-pago'] };
 
 export function OrganizationLayout() {
   const { session } = useAuth();
@@ -58,7 +59,7 @@ function Shell() {
       <nav ref={nav} className="nav" aria-label="Principal">
         <ClubSwitch />
         {NAV.filter((n) => (!n.permission || can(n.permission)) && (n.to !== '/transferencias' || transfersEnabled || pendingTransfers > 0)).map((n) => (
-          <Link key={n.to} to={n.to} className={n.phone ? undefined : 'wide-item'} aria-current={current(n)}>
+          <Link key={n.to} to={n.to} className={n.phone || (n.to === '/planteles' && !can('finance.view')) ? undefined : 'wide-item'} aria-current={current(n)}>
             {n.label}{n.to === '/transferencias' && pendingTransfers > 0 && <span className="count"><span aria-hidden="true">{pendingTransfers}</span><span className="sr">, {pendingTransfers} sin identificar</span></span>}
           </Link>
         ))}

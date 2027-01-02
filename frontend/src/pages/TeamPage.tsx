@@ -6,6 +6,7 @@ import { roleLabel } from '../features/organizations/roles';
 import { useAccess } from '../features/permissions/AccessContext';
 import { CatalogLoaded, PermissionPicker, useCatalog } from '../features/permissions/PermissionPicker';
 import { sameSet } from '../features/permissions/permissions';
+import { MemberSquads } from '../features/squads/MemberSquads';
 import { Confirm, Dialog } from '../shared/components/Dialog';
 import { PageHeader, SETTINGS } from '../shared/components/layout';
 import { Field, Loaded, Notice, Section, Table } from '../shared/components/ui';
@@ -47,6 +48,7 @@ function StaffInvitations({ catalog }: { catalog: ReturnType<typeof useCatalog> 
         <Field label="Email" hint="Recibe un link para crear su contraseña. Entra con lo que tildes abajo."><input name="email" type="email" required /></Field>
         <CatalogLoaded query={catalog}>{(c) => <PermissionPicker name="invite-permissions" catalog={c} value={permissions} onChange={setPermissions} disabled={busy} />}</CatalogLoaded>
         {permissions.length === 0 && <Notice kind="info">Sin permisos, la persona entra pero no puede hacer nada hasta que se los des.</Notice>}
+        {permissions.includes('squad.view') && <Notice kind="info">Cuando acepte, elegí sus categorías con el botón Planteles. Hasta entonces no ve a ningún jugador.</Notice>}
         <Notice>{error}</Notice>
         <div className="dialog-actions"><button disabled={busy}>Invitar</button></div>
       </form></Dialog>}
@@ -83,6 +85,7 @@ function Members() {
   const catalog = useCatalog();
   const { run, busy, error } = useAction();
   const [editing, setEditing] = useState<TeamMember | null>(null);
+  const [assigning, setAssigning] = useState<TeamMember | null>(null);
   const [done, setDone] = useState('');
   return (
     <>
@@ -98,6 +101,7 @@ function Members() {
                 <td className="act">{m.role !== 'OWNER' && (
                   <>
                     <button type="button" className="link" onClick={() => { setDone(''); setEditing(m); }}>Permisos</button>
+                    {m.permissions.includes('squad.view') && <button type="button" className="link" onClick={() => { setDone(''); setAssigning(m); }}>Planteles</button>}
                     <Confirm label="Quitar" title={`Quitar a ${m.email}`} question="Pierde el acceso en el momento. Lo que hizo queda en la actividad." disabled={busy}
                       onConfirm={() => void run(async () => { await api(`/members/${m.id}`, { method: 'DELETE' }); query.reload(); })} />
                   </>
@@ -111,8 +115,19 @@ function Members() {
       {editing && (
         <Dialog title={`Permisos de ${editing.email}`} onClose={() => setEditing(null)}>
           <CatalogLoaded query={catalog}>
-            {(c) => <EditPermissions member={editing} catalog={c} saved={() => { setEditing(null); setDone(`Se guardaron los permisos de ${editing.email}. Rigen desde ahora.`); query.reload(); }} />}
+            {(c) => <EditPermissions member={editing} catalog={c} saved={(permissions) => {
+              setEditing(null);
+              setDone(`Se guardaron los permisos de ${editing.email}. Rigen desde ahora.`);
+              query.reload();
+              // Recién se volvió DT: sin planteles no ve a nadie, así que se eligen a continuación.
+              if (permissions.includes('squad.view') && !editing.permissions.includes('squad.view')) setAssigning(editing);
+            }} />}
           </CatalogLoaded>
+        </Dialog>
+      )}
+      {assigning && (
+        <Dialog title={`Planteles de ${assigning.email}`} onClose={() => setAssigning(null)}>
+          <MemberSquads memberId={assigning.id} saved={() => { setAssigning(null); setDone(`Se guardaron los planteles de ${assigning.email}. Rigen desde ahora.`); }} />
         </Dialog>
       )}
       <Notice>{error}</Notice>
@@ -122,14 +137,14 @@ function Members() {
   );
 }
 
-function EditPermissions({ member, catalog, saved }: { member: TeamMember; catalog: NonNullable<ReturnType<typeof useCatalog>['data']>; saved: () => void }) {
+function EditPermissions({ member, catalog, saved }: { member: TeamMember; catalog: NonNullable<ReturnType<typeof useCatalog>['data']>; saved: (permissions: string[]) => void }) {
   const { api } = useClub();
   const { run, busy, error } = useAction();
   const [value, setValue] = useState(member.permissions);
   return (
     <form className="form" onSubmit={(event) => {
       event.preventDefault();
-      void run(async () => { await api(`/members/${member.id}/permissions`, { method: 'PUT', body: { permissions: value } }); saved(); });
+      void run(async () => { await api(`/members/${member.id}/permissions`, { method: 'PUT', body: { permissions: value } }); saved(value); });
     }}>
       <PermissionPicker name="permissions" catalog={catalog} value={value} onChange={setValue} disabled={busy} />
       <Notice>{error}</Notice>

@@ -5,7 +5,7 @@ describe('catálogo de permisos', () => {
   it('es corto y cada permiso tiene nombre y descripción en español', () => {
     expect(PERMISSIONS.map((p) => p.key)).toEqual([...PERMISSION_KEYS]);
     expect(new Set(PERMISSION_KEYS).size).toBe(PERMISSION_KEYS.length);
-    expect(PERMISSION_KEYS.length).toBeLessThanOrEqual(12);
+    expect(PERMISSION_KEYS.length).toBeLessThanOrEqual(15);
     for (const p of PERMISSIONS) {
       expect(p.label.length).toBeGreaterThan(3);
       expect(p.description).toMatch(/\.$/);
@@ -18,7 +18,7 @@ describe('catálogo de permisos', () => {
       t.permissions.forEach((p) => expect(isPermission(p)).toBe(true));
       expect(withRequirements(t.permissions)).toEqual([...t.permissions].sort());
     }
-    expect(PERMISSION_TEMPLATES.map((t) => t.label)).toEqual(['Tesorero', 'Cobrador', 'Secretaría']);
+    expect(PERMISSION_TEMPLATES.map((t) => t.label)).toEqual(['Tesorero', 'Cobrador', 'Secretaría', 'Director técnico']);
   });
 
   it('tildar un permiso trae lo que hace falta para usarlo', () => {

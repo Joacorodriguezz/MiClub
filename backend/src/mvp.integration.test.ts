@@ -599,6 +599,14 @@ describe('aislamiento de todas las tablas', () => {
     await db.person.update({ where: { id: person.id }, data: { birthDate: new Date('2012-04-05') } });
     const discipline = await db.discipline.create({ data: { organizationId: orgA, name: 'Aislamiento' } });
     const league = await db.league.create({ data: { organizationId: orgA, disciplineId: discipline.id, name: 'Liga' } });
+    await db.squadAssignment.create({ data: { organizationId: orgA, membershipId: adminMembership.id, leagueId: league.id, category: 'Sub 14' } });
+    const match = await db.match.create({
+      data: { organizationId: orgA, leagueId: league.id, playedOn: new Date('2026-05-02'), opponent: 'Rival', venue: 'HOME', createdByUserId: owner.id },
+    });
+    await db.bodyMeasurement.create({ data: { organizationId: orgA, personId: person.id, measuredOn: new Date('2026-05-02'), heightMm: 1500, createdByUserId: owner.id } });
+    const reserve = await db.person.findFirstOrThrow({ where: { organizationId: orgA, id: { not: person.id } } });
+    await db.matchPlayer.createMany({ data: [person, reserve].map((p, i) => ({ organizationId: orgA, matchId: match.id, personId: p.id, starter: i === 0 })) });
+    await db.matchSubstitution.create({ data: { organizationId: orgA, matchId: match.id, position: 0, outPersonId: person.id, inPersonId: reserve.id } });
     const season = await db.season.create({ data: { organizationId: orgA, year: 2026, startsOn: new Date('2026-03-01'), endsOn: new Date('2026-12-31') } });
     const equivalence = await db.categoryEquivalence.create({
       data: { organizationId: orgA, leagueId: league.id, seasonId: season.id, name: 'Sub 14', birthYearFrom: 2012, birthYearTo: 2013 },

@@ -367,7 +367,7 @@ async function newClub(page: Page, browser: Browser) {
 }
 
 test('un club nuevo se arma de cero: precios, disciplina, planilla, inscripción, beca y primera cuota', async ({ page, browser }) => {
-  test.slow();
+  test.setTimeout(120_000); // Es el recorrido más largo: incluye el del director técnico.
   const { club, dialog, context, remove } = await newClub(page, browser);
   try {
     await expect(club.getByRole('heading', { name: /Primeros pasos/ })).toBeVisible();
@@ -443,7 +443,7 @@ test('un club nuevo se arma de cero: precios, disciplina, planilla, inscripción
     await club.goto('/importar');
     await club.locator('input[type=file]').setInputFiles({
       name: 'padron.csv', mimeType: 'text/csv',
-      buffer: Buffer.from(`Apellido,Nombre,DNI,Nacimiento,Categoría,Teléfono\nPrueba,Ana,50111222,10/05/${year - 13},Activo,2215550101\nPrueba,Bruno,50111223,02/08/${year - 9},Activo,2215550101\nTotales,,,,,\n`),
+      buffer: Buffer.from(`Apellido,Nombre,DNI,Nacimiento,Categoría,Teléfono\nPrueba,Ana,50111222,10/05/${year - 13},Activo,2215550101\nPrueba,Bruno,50111223,02/08/${year - 12},Activo,2215550101\nTotales,,,,,\n`),
     });
     await club.getByRole('button', { name: 'Leer planilla' }).click();
     await expect(club.getByText('Prueba, Ana')).toBeVisible({ timeout: 20_000 });
@@ -457,6 +457,13 @@ test('un club nuevo se arma de cero: precios, disciplina, planilla, inscripción
     await club.getByRole('button', { name: 'Inscribir', exact: true }).click();
     await dialog.getByRole('button', { name: 'Anotar', exact: true }).click();
     await expect(club.getByRole('list', { name: 'Disciplinas' })).toContainText('Vóley Sub 14');
+    await club.goto('/socios?buscar=Bruno');
+    await club.locator('tbody .open').first().click();
+    await club.getByRole('button', { name: 'Inscribir', exact: true }).click();
+    await dialog.getByRole('button', { name: 'Anotar', exact: true }).click();
+    await expect(club.getByRole('list', { name: 'Disciplinas' })).toContainText('Vóley Sub 12');
+    await club.goto('/socios?buscar=Ana');
+    await club.locator('tbody .open').first().click();
     await club.getByRole('button', { name: 'Dar una beca' }).click();
     await dialog.getByLabel('Porcentaje que se descuenta').fill('50');
     await dialog.getByLabel('Sobre qué').selectOption({ label: 'Solo Vóley' });
@@ -465,11 +472,133 @@ test('un club nuevo se arma de cero: precios, disciplina, planilla, inscripción
     await expect(club.getByText('Beca: 50 % menos en Vóley')).toBeVisible();
     await expectNoHorizontalScroll(club);
 
-    // La cuota: dos sociales y vóley a mitad de precio.
+    // Un director técnico: el dueño lo invita, le asigna una categoría y ve solo a esos jugadores, sin nada de plata.
+    await test.step('el DT ve solo su plantel', async () => {
+      // Cómo se juega: con esto arranca cada partido.
+      await club.goto('/disciplinas');
+      await club.getByRole('link', { name: 'Vóley' }).click();
+      await club.getByRole('button', { name: 'Cambiar cómo se juega' }).click();
+      await dialog.getByLabel('Duración en minutos').fill('60');
+      await dialog.getByLabel('Cuántos titulares').fill('1');
+      await dialog.getByRole('button', { name: 'Guardar' }).click();
+      await expect(club.getByText('Dura 60 minutos, 1 titular, cambios sin límite, quien sale no vuelve a entrar.')).toBeVisible();
+
+      const coachEmail = `e2e-dt-${Date.now()}@demo.miclub.test`;
+      await club.goto('/club/equipo');
+      await club.getByRole('button', { name: 'Invitar a alguien' }).click();
+      await dialog.getByLabel('Email').fill(coachEmail);
+      await dialog.getByRole('button', { name: 'Director técnico' }).click();
+      await expect(dialog.getByText(/Hasta entonces no ve a ningún jugador/)).toBeVisible();
+      await dialog.getByRole('button', { name: 'Invitar', exact: true }).click();
+      const coachLink = await club.getByLabel('Link de la invitación').inputValue();
+      const coachContext = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: 'es-AR' });
+      try {
+        const coach = await coachContext.newPage();
+        await coach.goto(coachLink);
+        await coach.getByLabel('Elegí tu contraseña').fill('una-clave-propia-2026');
+        await coach.getByRole('button', { name: 'Crear mi cuenta y aceptar' }).click();
+        await expect(coach.getByRole('heading', { name: 'Todavía no tenés planteles' })).toBeVisible();
+
+        await club.reload();
+        await club.getByRole('row').filter({ hasText: coachEmail }).getByRole('button', { name: 'Planteles' }).click();
+        await dialog.getByRole('checkbox', { name: 'Sub 14' }).check();
+        await dialog.getByRole('checkbox', { name: 'Sub 12' }).check();
+        await expectNoHorizontalScroll(club);
+        await club.screenshot({ path: 'test-results/planteles-asignar-390.png' });
+        await dialog.getByRole('button', { name: 'Guardar planteles' }).click();
+        await expect(club.getByText(/Se guardaron los planteles/)).toBeVisible();
+
+        await coach.goto('/');
+        await expect(coach).toHaveURL(/\/planteles$/);
+        await expect(coach.getByRole('navigation', { name: 'Principal' }).getByRole('link')).toHaveText(['Planteles', 'Más']);
+        await expect(coach.locator('tbody .open')).toHaveText(['Sub 12', 'Sub 14']);
+        await expectNoHorizontalScroll(coach);
+        await coach.screenshot({ path: 'test-results/planteles-390.png', fullPage: true });
+        await coach.getByRole('link', { name: 'Sub 14' }).click();
+        await expect(coach.getByRole('rowheader', { name: 'Prueba, Ana' })).toBeVisible();
+        await expect(coach.getByText('Sin contacto de emergencia')).toBeVisible();
+        await expect(coach.locator('main')).not.toContainText(/\$|50111222|deuda/);
+        await expectNoHorizontalScroll(coach);
+        await coach.screenshot({ path: 'test-results/plantel-390.png', fullPage: true });
+
+        // Un partido: la lista con alguien que sube de la Sub 12, un cambio, el resultado y los minutos calculados.
+        const window = coach.getByRole('dialog');
+        await coach.getByRole('button', { name: 'Cargar partido' }).click();
+        await window.getByRole('textbox', { name: 'Rival' }).fill('Estrella del Sur');
+        await window.getByText('Visitante', { exact: true }).click();
+        await expectNoHorizontalScroll(coach);
+        await coach.screenshot({ path: 'test-results/partido-nuevo-390.png' });
+        await window.getByRole('button', { name: 'Crear partido' }).click();
+        await expect(coach.getByRole('heading', { name: 'Contra Estrella del Sur' })).toBeVisible();
+        await coach.getByRole('button', { name: 'Armar la lista' }).click();
+        await window.getByRole('group', { name: 'Prueba, Ana' }).getByText('Titular').click();
+        await window.getByText('Sumar de otra categoría').click();
+        await window.getByRole('group', { name: 'Prueba, Bruno' }).getByText('Suplente').click();
+        await expect(window.getByText('1 titular de 1')).toBeVisible();
+        await expectNoHorizontalScroll(coach);
+        await coach.screenshot({ path: 'test-results/partido-lista-390.png' });
+        await window.getByRole('button', { name: 'Guardar lista' }).click();
+        await coach.getByRole('button', { name: 'Agregar cambio' }).click();
+        await window.getByLabel('Minuto').fill('40');
+        await window.getByLabel('Sale').selectOption({ label: 'Prueba, Ana' });
+        await window.getByLabel('Entra').selectOption({ label: 'Prueba, Bruno' });
+        await window.getByRole('button', { name: 'Guardar cambio' }).click();
+        await expect(coach.getByText('Entró Bruno Prueba por Ana Prueba')).toBeVisible();
+        await expect(coach.getByRole('row').filter({ hasText: 'Prueba, Ana' })).toContainText('40 min');
+        await expect(coach.getByRole('row').filter({ hasText: 'Prueba, Bruno' })).toContainText('20 min');
+        await coach.getByRole('button', { name: 'Corregir minutos de Ana Prueba' }).click();
+        await window.getByLabel('Minutos que jugó').fill('38');
+        await window.getByRole('button', { name: 'Guardar minutos' }).click();
+        await expect(coach.getByRole('row').filter({ hasText: 'Prueba, Ana' })).toContainText('38 min');
+        await coach.getByRole('button', { name: 'Cambiar rival, fecha o resultado' }).click();
+        await window.getByLabel('Resultado nuestro').fill('3');
+        await window.getByLabel('Resultado del rival').fill('1');
+        await window.getByRole('button', { name: 'Guardar partido' }).click();
+        await expect(coach.getByText(/Ganó 3 a 1/)).toBeVisible();
+        await expectNoHorizontalScroll(coach);
+        await coach.screenshot({ path: 'test-results/partido-390.png', fullPage: true });
+        await coach.getByRole('link', { name: 'Volver a Sub 14' }).click();
+        await expect(coach.getByRole('row').filter({ hasText: 'Prueba, Ana' })).toContainText('1 partido, 38 min');
+        await expectNoHorizontalScroll(coach);
+        await coach.screenshot({ path: 'test-results/plantel-390.png', fullPage: true });
+        await coach.setViewportSize({ width: 1280, height: 800 });
+        await coach.screenshot({ path: 'test-results/plantel-1280.png', fullPage: true });
+        await coach.getByRole('link', { name: 'Prueba, Ana' }).click();
+        await expect(coach.getByText(/1 partido jugado, 38 minutos/)).toBeVisible();
+        await coach.screenshot({ path: 'test-results/jugador-1280.png', fullPage: true });
+        // Las mediciones llevan un permiso propio: el DT no las ve y el dueño sí.
+        await expect(coach.getByRole('heading', { name: 'Mediciones' })).toHaveCount(0);
+        await club.goto('/planteles');
+        await club.getByRole('link', { name: 'Sub 14' }).click();
+        await club.getByRole('link', { name: 'Cargar mediciones' }).click();
+        const ana = club.getByRole('group', { name: 'Prueba, Ana' });
+        await ana.getByLabel('Estatura (cm)').fill('1525');
+        await club.getByRole('button', { name: 'Guardar mediciones' }).click();
+        await expect(club.getByRole('alert')).toContainText('Revisá los números de Ana Prueba');
+        await ana.getByLabel('Estatura (cm)').fill('152,5');
+        await ana.getByLabel('Peso (kg)').fill('43');
+        await expectNoHorizontalScroll(club);
+        await club.getByRole('button', { name: 'Guardar mediciones' }).click();
+        await expect(club.getByText('Se guardó 1 medición.')).toBeVisible();
+        await expect(club.getByText(/Última: 152,5 cm, 43 kg/)).toBeVisible();
+        await club.screenshot({ path: 'test-results/mediciones-390.png', fullPage: true });
+        await club.getByRole('link', { name: 'Volver a Sub 14' }).click();
+        await club.getByRole('link', { name: 'Prueba, Ana' }).click();
+        await expect(club.getByRole('row').filter({ hasText: '152,5 cm, 43 kg' })).toBeVisible();
+        await expectNoHorizontalScroll(club);
+        await club.screenshot({ path: 'test-results/jugador-390.png', fullPage: true });
+        await coach.goto('/socios');
+        await expect(coach.getByText(/Te falta el permiso/)).toBeVisible();
+      } finally {
+        await coachContext.close();
+      }
+    });
+
+    // La cuota: dos sociales, un vóley entero y otro a mitad de precio.
     await club.goto('/cuotas');
     await club.getByRole('button', { name: /^Preparar / }).click();
-    await dialog.getByRole('button', { name: /^Emitir 3 cuotas por \$\s24\.000$/ }).click();
-    await expect(club.getByText(/Se emitieron 3 cuotas/)).toBeVisible();
+    await dialog.getByRole('button', { name: /^Emitir 4 cuotas por \$\s32\.000$/ }).click();
+    await expect(club.getByText(/Se emitieron 4 cuotas/)).toBeVisible();
 
     // Con un cobro abierto, desconectar dice cuántos hay y pide confirmar. Vale también si se abrió con la pantalla ya cargada.
     await club.goto('/club/cobro');
@@ -730,7 +859,7 @@ test('la ayuda: cada persona ve las guías de lo que puede hacer, y el socio có
   await expect(page).toHaveURL(/\/$/);
   await page.goto('/club');
   await page.getByRole('link', { name: /^Ayuda/ }).click();
-  await expect(page.locator('.places a')).toHaveCount(5);
+  await expect(page.locator('.places a')).toHaveCount(7);
   await page.getByRole('link', { name: /^Avisar/ }).click();
   await expect(page.getByRole('heading', { name: 'Avisar', level: 1 })).toBeVisible();
   await expectNoHorizontalScroll(page);
