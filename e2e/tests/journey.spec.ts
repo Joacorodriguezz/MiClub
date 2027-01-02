@@ -679,6 +679,8 @@ test('importar con DNI faltante y adelantar cuotas: el link de pago, la caja, lo
       await club.getByRole('button', { name: 'Cambiar precio de Activo' }).click();
       await dialog.getByLabel('Precio por mes').fill('12.000');
       await dialog.getByRole('button', { name: 'Guardar precio' }).click();
+      // Sin esperar, el cambio de página puede cancelar el pedido: la cuota saldría al precio viejo, sin nada que bonificar.
+      await expect(club.getByText('Precio de Activo guardado.')).toBeVisible();
       await club.goto('/cuotas');
       await club.getByRole('button', { name: /^Preparar / }).click();
       await dialog.getByRole('button', { name: /^Emitir / }).click();
