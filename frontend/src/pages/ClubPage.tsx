@@ -12,6 +12,7 @@ const WORK: Place[] = [
   { to: '/cuotas', title: 'Cuotas', detail: 'Emitir el mes y ver los anteriores', permission: 'billing.issue' },
   { to: '/transferencias', title: 'Transferencias', detail: 'Decir de quién es cada una', permission: 'transfers.reconcile' },
   { to: '/disciplinas', title: 'Disciplinas', detail: 'Precios, ligas y categorías por edad', permission: 'members.view' },
+  { to: '/planteles', title: 'Planteles', detail: 'Los jugadores de cada categoría', permission: 'squad.view' },
 ];
 const SETTINGS: Place[] = [
   { to: '/categorias', title: 'Tipos de socio', detail: 'Cuánto paga cada uno de cuota social', permission: 'members.view' },

@@ -22,6 +22,7 @@ import { createFinanceRouter } from './modules/finance/finance.routes';
 import { createDisciplineBillingRouter } from './modules/finance/disciplines.routes';
 import { createLibretaRouter } from './modules/finance/libreta.routes';
 import { createSportsRouter } from './modules/sports/sports.routes';
+import { createSquadsRouter } from './modules/squads/squads.routes';
 import { createPaymentsRouter } from './modules/payments/payments.routes';
 import { errorHandler } from './shared/http/error-handler';
 import { assertRoutesDeclareAccess } from './shared/http/route-access';
@@ -179,6 +180,7 @@ export function createApp(options?: {
     createCardsRouter(auth),
     createFinanceRouter(auth),
     createSportsRouter(auth),
+    createSquadsRouter(auth),
     createDisciplineBillingRouter(auth),
     createLibretaRouter(auth),
     createPaymentsRouter(auth),

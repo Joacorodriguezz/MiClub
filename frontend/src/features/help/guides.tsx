@@ -5,7 +5,7 @@ export interface Guide {
   slug: string;
   title: string;
   detail: string;
-  /** Solo se ofrece a quien puede hacerlo. Sin permiso, es de la cuenta propia. */
+  /** Solo se ofrece a quien puede hacerlo (`owner`: el dueño). Sin permiso, es de la cuenta propia. */
   permission: string | null;
   steps: ReactNode[];
   /** Lo que suele preguntarse después. */
@@ -61,6 +61,19 @@ export const GUIDES: Guide[] = [
       { title: 'Si falta el DNI', text: 'Ese socio no entra: cada uno necesita su DNI, y no puede ser el de otro. El resultado te dice cuántos quedaron afuera y en qué fila están.' },
       { title: 'Si varios pagan juntos', text: 'Cada fila entra como un socio con su cuenta. Si querés que hermanos o una pareja compartan la cuenta, abrí «Compartir cuenta» y marcalos. También se puede hacer después, desde la ficha.' },
       { title: 'Después de importar', text: 'Poné el precio de cada tipo de socio. Recién ahí podés emitir la primera cuota.' },
+    ],
+  },
+  {
+    slug: 'directores-tecnicos', title: 'Sumar a un director técnico', detail: 'Que vea a sus jugadores, sin deudas ni pagos', permission: 'owner',
+    action: { to: '/club/equipo', label: 'Ir a Equipo y permisos' },
+    steps: [
+      <>Tocá <b>Invitar a alguien</b>, escribí su email y elegí la plantilla de director técnico.</>,
+      <>Cuando acepte la invitación, tocá <b>Planteles</b> en su renglón y elegí sus categorías.</>,
+      <>Al ingresar ve a sus jugadores con la posición, la edad y el contacto de emergencia.</>,
+    ],
+    notes: [
+      { title: 'Si hay ayudantes', text: 'Podés darle la misma categoría a más de una persona.' },
+      { title: 'Cuando cambia la temporada', text: 'Sigue a cargo de la categoría con el mismo nombre, con los jugadores de ese año. Si le cambiás el nombre a una categoría, volvé a asignarla.' },
     ],
   },
   {

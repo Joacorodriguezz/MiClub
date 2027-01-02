@@ -599,6 +599,7 @@ describe('aislamiento de todas las tablas', () => {
     await db.person.update({ where: { id: person.id }, data: { birthDate: new Date('2012-04-05') } });
     const discipline = await db.discipline.create({ data: { organizationId: orgA, name: 'Aislamiento' } });
     const league = await db.league.create({ data: { organizationId: orgA, disciplineId: discipline.id, name: 'Liga' } });
+    await db.squadAssignment.create({ data: { organizationId: orgA, membershipId: adminMembership.id, leagueId: league.id, category: 'Sub 14' } });
     const season = await db.season.create({ data: { organizationId: orgA, year: 2026, startsOn: new Date('2026-03-01'), endsOn: new Date('2026-12-31') } });
     const equivalence = await db.categoryEquivalence.create({
       data: { organizationId: orgA, leagueId: league.id, seasonId: season.id, name: 'Sub 14', birthYearFrom: 2012, birthYearTo: 2013 },

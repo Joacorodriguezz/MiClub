@@ -18,6 +18,7 @@ export const PERMISSION_KEYS = [
   'pricing.manage',
   'club.settings',
   'people.invite',
+  'squad.view',
 ] as const;
 
 export type Permission = (typeof PERMISSION_KEYS)[number];
@@ -79,6 +80,11 @@ export const PERMISSIONS: readonly PermissionInfo[] = [
     key: 'people.invite', label: 'Invitar a socios',
     description: 'Invitar a un socio, o a quien lo tiene a cargo, a ver sus cuotas y pagarlas desde su cuenta.', requires: ['members.view'],
   },
+  {
+    key: 'squad.view', label: 'Ver sus planteles',
+    description: 'Para directores técnicos: ver a los jugadores de las categorías que le asignes, con su posición y contacto de emergencia. Sin deudas ni pagos.',
+    requires: [],
+  },
 ] as const;
 
 export const PERMISSION_LABELS: Record<Permission, string> = Object.fromEntries(
@@ -105,6 +111,10 @@ export const PERMISSION_TEMPLATES: readonly { id: string; label: string; descrip
   {
     id: 'secretary', label: 'Secretaría', description: 'Cuida el padrón y suma a los socios a la app.',
     permissions: ['members.view', 'members.edit', 'people.invite'],
+  },
+  {
+    id: 'coach', label: 'Director técnico', description: 'Ve a los jugadores de sus categorías, sin deudas ni pagos.',
+    permissions: ['squad.view'],
   },
 ];
 

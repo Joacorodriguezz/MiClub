@@ -29,6 +29,7 @@ const PHRASES: Record<string, string> = {
   'membership_invitation.create': 'Invitó a alguien al equipo', 'membership_invitation.accept': 'Aceptó la invitación al equipo',
   'membership_invitation.revoke': 'Canceló una invitación al equipo', 'membership_permissions.backfill': 'Quedaron asignados los permisos iniciales de alguien del equipo',
   'membership_permissions.update': 'Cambió los permisos de alguien del equipo',
+  'squad_assignments.update': 'Cambió los planteles de alguien del equipo',
   'organization.update': 'Cambió los datos del club',
   'payment.provider-payment': 'Entró un pago por la app', 'payment.provider-reversal': 'Se devolvió un pago hecho por la app',
   'payment.refund-recorded': 'Registró la devolución de un pago hecho por la app', 'payment_notices.dismiss': 'Cerró avisos de pago',
