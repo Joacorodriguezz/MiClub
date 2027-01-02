@@ -137,7 +137,8 @@ async function scenario({ fee: amount = PRICE, debt = DEBT } = {}) {
   const receipt = async (externalId: string) => ok(api.get(`/payments/${(await payment(externalId)).id}/receipt`));
   const reviews = async () => (await ok(api.get('/payments/review'))).excess;
   const count = () => db.payment.count({ where: { organizationId: id } });
-  const price = (amountCents: number) => ok(api.post(`/categories/${categoryId}/prices`, { amountCents, validFrom: `${year}-01-01` }), 201);
+  // Rige desde hoy, igual que el precio inicial: con una fecha anterior, del 2 al 10 del mes ganaba el inicial.
+  const price = (amountCents: number) => ok(api.post(`/categories/${categoryId}/prices`, { amountCents }), 201);
   const freeze = (on: boolean) => ok(api.put('/collection-rules', { freezeAdvancePrice: on }));
   /** La cuota del mes: estado, monto y lo que se le bonificó por precio congelado. */
   const fee = async () => {
