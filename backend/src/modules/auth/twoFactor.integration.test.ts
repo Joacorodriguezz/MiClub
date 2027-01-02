@@ -418,6 +418,30 @@ describe('códigos incorrectos: espera creciente, auditoría y aviso', () => {
     ]);
   });
 
+  it('avisa a lo sumo tres veces por día el mismo cambio, y repetirlo no tapa la desactivación', { timeout: 60_000 }, async () => {
+    const { email, device } = await enrolled('tope-avisos');
+    const regenerate = () => device.post('/two-factor/generate-backup-codes', { password: PASSWORD }).expect(200);
+    const codes = async () => (await subjects(email)).filter((m) => m.subject === 'Se generaron códigos de recuperación nuevos');
+    // Varios a la vez: cada uno ocupa su lugar, así que igual salen tres y uno solo dice que es el último.
+    await Promise.all(Array.from({ length: 5 }, regenerate));
+    for (let i = 0; i < 3; i += 1) await regenerate();
+    expect(await codes()).toHaveLength(3);
+    expect((await codes()).filter((m) => m.body.includes('no te avisamos hasta mañana'))).toHaveLength(1);
+    const events = async () => (await identity.pool.query(
+      `SELECT 1 FROM security_event e JOIN "user" u ON u.id = e.user_id WHERE u.email = $1`, [email],
+    )).rowCount;
+    expect(await events()).toBe(9);
+    // Al día siguiente vuelve a avisar.
+    await db.$executeRawUnsafe(
+      `UPDATE auth.security_event SET created_at = created_at - interval '25 hours' WHERE user_id = (SELECT id FROM auth."user" WHERE email = $1)`, email,
+    );
+    for (let i = 0; i < 7; i += 1) await regenerate();
+    expect(await codes()).toHaveLength(6);
+    // Con el cupo de códigos agotado, desactivar se avisa igual.
+    await device.post('/two-factor/disable', { password: PASSWORD }).expect(200);
+    expect((await subjects(email)).map((m) => m.subject)).toContain('Se desactivó el segundo factor en tu cuenta');
+  });
+
   it('el secreto no se puede volver a leer: get-totp-uri no existe', async () => {
     const { device } = await enrolled('secreto');
     await device.post('/two-factor/get-totp-uri', { password: PASSWORD }).expect(404);

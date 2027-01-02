@@ -2084,3 +2084,17 @@ Sin disciplinas, mudar de cuenta a quien ya tenía cuota emitía otra en la cuen
 - **Verificación:** backend: typecheck, lint y 319 unitarias; frontend: `tsc -b`, lint y 112 unitarias. Claude ejecutó la
   integración completa (577) y corrigió dos supuestos de las pruebas nuevas, dónde se guardaba el teléfono de quien no
   comparte cuenta y que la posición sirviera para cualquier disciplina.
+
+---
+
+## AID-075 · Tope diario de avisos del segundo factor
+
+- **Problema:** activar, desactivar o regenerar códigos manda un mail cada vez. Repetirlo llenaba el buzón de la persona y
+  gastaba el envío de mails de todos los clubes.
+- **Decisión:** hasta 3 avisos de cada tipo de cambio por cuenta en 24 horas. El tercero dice que es el último. El cupo es por tipo
+  para que nadie lo agote regenerando códigos y después desactive el segundo factor sin aviso (hallazgo de Codex). Todos los cambios siguen en la auditoría.
+- **Cómo se cuenta:** con `auth.security_event`, que ya guarda cada cambio con su hora, de a uno por cuenta. Los contadores de intentos no sirven:
+  se borran a las dos horas.
+- **Si no se puede contar:** se avisa igual.
+- **Verificación:** `twoFactor.integration.test.ts`.
+- **Asistente:** Claude. Pendiente de revisión por Codex y por el equipo.

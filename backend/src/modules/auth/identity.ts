@@ -21,7 +21,7 @@ import { PASSWORD_MAX, PASSWORD_MIN, passwordProblem } from './password';
 import { BUSY_RETRY_SECONDS, trackExhaustion, undoIfBusy, undoPending, watchConnections } from './poolExhaustion';
 import { limitRequest, operationOf, secondsLeft, type Limit, type Rejection } from './requestLimit';
 import { claimNotice, clearFailures, reserveAttempt, revertAttempt } from './secondFactorLock';
-import { sendSecurityNotice, type SecurityNotice } from './securityNotice';
+import { NOTICES_PER_DAY, recordSecurityEvent, sendSecurityNotice, type SecurityNotice } from './securityNotice';
 import { twoFactorGuards } from './twoFactorGuards';
 import { newDeviceId, sessionRules, type SecurityEvent } from './twoFactorSession';
 
@@ -351,14 +351,18 @@ export function createIdentity({ env, limits: overrides, mailer: makeMailer, sec
   const revokeTrustedDevices = async (userId: string): Promise<void> => {
     await pool.query("DELETE FROM auth.verification WHERE value = $1 AND identifier LIKE 'trust-device-%'", [userId]);
   };
-  const notifySecurity = (userId: string, notice: SecurityNotice) =>
-    sendSecurityNotice({ pool, mailer, frontendUrl: env.frontendUrl }, userId, notice);
+  const notifySecurity = (userId: string, notice: SecurityNotice, lastToday = false) =>
+    sendSecurityNotice({ pool, mailer, frontendUrl: env.frontendUrl }, userId, notice, lastToday);
   const audit = async (userId: string, event: SecurityEvent): Promise<void> => {
     // La acción ya ocurrió: si el registro falla se avisa, no se deshace.
-    await pool.query('INSERT INTO auth.security_event (user_id, event) VALUES ($1, $2)', [userId, event])
-      .catch(() => log({ level: 'error', msg: `No se pudo auditar ${event}` }));
+    // Sin poder contar, se avisa: peor es callarse un cambio.
+    const place = await recordSecurityEvent(pool, userId, event).catch(() => {
+      log({ level: 'error', msg: `No se pudo auditar ${event}` });
+      return 1;
+    });
     const notice = NOTICE_OF[event];
-    if (notice) await notifySecurity(userId, notice);
+    if (!notice) return;
+    if (place <= NOTICES_PER_DAY) await notifySecurity(userId, notice, place === NOTICES_PER_DAY);
   };
   const guards = twoFactorGuards({
     enrollment: env.twoFactorEnrollment,
