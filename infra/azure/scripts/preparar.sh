@@ -5,7 +5,8 @@
 #   MICLUB_ALERT_EMAIL=<tu mail> bash infra/azure/scripts/preparar.sh
 #
 # Opcionales: MICLUB_RG (rg-miclub-demo), MICLUB_LOCATION (eastus2),
-#             MICLUB_USAR_IA=true (la clave de DeepSeek se pide sin mostrarla; nunca como argumento).
+#             MICLUB_USAR_IA=true (la clave de DeepSeek se pide sin mostrarla; nunca como argumento),
+#             MICLUB_ROTAR_CLAVE=true (solo al cambiar la clave de cifrado: ver README).
 # No imprime ni guarda secretos fuera de Key Vault.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -14,6 +15,7 @@ cd "$(dirname "$0")/.."
 export MICLUB_ALERT_EMAIL
 export MICLUB_LOCATION="${MICLUB_LOCATION:-eastus2}"
 export MICLUB_USAR_IA="${MICLUB_USAR_IA:-false}"
+export MICLUB_ROTAR_CLAVE="${MICLUB_ROTAR_CLAVE:-false}"
 RG="${MICLUB_RG:-rg-miclub-demo}"
 
 SUB="$(az account show --query id -o tsv)" || { echo "Corré primero: az login" >&2; exit 1; }
@@ -99,6 +101,9 @@ if [ "$MICLUB_USAR_IA" = "true" ] && ! has deepseek-api-key; then
   put deepseek-api-key "$deepseek_key"
   unset deepseek_key
 fi
+if [ "$MICLUB_ROTAR_CLAVE" = "true" ] && ! has app-encryption-key-previous; then
+  echo "Falta app-encryption-key-previous en la bóveda: seguí «Cambiar la clave de cifrado» del README." >&2; exit 1
+fi
 
 echo "== PostgreSQL y permisos por secreto (unos 10 minutos)"
 MICLUB_WITH_DATA=true MICLUB_PG_ADMIN_PASSWORD="$(get pg-admin-password)" \
@@ -115,6 +120,7 @@ Listo. En GitHub: Settings > Environments > azure-demo
        AZURE_SUBSCRIPTION_ID  = $SUB
        AZURE_RESOURCE_GROUP   = $RG
        MICLUB_USAR_IA         = $MICLUB_USAR_IA
+       MICLUB_ROTAR_CLAVE     = $MICLUB_ROTAR_CLAVE
 
 La contraseña de las cuentas de demo (no la pegues en ningún chat):
   az keyvault secret show --vault-name $VAULT -n demo-password --query value -o tsv

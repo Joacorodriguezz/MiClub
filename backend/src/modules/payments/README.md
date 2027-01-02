@@ -80,3 +80,21 @@ cierra las versiones que existían al empezar.
 `retired.service.ts` guarda las credenciales de la cuenta reemplazada mientras tenga cobros abiertos.
 `pendingNotices` son los avisos guardados que hoy no se pueden consultar; se procesan al volver a
 conectar la cuenta a la que pertenecen. Detalle en el ADR 0003.
+
+## Rotar `APP_ENCRYPTION_KEY`
+
+Ningún club tiene que volver a conectar su cuenta. Las variables van en la API **y** en los trabajos programados.
+En Azure estos pasos ya están armados: [guía](../../../../infra/azure/README.md#cambiar-la-clave-de-cifrado).
+
+1. **Generar** la clave nueva: `openssl rand -base64 32`.
+2. **Desplegar con las dos:** `APP_ENCRYPTION_KEY=<NUEVA>` y `APP_ENCRYPTION_KEY_PREVIOUS=<VIEJA>`. Lo anterior se sigue
+   abriendo y lo nuevo sale con la nueva. Con más de una réplica, desplegar antes al revés (`<VIEJA>` y, como anterior,
+   `<NUEVA>`): así ninguna recibe algo que no puede abrir.
+3. **Volver a cifrar:** `npm run payments:reencrypt`, con las mismas variables y `RUNTIME_DATABASE_URL`. Se puede repetir.
+   Si queda alguna cuenta sin pasar (por ejemplo, porque se estaba renovando), termina con error y dice cuántas: repetirlo.
+4. **Esperar 90 días y retirar la anterior:** sacar `APP_ENCRYPTION_KEY_PREVIOUS`.
+
+La espera es por los **links de pago**: la misma clave los firma y duran 90 días (`LINK_DAYS`). Retirarla antes deja sin
+andar los que los socios ya tienen. **Si la clave se filtró no hay que esperar:** hacer el paso 4 apenas termine el 3, porque
+con ella se pueden armar links, y volver a mandar los que estaban vigentes. Quien esté conectando una cuenta justo durante el paso 2
+tiene que empezar de nuevo.

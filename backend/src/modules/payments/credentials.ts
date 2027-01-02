@@ -1,10 +1,17 @@
 import type { Services } from '../../config/services';
-import { withTenant } from '../../infrastructure/database/tenant';
+import { type TenantTransaction, withTenant } from '../../infrastructure/database/tenant';
 import { type PaymentProvider, ProviderAuthError, ProviderError } from '../../infrastructure/payments/provider';
 import type { Crypto } from '../../infrastructure/crypto/crypto';
 
 /** Más que el tiempo máximo de una respuesta del proveedor: un token ya rotado no se puede perder. */
 const REFRESH_TIMEOUT_MS = 30_000;
+
+/** El turno para cambiar las credenciales de una cuenta, hasta que termine la transacción. No espera: false si está tomado. */
+export async function tryLockCredentials(tx: TenantTransaction, organizationId: string, provider: string, account: string): Promise<boolean> {
+  const [lock] = await tx.$queryRaw<{ taken: boolean }[]>`
+    SELECT pg_try_advisory_xact_lock(hashtextextended(${`token:${organizationId}:${provider}:${account}`}, 0)) AS taken`;
+  return lock?.taken ?? false;
+}
 
 /**
  * Renueva el acceso de **esa** cuenta (conectada o retenida). Un lock propio hace que dos procesos
@@ -25,13 +32,12 @@ export function refreshCredentials(
   const { client, crypto } = services;
   const key = { organizationId, provider: provider.id, providerUserId: account };
   return withTenant(organizationId, async (tx) => {
-    const [lock] = await tx.$queryRaw<{ taken: boolean }[]>`
-      SELECT pg_try_advisory_xact_lock(hashtextextended(${`token:${organizationId}:${provider.id}:${account}`}, 0)) AS taken`;
+    const locked = await tryLockCredentials(tx, organizationId, provider.id, account);
     const source = await tx.paymentIntegration.findFirst({ where: { ...key, status: 'CONNECTED' } })
       ?? await tx.paymentRetiredAccount.findFirst({ where: { ...key, accessTokenEnc: { not: null } } });
     if (!source?.accessTokenEnc) return null;
     if (source.accessTokenEnc !== usedTokenEnc) return crypto.decrypt(source.accessTokenEnc, organizationId);
-    if (!lock?.taken) {
+    if (!locked) {
       if (!rejected && source.tokenExpiresAt && source.tokenExpiresAt.getTime() > Date.now()) {
         return crypto.decrypt(source.accessTokenEnc, organizationId);
       }

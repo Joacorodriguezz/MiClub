@@ -5,7 +5,7 @@
 //   ca-*        UNA copia: nginx (web, único puerto público) + API en la misma réplica
 //   caj-*-jobs  reconciliación programada (identidad de trabajos)
 
-import { adminSecretNames, aiSecretName, apiSecretNames, jobsSecretNames, resourceNames } from 'modules/names.bicep'
+import { adminSecretNames, aiSecretName, apiSecretNames, jobsSecretNames, previousKeySecretName, resourceNames } from 'modules/names.bicep'
 
 targetScope = 'resourceGroup'
 
@@ -25,6 +25,9 @@ param publishApp bool = true
 
 @description('IA con DeepSeek. Requiere deepseek-api-key en Key Vault y preparar.sh con MICLUB_USAR_IA=true.')
 param useAi bool = false
+
+@description('Mientras se cambia app-encryption-key. Requiere app-encryption-key-previous en Key Vault y preparar.sh con MICLUB_ROTAR_CLAVE=true.')
+param rotateKey bool = false
 
 @description('Cargar además el club grande inventado (1.800 socios).')
 param seedLargeClub bool = false
@@ -76,6 +79,8 @@ var image = {
 }
 
 var aiSecrets = useAi ? [ aiSecretName ] : []
+var previousKeySecrets = rotateKey ? [ previousKeySecretName ] : []
+var previousKeyEnv = rotateKey ? [ { name: 'APP_ENCRYPTION_KEY_PREVIOUS', secretRef: previousKeySecretName } ] : []
 var vaultSecretsUrl = 'https://${names.vault}${environment().suffixes.keyvaultDns}/secrets/'
 
 // Modo demo (backend/src/config/demoMode.ts): datos inventados, pago simulado, mails en la app.
@@ -99,7 +104,7 @@ var aiEnv = useAi
 
 // B1ms: 35 conexiones de usuario. Los límites por rol están en db/limits.sql; si cambia un pool
 // de acá, revisarlos.
-var apiEnv = concat(demoEnv, aiEnv, [
+var apiEnv = concat(demoEnv, aiEnv, previousKeyEnv, [
   { name: 'PORT', value: '3000' }
   // Dos saltos delante de la API: el ingress de Container Apps y nginx.
   { name: 'TRUST_PROXY', value: '2' }
@@ -117,12 +122,12 @@ var apiEnv = concat(demoEnv, aiEnv, [
 
 // Referencias a Key Vault: la plataforma lee el valor con la identidad; el código no la recibe
 // (identitySettings lifecycle None).
-var apiSecrets = [for name in concat(apiSecretNames, aiSecrets): {
+var apiSecrets = [for name in concat(apiSecretNames, aiSecrets, previousKeySecrets): {
   name: name
   keyVaultUrl: '${vaultSecretsUrl}${name}'
   identity: idApi.id
 }]
-var jobsSecrets = [for name in concat(jobsSecretNames, aiSecrets): {
+var jobsSecrets = [for name in concat(jobsSecretNames, aiSecrets, previousKeySecrets): {
   name: name
   keyVaultUrl: '${vaultSecretsUrl}${name}'
   identity: idJobs.id
@@ -357,12 +362,15 @@ resource cronJob 'Microsoft.App/jobs@2025-01-01' = if (publishApp) {
         {
           name: 'jobs'
           image: image.api
-          command: [ 'node', 'dist/jobs.js' ]
+          // Durante el cambio de clave, cada corrida pasa a la nueva lo que falte; si algo queda, lo dice el log y sigue.
+          command: rotateKey
+            ? [ 'sh', '-c', 'node dist/modules/payments/reencryptCli.js; exec node dist/jobs.js' ]
+            : [ 'node', 'dist/jobs.js' ]
           resources: {
             cpu: json('0.25')
             memory: '0.5Gi'
           }
-          env: concat(demoEnv, aiEnv, [
+          env: concat(demoEnv, aiEnv, previousKeyEnv, [
             { name: 'DB_POOL_JOBS_MAX', value: '2' }
             { name: 'RUNTIME_DATABASE_URL', secretRef: 'runtime-database-url' }
             { name: 'AUTH_DATABASE_URL', secretRef: 'auth-database-url' }

@@ -50,6 +50,10 @@ var adminSecretNames = [
   'demo-password'
 ]
 
+// Solo mientras dura el cambio de app-encryption-key: la clave anterior.
+@export()
+var previousKeySecretName = 'app-encryption-key-previous'
+
 // Solo si se enciende la IA.
 @export()
 var aiSecretName = 'deepseek-api-key'

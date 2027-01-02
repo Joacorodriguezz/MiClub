@@ -2084,3 +2084,22 @@ Sin disciplinas, mudar de cuenta a quien ya tenía cuota emitía otra en la cuen
 - **Verificación:** backend: typecheck, lint y 319 unitarias; frontend: `tsc -b`, lint y 112 unitarias. Claude ejecutó la
   integración completa (577) y corrigió dos supuestos de las pruebas nuevas, dónde se guardaba el teléfono de quien no
   comparte cuenta y que la posición sirviera para cualquier disciplina.
+
+---
+
+## AID-074 · Rotación de la clave que cifra las credenciales de cobro
+
+- **Problema:** al cambiar `APP_ENCRYPTION_KEY`, todas las cuentas de cobro dejaban de poder leerse y cada club tenía que
+  reconectar.
+- **Decisión:** una segunda variable, `APP_ENCRYPTION_KEY_PREVIOUS`, que solo abre y verifica. `npm run payments:reencrypt`
+  pasa lo guardado a la clave nueva y falla si algo queda sin pasar. Mismo procedimiento que el de `BETTER_AUTH_SECRET`.
+- **Aislamiento:** una función `SECURITY DEFINER` devuelve solo los ids de los clubes con credenciales. Leer y escribir se
+  hace club por club, con RLS. Comparte el turno con la renovación de tokens, para no pisar uno recién entregado.
+- **En Azure:** un parámetro (`rotateKey`) da a la API y a los trabajos la clave anterior, y los trabajos vuelven a cifrar solos
+  (hallazgo de Codex). Sin probar contra una suscripción real.
+- **Descartado:** numerar las claves dentro de lo cifrado. AES-GCM ya dice si la clave es la correcta y no hay que migrar el
+  formato.
+- **Límite:** la clave anterior se conserva 90 días, lo que dura un link de pago. Si se filtró, se retira enseguida y los links se
+  vuelven a mandar.
+- **Verificación:** `crypto.test.ts` y `reencrypt.integration.test.ts`.
+- **Asistente:** Claude. Pendiente de revisión por Codex y por el equipo.

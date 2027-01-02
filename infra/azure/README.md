@@ -201,6 +201,7 @@ El permiso es **por secreto**, no por bóveda, y el código de los contenedores 
 | `runtime-database-url`, `auth-database-url`, `app-encryption-key` | ✔ | ✔ | ✔ |
 | `better-auth-secret` | ✔ | | ✔ |
 | `deepseek-api-key` (solo con IA) | ✔ | ✔ | |
+| `app-encryption-key-previous` (solo al cambiar la clave) | ✔ | ✔ | |
 
 La persona dueña tiene *Key Vault Secrets Officer* para cargar los secretos. Verificar después de `preparar.sh` (no
 debe aparecer ninguna identidad `id-miclub-*` con alcance igual a la bóveda):
@@ -208,6 +209,35 @@ debe aparecer ninguna identidad `id-miclub-*` con alcance igual a la bóveda):
 ```bash
 az role assignment list --all --query "[?contains(scope,'Microsoft.KeyVault')].{quien:principalName,rol:roleDefinitionName,alcance:scope}" -o table
 ```
+
+### Cambiar la clave de cifrado
+
+Qué cifra y por qué se esperan 90 días: [README de pagos](../../backend/src/modules/payments/README.md#rotar-app_encryption_key).
+**El orden importa:** Azure toma solo los valores nuevos de la bóveda (hasta 30 minutos), así que la app tiene que
+poder leer la clave anterior *antes* de que exista la nueva.
+
+```bash
+VAULT=$(az keyvault list -g rg-miclub-demo --query '[0].name' -o tsv)
+# 1. Guardar la clave actual como anterior (no se muestra).
+az keyvault secret show --vault-name "$VAULT" -n app-encryption-key --query value -o tsv | tr -d '\r\n' \
+  | az keyvault secret set --vault-name "$VAULT" -n app-encryption-key-previous --file /dev/stdin --encoding utf-8 -o none
+# 2. Dar permiso para leerla.
+MICLUB_ALERT_EMAIL=<tu mail> MICLUB_ROTAR_CLAVE=true bash infra/azure/scripts/preparar.sh
+```
+
+3. En el environment `azure-demo`, `MICLUB_ROTAR_CLAVE = true`, y publicar. Con la IA encendida, el paso 2 lleva también
+   `MICLUB_USAR_IA=true`.
+4. Recién ahora, la clave nueva:
+
+   ```bash
+   openssl rand -base64 32 | tr -d '\n' \
+     | az keyvault secret set --vault-name "$VAULT" -n app-encryption-key --file /dev/stdin --encoding utf-8 -o none
+   ```
+
+5. Pasada una hora, mirar el log de `caj-miclub-demo-jobs`: cada corrida vuelve a cifrar lo que falte. No seguir mientras
+   diga «Quedan … cuentas sin pasar».
+6. A los 90 días (o enseguida, si la clave se filtró): `MICLUB_ROTAR_CLAVE = false` y publicar. El secreto anterior puede
+   quedar en la bóveda; el próximo cambio lo pisa.
 
 ### Qué puede hacer GitHub Actions
 

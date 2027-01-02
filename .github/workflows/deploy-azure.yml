@@ -83,6 +83,7 @@ jobs:
       AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
       RG: ${{ vars.AZURE_RESOURCE_GROUP }}
       USE_AI: ${{ vars.MICLUB_USAR_IA || 'false' }}
+      ROTATE_KEY: ${{ vars.MICLUB_ROTAR_CLAVE || 'false' }}
       SEED_LARGE: ${{ inputs.club_grande }}
       SUPPORT_CONTACT: ${{ vars.SUPPORT_CONTACT }}
       TAG: ${{ github.sha }}
@@ -136,7 +137,7 @@ jobs:
       - name: Preparar el trabajo de base de datos
         run: |
           az deployment group create -g "$RG" -n miclub-apps-base -f infra/azure/apps.bicep \
-            -p imageTag="$TAG" publishApp=false useAi="$USE_AI" seedLargeClub="$SEED_LARGE" -o none
+            -p imageTag="$TAG" publishApp=false useAi="$USE_AI" rotateKey="$ROTATE_KEY" seedLargeClub="$SEED_LARGE" -o none
 
       - name: Migraciones, roles y datos de demo (y esperar el resultado)
         run: |
@@ -158,7 +159,7 @@ jobs:
         run: |
           app=ca-miclub-demo
           az deployment group create -g "$RG" -n miclub-apps -f infra/azure/apps.bicep \
-            -p imageTag="$TAG" publishApp=true useAi="$USE_AI" seedLargeClub="$SEED_LARGE" supportContact="$SUPPORT_CONTACT" -o none
+            -p imageTag="$TAG" publishApp=true useAi="$USE_AI" rotateKey="$ROTATE_KEY" seedLargeClub="$SEED_LARGE" supportContact="$SUPPORT_CONTACT" -o none
           # Si quedó pausada con operar.sh, se vuelve a encender.
           id="https://management.azure.com/subscriptions/$AZURE_SUBSCRIPTION_ID/resourceGroups/$RG/providers/Microsoft.App/containerApps/$app"
           state="$(az rest --method get --url "$id?api-version=2025-01-01" --query properties.runningStatus -o tsv)"

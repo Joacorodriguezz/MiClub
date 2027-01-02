@@ -72,7 +72,8 @@ Variables de la API, todas en [`backend/.env.example`](../backend/.env.example).
 de las primeras, el cobro online queda apagado y el resto anda.
 
 1. `APP_ENCRYPTION_KEY`: 32 bytes en base64. Cifra los tokens de MP y firma los links de pago.
-   Si se pierde o se cambia, los clubes tienen que reconectar y los links enviados dejan de funcionar.
+   Si se pierde, los clubes tienen que reconectar y los links enviados dejan de funcionar. Para cambiarla sin reconectar:
+   [rotación de la clave](../backend/src/modules/payments/README.md#rotar-app_encryption_key).
 2. `FRONTEND_URL` y `PUBLIC_API_URL`, sin barra final.
 3. En la aplicación de Mercado Pago:
    - Redirect URL: `FRONTEND_URL` + `/mercado-pago/conectar`, con PKCE activado.
