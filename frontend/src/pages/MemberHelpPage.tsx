@@ -49,7 +49,7 @@ export function MemberHelpPage() {
         <Section title={TWO_FACTOR_GUIDE.title}>
           <p>{TWO_FACTOR_GUIDE.detail}. Es opcional.</p>
           <details><summary>Cómo se activa</summary><GuideBody guide={TWO_FACTOR_GUIDE} /></details>
-          <p><Link to="/socio/ingreso">Ir a Ingreso en dos pasos</Link></p>
+          <p><Link className="tap" to="/socio/ingreso">Ir a Ingreso en dos pasos</Link></p>
         </Section>
       )}
     </div>
