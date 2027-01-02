@@ -60,6 +60,7 @@ dirección gratuita, se acepta perder hasta un día de datos, alertas al mail de
 
 | Pendiente | Fase |
 |---|---|
+| [Corregir los cinco casos de cobros e importación y verificar los PR juntos](17-revision-cobros.md) | C |
 | Mercado Pago real y IA con un modelo real | C |
 | Aprovisionar Azure y ajustar el Bicep | E |
 | Servicio de mails | E |

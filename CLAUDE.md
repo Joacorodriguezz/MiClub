@@ -45,6 +45,7 @@ Decidido hasta ahora:
 | [docs/11-migracion-cloud.md](docs/11-migracion-cloud.md) | Qué implica pasar a Google Cloud o Azure desde el estado actual |
 | [docs/15-roadmap-a-produccion.md](docs/15-roadmap-a-produccion.md) | Roadmap de hoy a producción en nube: fases, hitos y hallazgos de las revisiones |
 | [docs/16-design-system.md](docs/16-design-system.md) | Design system del frontend: tokens, componentes, reglas de uso y accesibilidad |
+| [docs/17-revision-cobros.md](docs/17-revision-cobros.md) | Hallazgos de pagos, importación y seguridad, pruebas de regresión y plan de corrección |
 | [ONE-PAGER.md](ONE-PAGER.md) | Entregable de la Clase 1 |
 | [docs/architecture/01-cloud-checkpoint-01.md](docs/architecture/01-cloud-checkpoint-01.md) | Propuesta cloud del checkpoint 01, estado real y requisitos de entrega |
 | [AI-DECISIONS.md](AI-DECISIONS.md) | Log de auditoría del uso de IA **para desarrollar**. Obligatorio |

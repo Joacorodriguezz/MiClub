@@ -1,0 +1,10 @@
+﻿8875158 requested B, replayed: true returned: A
+8875158 sheet 2 original: 22333444 preview: [ [ 'Luis', '11333444' ] ]
+8875158 87 18 25 18 8 [[753,"online.service.ts"],[550,"identity.ts"],[412,"discipline-billing.service.ts"],[393,"ledger.service.ts"]] ["finance>people","finance>payments","imports>ai","memberships>payments","payments>finance","payments>memberships","payments>ai","people>finance","ai>imports","ai>payments"] []
+f5109b5 event A, consulted: B closed: [ [ { providerUserId: 'A' } ], 'not-found' ]
+f5109b5 manual disconnect: REVOKED returned URL: https://example.invalid/mock
+f5109b5 87 18 26 18 8 [[829,"online.service.ts"],[550,"identity.ts"],[396,"discipline-billing.service.ts"],[380,"sports.service.ts"]] ["finance>people","finance>payments","imports>ai","memberships>payments","payments>finance","payments>memberships","payments>ai","people>finance","ai>imports","ai>payments"] []
+2ce09e5 original receipt P1, got: P2
+2ce09e5 89 17 24 17 9 [[705,"online.service.ts"],[550,"identity.ts"],[396,"discipline-billing.service.ts"],[380,"sports.service.ts"]] ["finance>people","finance>payments","imports>ai","memberships>payments","memberships>organizations","organizations>memberships","payments>finance","payments>memberships","payments>ai","people>finance","ai>imports","ai>payments"] []
+eb015a9 requested B, replayed: true returned: A
+eb015a9 85 17 24 17 8 [[699,"online.service.ts"],[550,"identity.ts"],[396,"discipline-billing.service.ts"],[380,"sports.service.ts"]] ["finance>people","finance>payments","imports>ai","memberships>payments","payments>finance","payments>memberships","payments>ai","people>finance","ai>imports","ai>payments"] []

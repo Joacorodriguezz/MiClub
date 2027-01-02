@@ -13,7 +13,9 @@
 ## Checklist
 
 - [ ] Respeta las reglas no negociables del [CLAUDE.md](../CLAUDE.md)
-- [ ] Todo query nuevo filtra por `club_id` o pasa por RLS
+- [ ] Las consultas de negocio respetan el contexto de `organization_id` y RLS. Las tablas nuevas por club tienen prueba de aislamiento.
+- [ ] Si cambian cobros o importaciones, se probaron los reintentos y los cambios de datos entre pasos que correspondan ([casos de referencia](../docs/17-revision-cobros.md)).
+- [ ] Si cambia un contrato de API, se verificaron sus consumidores y se identificaron los PR relacionados.
 - [ ] Los montos se manejan en enteros (centavos)
 - [ ] Ningún registro de dinero se modifica con `UPDATE`; las correcciones son contraasientos
 - [ ] Tests agregados o actualizados
