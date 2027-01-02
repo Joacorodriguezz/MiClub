@@ -33,6 +33,13 @@ Planteles: lo que ve un director técnico o su ayudante. Un **plantel** es una c
 - **La auditoría no guarda los valores,** solo a quién se midió y cuándo: la actividad del club la ve gente sin este permiso.
 - La app no calcula ni opina: sin índice de masa corporal, sin percentiles y sin alertas.
 
+## Antropometría
+
+- La toma el **nutricionista**: plantilla de permisos propia, con las mediciones y la antropometría de sus categorías.
+- Cada toma guarda lo que se midió: 8 pliegues, 6 perímetros, 3 diámetros, talla sentado y envergadura. Enteros, en **décimas de milímetro**.
+- **Permiso propio** (`anthropometry.manage`), aparte del de estatura y peso: el DT no la ve si el dueño no se lo da.
+- Mismas reglas que las mediciones: no se cambia, se anula; los valores no van a la auditoría; la app no calcula grasa, índices ni recomendaciones.
+
 | Método | Ruta | Acceso |
 |---|---|---|
 | GET | `/squads` | `squad.view` |
@@ -45,3 +52,5 @@ Planteles: lo que ve un director técnico o su ayudante. Un **plantel** es una c
 | GET/POST | `/squads/measurements` (GET: último valor de cada dato, con su fecha; POST carga todo un plantel, idempotente por `requestId`) | `measurements.manage` |
 | GET | `/squads/players/:id/measurements` | `measurements.manage` |
 | DELETE | `/measurements/:id` (la anula) | `measurements.manage` |
+| GET/POST | `/squads/players/:id/anthropometry` (POST idempotente por `requestId`) | `anthropometry.manage` |
+| DELETE | `/anthropometry/:id` (la anula) | `anthropometry.manage` |

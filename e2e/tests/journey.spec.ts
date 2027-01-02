@@ -568,6 +568,7 @@ test('un club nuevo se arma de cero: precios, disciplina, planilla, inscripción
         await coach.screenshot({ path: 'test-results/jugador-1280.png', fullPage: true });
         // Las mediciones llevan un permiso propio: el DT no las ve y el dueño sí.
         await expect(coach.getByRole('heading', { name: 'Mediciones' })).toHaveCount(0);
+        await expect(coach.getByRole('heading', { name: 'Antropometría' })).toHaveCount(0);
         await club.goto('/planteles');
         await club.getByRole('link', { name: 'Sub 14' }).click();
         await club.getByRole('link', { name: 'Cargar mediciones' }).click();
@@ -585,6 +586,20 @@ test('un club nuevo se arma de cero: precios, disciplina, planilla, inscripción
         await club.getByRole('link', { name: 'Volver a Sub 14' }).click();
         await club.getByRole('link', { name: 'Prueba, Ana' }).click();
         await expect(club.getByRole('row').filter({ hasText: '152,5 cm, 43 kg' })).toBeVisible();
+        await expectNoHorizontalScroll(club);
+        // La antropometría, aparte: un pliegue en milímetros y un perímetro en centímetros.
+        await club.getByRole('link', { name: 'Cargar una toma' }).click();
+        await club.getByRole('group', { name: 'Pliegues (mm)' }).getByLabel('Tríceps').fill('9,5');
+        await club.getByRole('group', { name: 'Perímetros (cm)' }).getByLabel('Cintura').fill('623');
+        await club.getByRole('button', { name: 'Guardar toma' }).click();
+        await expect(club.getByRole('alert')).toContainText('Revisá cintura');
+        await club.getByRole('group', { name: 'Perímetros (cm)' }).getByLabel('Cintura').fill('62,3');
+        await expectNoHorizontalScroll(club);
+        await club.screenshot({ path: 'test-results/antropometria-390.png', fullPage: true });
+        await club.getByRole('button', { name: 'Guardar toma' }).click();
+        const taken = club.getByRole('region', { name: 'Medidas de cada toma' });
+        await expect(taken.getByRole('row').filter({ hasText: 'Tríceps' })).toContainText('9,5');
+        await expect(taken.getByRole('row').filter({ hasText: 'Cintura' })).toContainText('62,3');
         await expectNoHorizontalScroll(club);
         await club.screenshot({ path: 'test-results/jugador-390.png', fullPage: true });
         await coach.goto('/socios');

@@ -614,6 +614,39 @@ describe('aislamiento de las mediciones (RLS)', () => {
   });
 });
 
+describe('aislamiento de la antropometría (RLS)', () => {
+  const people: Record<string, string> = {};
+  const of = (organizationId: string, personId: string, createdByUserId: string) => ({ organizationId, personId, createdByUserId, requestId: randomUUID(), measuredOn: new Date('2026-05-02'), tricepsFold: 95 });
+  beforeAll(async () => {
+    for (const [organizationId, userId, accountId] of [[orgA, userA, accountA], [orgB, userB, accountB]] as const) {
+      const category = await admin.category.create({ data: { organizationId, name: 'Antropometría' } });
+      const person = await admin.person.create({ data: { organizationId, accountId, categoryId: category.id, firstName: 'Leo', lastName: 'Pliegue', joinedOn: new Date('2026-01-01') } });
+      people[organizationId] = person.id;
+      await admin.anthropometry.create({ data: of(organizationId, person.id, userId) });
+    }
+  });
+  afterAll(async () => {
+    const organizationId = { in: [orgA, orgB] };
+    await admin.anthropometry.deleteMany({ where: { organizationId } });
+    await admin.person.deleteMany({ where: { organizationId } });
+    await admin.category.deleteMany({ where: { organizationId } });
+  });
+
+  it('cada club ve solo las suyas, y sin club no se ve ninguna', async () => {
+    const seen = await withTenant(orgA, (tx) => tx.anthropometry.findMany({ select: { organizationId: true } }), app);
+    expect(seen).toEqual([{ organizationId: orgA }]);
+    expect(await app.anthropometry.findMany().catch(() => [])).toEqual([]);
+  });
+
+  it('un club no escribe en las de otro, y una toma no se cambia ni se borra', async () => {
+    await expect(withTenant(orgA, (tx) => tx.anthropometry.create({ data: of(orgB, people[orgB]!, userA) }), app)).rejects.toThrow(/row-level security/);
+    await expect(withTenant(orgA, (tx) => tx.anthropometry.create({ data: of(orgA, people[orgB]!, userA) }), app)).rejects.toThrow();
+    expect((await withTenant(orgA, (tx) => tx.anthropometry.updateMany({ where: { organizationId: orgB }, data: { voidedAt: new Date() } }), app)).count).toBe(0);
+    await expect(withTenant(orgA, (tx) => tx.anthropometry.updateMany({ data: { tricepsFold: 90 } }), app)).rejects.toThrow(/permission denied/);
+    await expect(withTenant(orgA, (tx) => tx.anthropometry.deleteMany(), app)).rejects.toThrow(/permission denied/);
+  });
+});
+
 describe('aislamiento de los planteles asignados (RLS)', () => {
   const ids: Record<string, { membershipId: string; leagueId: string; disciplineId: string }> = {};
   beforeAll(async () => {

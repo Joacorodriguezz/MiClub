@@ -4,6 +4,7 @@ import { tenantRoute } from '../../shared/http/routes';
 import type { SessionAuth } from '../../shared/types/session-auth';
 import { parseWith } from '../../shared/validation/body';
 import { parseUuid } from '../../shared/validation/ids';
+import { anthropometryRoutes } from './anthropometry.routes';
 import { measurementRoutes } from './measurements.routes';
 import { matchRoutes, scopeOf, squad } from './matches.routes';
 import { listPlayers, listSquads, memberSquads, setMemberSquads } from './squads.service';
@@ -38,5 +39,6 @@ export function createSquadsRouter(auth?: SessionAuth): Router {
 
   matchRoutes(router, auth);
   measurementRoutes(router, auth);
+  anthropometryRoutes(router, auth);
   return router;
 }

@@ -21,6 +21,7 @@ export const PERMISSION_KEYS = [
   'squad.view',
   'matches.edit',
   'measurements.manage',
+  'anthropometry.manage',
 ] as const;
 
 export type Permission = (typeof PERMISSION_KEYS)[number];
@@ -95,6 +96,11 @@ export const PERMISSIONS: readonly PermissionInfo[] = [
     key: 'measurements.manage', label: 'Ver y cargar mediciones',
     description: 'Ver y cargar la estatura y el peso de los jugadores de sus planteles. Son datos sensibles, muchas veces de menores.', requires: ['squad.view'],
   },
+  {
+    key: 'anthropometry.manage', label: 'Ver y cargar antropometría',
+    description: 'Para nutricionistas: ver y cargar pliegues, perímetros y diámetros de los jugadores de sus planteles. Son datos sensibles, muchas veces de menores.',
+    requires: ['measurements.manage'],
+  },
 ] as const;
 
 export const PERMISSION_LABELS: Record<Permission, string> = Object.fromEntries(
@@ -125,6 +131,10 @@ export const PERMISSION_TEMPLATES: readonly { id: string; label: string; descrip
   {
     id: 'coach', label: 'Director técnico', description: 'Ve a los jugadores de sus categorías y carga los partidos, sin deudas ni pagos.',
     permissions: ['squad.view', 'matches.edit'],
+  },
+  {
+    id: 'nutritionist', label: 'Nutricionista', description: 'Ve y carga las mediciones y la antropometría de los jugadores de sus categorías, sin deudas ni pagos.',
+    permissions: ['squad.view', 'measurements.manage', 'anthropometry.manage'],
   },
 ];
 

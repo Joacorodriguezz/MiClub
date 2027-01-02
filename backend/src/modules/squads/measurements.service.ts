@@ -30,13 +30,19 @@ export async function latestMeasurements(tx: TenantTransaction, organizationId: 
   });
 }
 
+/** La fecha de una medición, ya revisada. */
+export function measurementDate(measuredOn: Date): string {
+  const date = formatDateOnly(measuredOn);
+  if (date > todayInArgentina()) throw badRequest('La fecha de la medición no puede ser futura');
+  if (date < '2000-01-01') throw badRequest('Revisá el año de la medición');
+  return date;
+}
+
 /** Carga de un plantel entero, o de una sola persona. Entra todo o no entra nada. Con `requestId`, reenviarla no la duplica. */
 export async function recordMeasurements(
   tx: TenantTransaction, organizationId: string, scope: SquadScope, squad: SquadRef, measuredOn: Date, rows: readonly NewMeasurement[], userId: string, requestId: string | null,
 ) {
-  const date = formatDateOnly(measuredOn);
-  if (date > todayInArgentina()) throw badRequest('La fecha de la medición no puede ser futura');
-  if (date < '2000-01-01') throw badRequest('Revisá el año de la medición');
+  const date = measurementDate(measuredOn);
   const allowed = new Set((await listPlayers(tx, organizationId, scope, squad)).map((p) => p.id));
   if (rows.some((r) => !allowed.has(r.personId))) throw badRequest('Hay un jugador que no es de este plantel');
   if (new Set(rows.map((r) => r.personId)).size !== rows.length) throw badRequest('Hay un jugador repetido');
@@ -56,7 +62,7 @@ export async function recordMeasurements(
 }
 
 /** ¿Está hoy en algún plantel a cargo de quien llama? */
-async function requirePlayer(tx: TenantTransaction, organizationId: string, scope: SquadScope, personId: string, missing = 'Jugador inexistente') {
+export async function requirePlayer(tx: TenantTransaction, organizationId: string, scope: SquadScope, personId: string, missing = 'Jugador inexistente') {
   const person = await tx.person.findFirst({ where: { organizationId, id: personId }, select: { firstName: true, lastName: true } });
   if (person && scope === 'all') return person;
   const today = todayInArgentina();

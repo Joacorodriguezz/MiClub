@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useClub, useClubQuery } from '../features/auth/AuthContext';
 import { useAccess } from '../features/permissions/AccessContext';
+import { AnthropometrySection } from '../features/squads/AnthropometrySection';
 import { MatchForm } from '../features/squads/MatchForms';
 import { matchPath, resultText, venueName, type PlayerMatches, type SquadMatches } from '../features/squads/matches';
 import { heightText, weightText, type Measurement } from '../features/squads/measurements';
@@ -158,6 +159,7 @@ export function PlayerPage() {
         )}
       </Loaded>
       {query.data && can('measurements.manage') && <Measurements personId={id} />}
+      {query.data && can('anthropometry.manage') && <AnthropometrySection personId={id} />}
     </>
   );
 }

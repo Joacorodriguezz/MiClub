@@ -91,6 +91,19 @@ export const GUIDES: Guide[] = [
     ],
   },
   {
+    slug: 'mediciones', title: 'Cargar mediciones', detail: 'Estatura, peso y antropometría de los jugadores', permission: 'measurements.manage',
+    action: { to: '/planteles', label: 'Ir a Planteles' },
+    steps: [
+      <>Abrí la categoría y tocá <b>Cargar mediciones</b> para anotar la estatura y el peso de todos juntos.</>,
+      <>Para ver la evolución, tocá el nombre del jugador.</>,
+      <>Si tenés el permiso de antropometría, ahí mismo tocá <b>Cargar una toma</b> y completá las medidas que tomaste.</>,
+    ],
+    notes: [
+      { title: 'Si te equivocaste', text: 'Anulá esa medición y cargá la correcta. Las medidas no se cambian: queda el registro.' },
+      { title: 'Quién las ve', text: 'Solo quienes tienen el permiso, y de las categorías que les asignó el dueño. El socio no las ve.' },
+    ],
+  },
+  {
     slug: 'transferencias', title: 'Identificar transferencias', detail: 'Decir de quién es cada una que llegó al banco', permission: 'transfers.reconcile',
     action: { to: '/transferencias', label: 'Ir a Transferencias' },
     steps: [

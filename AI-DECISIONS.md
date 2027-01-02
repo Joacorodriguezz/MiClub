@@ -2134,3 +2134,20 @@ Sin disciplinas, mudar de cuenta a quien ya tenía cuota emitía otra en la cuen
 - **Pendiente antes de usarlo con un club:** el criterio para datos de menores en el padrón, que tiene su propia tarjeta.
 - **Verificación:** `measurements.integration.test.ts`, el test de aislamiento y el recorrido de navegador.
 - **Asistente:** Claude. Pendiente de revisión por Codex y por el equipo.
+
+---
+
+## AID-080 · Antropometría, a cargo del nutricionista
+
+- **Pedido:** del dueño del producto (DT 4). Definió que el nutricionista se ocupa de las mediciones y de la antropometría.
+- **Decisión:** una plantilla «Nutricionista» y un permiso propio, `anthropometry.manage`. Ve y carga estatura, peso y antropometría
+  de las categorías que le asigne el dueño. El catálogo llega a 16 permisos.
+- **Qué se mide:** 8 pliegues, 6 perímetros, 3 diámetros, talla sentado y envergadura. La lista la propuso Claude a partir de lo
+  habitual en antropometría deportiva: **falta que la confirme un nutricionista**. Cada toma guarda solo lo que se completó.
+- **Datos de menores:** los valores no van a la auditoría, las tomas no se modifican y la app no calcula grasa, índices ni
+  recomendaciones. No los ve el DT, salvo que el dueño le dé el permiso, ni el socio.
+- **Queda afuera:** planes de alimentación, notas de seguimiento, alergias y restricciones. Estaban en la propuesta de la tarjeta,
+  pero no en la definición del dueño.
+- **Descartado:** sumar las medidas a `body_measurements`. Quien ve la estatura y el peso habría recibido también los pliegues.
+- **Verificación:** `anthropometry.integration.test.ts`, `anthropometry.test.ts`, el test de aislamiento y el recorrido de navegador.
+- **Asistente:** Claude. Pendiente de revisión por Codex y por el equipo.

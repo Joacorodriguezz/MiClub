@@ -63,6 +63,7 @@ model Organization {
   membershipInvitations MembershipInvitation[]
   squadAssignments SquadAssignment[]
   measurements     BodyMeasurement[]
+  anthropometries  Anthropometry[]
   matches          Match[]
   membershipPermissions MembershipPermission[]
   personInvitations     PersonInvitation[]
@@ -262,6 +263,47 @@ model BodyMeasurement {
   @@unique([organizationId, requestId, personId])
   @@index([organizationId, personId, measuredOn])
   @@map("body_measurements")
+}
+
+/// Una toma antropométrica: pliegues, perímetros, diámetros y longitudes de un jugador en una fecha, en décimas de
+/// milímetro. No se cambia: si está mal, se anula y se carga otra.
+model Anthropometry {
+  id               String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId   String    @map("organization_id") @db.Uuid
+  personId         String    @map("person_id") @db.Uuid
+  measuredOn       DateTime  @map("measured_on") @db.Date
+  tricepsFold      Int?      @map("triceps_fold")
+  subscapularFold  Int?      @map("subscapular_fold")
+  bicepsFold       Int?      @map("biceps_fold")
+  iliacCrestFold   Int?      @map("iliac_crest_fold")
+  supraspinaleFold Int?      @map("supraspinale_fold")
+  abdominalFold    Int?      @map("abdominal_fold")
+  thighFold        Int?      @map("thigh_fold")
+  calfFold         Int?      @map("calf_fold")
+  relaxedArmGirth  Int?      @map("relaxed_arm_girth")
+  flexedArmGirth   Int?      @map("flexed_arm_girth")
+  waistGirth       Int?      @map("waist_girth")
+  hipGirth         Int?      @map("hip_girth")
+  thighGirth       Int?      @map("thigh_girth")
+  calfGirth        Int?      @map("calf_girth")
+  humerusBreadth   Int?      @map("humerus_breadth")
+  wristBreadth     Int?      @map("wrist_breadth")
+  femurBreadth     Int?      @map("femur_breadth")
+  sittingHeight    Int?      @map("sitting_height")
+  armSpan          Int?      @map("arm_span")
+  createdByUserId  String    @map("created_by_user_id") @db.Uuid
+  /// Clave de idempotencia: reenviar la misma toma no la duplica.
+  requestId        String    @map("request_id") @db.Uuid
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  voidedAt         DateTime? @map("voided_at") @db.Timestamptz(6)
+  voidedByUserId   String?   @map("voided_by_user_id") @db.Uuid
+
+  organization Organization @relation(fields: [organizationId], references: [id])
+  person       Person       @relation(fields: [organizationId, personId], references: [organizationId, id], onDelete: Restrict)
+
+  @@unique([organizationId, requestId])
+  @@index([organizationId, personId, measuredOn])
+  @@map("anthropometries")
 }
 
 /// Permiso que el OWNER le dio a una persona del equipo. El OWNER no tiene filas: lo tiene todo.
@@ -652,6 +694,7 @@ model Person {
   advances     PaymentAdvance[]
   matches      MatchPlayer[]
   measurements BodyMeasurement[]
+  anthropometries Anthropometry[]
 
   @@unique([organizationId, id])
   @@index([organizationId, accountId])
