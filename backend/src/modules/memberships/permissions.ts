@@ -98,7 +98,7 @@ export const PERMISSIONS: readonly PermissionInfo[] = [
   },
   {
     key: 'anthropometry.manage', label: 'Ver y cargar antropometría',
-    description: 'Para nutricionistas: ver y cargar pliegues, perímetros y diámetros de los jugadores de sus planteles. Son datos sensibles, muchas veces de menores.',
+    description: 'Para nutricionistas: además de la estatura y el peso, ver y cargar pliegues, perímetros y diámetros de los jugadores de sus planteles. Son datos sensibles, muchas veces de menores.',
     requires: ['measurements.manage'],
   },
 ] as const;

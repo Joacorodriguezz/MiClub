@@ -37,7 +37,7 @@ Planteles: lo que ve un director técnico o su ayudante. Un **plantel** es una c
 
 - La toma el **nutricionista**: plantilla de permisos propia, con las mediciones y la antropometría de sus categorías.
 - Cada toma guarda lo que se midió: 8 pliegues, 6 perímetros, 3 diámetros, talla sentado y envergadura. Enteros, en **décimas de milímetro**.
-- **Permiso propio** (`anthropometry.manage`), aparte del de estatura y peso: el DT no la ve si el dueño no se lo da.
+- **Permiso propio** (`anthropometry.manage`). Trae también el de estatura y peso; al revés no: quien solo tiene ese no ve la antropometría.
 - Mismas reglas que las mediciones: no se cambia, se anula; los valores no van a la auditoría; la app no calcula grasa, índices ni recomendaciones.
 
 | Método | Ruta | Acceso |

@@ -647,6 +647,7 @@ test('un club nuevo se arma de cero: precios, disciplina, planilla, inscripción
     // La actividad se lee sin saber de sistemas.
     await club.goto('/club/actividad');
     await expect(club.getByText('Dio una beca')).toBeVisible();
+    await club.getByRole('button', { name: 'Ver más' }).click(); // Lo primero que hizo ya no entra en el primer tramo.
     await expect(club.getByText('Agregó una disciplina: Vóley')).toBeVisible();
     await expect(club.getByText('Cambió los datos para transferir al club')).toBeVisible();
     await expect(club.locator('body')).not.toContainText(/set-price|category_equivalence|confirm-equivalences/);
