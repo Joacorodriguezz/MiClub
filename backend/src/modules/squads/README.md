@@ -1,0 +1,36 @@
+# Módulo: squads
+
+Planteles: lo que ve un director técnico o su ayudante. Un **plantel** es una categoría deportiva de una liga.
+
+- **Acceso:** el permiso `squad.view` abre la pantalla, y `squad_assignments` dice de qué planteles. Hacen falta los dos.
+  El dueño ve todos. Varias personas pueden tener el mismo plantel, y una persona, varios.
+- **Alcance:** lo resuelve `squadScope` en cada pedido, así quitar un plantel rige al instante. Toda ruta nueva de este módulo
+  tiene que pasar por `covers`. Un plantel ajeno responde igual que uno inexistente (404).
+- **Qué se muestra:** nombre, fecha de nacimiento, posición y contacto de emergencia. **No** se devuelven el DNI, la cuenta,
+  las deudas ni si la persona está suspendida, porque puede delatar una deuda. Muchos jugadores son menores.
+- **La categoría va por nombre:** se deriva cada temporada (ver `sports`), así el DT sigue a cargo de «Sub 13» con los
+  jugadores de ese año. Si el club le cambia el nombre, hay que volver a asignarla.
+- **Quién asigna:** solo el dueño, con `app_set_squad_assignments`. El rol de la API no puede escribir la tabla. Cada cambio
+  queda en `audit_logs`, y salir del equipo quita los planteles.
+
+## Partidos
+
+- **Los minutos no se guardan:** `lineup.ts` los calcula con los titulares y los cambios cada vez que se leen. Una corrección a
+  mano (`manual_minutes`) gana sobre el cálculo. Las mismas funciones rechazan formaciones imposibles.
+- **Reglas por disciplina** (duración, titulares, cambios, reingreso): son el punto de partida de un partido nuevo, que se queda
+  con su copia. Cambiarlas no altera lo ya jugado. Sin duración no se cuentan minutos, solo quién jugó.
+- **A quién se puede citar:** a los de la misma liga que estén a cargo de quien carga. Quien ya está en el partido, queda.
+- **Dos personas a la vez:** cada guardado manda la `version` que estaba viendo. Si cambió, responde 409 y no pisa nada.
+- **Nada se borra:** el partido se anula y el jugador o el cambio se marcan con `removed_at`. Todo queda en `audit_logs`.
+- Los totales son por **año calendario**, no por temporada: así entran los amistosos de antes de que empiece. Un partido futuro no suma.
+- El socio no ve partidos ni minutos.
+
+| Método | Ruta | Acceso |
+|---|---|---|
+| GET | `/squads` | `squad.view` |
+| GET | `/squads/players?leagueId&category` (sin `category`: quienes no tienen) | `squad.view` |
+| GET/PUT | `/members/:id/squads` (`category` nula: toda la liga) | dueño |
+| GET/POST | `/squads/matches` (GET con `?leagueId&category&year`; POST idempotente por `requestId`) | `squad.view` / `matches.edit` |
+| GET/PUT/DELETE | `/matches/:id` (PUT manda el partido entero; DELETE lo anula) | `squad.view` / `matches.edit` |
+| GET | `/squads/players/:id/matches?year` | `squad.view` |
+| GET/PUT | `/disciplines/:id/match-rules` | `pricing.manage` |

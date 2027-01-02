@@ -61,6 +61,8 @@ model Organization {
   aiCalls               AiCall[]
   aiReservations        AiReservation[]
   membershipInvitations MembershipInvitation[]
+  squadAssignments SquadAssignment[]
+  matches          Match[]
   membershipPermissions MembershipPermission[]
   personInvitations     PersonInvitation[]
   personUserLinks       PersonUserLink[]
@@ -125,11 +127,117 @@ model OrganizationMembership {
 
   paymentReversals PaymentReversal[]
   permissions      MembershipPermission[]
+  squads           SquadAssignment[]
 
   @@unique([organizationId, userId])
   @@unique([id, organizationId])
   @@index([userId])
   @@map("organization_memberships")
+}
+
+/// Plantel a cargo de una persona del equipo (un director técnico): una categoría deportiva de una liga, o toda la liga.
+/// La categoría va por nombre: se deriva en cada temporada. Solo se escribe con `app_set_squad_assignments`.
+model SquadAssignment {
+  id              String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId  String    @map("organization_id") @db.Uuid
+  membershipId    String    @map("membership_id") @db.Uuid
+  leagueId        String    @map("league_id") @db.Uuid
+  category        String?
+  createdByUserId String?   @map("created_by_user_id") @db.Uuid
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  revokedAt       DateTime? @map("revoked_at") @db.Timestamptz(6)
+  revokedByUserId String?   @map("revoked_by_user_id") @db.Uuid
+
+  organization Organization           @relation(fields: [organizationId], references: [id])
+  membership   OrganizationMembership @relation(fields: [membershipId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  league       League                 @relation(fields: [organizationId, leagueId], references: [organizationId, id], onDelete: Restrict)
+
+  @@index([organizationId, membershipId])
+  @@map("squad_assignments")
+}
+
+enum MatchVenue {
+  HOME
+  AWAY
+  NEUTRAL
+}
+
+/// Partido de un plantel. Los minutos de cada jugador no se guardan: salen de los cambios (`squads/lineup.ts`).
+model Match {
+  id               String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId   String     @map("organization_id") @db.Uuid
+  leagueId         String     @map("league_id") @db.Uuid
+  category         String?
+  playedOn         DateTime   @map("played_on") @db.Date
+  opponent         String
+  venue            MatchVenue
+  ownScore         Int?       @map("own_score")
+  opponentScore    Int?       @map("opponent_score")
+  /// Reglas con las que se jugó, copiadas de la disciplina. `minutes` nulo: no se juega por tiempo.
+  minutes          Int?
+  starters         Int?
+  maxSubstitutions Int?       @map("max_substitutions")
+  reentry          Boolean    @default(false)
+  /// Sube con cada cambio: evita que dos personas se pisen.
+  version          Int        @default(1)
+  /// Clave de idempotencia: reenviar el mismo formulario no duplica el partido.
+  requestId        String?    @map("request_id") @db.Uuid
+  createdByUserId  String     @map("created_by_user_id") @db.Uuid
+  createdAt        DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime   @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  voidedAt         DateTime?  @map("voided_at") @db.Timestamptz(6)
+  voidedByUserId   String?    @map("voided_by_user_id") @db.Uuid
+
+  organization  Organization        @relation(fields: [organizationId], references: [id])
+  league        League              @relation(fields: [organizationId, leagueId], references: [organizationId, id], onDelete: Restrict)
+  players       MatchPlayer[]
+  substitutions MatchSubstitution[]
+
+  @@unique([organizationId, id])
+  @@unique([organizationId, requestId])
+  @@index([organizationId, leagueId, playedOn])
+  @@map("matches")
+}
+
+model MatchPlayer {
+  id             String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String    @map("organization_id") @db.Uuid
+  matchId        String    @map("match_id") @db.Uuid
+  personId       String    @map("person_id") @db.Uuid
+  starter        Boolean
+  /// Corrección a mano. Nulo: se calculan con los cambios.
+  manualMinutes  Int?      @map("manual_minutes")
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  removedAt      DateTime? @map("removed_at") @db.Timestamptz(6)
+
+  match  Match  @relation(fields: [organizationId, matchId], references: [organizationId, id], onDelete: Restrict)
+  person Person @relation(fields: [organizationId, personId], references: [organizationId, id], onDelete: Restrict)
+  outs   MatchSubstitution[] @relation("out")
+  ins    MatchSubstitution[] @relation("in")
+
+  @@unique([organizationId, matchId, personId])
+  @@index([organizationId, personId])
+  @@map("match_players")
+}
+
+model MatchSubstitution {
+  id             String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String    @map("organization_id") @db.Uuid
+  matchId        String    @map("match_id") @db.Uuid
+  /// Orden en que se hicieron: dos cambios pueden ser en el mismo minuto.
+  position       Int
+  minute         Int?
+  outPersonId    String    @map("out_person_id") @db.Uuid
+  inPersonId     String    @map("in_person_id") @db.Uuid
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  removedAt      DateTime? @map("removed_at") @db.Timestamptz(6)
+
+  match Match       @relation(fields: [organizationId, matchId], references: [organizationId, id], onDelete: Restrict)
+  out   MatchPlayer @relation("out", fields: [organizationId, matchId, outPersonId], references: [organizationId, matchId, personId], onDelete: Restrict, map: "match_substitutions_out_fkey")
+  in    MatchPlayer @relation("in", fields: [organizationId, matchId, inPersonId], references: [organizationId, matchId, personId], onDelete: Restrict, map: "match_substitutions_in_fkey")
+
+  @@index([organizationId, matchId])
+  @@map("match_substitutions")
 }
 
 /// Permiso que el OWNER le dio a una persona del equipo. El OWNER no tiene filas: lo tiene todo.
@@ -518,6 +626,7 @@ model Person {
   scholarships Scholarship[]
   charges      Charge[]
   advances     PaymentAdvance[]
+  matches      MatchPlayer[]
 
   @@unique([organizationId, id])
   @@index([organizationId, accountId])
@@ -982,6 +1091,11 @@ model Discipline {
   updatedAt      DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
   /// Baja lógica: deja de ofrecerse, conserva inscripciones, cargos y precios.
   deletedAt      DateTime? @map("deleted_at") @db.Timestamptz(6)
+  /// Cómo se juega: con esto arranca cada partido nuevo. Nulo: sin definir.
+  matchMinutes          Int?    @map("match_minutes")
+  matchStarters         Int?    @map("match_starters")
+  matchMaxSubstitutions Int?    @map("match_max_substitutions")
+  matchReentry          Boolean @default(false) @map("match_reentry")
 
   organization Organization    @relation(fields: [organizationId], references: [id])
   leagues      League[]
@@ -1009,6 +1123,8 @@ model League {
   discipline   Discipline            @relation(fields: [organizationId, disciplineId], references: [organizationId, id], onDelete: Restrict)
   equivalences CategoryEquivalence[]
   enrollments  Enrollment[]
+  squads       SquadAssignment[]
+  matches      Match[]
 
   @@unique([organizationId, id])
   @@unique([organizationId, disciplineId, id])

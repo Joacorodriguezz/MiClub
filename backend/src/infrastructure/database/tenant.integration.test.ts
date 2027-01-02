@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { createPrismaClient } from './prismaClient';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { withTenant } from './tenant';
+import { type TenantTransaction as Tx, withTenant } from './tenant';
 
 /**
  * Test de aislamiento multi-tenant contra un Postgres real con las migraciones
@@ -530,5 +530,87 @@ describe('aislamiento multi-tenant de las reglas de cobro (RLS)', () => {
           dueDate: new Date('2099-02-01'), sourceChargeId: chargeB,
         },
       }), app)).rejects.toThrow();
+  });
+});
+
+describe('aislamiento de los partidos (RLS)', () => {
+  const matchOf = (organizationId: string, leagueId: string, createdByUserId: string) =>
+    ({ organizationId, leagueId, createdByUserId, playedOn: new Date('2026-05-02'), opponent: 'Rival', venue: 'HOME' as const });
+  const made: Record<string, { leagueId: string; matchId: string; personId: string }> = {};
+  beforeAll(async () => {
+    for (const [organizationId, userId, accountId] of [[orgA, userA, accountA], [orgB, userB, accountB]] as const) {
+      const discipline = await admin.discipline.create({ data: { organizationId, name: 'Futsal' } });
+      const league = await admin.league.create({ data: { organizationId, disciplineId: discipline.id, name: 'Interna' } });
+      const category = await admin.category.create({ data: { organizationId, name: 'Jugador' } });
+      const person = await admin.person.create({ data: { organizationId, accountId, categoryId: category.id, firstName: 'Leo', lastName: 'Juega', joinedOn: new Date('2026-01-01') } });
+      const reserve = await admin.person.create({ data: { organizationId, accountId, categoryId: category.id, firstName: 'Teo', lastName: 'Entra', joinedOn: new Date('2026-01-01') } });
+      const match = await admin.match.create({ data: matchOf(organizationId, league.id, userId) });
+      await admin.matchPlayer.createMany({ data: [person, reserve].map((p, i) => ({ organizationId, matchId: match.id, personId: p.id, starter: i === 0 })) });
+      await admin.matchSubstitution.create({ data: { organizationId, matchId: match.id, position: 0, minute: 10, outPersonId: person.id, inPersonId: reserve.id } });
+      made[organizationId] = { leagueId: league.id, matchId: match.id, personId: person.id };
+    }
+  });
+  afterAll(async () => {
+    const organizationId = { in: [orgA, orgB] };
+    await admin.matchSubstitution.deleteMany({ where: { organizationId } });
+    await admin.matchPlayer.deleteMany({ where: { organizationId } });
+    await admin.match.deleteMany({ where: { organizationId } });
+    await admin.person.deleteMany({ where: { organizationId } });
+    await admin.category.deleteMany({ where: { organizationId } });
+    await admin.league.deleteMany({ where: { organizationId } });
+    await admin.discipline.deleteMany({ where: { organizationId } });
+  });
+
+  it('cada club ve solo sus partidos, jugadores y cambios, y sin club no se ve ninguno', async () => {
+    const seen = await withTenant(orgA, async (tx) => [await tx.match.findMany(), await tx.matchPlayer.findMany(), await tx.matchSubstitution.findMany()], app);
+    expect(seen.map((rows) => rows.length)).toEqual([1, 2, 1]);
+    expect(seen.flat().every((row) => row.organizationId === orgA)).toBe(true);
+    for (const read of [() => app.match.findMany(), () => app.matchPlayer.findMany(), () => app.matchSubstitution.findMany()]) expect(await read().catch(() => [])).toEqual([]);
+  });
+
+  it('un club no escribe en los de otro, no mezcla jugadores ajenos y nadie borra', async () => {
+    const [a, b] = [made[orgA]!, made[orgB]!];
+    expect((await withTenant(orgA, (tx) => tx.match.updateMany({ where: { id: b.matchId }, data: { opponent: 'Otro' } }), app)).count).toBe(0);
+    await expect(withTenant(orgA, (tx) => tx.match.create({ data: matchOf(orgB, b.leagueId, userA) }), app)).rejects.toThrow(/row-level security/);
+    await expect(withTenant(orgA, (tx) => tx.match.create({ data: matchOf(orgA, b.leagueId, userA) }), app)).rejects.toThrow();
+    await expect(withTenant(orgA, (tx) => tx.matchPlayer.create({ data: { organizationId: orgA, matchId: a.matchId, personId: b.personId, starter: true } }), app)).rejects.toThrow();
+    await expect(withTenant(orgA, (tx) => tx.matchPlayer.create({ data: { organizationId: orgA, matchId: b.matchId, personId: a.personId, starter: true } }), app)).rejects.toThrow();
+    for (const remove of [(tx: Tx) => tx.match.deleteMany(), (tx: Tx) => tx.matchPlayer.deleteMany(), (tx: Tx) => tx.matchSubstitution.deleteMany()]) {
+      await expect(withTenant(orgA, remove, app)).rejects.toThrow(/permission denied/);
+    }
+  });
+});
+
+describe('aislamiento de los planteles asignados (RLS)', () => {
+  const ids: Record<string, { membershipId: string; leagueId: string; disciplineId: string }> = {};
+  beforeAll(async () => {
+    for (const organizationId of [orgA, orgB]) {
+      const membership = await admin.organizationMembership.findFirstOrThrow({ where: { organizationId } });
+      const discipline = await admin.discipline.create({ data: { organizationId, name: 'Vóley' } });
+      const league = await admin.league.create({ data: { organizationId, disciplineId: discipline.id, name: 'Interna' } });
+      await admin.squadAssignment.create({ data: { organizationId, membershipId: membership.id, leagueId: league.id, category: 'Sub 13' } });
+      ids[organizationId] = { membershipId: membership.id, leagueId: league.id, disciplineId: discipline.id };
+    }
+  });
+  afterAll(async () => {
+    const organizationId = { in: [orgA, orgB] };
+    await admin.squadAssignment.deleteMany({ where: { organizationId } });
+    await admin.league.deleteMany({ where: { organizationId } });
+    await admin.discipline.deleteMany({ where: { organizationId } });
+  });
+
+  it('cada club ve solo los suyos, y sin club no se ve ninguno', async () => {
+    const seen = await withTenant(orgA, (tx) => tx.squadAssignment.findMany({ select: { organizationId: true } }), app);
+    expect(seen).toEqual([{ organizationId: orgA }]);
+    expect(await app.squadAssignment.findMany().catch(() => [])).toEqual([]);
+  });
+
+  it('la API no asigna ni quita planteles por su cuenta, ni siquiera en su club', async () => {
+    for (const organizationId of [orgA, orgB]) {
+      const { membershipId, leagueId } = ids[organizationId]!;
+      await expect(withTenant(orgA, (tx) => tx.squadAssignment.create({ data: { organizationId, membershipId, leagueId } }), app)).rejects.toThrow(/permission denied/);
+    }
+    await expect(withTenant(orgA, (tx) => tx.squadAssignment.updateMany({ data: { category: null } }), app)).rejects.toThrow(/permission denied/);
+    await expect(withTenant(orgA, (tx) => tx.squadAssignment.deleteMany(), app)).rejects.toThrow(/permission denied/);
   });
 });

@@ -519,3 +519,9 @@ input.code { font-size: 1.25rem; font-weight: 600; letter-spacing: 0.08em; }
   :is(.page, .page > article:not(.receipt)) > :is(.club-line, header, h1) { border-image-source: none !important; color: inherit; }
   .receipt { max-width: none; }
 }
+
+/* Partido: un renglón por jugador, con el nombre arriba y los tres botones abajo. */
+.lineup-row { padding-bottom: var(--e3); border-bottom: 1px solid var(--linea); }
+.lineup-row .segments label { flex: 1 1 0; padding: 0 var(--e2); }
+.changes li { display: flex; align-items: center; justify-content: space-between; gap: var(--e3); min-height: 44px; }
+.changes li > button { flex: none; }
