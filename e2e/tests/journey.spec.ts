@@ -875,7 +875,7 @@ test('la ayuda: cada persona ve las guías de lo que puede hacer, y el socio có
   await expect(page).toHaveURL(/\/$/);
   await page.goto('/club');
   await page.getByRole('link', { name: /^Ayuda/ }).click();
-  await expect(page.locator('.places a')).toHaveCount(7);
+  await expect(page.locator('.places a')).toHaveCount(8);
   await page.getByRole('link', { name: /^Avisar/ }).click();
   await expect(page.getByRole('heading', { name: 'Avisar', level: 1 })).toBeVisible();
   await expectNoHorizontalScroll(page);
