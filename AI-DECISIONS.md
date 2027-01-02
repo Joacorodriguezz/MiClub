@@ -2084,3 +2084,15 @@ Sin disciplinas, mudar de cuenta a quien ya tenía cuota emitía otra en la cuen
 - **Verificación:** backend: typecheck, lint y 319 unitarias; frontend: `tsc -b`, lint y 112 unitarias. Claude ejecutó la
   integración completa (577) y corrigió dos supuestos de las pruebas nuevas, dónde se guardaba el teléfono de quien no
   comparte cuenta y que la posición sirviera para cualquier disciplina.
+
+---
+
+## AID-079 · Los recargos de otros años, aparte
+
+- **Problema:** en enero el socio veía un solo importe, «De otros años», con las cuotas y los recargos por mora sumados. No podía
+  saber cuánto era recargo.
+- **Decisión:** del dueño del producto. El recargo va en su propio renglón, igual que en las cuotas del año en curso. El total no cambia.
+- **Cómo:** la libreta devuelve `otherYears.lateFeeDebtCents`, derivado de los mismos cargos (regla 1). No hay datos ni consultas nuevas.
+- **Alcance:** lo ven el socio y el club, porque comparten la tabla del año y la lista de lo que falta pagar.
+- **Verificación:** `collection-rules.integration.test.ts`, `libreta.test.ts` y el recorrido de navegador del recargo.
+- **Asistente:** Claude. Pendiente de revisión por Codex y por el equipo.

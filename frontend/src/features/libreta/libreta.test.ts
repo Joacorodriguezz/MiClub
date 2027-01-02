@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Statement } from '../../shared/types/api';
-import { activeMonths, cellVoice, groupsOf, type Libreta, type LibretaCell, type LibretaLine, movements, owedMonths, owedRows } from './libreta.ts';
+import { activeMonths, cellVoice, groupsOf, type Libreta, type LibretaCell, type LibretaLine, movements, otherYearsRows, owedMonths, owedRows } from './libreta.ts';
 
 const cell = (month: number, state: LibretaCell['state'], extra: Partial<LibretaCell> = {}): LibretaCell => ({
   month, state, dueDate: '2026-05-10', amountCents: 0, adjustedCents: 0, netCents: 0, paidCents: 0, remainingCents: 0, paidOn: null, overdue: false, ...extra,
@@ -46,7 +46,7 @@ test('la tabla del año agrupa por integrante, deja afuera lo que no se cobró y
   const none = line([cell(1, 'NO_CHARGE'), cell(3, 'NOT_ISSUED')]);
   const nothing = { debtCents: 0, overdueCents: 0 };
   const libreta: Libreta = {
-    year: 2026, today: '2026-05-01', otherYears: nothing, totals: nothing,
+    year: 2026, today: '2026-05-01', otherYears: { ...nothing, lateFeeDebtCents: 0 }, totals: nothing,
     people: [
       { personId: 'a', name: 'Acosta, Ana', status: 'ACTIVE', lines: [owing, none], totals: nothing },
       { personId: 'b', name: 'Acosta, Bruno', status: 'ACTIVE', lines: [none], totals: nothing },
@@ -56,6 +56,14 @@ test('la tabla del año agrupa por integrante, deja afuera lo que no se cobró y
   const groups = groupsOf(libreta);
   assert.deepEqual(groups.map((g) => [g.name, g.debtCents, g.lines.length]), [['Ana', 500, 1], ['De la cuenta', 0, 1]]);
   assert.deepEqual(activeMonths(groups), [3, 4, 6]);
+});
+
+test('lo de otros años separa el recargo por mora, y no deja un renglón en cero', () => {
+  const rows = (debtCents: number, lateFeeDebtCents: number) => otherYearsRows({ otherYears: { debtCents, overdueCents: debtCents, lateFeeDebtCents } }).map((r) => [r.name, r.detail, r.cents]);
+  assert.deepEqual(rows(16_500, 1_500), [['De otros años', undefined, 15_000], ['Recargo por mora', 'De otros años', 1_500]]);
+  assert.deepEqual(rows(15_000, 0), [['De otros años', undefined, 15_000]]);
+  assert.deepEqual(rows(1_500, 1_500), [['Recargo por mora', 'De otros años', 1_500]]);
+  assert.deepEqual(rows(0, 0), []);
 });
 
 test('los meses que debe se dicen corto', () => {

@@ -20,7 +20,8 @@ export interface Libreta {
   year: number; today: string; people: PersonLibreta[];
   /** «De la cuenta»: lo del año que no es cuota de un integrante. */
   accountLine: LibretaLine | null;
-  otherYears: Owed; totals: Owed;
+  /** `lateFeeDebtCents`: la parte que son recargos por mora. */
+  otherYears: Owed & { lateFeeDebtCents: number }; totals: Owed;
 }
 
 /** ¿Hubo algo para cobrar en el año? Las filas sin ningún cargo no se dibujan. */
@@ -72,6 +73,14 @@ export function owedRows(group: Group): { key: string; name: string; detail: str
       ...(late > 0 ? [{ key: `${key}+`, name: 'Recargo por mora', detail: `${line.name}, ${owedMonths(line, true)}`, cents: late }] : []),
     ];
   });
+}
+
+/** Lo que se debe de otros años, con los recargos por mora aparte, igual que en los del año. */
+export function otherYearsRows({ otherYears: { debtCents, lateFeeDebtCents: late } }: Pick<Libreta, 'otherYears'>): { name: string; detail?: string; cents: number }[] {
+  return [
+    ...(debtCents > late ? [{ name: 'De otros años', cents: debtCents - late }] : []),
+    ...(late > 0 ? [{ name: 'Recargo por mora', detail: 'De otros años', cents: late }] : []),
+  ];
 }
 
 /** «sep a dic, 4 meses», «may y jul, 2 meses» o «marzo». Con `late`, los meses con recargo por mora sin pagar. */

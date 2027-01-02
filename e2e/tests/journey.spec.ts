@@ -1321,8 +1321,8 @@ function daysPass(accountName: string) {
 
 /**
  * Cuántos recargos ve el socio según el día en que corre la prueba. La semilla carga la cuota de este mes y las dos
- * anteriores (tres hasta el día 10), vencen el 10 y el recargo llega el 15. Los de este año figuran aparte; los del
- * año pasado, en enero y febrero, van sumados en «De otros años».
+ * anteriores (tres hasta el día 10), vencen el 10 y el recargo llega el 15. Los de este año figuran con su
+ * cuota; los del año pasado, en enero y febrero, en un solo renglón «De otros años».
  */
 function expectedLateFees() {
   const [year, month, day] = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Argentina/Buenos_Aires' })
@@ -1365,11 +1365,13 @@ test('el recargo por mora: el dueño lo activa viendo un ejemplo, el socio lo ve
     const owed = member.getByRole('region', { name: 'Qué debés' });
     const lateFees = expectedLateFees();
     const sees = async (thisYear: number, total: number) => {
-      if (thisYear > 0) {
-        const amount = (thisYear * 1500).toLocaleString('es-AR').replace('.', '\\.');
-        await expect(owed).toContainText(new RegExp(`Recargo por mora.*\\$\u00a0${amount}`));
-      } else await expect(owed.getByText('Recargo por mora')).toHaveCount(0);
-      if (total > thisYear) await expect(owed).toContainText('De otros años');
+      const rows = owed.getByRole('paragraph').filter({ hasText: 'Recargo por mora' });
+      const check = async (row: typeof rows, count: number) => {
+        if (count > 0) await expect(row).toContainText(`$\u00a0${(count * 1500).toLocaleString('es-AR')}`);
+        else await expect(row).toHaveCount(0);
+      };
+      await check(rows.filter({ hasNotText: 'De otros años' }), thisYear);
+      await check(rows.filter({ hasText: 'De otros años' }), total - thisYear);
     };
     // Uno por cuota atrasada: lo vencido, que es todo de cuotas iguales, sube $ 1.500 por cada una.
     await expect.poll(async () => await overdue() - before).toBe(lateFees.total * 1500);
