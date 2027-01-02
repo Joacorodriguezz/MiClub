@@ -153,7 +153,7 @@ function Issue({ period, issued }: { period: Period; issued: (text: string) => v
                 <summary>Ver a quiénes y cuánto</summary>
                 <ul className="rows">
                   {p.items.slice(0, shown).map((i) => (
-                    <li key={i.key ?? i.accountId} className="line price-line">
+                    <li key={i.key ?? i.personId ?? i.accountId} className="line price-line">
                       <div><b>{i.personName ?? i.accountName}</b><small>{i.concept}{i.discounts && i.discounts.length > 0 && `. ${i.discounts.map((d) => d.reason).join(', ')}`}{i.proration && `. El mes completo es ${pesos(i.proration.fullCents)}`}</small></div>
                       <Money cents={i.netCents ?? i.amountCents} />
                     </li>

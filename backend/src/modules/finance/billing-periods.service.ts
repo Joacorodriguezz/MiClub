@@ -88,6 +88,8 @@ export interface ChargeToIssue {
   accountId: string;
   amountCents: bigint;
   concept: string;
+  /** Cuota aparte de quien se sumó a una cuenta ya emitida. */
+  personId?: string | null;
   /** Los socios que cubre (ver `charges.member_ids`). */
   memberIds?: string[];
 }
@@ -101,7 +103,7 @@ export interface IssueResult {
 
 /**
  * Emite las cuotas de un período. Idempotente: un cargo por cuenta, período y
- * tipo (índice único). Reintentar no duplica: los existentes se saltean, y se
+ * tipo, y uno por socio y período para quien se sumó después (índices únicos). Reintentar no duplica: los existentes se saltean, y se
  * puede volver a llamar para sumar cuentas que faltaron.
  *
  * El monto de cada cuota lo decide quien llama: la API lo calcula desde el padrón
@@ -136,9 +138,9 @@ export async function issueBillingPeriod(
   let billed = new Set<string>();
   if (frozen.size > 0) {
     const cutoffs = new Map([...frozen].map(([accountId, a]) => [accountId, cutoffOf(a)]));
-    before = new Map((await previewFees(tx, organizationId, period.id, cutoffs)).items.map((i) => [i.accountId, i.amountCents]));
+    before = new Map((await previewFees(tx, organizationId, period.id, cutoffs)).items.filter((i) => !i.personId).map((i) => [i.accountId, i.amountCents]));
     billed = new Set((await tx.charge.findMany({
-      where: { organizationId, billingPeriodId: period.id, type: 'FEE' }, select: { accountId: true },
+      where: { organizationId, billingPeriodId: period.id, type: 'FEE', personId: null }, select: { accountId: true },
     })).map((c) => c.accountId));
   }
   const startedAt = await clockNow(tx);
@@ -147,6 +149,7 @@ export async function issueBillingPeriod(
       createdAt: startedAt,
       organizationId,
       accountId: item.accountId,
+      personId: item.personId ?? null,
       billingPeriodId: period.id,
       type: 'FEE' as const,
       concept: item.concept,

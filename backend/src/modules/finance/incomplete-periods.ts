@@ -4,7 +4,7 @@ import { monthBounds } from './billing-months';
 import { getJoinProration } from './collection-rules.service';
 import { usesDisciplines } from './discipline-billing.service';
 import { feeEnrollments, feePeople, feePrices } from './fee-sources';
-import { freshAccountFees, freshDisciplineFees, type IssuedFee } from './fresh-fees';
+import { freshAccountFees, freshDisciplineFees, isPersonFee, type IssuedFee } from './fresh-fees';
 
 /** Meses emitidos, del más nuevo al más viejo, en los que se busca si quedó alguien sin cuota. */
 const INCOMPLETE_LOOKBACK = 12;
@@ -39,7 +39,7 @@ export async function listIncompletePeriods(tx: TenantTransaction, organizationI
     const issued = issuedIn.get(period.id)!;
     const prices = await feePrices(tx, organizationId, formatDateOnly(period.dueDate));
     // El mismo criterio que `billingModeOf`: un mes ya emitido se completa como se emitió.
-    const byPerson = issued.length > 0 ? issued.some((c) => c.personId !== null) : disciplines;
+    const byPerson = issued.length > 0 ? issued.some(isPersonFee) : disciplines;
     const { fees, categoriesWithoutPrice } = byPerson
       ? freshDisciplineFees({ period, people, enrollments, prices, issued, rule })
       : freshAccountFees({ period, people, prices, issued, rule });

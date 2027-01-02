@@ -2084,3 +2084,23 @@ Sin disciplinas, mudar de cuenta a quien ya tenía cuota emitía otra en la cuen
 - **Verificación:** backend: typecheck, lint y 319 unitarias; frontend: `tsc -b`, lint y 112 unitarias. Claude ejecutó la
   integración completa (577) y corrigió dos supuestos de las pruebas nuevas, dónde se guardaba el teléfono de quien no
   comparte cuenta y que la posición sirviera para cualquier disciplina.
+
+---
+
+## AID-073 · Cuota aparte para quien se suma a una cuenta ya emitida
+
+- **Problema:** sin disciplinas la cuota es una por cuenta. Quien se sumaba después de emitida no pagaba ese mes. Lo marcó
+  Codex al revisar el PR #61.
+- **Decisión:** la cuota emitida no se toca (el ledger es inmutable). Sale otra a nombre de quien falta cubrir, con la regla
+  de alta a mitad de mes del club, tanto sola como a mano.
+- **Cómo se evita cobrar dos veces:** el cargo lleva `person_id` y `member_ids`. Lo primero lo frena en la base el índice
+  único por socio y período que ya existía; lo segundo lo reconoce si después se muda de cuenta. No hizo falta migración.
+- **Descartado:** sumar a los nuevos en un solo cargo por cuenta. No entra en el índice único por cuenta y habría que
+  relajarlo.
+- **Efecto a tener en cuenta:** también paga quien pasa de exento, suspendido o de baja a activo con el mes ya emitido, como
+  ya ocurría con las cuentas de una sola persona. Los meses pasados aparecen como incompletos en Cuotas y los confirma
+  una persona: nunca salen solos.
+- **Además:** al llegar una devolución sobre un pago con un faltante ya resuelto, la revisión reabierta mostraba el faltante
+  viejo. Ahora muestra la devolución.
+- **Verificación:** `auto-issue.integration.test.ts` y `advances.integration.test.ts`, contra PostgreSQL.
+- **Asistente:** Claude. Pendiente de revisión por Codex y por el equipo.
